@@ -22,3 +22,9 @@ simplylabel
 
 - Loads the main application window from `src/simplylabel/ui/main_window.ui`
 - Package entry point is wired to `simplylabel.app:main`
+
+## Loading the Qt Widgets Designer
+
+```bash
+$(find $VIRTUAL_ENV -type f -executable -name "designer" | head -n 1)
+```

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 from simplylabel.project import Project
 
@@ -15,4 +16,17 @@ class AppState:
     current_project: Project | None = None
     selected_image_path: Path | None = None
     selected_annotation_path: Path | None = None
+    selected_image_info: dict[str, Any] | None = None
+    selected_image_annotations: list[dict[str, Any]] | None = None
+    selected_annotation_key: str | None = None
+    annotation_visibility: dict[str, bool] | None = None
+    annotation_render_entries: list[dict[str, Any]] | None = None
+    annotation_render_index_by_key: dict[str, int] | None = None
+    categories: list[dict[str, Any]] | None = None
+    category_visibility: dict[int, bool] | None = None
+    category_colors: dict[int, str] | None = None
+    modality_visibility: dict[str, bool] | None = None
+    current_tool_mode: str = "pan_zoom"
+    brush_size_px: int = 24
+    eraser_size_px: int = 24
     is_dirty: bool = False

@@ -24,6 +24,7 @@ class Project:
         description: Project description.
         categories: List of annotation category definitions.
         images_root: Root directory for underlying source images.
+        modalities: List of annotation modalities present in the project.
     """
 
     path: Path
@@ -31,6 +32,7 @@ class Project:
     description: str = ""
     categories: list[dict[str, Any]] = field(default_factory=list)
     images_root: str = ""
+    modalities: list[str] = field(default_factory=list)
 
     @property
     def annotations_dir(self) -> Path:
@@ -79,6 +81,7 @@ class Project:
             "description": self.description,
             "categories": self.categories,
             "images_root": self.images_root,
+            "modalities": self.modalities,
         }
         with open(self.metadata_path, "w") as f:
             json.dump(metadata, f, indent=2)
@@ -95,6 +98,7 @@ class Project:
         self.description = metadata.get("description", "")
         self.categories = metadata.get("categories", [])
         self.images_root = metadata.get("images_root", "")
+        self.modalities = metadata.get("modalities", [])
 
     def annotation_path(self, image_filename: str) -> Path:
         """Return the annotation path for a given image.
