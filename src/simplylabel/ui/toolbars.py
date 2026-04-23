@@ -1,0 +1,318 @@
+from __future__ import annotations
+
+from typing import Any, Callable
+
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QAction, QActionGroup, QIcon
+from PySide6.QtWidgets import (
+    QButtonGroup,
+    QComboBox,
+    QLabel,
+    QLineEdit,
+    QMainWindow,
+    QMenu,
+    QSlider,
+    QStyle,
+    QToolBar,
+    QToolButton,
+    QVBoxLayout,
+    QWidget,
+    QWidgetAction,
+)
+
+from simplylabel.state import AppState
+
+
+def _wire_tool_mode_actions(
+    window: QMainWindow,
+    app_state: AppState,
+    *,
+    annotation_view_type: type,
+    refresh_annotation_visibility: Callable[[QMainWindow, AppState], None],
+) -> None:
+    mode_actions: list[tuple[str, str]] = [
+        ("actionModePanZoom", "pan_zoom"),
+        ("actionModeSelect", "select"),
+        ("actionModeBBox", "bbox"),
+        ("actionModePoint", "point"),
+        ("actionModePolygon", "polygon"),
+        ("actionModeBrush", "brush"),
+        ("actionModeEraser", "eraser"),
+        ("actionModeSAM", "sam"),
+    ]
+
+    action_group = QActionGroup(window)
+    action_group.setExclusive(True)
+    window._tool_mode_action_group = action_group
+
+    def _apply_mode(mode_name: str) -> None:
+        app_state.current_tool_mode = mode_name
+        image_view = window.findChild(annotation_view_type, "imageView")
+        if image_view is not None:
+            image_view.set_tool_mode(mode_name)
+        refresh_annotation_visibility(window, app_state)
+
+    selected_action: QAction | None = None
+    for action_name, mode_name in mode_actions:
+        action = window.findChild(QAction, action_name)
+        if action is None:
+            continue
+
+        action.setCheckable(True)
+        action_group.addAction(action)
+        action.triggered.connect(lambda checked, m=mode_name: _apply_mode(m) if checked else None)
+        if action.isChecked() and selected_action is None:
+            selected_action = action
+
+    if selected_action is None:
+        default_action = window.findChild(QAction, "actionModePanZoom")
+        if default_action is not None:
+            default_action.setChecked(True)
+            selected_action = default_action
+
+    app_state.current_tool_mode = "pan_zoom"
+    if selected_action is not None:
+        mode_by_action_name = dict(mode_actions)
+        _apply_mode(mode_by_action_name.get(
+            selected_action.objectName(),
+            "pan_zoom",
+        ))
+
+
+def _wire_eraser_size_selector(
+    window: QMainWindow,
+    app_state: AppState,
+    *,
+    annotation_view_type: type,
+    save_setting: Callable[[str, Any], None],
+    settings_eraser_size: str,
+) -> None:
+    toolbar = window.findChild(QToolBar, "toolBar")
+    eraser_action = window.findChild(QAction, "actionModeEraser")
+    image_view = window.findChild(annotation_view_type, "imageView")
+    if toolbar is None or eraser_action is None:
+        return
+
+    current_size = max(4, int(app_state.eraser_size_px))
+    app_state.eraser_size_px = current_size
+
+    menu = QMenu(window)
+    menu.setTitle("Eraser Size")
+
+    row = QWidget(menu)
+    row_layout = QVBoxLayout(row)
+    row_layout.setContentsMargins(8, 6, 8, 6)
+    row_layout.setSpacing(8)
+    label = QLabel("Eraser Size", row)
+    value_label = QLabel(row)
+    slider = QSlider(Qt.Orientation.Horizontal, row)
+    slider.setRange(4, 256)
+    slider.setSingleStep(2)
+    slider.setPageStep(8)
+    slider.setValue(current_size)
+    row_layout.addWidget(label)
+    row_layout.addWidget(value_label)
+    row_layout.addWidget(slider)
+
+    row_action = QWidgetAction(menu)
+    row_action.setDefaultWidget(row)
+    menu.addAction(row_action)
+
+    def _apply_eraser_size(size: int) -> None:
+        clamped = max(4, int(size))
+        app_state.eraser_size_px = clamped
+        radius = max(1, clamped // 2)
+        value_label.setText(f"Radius: {radius}px | Diameter: {clamped}px")
+        eraser_action.setToolTip(
+            f"Eraser mode (R {radius}px / D {clamped}px) - use button arrow to change size"
+        )
+        eraser_action.setStatusTip(f"Eraser size: radius {radius}px, diameter {clamped}px")
+        if image_view is not None:
+            image_view.set_eraser_size(clamped)
+        save_setting(settings_eraser_size, clamped)
+
+    slider.valueChanged.connect(_apply_eraser_size)
+    _apply_eraser_size(current_size)
+
+    button = toolbar.widgetForAction(eraser_action)
+    if isinstance(button, QToolButton):
+        button.setMenu(menu)
+        button.setPopupMode(QToolButton.ToolButtonPopupMode.MenuButtonPopup)
+
+    window._eraser_size_menu = menu
+    window._eraser_size_slider = slider
+
+
+def _wire_brush_size_selector(
+    window: QMainWindow,
+    app_state: AppState,
+    *,
+    annotation_view_type: type,
+    save_setting: Callable[[str, Any], None],
+    settings_brush_size: str,
+) -> None:
+    toolbar = window.findChild(QToolBar, "toolBar")
+    brush_action = window.findChild(QAction, "actionModeBrush")
+    image_view = window.findChild(annotation_view_type, "imageView")
+    if toolbar is None or brush_action is None:
+        return
+
+    current_size = max(4, int(app_state.brush_size_px))
+    app_state.brush_size_px = current_size
+
+    menu = QMenu(window)
+    menu.setTitle("Brush Size")
+
+    row = QWidget(menu)
+    row_layout = QVBoxLayout(row)
+    row_layout.setContentsMargins(8, 6, 8, 6)
+    row_layout.setSpacing(8)
+    label = QLabel("Brush Size", row)
+    value_label = QLabel(row)
+    slider = QSlider(Qt.Orientation.Horizontal, row)
+    slider.setRange(4, 256)
+    slider.setSingleStep(2)
+    slider.setPageStep(8)
+    slider.setValue(current_size)
+    row_layout.addWidget(label)
+    row_layout.addWidget(value_label)
+    row_layout.addWidget(slider)
+
+    row_action = QWidgetAction(menu)
+    row_action.setDefaultWidget(row)
+    menu.addAction(row_action)
+
+    def _apply_brush_size(size: int) -> None:
+        clamped = max(4, int(size))
+        app_state.brush_size_px = clamped
+        radius = max(1, clamped // 2)
+        value_label.setText(f"Radius: {radius}px | Diameter: {clamped}px")
+        brush_action.setToolTip(
+            f"Brush mode (R {radius}px / D {clamped}px) - use button arrow to change size"
+        )
+        brush_action.setStatusTip(f"Brush size: radius {radius}px, diameter {clamped}px")
+        if image_view is not None:
+            image_view.set_brush_size(clamped)
+        save_setting(settings_brush_size, clamped)
+
+    slider.valueChanged.connect(_apply_brush_size)
+    _apply_brush_size(current_size)
+
+    button = toolbar.widgetForAction(brush_action)
+    if isinstance(button, QToolButton):
+        button.setMenu(menu)
+        button.setPopupMode(QToolButton.ToolButtonPopupMode.MenuButtonPopup)
+
+    window._brush_size_menu = menu
+    window._brush_size_slider = slider
+
+
+def _wire_sam_controls(
+    window: QMainWindow,
+    app_state: AppState,
+    *,
+    save_setting: Callable[[str, Any], None],
+    sam_model_options: tuple[str, ...],
+    settings_sam_model: str,
+    settings_sam_input_mode: str,
+    settings_sam_prompt: str,
+) -> None:
+    toolbar = window.findChild(QToolBar, "toolBar")
+    sam_action = window.findChild(QAction, "actionModeSAM")
+    model_combo = window.findChild(QComboBox, "samModelComboBox")
+    point_button = window.findChild(QToolButton, "samPointModeButton")
+    box_button = window.findChild(QToolButton, "samBoxModeButton")
+    prompt_edit = window.findChild(QLineEdit, "samPromptLineEdit")
+    if (
+        toolbar is None
+        or sam_action is None
+        or model_combo is None
+        or point_button is None
+        or box_button is None
+        or prompt_edit is None
+    ):
+        return
+
+    if getattr(window, "_sam_widget_actions", None) is None:
+        model_action = toolbar.addWidget(model_combo)
+        point_action = toolbar.addWidget(point_button)
+        box_action = toolbar.addWidget(box_button)
+        prompt_action = toolbar.addWidget(prompt_edit)
+        model_combo.show()
+        point_button.show()
+        box_button.show()
+        prompt_edit.show()
+        window._sam_widget_actions = [model_action, point_action, box_action, prompt_action]
+
+    if app_state.sam_model and model_combo.findText(app_state.sam_model) == -1:
+        model_combo.addItem(app_state.sam_model)
+    model_combo.setCurrentText(app_state.sam_model)
+
+    mode_group = QButtonGroup(window)
+    mode_group.setExclusive(True)
+    mode_group.addButton(point_button)
+    mode_group.addButton(box_button)
+
+    prompt_edit.setText(app_state.sam_prompt)
+
+    def _sync_prompt_enabled_state() -> None:
+        is_sam3 = app_state.sam_model.strip().lower() == "sam 3"
+        prompt_edit.setEnabled(is_sam3)
+        if is_sam3:
+            prompt_edit.setStatusTip("Text prompt used for SAM 3 prompt mode")
+        else:
+            prompt_edit.setStatusTip("Prompt is available when SAM 3 is selected")
+
+    def _apply_sam_model(model_name: str) -> None:
+        selected_model = model_name.strip() or sam_model_options[-1]
+        app_state.sam_model = selected_model
+        save_setting(settings_sam_model, selected_model)
+        _sync_prompt_enabled_state()
+
+    def _apply_sam_input_mode(mode_name: str) -> None:
+        selected_mode = "box" if mode_name == "box" else "point"
+        app_state.sam_input_mode = selected_mode
+        point_button.setChecked(selected_mode == "point")
+        box_button.setChecked(selected_mode == "box")
+        save_setting(settings_sam_input_mode, selected_mode)
+
+    def _apply_sam_prompt(prompt_text: str) -> None:
+        app_state.sam_prompt = prompt_text
+        save_setting(settings_sam_prompt, prompt_text)
+
+    model_combo.currentTextChanged.connect(_apply_sam_model)
+    point_button.clicked.connect(lambda checked: _apply_sam_input_mode("point") if checked else None)
+    box_button.clicked.connect(lambda checked: _apply_sam_input_mode("box") if checked else None)
+    prompt_edit.textChanged.connect(_apply_sam_prompt)
+
+    _apply_sam_model(app_state.sam_model)
+    _apply_sam_input_mode(app_state.sam_input_mode)
+
+    window._sam_model_combo = model_combo
+    window._sam_prompt_edit = prompt_edit
+    window._sam_mode_group = mode_group
+    window._sam_point_button = point_button
+    window._sam_box_button = box_button
+
+
+def _apply_toolbar_icons(window: QMainWindow) -> None:
+    style = window.style()
+
+    _SP = QStyle.StandardPixmap
+    standard_icons: dict[str, QStyle.StandardPixmap] = {
+        "actionNew": _SP.SP_FileIcon,
+        "actionOpen": _SP.SP_DirOpenIcon,
+    }
+    for name, sp in standard_icons.items():
+        action = window.findChild(QAction, name)
+        if action is not None:
+            action.setIcon(style.standardIcon(sp))
+
+    bundled_icons: dict[str, str] = {
+        "actionUndo": ":/icons/undo.svg",
+        "actionRedo": ":/icons/redo.svg",
+    }
+    for name, path in bundled_icons.items():
+        action = window.findChild(QAction, name)
+        if action is not None:
+            action.setIcon(QIcon(path))

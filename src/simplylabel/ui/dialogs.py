@@ -1,0 +1,65 @@
+from __future__ import annotations
+
+from pathlib import Path
+
+from PySide6.QtWidgets import (
+    QDialog,
+    QDialogButtonBox,
+    QFileDialog,
+    QFormLayout,
+    QHBoxLayout,
+    QLineEdit,
+    QMessageBox,
+    QPushButton,
+)
+
+
+class NewProjectDialog(QDialog):
+    """Single dialog for naming and locating a new project."""
+
+    def __init__(self, parent=None) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("New Project")
+        self.setMinimumWidth(480)
+
+        layout = QFormLayout(self)
+
+        self._name_edit = QLineEdit()
+        layout.addRow("Project name:", self._name_edit)
+
+        location_row = QHBoxLayout()
+        self._location_edit = QLineEdit(str(Path.home()))
+        self._location_edit.setReadOnly(True)
+        self._browse_btn = QPushButton("Browse...")
+        self._browse_btn.clicked.connect(self._browse)
+        location_row.addWidget(self._location_edit)
+        location_row.addWidget(self._browse_btn)
+        layout.addRow("Location:", location_row)
+
+        buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
+        )
+        buttons.accepted.connect(self._validate_and_accept)
+        buttons.rejected.connect(self.reject)
+        layout.addRow(buttons)
+
+    def _browse(self) -> None:
+        directory = QFileDialog.getExistingDirectory(
+            self, "Choose Project Location", self._location_edit.text()
+        )
+        if directory:
+            self._location_edit.setText(directory)
+
+    def _validate_and_accept(self) -> None:
+        if not self._name_edit.text().strip():
+            QMessageBox.warning(self, "New Project", "Project name cannot be empty.")
+            return
+        self.accept()
+
+    @property
+    def project_name(self) -> str:
+        return self._name_edit.text().strip()
+
+    @property
+    def project_location(self) -> Path:
+        return Path(self._location_edit.text().strip())
