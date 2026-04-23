@@ -248,8 +248,6 @@ def _wire_sam_controls(
     settings_sam_point_label: str,
     settings_sam_prompt: str,
 ) -> None:
-    toolbar = window.findChild(QToolBar, "toolBar")
-    sam_action = window.findChild(QAction, "actionModeSAM")
     model_combo = window.findChild(QComboBox, "samModelComboBox")
     point_button = window.findChild(QToolButton, "samPointModeButton")
     point_label_widget = window.findChild(QWidget, "samPointLabelWidget")
@@ -259,9 +257,7 @@ def _wire_sam_controls(
     prompt_edit = window.findChild(QLineEdit, "samPromptLineEdit")
     image_view = window.findChild(annotation_view_type, "imageView")
     if (
-        toolbar is None
-        or sam_action is None
-        or model_combo is None
+        model_combo is None
         or point_button is None
         or point_label_widget is None
         or point_pos_radio is None
@@ -270,25 +266,6 @@ def _wire_sam_controls(
         or prompt_edit is None
     ):
         return
-
-    if getattr(window, "_sam_widget_actions", None) is None:
-        model_action = toolbar.addWidget(model_combo)
-        point_action = toolbar.addWidget(point_button)
-        point_label_action = toolbar.addWidget(point_label_widget)
-        box_action = toolbar.addWidget(box_button)
-        prompt_action = toolbar.addWidget(prompt_edit)
-        model_combo.show()
-        point_button.show()
-        point_label_widget.show()
-        box_button.show()
-        prompt_edit.show()
-        window._sam_widget_actions = [
-            model_action,
-            point_action,
-            point_label_action,
-            box_action,
-            prompt_action,
-        ]
 
     model_combo.blockSignals(True)
     model_combo.clear()

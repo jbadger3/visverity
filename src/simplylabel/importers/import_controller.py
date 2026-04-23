@@ -41,11 +41,14 @@ def _run_import_worker(
     runner = (thread, worker, progress_dialog)
     _track_import_runner(window, runner)
 
-    state = {"done": False}
+    state = {"done": False, "cancel_requested": False}
 
     class _ImportUiBridge(QObject):
         @Slot(int, int, str)
         def on_progress(self, value: int, total: int, message: str) -> None:
+            if state["cancel_requested"]:
+                progress_dialog.setLabelText("Canceling import...")
+                return
             if total > 0:
                 if progress_dialog.maximum() != total:
                     progress_dialog.setRange(0, total)
@@ -53,6 +56,13 @@ def _run_import_worker(
             else:
                 progress_dialog.setRange(0, 0)
             progress_dialog.setLabelText(message)
+
+        @Slot()
+        def on_cancel_requested(self) -> None:
+            state["cancel_requested"] = True
+            progress_dialog.setLabelText("Canceling import...")
+            progress_dialog.setCancelButtonText("Canceling...")
+            worker.request_cancel()
 
         @Slot(str)
         def on_failed(self, message: str) -> None:
@@ -81,7 +91,7 @@ def _run_import_worker(
 
     thread.started.connect(worker.run)  # type: ignore[attr-defined]
     thread.finished.connect(on_thread_finished)
-    progress_dialog.canceled.connect(worker.request_cancel)
+    progress_dialog.canceled.connect(bridge.on_cancel_requested)
     worker.progress.connect(bridge.on_progress)
     worker.failed.connect(bridge.on_failed)
     worker.finished.connect(bridge.on_worker_finished)

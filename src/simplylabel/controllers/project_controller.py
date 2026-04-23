@@ -7,6 +7,7 @@ from PySide6.QtGui import QAction
 from PySide6.QtWidgets import QApplication, QDialog, QFileDialog, QMainWindow, QMenu, QMessageBox
 
 from simplylabel.app_context import AppContext
+from simplylabel.exporters.export_wizard import _run_export_wizard
 from simplylabel.importers.import_wizard import _run_import_wizard
 from simplylabel.project import Project
 
@@ -227,5 +228,14 @@ def _wire_actions(
                 ensure_image_list_controller=ensure_image_list_controller,
                 update_selected_image=update_selected_image,
                 refresh_annotation_visibility=refresh_annotation_visibility,
+            )
+        )
+
+    action_export = window.findChild(QAction, "actionExport")
+    if action_export is not None:
+        action_export.triggered.connect(
+            lambda: _run_export_wizard(
+                window,
+                app_state,
             )
         )

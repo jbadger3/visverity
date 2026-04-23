@@ -206,6 +206,7 @@
     <addaction name="actionOpen_Recent"/>
     <addaction name="actionImport"/>
     <addaction name="actionQuit"/>
+    <addaction name="actionExport"/>
    </widget>
    <widget class="QMenu" name="menuEdit">
     <property name="title">
@@ -249,32 +250,33 @@
    <addaction name="actionModePolygon"/>
    <addaction name="actionModeBrush"/>
    <addaction name="actionModeEraser"/>
-    <addaction name="separator"/>
+   <addaction name="separator"/>
    <addaction name="actionModeSAM"/>
     <widget class="QComboBox" name="samModelComboBox">
+      <property name="geometry">
+       <rect>
+        <x>740</x>
+        <y>16</y>
+        <width>150</width>
+        <height>26</height>
+       </rect>
+      </property>
      <property name="toolTip">
       <string>Selected SAM model</string>
      </property>
      <property name="minimumContentsLength">
       <number>8</number>
      </property>
-     <item>
-      <property name="text">
-        <string>SAM 2</string>
-      </property>
-     </item>
-     <item>
-      <property name="text">
-        <string>SAM 2.1</string>
-      </property>
-     </item>
-     <item>
-      <property name="text">
-        <string>SAM 3</string>
-      </property>
-     </item>
     </widget>
     <widget class="QToolButton" name="samPointModeButton">
+      <property name="geometry">
+       <rect>
+        <x>900</x>
+        <y>16</y>
+        <width>56</width>
+        <height>26</height>
+       </rect>
+      </property>
      <property name="toolTip">
       <string>Use point prompts with the SAM tool</string>
      </property>
@@ -286,48 +288,64 @@
      </property>
     </widget>
     <widget class="QWidget" name="samPointLabelWidget">
+      <property name="geometry">
+       <rect>
+        <x>962</x>
+        <y>3</y>
+        <width>26</width>
+        <height>50</height>
+       </rect>
+      </property>
      <property name="toolTip">
       <string>Point prompt polarity</string>
      </property>
      <layout class="QVBoxLayout" name="samPointLabelLayout">
       <property name="spacing">
-       <number>0</number>
+        <number>0</number>
       </property>
       <property name="leftMargin">
-       <number>0</number>
+        <number>0</number>
       </property>
       <property name="topMargin">
-       <number>0</number>
+        <number>0</number>
       </property>
       <property name="rightMargin">
-       <number>0</number>
+        <number>0</number>
       </property>
       <property name="bottomMargin">
-       <number>0</number>
+        <number>0</number>
       </property>
       <item>
-       <widget class="QRadioButton" name="samPointPosRadio">
-      <property name="toolTip">
-       <string>Positive point prompt (+)</string>
-      </property>
-      <property name="text">
-       <string>+</string>
-      </property>
-       </widget>
+        <widget class="QRadioButton" name="samPointPosRadio">
+         <property name="toolTip">
+          <string>Positive point prompt (+)</string>
+         </property>
+         <property name="text">
+          <string>+</string>
+         </property>
+        </widget>
       </item>
       <item>
-       <widget class="QRadioButton" name="samPointNegRadio">
-      <property name="toolTip">
-       <string>Negative point prompt (-)</string>
-      </property>
-      <property name="text">
-       <string>-</string>
-      </property>
-       </widget>
+        <widget class="QRadioButton" name="samPointNegRadio">
+         <property name="toolTip">
+          <string>Negative point prompt (-)</string>
+         </property>
+         <property name="text">
+          <string>-</string>
+         </property>
+        </widget>
       </item>
      </layout>
     </widget>
     <widget class="QToolButton" name="samBoxModeButton">
+      <property name="geometry">
+       <rect>
+        <x>994</x>
+        <y>16</y>
+        <width>48</width>
+        <height>26</height>
+       </rect>
+      </property>
      <property name="toolTip">
       <string>Use box prompts with the SAM tool</string>
      </property>
@@ -339,6 +357,14 @@
      </property>
     </widget>
     <widget class="QLineEdit" name="samPromptLineEdit">
+      <property name="geometry">
+       <rect>
+        <x>1048</x>
+        <y>16</y>
+        <width>140</width>
+        <height>26</height>
+       </rect>
+      </property>
      <property name="toolTip">
       <string>Text prompt used for SAM 3 prompt mode</string>
      </property>
@@ -350,7 +376,7 @@
      </property>
      <property name="minimumSize">
       <size>
-      <width>120</width>
+        <width>120</width>
         <height>0</height>
       </size>
      </property>
@@ -366,7 +392,7 @@
   </action>
   <action name="actionImport">
    <property name="text">
-    <string>Import</string>
+    <string>Import...</string>
    </property>
   </action>
   <action name="actionNew">
@@ -492,6 +518,11 @@
    </property>
    <property name="toolTip">
     <string>SAM mode</string>
+   </property>
+  </action>
+  <action name="actionExport">
+   <property name="text">
+    <string>Export...</string>
    </property>
   </action>
  </widget>
