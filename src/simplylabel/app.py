@@ -46,8 +46,10 @@ from PySide6.QtUiTools import QUiLoader
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
+    QButtonGroup,
     QStyle,
     QCheckBox,
+    QComboBox,
     QColorDialog,
     QDialog,
     QDialogButtonBox,
@@ -111,6 +113,11 @@ SETTINGS_WINDOW_WIDTH = "window/width"
 SETTINGS_WINDOW_HEIGHT = "window/height"
 SETTINGS_BRUSH_SIZE = "tools/brush_size"
 SETTINGS_ERASER_SIZE = "tools/eraser_size"
+SETTINGS_SAM_MODEL = "tools/sam_model"
+SETTINGS_SAM_INPUT_MODE = "tools/sam_input_mode"
+SETTINGS_SAM_PROMPT = "tools/sam_prompt"
+
+SAM_MODEL_OPTIONS = ("SAM 2", "SAM 2.1", "SAM 3")
 
 
 def _get_annotation_modalities(annotation: dict[str, Any]) -> list[str]:
@@ -4467,6 +4474,85 @@ def _wire_brush_size_selector(window: QMainWindow, app_state: AppState) -> None:
     window._brush_size_slider = slider
 
 
+def _wire_sam_controls(window: QMainWindow, app_state: AppState) -> None:
+    toolbar = window.findChild(QToolBar, "toolBar")
+    sam_action = window.findChild(QAction, "actionModeSAM")
+    model_combo = window.findChild(QComboBox, "samModelComboBox")
+    point_button = window.findChild(QToolButton, "samPointModeButton")
+    box_button = window.findChild(QToolButton, "samBoxModeButton")
+    prompt_edit = window.findChild(QLineEdit, "samPromptLineEdit")
+    if (
+        toolbar is None
+        or sam_action is None
+        or model_combo is None
+        or point_button is None
+        or box_button is None
+        or prompt_edit is None
+    ):
+        return
+
+    if getattr(window, "_sam_widget_actions", None) is None:
+        model_action = toolbar.addWidget(model_combo)
+        point_action = toolbar.addWidget(point_button)
+        box_action = toolbar.addWidget(box_button)
+        prompt_action = toolbar.addWidget(prompt_edit)
+        model_combo.show()
+        point_button.show()
+        box_button.show()
+        prompt_edit.show()
+        window._sam_widget_actions = [model_action, point_action, box_action, prompt_action]
+
+    if app_state.sam_model and model_combo.findText(app_state.sam_model) == -1:
+        model_combo.addItem(app_state.sam_model)
+    model_combo.setCurrentText(app_state.sam_model)
+
+    mode_group = QButtonGroup(window)
+    mode_group.setExclusive(True)
+    mode_group.addButton(point_button)
+    mode_group.addButton(box_button)
+
+    prompt_edit.setText(app_state.sam_prompt)
+
+    def _sync_prompt_enabled_state() -> None:
+        is_sam3 = app_state.sam_model.strip().lower() == "sam 3"
+        prompt_edit.setEnabled(is_sam3)
+        if is_sam3:
+            prompt_edit.setStatusTip("Text prompt used for SAM 3 prompt mode")
+        else:
+            prompt_edit.setStatusTip("Prompt is available when SAM 3 is selected")
+
+    def _apply_sam_model(model_name: str) -> None:
+        selected_model = model_name.strip() or SAM_MODEL_OPTIONS[-1]
+        app_state.sam_model = selected_model
+        _save_setting(SETTINGS_SAM_MODEL, selected_model)
+        _sync_prompt_enabled_state()
+
+    def _apply_sam_input_mode(mode_name: str) -> None:
+        selected_mode = "box" if mode_name == "box" else "point"
+        app_state.sam_input_mode = selected_mode
+        point_button.setChecked(selected_mode == "point")
+        box_button.setChecked(selected_mode == "box")
+        _save_setting(SETTINGS_SAM_INPUT_MODE, selected_mode)
+
+    def _apply_sam_prompt(prompt_text: str) -> None:
+        app_state.sam_prompt = prompt_text
+        _save_setting(SETTINGS_SAM_PROMPT, prompt_text)
+
+    model_combo.currentTextChanged.connect(_apply_sam_model)
+    point_button.clicked.connect(lambda checked: _apply_sam_input_mode("point") if checked else None)
+    box_button.clicked.connect(lambda checked: _apply_sam_input_mode("box") if checked else None)
+    prompt_edit.textChanged.connect(_apply_sam_prompt)
+
+    _apply_sam_model(app_state.sam_model)
+    _apply_sam_input_mode(app_state.sam_input_mode)
+
+    window._sam_model_combo = model_combo
+    window._sam_prompt_edit = prompt_edit
+    window._sam_mode_group = mode_group
+    window._sam_point_button = point_button
+    window._sam_box_button = box_button
+
+
 def _apply_toolbar_icons(window: QMainWindow) -> None:
     """Set toolbar action icons: standard pixmaps for New/Open, bundled SVGs for Undo/Redo."""
     style = window.style()
@@ -4544,6 +4630,27 @@ def _restore_application_settings(window: QMainWindow, app_state: AppState) -> N
     )
     app_state.brush_size_px = max(4, int(brush_size))
 
+    sam_model = settings.value(
+        SETTINGS_SAM_MODEL,
+        app_state.sam_model,
+        type=str,
+    )
+    app_state.sam_model = (sam_model or app_state.sam_model).strip() or app_state.sam_model
+
+    sam_input_mode = settings.value(
+        SETTINGS_SAM_INPUT_MODE,
+        app_state.sam_input_mode,
+        type=str,
+    )
+    app_state.sam_input_mode = "box" if sam_input_mode == "box" else "point"
+
+    sam_prompt = settings.value(
+        SETTINGS_SAM_PROMPT,
+        app_state.sam_prompt,
+        type=str,
+    )
+    app_state.sam_prompt = sam_prompt or ""
+
 
 def _save_setting(key: str, value: Any) -> None:
     settings = QSettings()
@@ -4612,6 +4719,7 @@ def main() -> int:
     _wire_tool_mode_actions(window, app_state)
     _wire_brush_size_selector(window, app_state)
     _wire_eraser_size_selector(window, app_state)
+    _wire_sam_controls(window, app_state)
     _wire_category_buttons(window, app_state)
 
     image_view = window.findChild(AnnotationView, "imageView")

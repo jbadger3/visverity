@@ -249,7 +249,70 @@
    <addaction name="actionModePolygon"/>
    <addaction name="actionModeBrush"/>
    <addaction name="actionModeEraser"/>
+    <addaction name="separator"/>
    <addaction name="actionModeSAM"/>
+    <widget class="QComboBox" name="samModelComboBox">
+     <property name="toolTip">
+      <string>Selected SAM model</string>
+     </property>
+     <property name="minimumContentsLength">
+      <number>8</number>
+     </property>
+     <item>
+      <property name="text">
+        <string>SAM 2</string>
+      </property>
+     </item>
+     <item>
+      <property name="text">
+        <string>SAM 2.1</string>
+      </property>
+     </item>
+     <item>
+      <property name="text">
+        <string>SAM 3</string>
+      </property>
+     </item>
+    </widget>
+    <widget class="QToolButton" name="samPointModeButton">
+     <property name="toolTip">
+      <string>Use point prompts with the SAM tool</string>
+     </property>
+     <property name="text">
+      <string>point</string>
+     </property>
+     <property name="checkable">
+      <bool>true</bool>
+     </property>
+    </widget>
+    <widget class="QToolButton" name="samBoxModeButton">
+     <property name="toolTip">
+      <string>Use box prompts with the SAM tool</string>
+     </property>
+     <property name="text">
+      <string>box</string>
+     </property>
+     <property name="checkable">
+      <bool>true</bool>
+     </property>
+    </widget>
+    <widget class="QLineEdit" name="samPromptLineEdit">
+     <property name="toolTip">
+      <string>Text prompt used for SAM 3 prompt mode</string>
+     </property>
+     <property name="placeholderText">
+      <string>prompt</string>
+     </property>
+     <property name="clearButtonEnabled">
+      <bool>true</bool>
+     </property>
+     <property name="minimumSize">
+      <size>
+      <width>120</width>
+        <height>0</height>
+      </size>
+     </property>
+    </widget>
   </widget>
   <action name="actionQuit">
    <property name="text">
