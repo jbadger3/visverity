@@ -9,6 +9,7 @@ from urllib.parse import urlparse
 from urllib.request import Request, urlopen
 
 import numpy as np
+from pycocotools import mask as coco_mask
 from PySide6.QtCore import (
     QObject,
     QEventLoop,
@@ -19,6 +20,7 @@ from PySide6.QtCore import (
     Signal,
     Slot,
 )
+from PySide6.QtGui import QImage, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QApplication,
     QMainWindow,
@@ -28,6 +30,11 @@ from PySide6.QtWidgets import (
 )
 
 from simplylabel.app_context import AppContext
+from simplylabel.annotation import (
+    _annotation_visibility_key,
+    _mask_array_to_coco_rle,
+    _next_annotation_id,
+)
 from simplylabel.annotation_cache_service import (
     _shutdown_annotation_cache_executor,
 )
@@ -51,6 +58,7 @@ from simplylabel.recent_projects import RecentProjectsManager
 import simplylabel.resources_rc  # noqa: F401  registers bundled Qt resources
 from simplylabel.sam.sam2.sam2_models import SAM2_MODELS
 from simplylabel.state import AppState
+from simplylabel.undo_commands import ReplaceImageAnnotationsCommand
 from simplylabel.undo_manager import UndoManager
 
 
@@ -65,6 +73,7 @@ SETTINGS_BRUSH_SIZE = "tools/brush_size"
 SETTINGS_ERASER_SIZE = "tools/eraser_size"
 SETTINGS_SAM_MODEL = "tools/sam_model"
 SETTINGS_SAM_INPUT_MODE = "tools/sam_input_mode"
+SETTINGS_SAM_POINT_LABEL = "tools/sam_point_label"
 SETTINGS_SAM_PROMPT = "tools/sam_prompt"
 SETTINGS_ACCEPTED_APP_LICENSE = "licenses/accepted_app"
 SETTINGS_ACCEPTED_SAM2_LICENSE = "licenses/accepted_sam2"
@@ -175,6 +184,9 @@ def _update_selected_image(window: QMainWindow, app_state: AppState, image_path:
         image_path,
         refresh_annotation_visibility=_refresh_annotation_visibility,
     )
+    controller = getattr(window, "_sam2_controller", None)
+    if isinstance(controller, SAM2Controller):
+        controller.clear_prompts()
 
 
 def _render_selected_image(window: QMainWindow, image_path: Path | None) -> None:
@@ -496,6 +508,401 @@ def _on_mask_brushed(
     )
 
 
+def _qimage_to_rgb_array(image: QImage) -> np.ndarray | None:
+    if image.isNull():
+        return None
+
+    rgb_image = image.convertToFormat(QImage.Format.Format_RGB888)
+    width = rgb_image.width()
+    height = rgb_image.height()
+    if width <= 0 or height <= 0:
+        return None
+
+    row_stride = rgb_image.bytesPerLine()
+    raw = rgb_image.bits().tobytes()
+    array = np.frombuffer(raw, dtype=np.uint8)
+    if array.size < row_stride * height:
+        return None
+    array = array.reshape((height, row_stride))
+    return np.array(array[:, : width * 3].reshape((height, width, 3)), dtype=np.uint8, copy=True)
+
+
+def _extract_sam_best_mask(prediction: Any) -> np.ndarray | None:
+    masks: Any = None
+    scores: Any = None
+
+    if isinstance(prediction, dict):
+        masks = prediction.get("masks")
+        scores = prediction.get("scores")
+        if scores is None:
+            scores = prediction.get("iou_predictions")
+    elif isinstance(prediction, (tuple, list)) and prediction:
+        masks = prediction[0]
+        if len(prediction) > 1:
+            scores = prediction[1]
+    else:
+        masks = prediction
+
+    if masks is None:
+        return None
+
+    masks_array = np.asarray(masks)
+    if masks_array.ndim == 4 and masks_array.shape[1] == 1:
+        masks_array = masks_array[:, 0, :, :]
+    if masks_array.ndim == 2:
+        best_mask = masks_array
+    elif masks_array.ndim == 3:
+        best_index = 0
+        if scores is not None:
+            score_array = np.asarray(scores).reshape(-1)
+            if score_array.size == masks_array.shape[0]:
+                best_index = int(np.argmax(score_array))
+        best_mask = masks_array[best_index]
+    else:
+        return None
+
+    return np.array(best_mask > 0, dtype=np.uint8, copy=True)
+
+
+def _on_sam_point_prompt(
+    window: QMainWindow,
+    app_state: AppState,
+    x: float,
+    y: float,
+    label: str,
+) -> None:
+    if app_state.selected_image_path is None:
+        return
+
+    if not _ensure_selected_sam_model_ready(window, app_state):
+        return
+
+    controller = getattr(window, "_sam2_controller", None)
+    if not isinstance(controller, SAM2Controller) or controller.model is None:
+        return
+
+    normalized_label = "neg" if label == "neg" else "pos"
+    prompts = app_state.sam_point_prompts or []
+    prompts.append((float(x), float(y), normalized_label))
+    app_state.sam_point_prompts = prompts
+    _refresh_annotation_visibility(window, app_state)
+
+    try:
+        controller.add_point_prompt((float(x), float(y)), normalized_label)
+    except Exception as exc:
+        window.statusBar().showMessage(f"Unable to add SAM point prompt: {exc}", 5000)
+        return
+
+    image = QImage(str(app_state.selected_image_path))
+    image_array = _qimage_to_rgb_array(image)
+    if image_array is None:
+        window.statusBar().showMessage("Unable to prepare image data for SAM inference.", 5000)
+        return
+
+    try:
+        controller.set_current_image(image_array)
+        prediction = controller.perform_inference()
+    except Exception as exc:
+        window.statusBar().showMessage(f"SAM inference failed: {exc}", 5000)
+        return
+
+    best_mask = _extract_sam_best_mask(prediction)
+    if best_mask is None or best_mask.ndim != 2 or not np.any(best_mask > 0):
+        app_state.sam_current_mask = None
+        _refresh_annotation_visibility(window, app_state)
+        window.statusBar().showMessage("SAM returned no mask for the current prompt set.", 5000)
+        return
+    app_state.sam_current_mask = np.array(best_mask, dtype=np.uint8, copy=True)
+    _refresh_annotation_visibility(window, app_state)
+
+
+def _on_sam_box_prompt(
+    window: QMainWindow,
+    app_state: AppState,
+    x0: float,
+    y0: float,
+    x1: float,
+    y1: float,
+) -> None:
+    if app_state.selected_image_path is None:
+        return
+
+    if not _ensure_selected_sam_model_ready(window, app_state):
+        return
+
+    controller = getattr(window, "_sam2_controller", None)
+    if not isinstance(controller, SAM2Controller) or controller.model is None:
+        return
+
+    box_prompt = (float(x0), float(y0), float(x1), float(y1))
+    app_state.sam_box_prompt = box_prompt
+    _refresh_annotation_visibility(window, app_state)
+
+    try:
+        controller.clear_box_prompts()
+        controller.add_box_prompt(box_prompt)
+    except Exception as exc:
+        window.statusBar().showMessage(f"Unable to add SAM box prompt: {exc}", 5000)
+        return
+
+    image = QImage(str(app_state.selected_image_path))
+    image_array = _qimage_to_rgb_array(image)
+    if image_array is None:
+        window.statusBar().showMessage("Unable to prepare image data for SAM inference.", 5000)
+        return
+
+    try:
+        controller.set_current_image(image_array)
+        prediction = controller.perform_inference()
+    except Exception as exc:
+        window.statusBar().showMessage(f"SAM inference failed: {exc}", 5000)
+        return
+
+    best_mask = _extract_sam_best_mask(prediction)
+    if best_mask is None or best_mask.ndim != 2 or not np.any(best_mask > 0):
+        app_state.sam_current_mask = None
+        _refresh_annotation_visibility(window, app_state)
+        window.statusBar().showMessage("SAM returned no mask for the current prompt set.", 5000)
+        return
+
+    app_state.sam_current_mask = np.array(best_mask, dtype=np.uint8, copy=True)
+    _refresh_annotation_visibility(window, app_state)
+
+
+def _on_bbox_prompt(
+    window: QMainWindow,
+    app_state: AppState,
+    x0: float,
+    y0: float,
+    x1: float,
+    y1: float,
+) -> None:
+    if app_state.selected_image_path is None:
+        return
+
+    selected_category_id = _ensure_categories_list_controller(window, app_state).selected_category_id()
+    if selected_category_id is None:
+        QMessageBox.information(window, "Bounding Box", "Please select a category for this annotation.")
+        return
+
+    width = max(0.0, float(x1) - float(x0))
+    height = max(0.0, float(y1) - float(y0))
+    if width < 1.0 or height < 1.0:
+        return
+
+    annotations = [
+        annotation for annotation in (app_state.selected_image_annotations or []) if isinstance(annotation, dict)
+    ]
+    new_id = _next_annotation_id(annotations)
+
+    bbox_annotation: dict[str, Any] = {
+        "id": new_id,
+        "category_id": int(selected_category_id),
+        "bbox": [float(x0), float(y0), float(width), float(height)],
+        "area": float(width * height),
+        "iscrowd": 0,
+    }
+
+    selected_image_info = app_state.selected_image_info or {}
+    image_id = selected_image_info.get("asset_id")
+    if isinstance(image_id, int):
+        bbox_annotation["image_id"] = image_id
+
+    old_annotations = [dict(annotation) for annotation in annotations]
+    old_selected_key = app_state.selected_annotation_key
+    new_annotations = old_annotations + [bbox_annotation]
+    new_selected_key = _annotation_visibility_key(bbox_annotation, len(new_annotations))
+
+    undo_manager = getattr(window, "undo_manager", None)
+    if undo_manager is not None:
+        command = ReplaceImageAnnotationsCommand(
+            window,
+            app_state,
+            old_annotations,
+            new_annotations,
+            old_selected_key,
+            new_selected_key,
+            _apply_annotations_snapshot,
+            description="Add Bounding Box",
+        )
+        undo_manager.push_command(command)
+        return
+
+    _apply_annotations_snapshot(window, app_state, new_annotations, new_selected_key)
+
+
+def _commit_sam_preview_annotation(window: QMainWindow, app_state: AppState) -> None:
+    preview_mask = app_state.sam_current_mask
+    if not isinstance(preview_mask, np.ndarray) or preview_mask.ndim != 2 or not np.any(preview_mask > 0):
+        return
+
+    selected_category_id = _ensure_categories_list_controller(window, app_state).selected_category_id()
+    if selected_category_id is None:
+        QMessageBox.information(window, "SAM", "Please select a category for this annotation.")
+        return
+
+    annotations = [
+        annotation for annotation in (app_state.selected_image_annotations or []) if isinstance(annotation, dict)
+    ]
+    segmentation = _mask_array_to_coco_rle(preview_mask)
+    try:
+        bbox = coco_mask.toBbox(segmentation)
+    except Exception:
+        bbox = None
+    try:
+        area = coco_mask.area(segmentation)
+    except Exception:
+        area = 0.0
+    if isinstance(area, np.ndarray):
+        area = float(area.item()) if area.size else 0.0
+
+    new_id = _next_annotation_id(annotations)
+    sam_annotation: dict[str, Any] = {
+        "id": new_id,
+        "category_id": int(selected_category_id),
+        "segmentation": segmentation,
+        "iscrowd": 1,
+        "area": float(area),
+        "source_type": "sam_annotation",
+    }
+    if bbox is not None and len(bbox) == 4:
+        sam_annotation["bbox"] = [float(bbox[0]), float(bbox[1]), float(bbox[2]), float(bbox[3])]
+
+    selected_image_info = app_state.selected_image_info or {}
+    image_id = selected_image_info.get("asset_id")
+    if isinstance(image_id, int):
+        sam_annotation["image_id"] = image_id
+
+    old_annotations = [dict(annotation) for annotation in annotations]
+    old_selected_key = app_state.selected_annotation_key
+    new_annotations = old_annotations + [sam_annotation]
+    new_selected_key = _annotation_visibility_key(sam_annotation, len(new_annotations))
+
+    controller = getattr(window, "_sam2_controller", None)
+    if isinstance(controller, SAM2Controller):
+        controller.clear_prompts()
+    app_state.sam_point_prompts = []
+    app_state.sam_box_prompt = None
+    app_state.sam_current_mask = None
+
+    undo_manager = getattr(window, "undo_manager", None)
+    if undo_manager is not None:
+        command = ReplaceImageAnnotationsCommand(
+            window,
+            app_state,
+            old_annotations,
+            new_annotations,
+            old_selected_key,
+            new_selected_key,
+            _apply_annotations_snapshot,
+            description="Add SAM Annotation",
+        )
+        undo_manager.push_command(command)
+        return
+
+    _apply_annotations_snapshot(window, app_state, new_annotations, new_selected_key)
+
+
+def _wire_sam_commit_shortcuts(window: QMainWindow, app_state: AppState) -> None:
+    enter_shortcut = QShortcut(QKeySequence(Qt.Key.Key_Return), window)
+    enter_shortcut.setContext(Qt.ShortcutContext.WindowShortcut)
+    enter_shortcut.activated.connect(lambda: _commit_sam_preview_annotation(window, app_state))
+
+    numpad_enter_shortcut = QShortcut(QKeySequence(Qt.Key.Key_Enter), window)
+    numpad_enter_shortcut.setContext(Qt.ShortcutContext.WindowShortcut)
+    numpad_enter_shortcut.activated.connect(lambda: _commit_sam_preview_annotation(window, app_state))
+
+    window._sam_commit_shortcut_enter = enter_shortcut
+    window._sam_commit_shortcut_numpad_enter = numpad_enter_shortcut
+
+
+def _delete_selected_annotations(window: QMainWindow, app_state: AppState) -> None:
+    controller = _ensure_annotations_list_controller(window)
+    selected_keys = [key for key in controller.selected_annotation_keys() if isinstance(key, str)]
+    if not selected_keys:
+        return
+
+    selected_key_set = set(selected_keys)
+    annotations = [
+        annotation for annotation in (app_state.selected_image_annotations or []) if isinstance(annotation, dict)
+    ]
+    if not annotations:
+        return
+
+    old_annotations = [dict(annotation) for annotation in annotations]
+    old_selected_key = app_state.selected_annotation_key
+
+    new_annotations: list[dict[str, Any]] = []
+    removed_count = 0
+    for index, annotation in enumerate(annotations, start=1):
+        annotation_key = _annotation_visibility_key(annotation, index)
+        if annotation_key in selected_key_set:
+            removed_count += 1
+            continue
+        new_annotations.append(dict(annotation))
+
+    if removed_count <= 0:
+        return
+
+    new_selected_key = old_selected_key
+    if isinstance(old_selected_key, str) and old_selected_key in selected_key_set:
+        new_selected_key = None
+
+    undo_manager = getattr(window, "undo_manager", None)
+    description = "Delete Annotation" if removed_count == 1 else f"Delete {removed_count} Annotations"
+    if undo_manager is not None:
+        command = ReplaceImageAnnotationsCommand(
+            window,
+            app_state,
+            old_annotations,
+            new_annotations,
+            old_selected_key,
+            new_selected_key,
+            _apply_annotations_snapshot,
+            description=description,
+        )
+        undo_manager.push_command(command)
+        return
+
+    _apply_annotations_snapshot(window, app_state, new_annotations, new_selected_key)
+
+
+def _wire_annotation_delete_shortcuts(window: QMainWindow, app_state: AppState) -> None:
+    delete_shortcut = QShortcut(QKeySequence(Qt.Key.Key_Delete), window)
+    delete_shortcut.setContext(Qt.ShortcutContext.ApplicationShortcut)
+    delete_shortcut.activated.connect(lambda: _delete_selected_annotations(window, app_state))
+
+    backspace_shortcut = QShortcut(QKeySequence(Qt.Key.Key_Backspace), window)
+    backspace_shortcut.setContext(Qt.ShortcutContext.ApplicationShortcut)
+    backspace_shortcut.activated.connect(lambda: _delete_selected_annotations(window, app_state))
+
+    window._annotation_delete_shortcut_delete = delete_shortcut
+    window._annotation_delete_shortcut_backspace = backspace_shortcut
+
+
+def _reset_pending_sam_preview(window: QMainWindow, app_state: AppState) -> None:
+    has_pending_mask = isinstance(app_state.sam_current_mask, np.ndarray) and app_state.sam_current_mask.ndim == 2
+    has_pending_prompts = bool(app_state.sam_point_prompts)
+    has_pending_box = isinstance(app_state.sam_box_prompt, tuple) and len(app_state.sam_box_prompt) == 4
+    if not has_pending_mask and not has_pending_prompts and not has_pending_box:
+        return
+
+    controller = getattr(window, "_sam2_controller", None)
+    if isinstance(controller, SAM2Controller):
+        controller.clear_prompts()
+
+    app_state.sam_current_mask = None
+    app_state.sam_point_prompts = []
+    app_state.sam_box_prompt = None
+    _refresh_annotation_visibility(window, app_state)
+
+
+def _on_tool_mode_changed(window: QMainWindow, app_state: AppState, mode_name: str) -> None:
+    if mode_name in {"sam", "pan_zoom"}:
+        return
+    _reset_pending_sam_preview(window, app_state)
+
+
 def _add_category(window: QMainWindow, app_state: AppState) -> None:
     category_controller_module._add_category(
         window,
@@ -613,6 +1020,7 @@ def _wire_tool_mode_actions(window: QMainWindow, app_state: AppState) -> None:
         annotation_view_type=AnnotationView,
         refresh_annotation_visibility=_refresh_annotation_visibility,
         on_sam_mode_selected=partial(_ensure_selected_sam_model_ready, window, app_state),
+        on_tool_mode_changed=partial(_on_tool_mode_changed, window, app_state),
     )
 
 
@@ -640,11 +1048,13 @@ def _wire_sam_controls(window: QMainWindow, app_state: AppState) -> None:
     ui_toolbars_module._wire_sam_controls(
         window,
         app_state,
+        annotation_view_type=AnnotationView,
         save_setting=_save_setting,
         apply_sam_model=partial(_apply_sam_model_selection, window, app_state),
         sam_model_options=SAM_MODEL_OPTIONS,
         settings_sam_model=SETTINGS_SAM_MODEL,
         settings_sam_input_mode=SETTINGS_SAM_INPUT_MODE,
+        settings_sam_point_label=SETTINGS_SAM_POINT_LABEL,
         settings_sam_prompt=SETTINGS_SAM_PROMPT,
     )
 
@@ -666,6 +1076,7 @@ def _restore_application_settings(window: QMainWindow, app_state: AppState) -> N
         settings_brush_size=SETTINGS_BRUSH_SIZE,
         settings_sam_model=SETTINGS_SAM_MODEL,
         settings_sam_input_mode=SETTINGS_SAM_INPUT_MODE,
+        settings_sam_point_label=SETTINGS_SAM_POINT_LABEL,
         settings_sam_prompt=SETTINGS_SAM_PROMPT,
     )
 
@@ -828,8 +1239,11 @@ def _ensure_selected_sam_model_ready(window: QMainWindow, app_state: AppState) -
 
 
 def _apply_sam_model_selection(window: QMainWindow, app_state: AppState, model_name: str) -> bool:
+    previous_model_name = app_state.sam_model
     if model_name == SAM_MODEL_NO_SELECTION:
         window._sam2_controller = None
+        if previous_model_name != SAM_MODEL_NO_SELECTION:
+            _reset_pending_sam_preview(window, app_state)
         return True
 
     model_config = SAM2_MODELS_BY_DISPLAY_NAME.get(model_name)
@@ -848,6 +1262,8 @@ def _apply_sam_model_selection(window: QMainWindow, app_state: AppState, model_n
         and current_controller.checkpoint_path == expected_checkpoint_path
         and current_controller.model is not None
     ):
+        if previous_model_name != model_name:
+            _reset_pending_sam_preview(window, app_state)
         return True
 
     checkpoint_path = _ensure_sam2_checkpoint_available(window, model_config)
@@ -865,6 +1281,8 @@ def _apply_sam_model_selection(window: QMainWindow, app_state: AppState, model_n
         return False
 
     window._sam2_controller = controller
+    if previous_model_name != model_name:
+        _reset_pending_sam_preview(window, app_state)
     return True
 
 
@@ -929,6 +1347,9 @@ def main() -> int:
     app_state.category_colors = {}
     app_state.selected_image_annotations = []
     app_state.annotation_visibility = {}
+    app_state.sam_point_prompts = []
+    app_state.sam_box_prompt = None
+    app_state.sam_current_mask = None
     app.setProperty("app_state", app_state)
     recent_projects = RecentProjectsManager()
 
@@ -950,18 +1371,26 @@ def main() -> int:
     _wire_brush_size_selector(window, app_state)
     _wire_eraser_size_selector(window, app_state)
     _wire_sam_controls(window, app_state)
+    _wire_sam_commit_shortcuts(window, app_state)
+    _wire_annotation_delete_shortcuts(window, app_state)
     _wire_category_buttons(window, app_state)
 
     image_view = window.findChild(AnnotationView, "imageView")
     if image_view is not None:
         image_view.set_brush_size(app_state.brush_size_px)
         image_view.set_eraser_size(app_state.eraser_size_px)
+        image_view.set_sam_input_mode(app_state.sam_input_mode)
+        image_view.set_sam_point_label(app_state.sam_point_label)
         image_view.set_annotation_callbacks(
             on_bbox_selected=context.on_annotation_selected,
             on_bbox_changed=context.on_bbox_geometry_changed,
             can_edit_mask=context.can_edit_mask,
             on_mask_brushed=context.on_mask_brushed,
             on_mask_erased=context.on_mask_erased,
+            on_bbox_prompt=partial(_on_bbox_prompt, window, app_state),
+            on_sam_point_prompt=partial(_on_sam_point_prompt, window, app_state),
+            on_sam_box_prompt=partial(_on_sam_box_prompt, window, app_state),
+            on_sam_commit_requested=partial(_commit_sam_preview_annotation, window, app_state),
         )
 
     _wire_display_settings_bindings(window, app_state)

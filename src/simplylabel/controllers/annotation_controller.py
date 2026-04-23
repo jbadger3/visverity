@@ -63,6 +63,9 @@ def _update_selected_image(
     app_state.annotation_visibility = {}
     app_state.annotation_render_entries = None
     app_state.annotation_render_index_by_key = None
+    app_state.sam_point_prompts = []
+    app_state.sam_box_prompt = None
+    app_state.sam_current_mask = None
 
     _render_selected_image(window, image_path)
     refresh_annotation_visibility(window, app_state)
@@ -304,9 +307,54 @@ def _refresh_annotation_visibility(
 
     image_view = window.findChild(type(window.centralWidget()), "imageView")
     if image_view is not None:
+        sam_box_prompt = app_state.sam_box_prompt
+        if isinstance(sam_box_prompt, tuple) and len(sam_box_prompt) == 4:
+            x0, y0, x1, y1 = sam_box_prompt
+            width = max(0.0, float(x1) - float(x0))
+            height = max(0.0, float(y1) - float(y0))
+            if width > 0.0 and height > 0.0:
+                prompt_color = QColor("#00FF00")
+                prompt_color.setAlpha(marker_alpha)
+                overlays.append(
+                    (
+                        (float(x0), float(y0), float(width), float(height)),
+                        "SAM",
+                        prompt_color,
+                        "",
+                        False,
+                        "sam_box_prompt",
+                    )
+                )
+
+        sam_preview_mask = app_state.sam_current_mask
+        if isinstance(sam_preview_mask, np.ndarray) and sam_preview_mask.ndim == 2 and np.any(sam_preview_mask > 0):
+            preview_color = QColor("#00FF00")
+            preview_color.setAlpha(marker_alpha)
+            ys, xs = np.nonzero(sam_preview_mask)
+            anchor: tuple[float, float] | None = None
+            if ys.size > 0 and xs.size > 0:
+                anchor = (float(np.mean(xs)), float(np.mean(ys)))
+            mask_overlays.append(
+                (
+                    np.array(sam_preview_mask, dtype=np.uint8, copy=True),
+                    anchor,
+                    "SAM",
+                    preview_color,
+                    "",
+                    False,
+                    "sam_preview",
+                )
+            )
+
         image_view.set_bbox_overlays(overlays)
         image_view.set_segmentation_overlays(polygon_overlays, mask_overlays)
         image_view.set_point_overlays(point_overlays)
+        sam_prompts = [
+            prompt
+            for prompt in (app_state.sam_point_prompts or [])
+            if isinstance(prompt, tuple) and len(prompt) == 3
+        ]
+        image_view.set_sam_prompt_overlays(sam_prompts)
 
 
 def _on_annotation_visibility_changed(

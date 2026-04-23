@@ -32,11 +32,12 @@ class SAM2Controller:
     def init_model(self) -> bool:
         try:
             from sam2.build_sam import build_sam2  # type: ignore[import-not-found]
+            from sam2.sam2_image_predictor import SAM2ImagePredictor
         except Exception as exc:
             raise RuntimeError("Unable to import SAM2 model builder") from exc
 
         try:
-            self.model = build_sam2(self.config, str(self.checkpoint_path))
+            self.model = SAM2ImagePredictor(build_sam2(self.config, str(self.checkpoint_path)))
         except Exception as exc:
             self.model = None
             raise RuntimeError(

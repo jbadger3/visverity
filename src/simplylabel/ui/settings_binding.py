@@ -39,6 +39,7 @@ def _restore_application_settings(
     settings_brush_size: str,
     settings_sam_model: str,
     settings_sam_input_mode: str,
+    settings_sam_point_label: str,
     settings_sam_prompt: str,
 ) -> None:
     settings = QSettings()
@@ -106,6 +107,13 @@ def _restore_application_settings(
         type=str,
     )
     app_state.sam_input_mode = "box" if sam_input_mode == "box" else "point"
+
+    sam_point_label = settings.value(
+        settings_sam_point_label,
+        app_state.sam_point_label,
+        type=str,
+    )
+    app_state.sam_point_label = "neg" if sam_point_label == "neg" else "pos"
 
     sam_prompt = settings.value(
         settings_sam_prompt,

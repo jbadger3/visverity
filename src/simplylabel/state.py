@@ -31,5 +31,9 @@ class AppState:
     eraser_size_px: int = 24
     sam_model: str = "No model selected"
     sam_input_mode: str = "point"
+    sam_point_label: str = "pos"
+    sam_point_prompts: list[tuple[float, float, str]] | None = None
+    sam_box_prompt: tuple[float, float, float, float] | None = None
+    sam_current_mask: Any | None = None
     sam_prompt: str = ""
     is_dirty: bool = False

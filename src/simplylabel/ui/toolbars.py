@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QMainWindow,
     QMenu,
+    QRadioButton,
     QSlider,
     QStyle,
     QToolBar,
@@ -30,6 +31,7 @@ def _wire_tool_mode_actions(
     annotation_view_type: type,
     refresh_annotation_visibility: Callable[[QMainWindow, AppState], None],
     on_sam_mode_selected: Callable[[], bool] | None = None,
+    on_tool_mode_changed: Callable[[str], None] | None = None,
 ) -> None:
     mode_actions: list[tuple[str, str]] = [
         ("actionModePanZoom", "pan_zoom"),
@@ -51,6 +53,8 @@ def _wire_tool_mode_actions(
         image_view = window.findChild(annotation_view_type, "imageView")
         if image_view is not None:
             image_view.set_tool_mode(mode_name)
+        if on_tool_mode_changed is not None:
+            on_tool_mode_changed(mode_name)
         refresh_annotation_visibility(window, app_state)
 
     selected_action: QAction | None = None
@@ -235,24 +239,33 @@ def _wire_sam_controls(
     window: QMainWindow,
     app_state: AppState,
     *,
+    annotation_view_type: type,
     save_setting: Callable[[str, Any], None],
     apply_sam_model: Callable[[str], bool],
     sam_model_options: tuple[str, ...],
     settings_sam_model: str,
     settings_sam_input_mode: str,
+    settings_sam_point_label: str,
     settings_sam_prompt: str,
 ) -> None:
     toolbar = window.findChild(QToolBar, "toolBar")
     sam_action = window.findChild(QAction, "actionModeSAM")
     model_combo = window.findChild(QComboBox, "samModelComboBox")
     point_button = window.findChild(QToolButton, "samPointModeButton")
+    point_label_widget = window.findChild(QWidget, "samPointLabelWidget")
+    point_pos_radio = window.findChild(QRadioButton, "samPointPosRadio")
+    point_neg_radio = window.findChild(QRadioButton, "samPointNegRadio")
     box_button = window.findChild(QToolButton, "samBoxModeButton")
     prompt_edit = window.findChild(QLineEdit, "samPromptLineEdit")
+    image_view = window.findChild(annotation_view_type, "imageView")
     if (
         toolbar is None
         or sam_action is None
         or model_combo is None
         or point_button is None
+        or point_label_widget is None
+        or point_pos_radio is None
+        or point_neg_radio is None
         or box_button is None
         or prompt_edit is None
     ):
@@ -261,13 +274,21 @@ def _wire_sam_controls(
     if getattr(window, "_sam_widget_actions", None) is None:
         model_action = toolbar.addWidget(model_combo)
         point_action = toolbar.addWidget(point_button)
+        point_label_action = toolbar.addWidget(point_label_widget)
         box_action = toolbar.addWidget(box_button)
         prompt_action = toolbar.addWidget(prompt_edit)
         model_combo.show()
         point_button.show()
+        point_label_widget.show()
         box_button.show()
         prompt_edit.show()
-        window._sam_widget_actions = [model_action, point_action, box_action, prompt_action]
+        window._sam_widget_actions = [
+            model_action,
+            point_action,
+            point_label_action,
+            box_action,
+            prompt_action,
+        ]
 
     model_combo.blockSignals(True)
     model_combo.clear()
@@ -281,6 +302,11 @@ def _wire_sam_controls(
     mode_group.setExclusive(True)
     mode_group.addButton(point_button)
     mode_group.addButton(box_button)
+
+    point_label_group = QButtonGroup(window)
+    point_label_group.setExclusive(True)
+    point_label_group.addButton(point_pos_radio)
+    point_label_group.addButton(point_neg_radio)
 
     prompt_edit.setText(app_state.sam_prompt)
 
@@ -315,7 +341,19 @@ def _wire_sam_controls(
         app_state.sam_input_mode = selected_mode
         point_button.setChecked(selected_mode == "point")
         box_button.setChecked(selected_mode == "box")
+        point_label_widget.setEnabled(selected_mode == "point")
+        if image_view is not None:
+            image_view.set_sam_input_mode(selected_mode)
         save_setting(settings_sam_input_mode, selected_mode)
+
+    def _apply_sam_point_label(label_name: str) -> None:
+        selected_label = "neg" if label_name == "neg" else "pos"
+        app_state.sam_point_label = selected_label
+        point_pos_radio.setChecked(selected_label == "pos")
+        point_neg_radio.setChecked(selected_label == "neg")
+        if image_view is not None:
+            image_view.set_sam_point_label(selected_label)
+        save_setting(settings_sam_point_label, selected_label)
 
     def _apply_sam_prompt(prompt_text: str) -> None:
         app_state.sam_prompt = prompt_text
@@ -324,15 +362,26 @@ def _wire_sam_controls(
     model_combo.currentTextChanged.connect(_apply_sam_model)
     point_button.clicked.connect(lambda checked: _apply_sam_input_mode("point") if checked else None)
     box_button.clicked.connect(lambda checked: _apply_sam_input_mode("box") if checked else None)
+    point_pos_radio.toggled.connect(
+        lambda checked: _apply_sam_point_label("pos") if checked else None
+    )
+    point_neg_radio.toggled.connect(
+        lambda checked: _apply_sam_point_label("neg") if checked else None
+    )
     prompt_edit.textChanged.connect(_apply_sam_prompt)
 
     _apply_sam_input_mode(app_state.sam_input_mode)
+    _apply_sam_point_label(app_state.sam_point_label)
     _sync_prompt_enabled_state()
 
     window._sam_model_combo = model_combo
     window._sam_prompt_edit = prompt_edit
     window._sam_mode_group = mode_group
+    window._sam_point_label_group = point_label_group
     window._sam_point_button = point_button
+    window._sam_point_label_widget = point_label_widget
+    window._sam_point_pos_radio = point_pos_radio
+    window._sam_point_neg_radio = point_neg_radio
     window._sam_box_button = box_button
 
 
