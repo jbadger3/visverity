@@ -29,6 +29,7 @@ def _wire_tool_mode_actions(
     *,
     annotation_view_type: type,
     refresh_annotation_visibility: Callable[[QMainWindow, AppState], None],
+    on_sam_mode_selected: Callable[[], bool] | None = None,
 ) -> None:
     mode_actions: list[tuple[str, str]] = [
         ("actionModePanZoom", "pan_zoom"),
@@ -53,6 +54,26 @@ def _wire_tool_mode_actions(
         refresh_annotation_visibility(window, app_state)
 
     selected_action: QAction | None = None
+    window._selected_tool_action = None
+
+    def _handle_mode_triggered(action: QAction, mode_name: str, checked: bool) -> None:
+        if not checked:
+            return
+
+        previous_action = getattr(window, "_selected_tool_action", None)
+        if mode_name == "sam" and on_sam_mode_selected is not None and not on_sam_mode_selected():
+            action.blockSignals(True)
+            action.setChecked(False)
+            action.blockSignals(False)
+            if previous_action is not None and previous_action is not action:
+                previous_action.blockSignals(True)
+                previous_action.setChecked(True)
+                previous_action.blockSignals(False)
+            return
+
+        window._selected_tool_action = action
+        _apply_mode(mode_name)
+
     for action_name, mode_name in mode_actions:
         action = window.findChild(QAction, action_name)
         if action is None:
@@ -60,7 +81,9 @@ def _wire_tool_mode_actions(
 
         action.setCheckable(True)
         action_group.addAction(action)
-        action.triggered.connect(lambda checked, m=mode_name: _apply_mode(m) if checked else None)
+        action.triggered.connect(
+            lambda checked, a=action, m=mode_name: _handle_mode_triggered(a, m, checked)
+        )
         if action.isChecked() and selected_action is None:
             selected_action = action
 
@@ -73,6 +96,7 @@ def _wire_tool_mode_actions(
     app_state.current_tool_mode = "pan_zoom"
     if selected_action is not None:
         mode_by_action_name = dict(mode_actions)
+        window._selected_tool_action = selected_action
         _apply_mode(mode_by_action_name.get(
             selected_action.objectName(),
             "pan_zoom",
@@ -212,6 +236,7 @@ def _wire_sam_controls(
     app_state: AppState,
     *,
     save_setting: Callable[[str, Any], None],
+    apply_sam_model: Callable[[str], bool],
     sam_model_options: tuple[str, ...],
     settings_sam_model: str,
     settings_sam_input_mode: str,
@@ -244,9 +269,13 @@ def _wire_sam_controls(
         prompt_edit.show()
         window._sam_widget_actions = [model_action, point_action, box_action, prompt_action]
 
-    if app_state.sam_model and model_combo.findText(app_state.sam_model) == -1:
-        model_combo.addItem(app_state.sam_model)
+    model_combo.blockSignals(True)
+    model_combo.clear()
+    model_combo.addItems(list(sam_model_options))
+    initial_model = app_state.sam_model if app_state.sam_model in sam_model_options else sam_model_options[0]
+    app_state.sam_model = initial_model
     model_combo.setCurrentText(app_state.sam_model)
+    model_combo.blockSignals(False)
 
     mode_group = QButtonGroup(window)
     mode_group.setExclusive(True)
@@ -264,7 +293,19 @@ def _wire_sam_controls(
             prompt_edit.setStatusTip("Prompt is available when SAM 3 is selected")
 
     def _apply_sam_model(model_name: str) -> None:
-        selected_model = model_name.strip() or sam_model_options[-1]
+        selected_model = model_name.strip() or sam_model_options[0]
+        previous_model = app_state.sam_model
+        if selected_model == previous_model:
+            _sync_prompt_enabled_state()
+            return
+
+        if not apply_sam_model(selected_model):
+            model_combo.blockSignals(True)
+            model_combo.setCurrentText(previous_model)
+            model_combo.blockSignals(False)
+            _sync_prompt_enabled_state()
+            return
+
         app_state.sam_model = selected_model
         save_setting(settings_sam_model, selected_model)
         _sync_prompt_enabled_state()
@@ -285,8 +326,8 @@ def _wire_sam_controls(
     box_button.clicked.connect(lambda checked: _apply_sam_input_mode("box") if checked else None)
     prompt_edit.textChanged.connect(_apply_sam_prompt)
 
-    _apply_sam_model(app_state.sam_model)
     _apply_sam_input_mode(app_state.sam_input_mode)
+    _sync_prompt_enabled_state()
 
     window._sam_model_combo = model_combo
     window._sam_prompt_edit = prompt_edit

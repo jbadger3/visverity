@@ -4,15 +4,27 @@ import sys
 from functools import partial
 from pathlib import Path
 from typing import Any
+from urllib.error import HTTPError
+from urllib.parse import urlparse
+from urllib.request import Request, urlopen
 
 import numpy as np
 from PySide6.QtCore import (
+    QObject,
+    QEventLoop,
+    QStandardPaths,
+    QThread,
     QTimer,
+    Qt,
+    Signal,
+    Slot,
 )
 from PySide6.QtWidgets import (
     QApplication,
     QMainWindow,
     QMenu,
+    QMessageBox,
+    QProgressDialog,
 )
 
 from simplylabel.app_context import AppContext
@@ -22,8 +34,9 @@ from simplylabel.annotation_cache_service import (
 from simplylabel.controllers import annotation_controller as annotation_controller_module
 from simplylabel.controllers import category_controller as category_controller_module
 from simplylabel.controllers import project_controller as project_controller_module
+from simplylabel.sam.sam2.sam2_controller import SAM2Controller
 from simplylabel.ui.annotation_view import AnnotationView
-from simplylabel.ui.dialogs import NewProjectDialog
+from simplylabel.ui.dialogs import LicenseAgreementDialog, NewProjectDialog
 from simplylabel.ui.list_controllers import (
     AnnotationListController,
     CategoryListController,
@@ -36,6 +49,7 @@ from simplylabel.ui import toolbars as ui_toolbars_module
 from simplylabel.project import Project
 from simplylabel.recent_projects import RecentProjectsManager
 import simplylabel.resources_rc  # noqa: F401  registers bundled Qt resources
+from simplylabel.sam.sam2.sam2_models import SAM2_MODELS
 from simplylabel.state import AppState
 from simplylabel.undo_manager import UndoManager
 
@@ -52,8 +66,104 @@ SETTINGS_ERASER_SIZE = "tools/eraser_size"
 SETTINGS_SAM_MODEL = "tools/sam_model"
 SETTINGS_SAM_INPUT_MODE = "tools/sam_input_mode"
 SETTINGS_SAM_PROMPT = "tools/sam_prompt"
+SETTINGS_ACCEPTED_APP_LICENSE = "licenses/accepted_app"
+SETTINGS_ACCEPTED_SAM2_LICENSE = "licenses/accepted_sam2"
+SETTINGS_ACCEPTED_SAM3_LICENSE = "licenses/accepted_sam3"
 
-SAM_MODEL_OPTIONS = ("SAM 2", "SAM 2.1", "SAM 3")
+SAM_MODEL_NO_SELECTION = "No model selected"
+SAM_MODEL_OPTIONS = (SAM_MODEL_NO_SELECTION, *(model["display_name"] for model in SAM2_MODELS.values()))
+SAM2_MODELS_BY_DISPLAY_NAME = {
+    model["display_name"]: model for model in SAM2_MODELS.values()
+}
+
+
+class _CheckpointDownloadCanceled(Exception):
+    pass
+
+
+class _CheckpointDownloadWorker(QObject):
+    progress = Signal(int, int, str)
+    failed = Signal(str)
+    finished = Signal(str)
+    canceled = Signal()
+
+    def __init__(self, url: str, target_path: Path) -> None:
+        super().__init__()
+        self._url = url
+        self._target_path = target_path
+        self._cancel_requested = False
+
+    @Slot()
+    def run(self) -> None:
+        temp_path = self._target_path.with_suffix(f"{self._target_path.suffix}.part")
+        downloaded = 0
+        total = 0
+
+        try:
+            self._target_path.parent.mkdir(parents=True, exist_ok=True)
+            resume_from = temp_path.stat().st_size if temp_path.exists() else 0
+            request_headers = {"User-Agent": "SimplyLabel/0.1"}
+            if resume_from > 0:
+                request_headers["Range"] = f"bytes={resume_from}-"
+
+            request = Request(self._url, headers=request_headers)
+            response = urlopen(request, timeout=120)
+            response_status = int(getattr(response, "status", 200) or 200)
+
+            # If the server ignores Range, restart from scratch to avoid corrupt output.
+            if resume_from > 0 and response_status != 206:
+                response.close()
+                temp_path.unlink(missing_ok=True)
+                resume_from = 0
+                request = Request(self._url, headers={"User-Agent": "SimplyLabel/0.1"})
+                response = urlopen(request, timeout=120)
+                response_status = int(getattr(response, "status", 200) or 200)
+
+            file_mode = "ab" if resume_from > 0 and response_status == 206 else "wb"
+
+            with response, temp_path.open(file_mode) as output:
+                content_length = response.headers.get("Content-Length", "0")
+                reported_length = int(content_length) if content_length.isdigit() else 0
+                total = (resume_from + reported_length) if reported_length > 0 else 0
+                downloaded = resume_from
+                if resume_from > 0:
+                    self.progress.emit(
+                        downloaded,
+                        total,
+                        f"Resuming SAM2 checkpoint download... ({downloaded // (1024 * 1024)} MB)",
+                    )
+                else:
+                    self.progress.emit(0, total, "Downloading SAM2 checkpoint...")
+
+                while True:
+                    if self._cancel_requested:
+                        raise _CheckpointDownloadCanceled()
+
+                    chunk = response.read(1024 * 256)
+                    if not chunk:
+                        break
+
+                    output.write(chunk)
+                    downloaded += len(chunk)
+                    self.progress.emit(
+                        downloaded,
+                        total,
+                        f"Downloading SAM2 checkpoint... ({downloaded // (1024 * 1024)} MB)",
+                    )
+
+            temp_path.replace(self._target_path)
+            self.finished.emit(str(self._target_path))
+        except HTTPError as exc:
+            self.failed.emit(f"Failed to download checkpoint:\n{exc}")
+        except _CheckpointDownloadCanceled:
+            # Keep the partial file so a later attempt can resume.
+            self.canceled.emit()
+        except Exception as exc:
+            self.failed.emit(f"Failed to download checkpoint:\n{exc}")
+
+    @Slot()
+    def request_cancel(self) -> None:
+        self._cancel_requested = True
 
 
 
@@ -502,6 +612,7 @@ def _wire_tool_mode_actions(window: QMainWindow, app_state: AppState) -> None:
         app_state,
         annotation_view_type=AnnotationView,
         refresh_annotation_visibility=_refresh_annotation_visibility,
+        on_sam_mode_selected=partial(_ensure_selected_sam_model_ready, window, app_state),
     )
 
 
@@ -530,6 +641,7 @@ def _wire_sam_controls(window: QMainWindow, app_state: AppState) -> None:
         window,
         app_state,
         save_setting=_save_setting,
+        apply_sam_model=partial(_apply_sam_model_selection, window, app_state),
         sam_model_options=SAM_MODEL_OPTIONS,
         settings_sam_model=SETTINGS_SAM_MODEL,
         settings_sam_input_mode=SETTINGS_SAM_INPUT_MODE,
@@ -560,6 +672,200 @@ def _restore_application_settings(window: QMainWindow, app_state: AppState) -> N
 
 def _save_setting(key: str, value: Any) -> None:
     settings_binding_module._save_setting(key, value)
+
+
+def _sam2_license_path() -> Path:
+    return Path(__file__).resolve().parent / "licensing" / "sam_2_license.txt"
+
+
+def _sam2_checkpoint_path(model_config: dict[str, Any]) -> Path:
+    checkpoint_name = Path(urlparse(model_config["pt_url"]).path).name
+    if not checkpoint_name:
+        raise ValueError("Unable to determine checkpoint file name from model URL")
+
+    app_data_dir = QStandardPaths.writableLocation(QStandardPaths.StandardLocation.AppDataLocation)
+    if not app_data_dir:
+        raise RuntimeError("Unable to resolve writable application data location")
+
+    checkpoints_dir = Path(app_data_dir) / "sam2" / "checkpoints"
+    checkpoints_dir.mkdir(parents=True, exist_ok=True)
+    return checkpoints_dir / checkpoint_name
+
+
+def _ensure_sam2_checkpoint_available(window: QMainWindow, model_config: dict[str, Any]) -> Path | None:
+    checkpoint_path = _sam2_checkpoint_path(model_config)
+    if checkpoint_path.exists():
+        return checkpoint_path
+
+    checkpoint_url = str(model_config.get("pt_url", "")).strip()
+    if not checkpoint_url:
+        QMessageBox.critical(window, "SAM", "Model checkpoint URL is missing.")
+        return None
+
+    progress_dialog = QProgressDialog("Preparing checkpoint download...", "Cancel", 0, 0, window)
+    progress_dialog.setWindowTitle("SAM2 Checkpoint Download")
+    progress_dialog.setWindowModality(Qt.WindowModality.WindowModal)
+    progress_dialog.setAutoClose(False)
+    progress_dialog.setAutoReset(False)
+    progress_dialog.setMinimumDuration(0)
+    progress_dialog.setValue(0)
+
+    thread = QThread(window)
+    worker = _CheckpointDownloadWorker(checkpoint_url, checkpoint_path)
+    worker.moveToThread(thread)
+    loop = QEventLoop(window)
+
+    result: dict[str, Any] = {"path": None, "error": None, "canceled": False}
+
+    class _DownloadUiBridge(QObject):
+        @Slot(int, int, str)
+        def on_progress(self, value: int, total: int, message: str) -> None:
+            if total > 0:
+                if progress_dialog.maximum() != total:
+                    progress_dialog.setRange(0, total)
+                progress_dialog.setValue(max(0, min(value, total)))
+            else:
+                progress_dialog.setRange(0, 0)
+            progress_dialog.setLabelText(message)
+
+        @Slot(str)
+        def on_failed(self, message: str) -> None:
+            result["error"] = message
+            progress_dialog.close()
+            loop.quit()
+
+        @Slot(str)
+        def on_finished(self, downloaded_path: str) -> None:
+            result["path"] = downloaded_path
+            progress_dialog.close()
+            loop.quit()
+
+        @Slot()
+        def on_canceled(self) -> None:
+            result["canceled"] = True
+            progress_dialog.close()
+            loop.quit()
+
+    bridge = _DownloadUiBridge(window)
+
+    thread.started.connect(worker.run)
+    worker.progress.connect(bridge.on_progress)
+    worker.failed.connect(bridge.on_failed)
+    worker.finished.connect(bridge.on_finished)
+    worker.canceled.connect(bridge.on_canceled)
+    # DirectConnection is required: worker.run() is a blocking loop that never
+    # yields to the worker thread's event loop, so a queued connection would
+    # never deliver the cancel signal and the flag would never be set.
+    progress_dialog.canceled.connect(worker.request_cancel, Qt.ConnectionType.DirectConnection)
+
+    thread.start()
+    progress_dialog.show()
+    loop.exec()
+
+    thread.quit()
+    thread.wait()
+    worker.deleteLater()
+    thread.deleteLater()
+    progress_dialog.deleteLater()
+
+    if result["error"] is not None:
+        QMessageBox.critical(window, "SAM", str(result["error"]))
+        return None
+
+    if result["canceled"]:
+        return None
+
+    downloaded = result["path"]
+    return Path(downloaded) if isinstance(downloaded, str) and downloaded else None
+
+
+def _show_license_agreement_dialog(window: QMainWindow, title: str, license_path: Path) -> bool:
+    try:
+        license_text = license_path.read_text(encoding="utf-8")
+    except OSError as exc:
+        QMessageBox.critical(window, title, f"Unable to read license text:\n{exc}")
+        return False
+
+    dialog = LicenseAgreementDialog(title, license_text, parent=window)
+    return dialog.exec() == dialog.DialogCode.Accepted
+
+
+def _show_sam2_license_intro_dialog(window: QMainWindow) -> None:
+    dialog = QMessageBox(window)
+    dialog.setWindowTitle("SAM2 License")
+    dialog.setIcon(QMessageBox.Icon.Information)
+    dialog.setText("To use the Segment Anything 2 Models you must first agree to the SAM2 license.")
+    dialog.setStandardButtons(QMessageBox.StandardButton.NoButton)
+    continue_button = dialog.addButton("Continue", QMessageBox.ButtonRole.AcceptRole)
+    dialog.setDefaultButton(continue_button)
+    dialog.exec()
+
+
+def _ensure_sam2_license_accepted(window: QMainWindow) -> bool:
+    from PySide6.QtCore import QSettings
+
+    settings = QSettings()
+    if settings.value(SETTINGS_ACCEPTED_SAM2_LICENSE, False, type=bool):
+        return True
+
+    _show_sam2_license_intro_dialog(window)
+
+    accepted = _show_license_agreement_dialog(
+        window,
+        "SAM2 License Agreement",
+        _sam2_license_path(),
+    )
+    if accepted:
+        _save_setting(SETTINGS_ACCEPTED_SAM2_LICENSE, True)
+    return accepted
+
+
+def _ensure_selected_sam_model_ready(window: QMainWindow, app_state: AppState) -> bool:
+    if app_state.sam_model == SAM_MODEL_NO_SELECTION:
+        QMessageBox.information(window, "SAM", "Select a SAM 2 model before using the SAM tool.")
+        return False
+    return _apply_sam_model_selection(window, app_state, app_state.sam_model)
+
+
+def _apply_sam_model_selection(window: QMainWindow, app_state: AppState, model_name: str) -> bool:
+    if model_name == SAM_MODEL_NO_SELECTION:
+        window._sam2_controller = None
+        return True
+
+    model_config = SAM2_MODELS_BY_DISPLAY_NAME.get(model_name)
+    if model_config is None:
+        QMessageBox.warning(window, "SAM", f"Unknown SAM 2 model selection: {model_name}")
+        return False
+
+    if not _ensure_sam2_license_accepted(window):
+        return False
+
+    expected_checkpoint_path = _sam2_checkpoint_path(model_config)
+    current_controller = getattr(window, "_sam2_controller", None)
+    if (
+        isinstance(current_controller, SAM2Controller)
+        and current_controller.config == model_config["config"]
+        and current_controller.checkpoint_path == expected_checkpoint_path
+        and current_controller.model is not None
+    ):
+        return True
+
+    checkpoint_path = _ensure_sam2_checkpoint_available(window, model_config)
+    if checkpoint_path is None:
+        return False
+
+    controller = SAM2Controller(
+        config="configs/sam2.1/sam2.1_hiera_t.yaml",
+        checkpoint_path=checkpoint_path,
+    )
+    try:
+        controller.init_model()
+    except Exception as exc:
+        QMessageBox.critical(window, "SAM", f"Unable to load SAM 2 model:\n{exc}")
+        return False
+
+    window._sam2_controller = controller
+    return True
 
 
 def _save_window_settings(window: QMainWindow) -> None:

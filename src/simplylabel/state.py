@@ -29,7 +29,7 @@ class AppState:
     current_tool_mode: str = "pan_zoom"
     brush_size_px: int = 24
     eraser_size_px: int = 24
-    sam_model: str = "SAM 3"
+    sam_model: str = "No model selected"
     sam_input_mode: str = "point"
     sam_prompt: str = ""
     is_dirty: bool = False

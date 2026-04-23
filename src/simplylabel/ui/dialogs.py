@@ -10,7 +10,9 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLineEdit,
     QMessageBox,
+    QPlainTextEdit,
     QPushButton,
+    QVBoxLayout,
 )
 
 
@@ -63,3 +65,28 @@ class NewProjectDialog(QDialog):
     @property
     def project_location(self) -> Path:
         return Path(self._location_edit.text().strip())
+
+
+class LicenseAgreementDialog(QDialog):
+    def __init__(self, title: str, license_text: str, parent=None) -> None:
+        super().__init__(parent)
+        self.setWindowTitle(title)
+        self.resize(720, 640)
+
+        layout = QVBoxLayout(self)
+
+        license_view = QPlainTextEdit(self)
+        license_view.setReadOnly(True)
+        license_view.setPlainText(license_text)
+        layout.addWidget(license_view)
+
+        buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel,
+            parent=self,
+        )
+        agree_button = buttons.button(QDialogButtonBox.StandardButton.Ok)
+        if agree_button is not None:
+            agree_button.setText("I Agree")
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        layout.addWidget(buttons)
