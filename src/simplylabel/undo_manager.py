@@ -55,13 +55,22 @@ class UndoManager:
         
         if redo_action:
             redo_action.triggered.connect(self.undo_stack.redo)
+
+        def _safe_set_enabled(action: QAction | None, enabled: bool) -> None:
+            if action is None:
+                return
+            try:
+                action.setEnabled(enabled)
+            except RuntimeError:
+                # Action C++ object may already be destroyed during shutdown.
+                return
         
         # Update enabled states based on undo stack
         self.undo_stack.canUndoChanged.connect(
-            lambda can: undo_action.setEnabled(can) if undo_action else None
+            lambda can, action=undo_action: _safe_set_enabled(action, can)
         )
         self.undo_stack.canRedoChanged.connect(
-            lambda can: redo_action.setEnabled(can) if redo_action else None
+            lambda can, action=redo_action: _safe_set_enabled(action, can)
         )
 
     def push_command(self, command: QUndoCommand) -> None:

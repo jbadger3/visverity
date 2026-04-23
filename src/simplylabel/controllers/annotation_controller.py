@@ -572,6 +572,41 @@ def _apply_annotations_snapshot(
     return saved
 
 
+def _apply_deleted_annotations(
+    window: QMainWindow,
+    app_state: AppState,
+    removed_entries: list[tuple[int, dict[str, Any]]],
+    selected_annotation_key: str | None,
+    restore: bool,
+    *,
+    refresh_annotation_visibility: Callable[[QMainWindow, AppState], None],
+) -> bool:
+    annotations = [
+        annotation for annotation in (app_state.selected_image_annotations or []) if isinstance(annotation, dict)
+    ]
+
+    if restore:
+        for index, annotation in sorted(removed_entries, key=lambda item: item[0]):
+            insert_index = max(0, min(int(index), len(annotations)))
+            annotations.insert(insert_index, dict(annotation))
+    else:
+        for index, _annotation in sorted(removed_entries, key=lambda item: item[0], reverse=True):
+            remove_index = int(index)
+            if 0 <= remove_index < len(annotations):
+                del annotations[remove_index]
+
+    app_state.selected_image_annotations = annotations
+    app_state.selected_annotation_key = selected_annotation_key
+    _rebuild_annotation_render_cache(app_state)
+    app_state.is_dirty = True
+
+    saved = _save_selected_image_annotations(app_state)
+    refresh_annotation_visibility(window, app_state)
+    if not saved:
+        window.statusBar().showMessage("Unable to save annotation changes.", 5000)
+    return saved
+
+
 def _commit_mask_edit(
     window: QMainWindow,
     app_state: AppState,

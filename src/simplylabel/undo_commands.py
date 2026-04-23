@@ -353,3 +353,49 @@ class ReplaceImageAnnotationsCommand(AnnotationCommand):
             copy.deepcopy(self.old_annotations),
             self.old_selected_key,
         )
+
+
+class DeleteImageAnnotationsCommand(AnnotationCommand):
+    """Command for deleting specific annotation rows by index and restoring them on undo."""
+
+    def __init__(
+        self,
+        window: QMainWindow,
+        app_state: AppState,
+        removed_entries: list[tuple[int, dict[str, Any]]],
+        old_selected_key: str | None,
+        new_selected_key: str | None,
+        on_apply: Callable[
+            [QMainWindow, AppState, list[tuple[int, dict[str, Any]]], str | None, bool],
+            bool,
+        ],
+        description: str = "Delete Annotation",
+    ):
+        super().__init__(description)
+        self.window = window
+        self.app_state = app_state
+        self.removed_entries = [
+            (int(index), copy.deepcopy(annotation))
+            for index, annotation in sorted(removed_entries, key=lambda item: item[0])
+        ]
+        self.old_selected_key = old_selected_key
+        self.new_selected_key = new_selected_key
+        self.on_apply = on_apply
+
+    def redo(self) -> None:
+        self.on_apply(
+            self.window,
+            self.app_state,
+            copy.deepcopy(self.removed_entries),
+            self.new_selected_key,
+            False,
+        )
+
+    def undo(self) -> None:
+        self.on_apply(
+            self.window,
+            self.app_state,
+            copy.deepcopy(self.removed_entries),
+            self.old_selected_key,
+            True,
+        )

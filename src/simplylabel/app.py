@@ -58,7 +58,7 @@ from simplylabel.recent_projects import RecentProjectsManager
 import simplylabel.resources_rc  # noqa: F401  registers bundled Qt resources
 from simplylabel.sam.sam2.sam2_models import SAM2_MODELS
 from simplylabel.state import AppState
-from simplylabel.undo_commands import ReplaceImageAnnotationsCommand
+from simplylabel.undo_commands import DeleteImageAnnotationsCommand, ReplaceImageAnnotationsCommand
 from simplylabel.undo_manager import UndoManager
 
 
@@ -434,6 +434,23 @@ def _apply_annotations_snapshot(
         app_state,
         annotations,
         selected_annotation_key,
+        refresh_annotation_visibility=_refresh_annotation_visibility,
+    )
+
+
+def _apply_deleted_annotations(
+    window: QMainWindow,
+    app_state: AppState,
+    removed_entries: list[tuple[int, dict[str, Any]]],
+    selected_annotation_key: str | None,
+    restore: bool,
+) -> bool:
+    return annotation_controller_module._apply_deleted_annotations(
+        window,
+        app_state,
+        removed_entries,
+        selected_annotation_key,
+        restore,
         refresh_annotation_visibility=_refresh_annotation_visibility,
     )
 
@@ -829,17 +846,15 @@ def _delete_selected_annotations(window: QMainWindow, app_state: AppState) -> No
     if not annotations:
         return
 
-    old_annotations = [dict(annotation) for annotation in annotations]
     old_selected_key = app_state.selected_annotation_key
 
-    new_annotations: list[dict[str, Any]] = []
+    removed_entries: list[tuple[int, dict[str, Any]]] = []
     removed_count = 0
     for index, annotation in enumerate(annotations, start=1):
         annotation_key = _annotation_visibility_key(annotation, index)
         if annotation_key in selected_key_set:
             removed_count += 1
-            continue
-        new_annotations.append(dict(annotation))
+            removed_entries.append((index - 1, dict(annotation)))
 
     if removed_count <= 0:
         return
@@ -851,20 +866,19 @@ def _delete_selected_annotations(window: QMainWindow, app_state: AppState) -> No
     undo_manager = getattr(window, "undo_manager", None)
     description = "Delete Annotation" if removed_count == 1 else f"Delete {removed_count} Annotations"
     if undo_manager is not None:
-        command = ReplaceImageAnnotationsCommand(
+        command = DeleteImageAnnotationsCommand(
             window,
             app_state,
-            old_annotations,
-            new_annotations,
+            removed_entries,
             old_selected_key,
             new_selected_key,
-            _apply_annotations_snapshot,
+            _apply_deleted_annotations,
             description=description,
         )
         undo_manager.push_command(command)
         return
 
-    _apply_annotations_snapshot(window, app_state, new_annotations, new_selected_key)
+    _apply_deleted_annotations(window, app_state, removed_entries, new_selected_key, False)
 
 
 def _wire_annotation_delete_shortcuts(window: QMainWindow, app_state: AppState) -> None:
