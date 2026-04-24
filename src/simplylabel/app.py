@@ -178,6 +178,9 @@ class _CheckpointDownloadWorker(QObject):
 
 
 def _update_selected_image(window: QMainWindow, app_state: AppState, image_path: Path | None) -> None:
+    image_view = window.findChild(AnnotationView, "imageView")
+    if image_view is not None:
+        image_view.flush_brush_session()
     annotation_controller_module._update_selected_image(
         window,
         app_state,
@@ -366,12 +369,31 @@ def _on_annotation_selected(
     app_state: AppState,
     annotation_key: str | None,
 ) -> None:
+    previous_key = app_state.selected_annotation_key
+    image_view = window.findChild(AnnotationView, "imageView")
+    if image_view is not None and previous_key != annotation_key:
+        image_view.flush_brush_session()
+
     annotation_controller_module._on_annotation_selected(
         window,
         app_state,
         annotation_key,
         refresh_annotation_visibility=_refresh_annotation_visibility,
     )
+
+    if image_view is not None and app_state.current_tool_mode == "brush":
+        image_view.prepare_brush_session(annotation_key)
+
+
+def _on_overlay_annotation_clicked(
+    window: QMainWindow,
+    app_state: AppState,
+    annotation_key: str | None,
+    modifiers: Qt.KeyboardModifier,
+) -> None:
+    del app_state
+    controller = _ensure_annotations_list_controller(window)
+    controller.apply_click_selection(annotation_key, modifiers)
 
 
 def _allow_mask_tool_action(window: QMainWindow, show_popup: bool = True) -> bool:
@@ -1036,6 +1058,16 @@ def _reset_pending_sam_preview(window: QMainWindow, app_state: AppState) -> None
 
 
 def _on_tool_mode_changed(window: QMainWindow, app_state: AppState, mode_name: str) -> None:
+    previous_mode = str(getattr(window, "_last_tool_mode", "pan_zoom"))
+    window._last_tool_mode = mode_name
+
+    image_view = window.findChild(AnnotationView, "imageView")
+    if image_view is not None:
+        if previous_mode == "brush" and mode_name not in {"brush", "pan_zoom"}:
+            image_view.flush_brush_session()
+        elif mode_name == "brush":
+            image_view.prepare_brush_session(app_state.selected_annotation_key)
+
     if mode_name in {"sam", "pan_zoom"}:
         return
     _reset_pending_sam_preview(window, app_state)
@@ -1409,7 +1441,7 @@ def _apply_sam_model_selection(window: QMainWindow, app_state: AppState, model_n
         return False
 
     controller = SAM2Controller(
-        config="configs/sam2.1/sam2.1_hiera_t.yaml",
+        config=model_config["config"],
         checkpoint_path=checkpoint_path,
     )
     try:
@@ -1520,7 +1552,7 @@ def main() -> int:
         image_view.set_sam_input_mode(app_state.sam_input_mode)
         image_view.set_sam_point_label(app_state.sam_point_label)
         image_view.set_annotation_callbacks(
-            on_bbox_selected=context.on_annotation_selected,
+            on_bbox_selected=partial(_on_overlay_annotation_clicked, window, app_state),
             on_bbox_changed=context.on_bbox_geometry_changed,
             on_polygon_changed=partial(_on_polygon_geometry_changed, window, app_state),
             can_edit_mask=context.can_edit_mask,

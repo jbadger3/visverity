@@ -241,7 +241,17 @@ def _refresh_annotation_visibility(
         tuple[list[list[tuple[float, float]]], tuple[float, float] | None, str, QColor, str, bool, str]
     ] = []
     mask_overlays: list[
-        tuple[np.ndarray, tuple[float, float] | None, str, QColor, str, bool, str]
+        tuple[
+            np.ndarray,
+            tuple[float, float] | None,
+            tuple[float, float] | None,
+            tuple[float, float] | None,
+            str,
+            QColor,
+            str,
+            bool,
+            str,
+        ]
     ] = []
     point_overlays: list[tuple[float, float, QColor, str, str]] = []
     for annotation_key, _ in visible_annotations:
@@ -264,6 +274,7 @@ def _refresh_annotation_visibility(
         polygon_anchor = entry.get("polygon_anchor")
         segmentation = entry.get("segmentation")
         mask_array = entry.get("mask_array")
+        mask_origin = entry.get("mask_origin")
         mask_anchor = entry.get("mask_anchor")
         mask_pixel_anchor = entry.get("mask_pixel_anchor")
         keypoint_anchor = entry.get("keypoint_anchor")
@@ -304,15 +315,32 @@ def _refresh_annotation_visibility(
             and isinstance(mask_array, np.ndarray)
             and modality_visibility.get("Segmentation (mask)", True)
         ):
-            anchor = mask_pixel_anchor if isinstance(mask_pixel_anchor, tuple) else None
-            if anchor is None:
-                anchor = mask_anchor if isinstance(mask_anchor, tuple) else None
-            if anchor is None and bbox is not None:
-                anchor = (bbox[0] + bbox[2] / 2.0, bbox[1] + bbox[3] / 2.0)
+            label_anchor = None
+            if (
+                isinstance(mask_origin, tuple)
+                and len(mask_origin) == 2
+                and mask_array.ndim == 2
+                and mask_array.shape[0] > 0
+                and mask_array.shape[1] > 0
+            ):
+                # Use top-center so the category badge is centered above the mask.
+                label_anchor = (
+                    float(mask_origin[0]) + (float(mask_array.shape[1]) / 2.0),
+                    float(mask_origin[1]),
+                )
+            id_anchor = mask_pixel_anchor if isinstance(mask_pixel_anchor, tuple) else None
+            if id_anchor is None:
+                id_anchor = mask_anchor if isinstance(mask_anchor, tuple) else None
+            if id_anchor is None and bbox is not None:
+                id_anchor = (bbox[0] + bbox[2] / 2.0, bbox[1] + bbox[3] / 2.0)
+            if label_anchor is None:
+                label_anchor = id_anchor
             mask_overlays.append(
                 (
                     mask_array,
-                    anchor,
+                    label_anchor,
+                    id_anchor,
+                    mask_origin if isinstance(mask_origin, tuple) else (0.0, 0.0),
                     category_name,
                     color,
                     anno_id_label,
@@ -365,6 +393,8 @@ def _refresh_annotation_visibility(
                 (
                     np.array(sam_preview_mask, dtype=np.uint8, copy=True),
                     anchor,
+                    anchor,
+                    (0.0, 0.0),
                     "SAM",
                     preview_color,
                     "",
@@ -443,8 +473,6 @@ def _on_annotation_selected(
     *,
     refresh_annotation_visibility: Callable[[QMainWindow, AppState], None],
 ) -> None:
-    if app_state.selected_annotation_key == annotation_key:
-        return
     app_state.selected_annotation_key = annotation_key
     refresh_annotation_visibility(window, app_state)
 

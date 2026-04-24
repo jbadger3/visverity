@@ -193,6 +193,25 @@ def _annotation_segmentation_mask_array(payload: dict[str, Any]) -> np.ndarray |
     return np.array(mask_array, dtype=np.uint8, copy=True)
 
 
+def _annotation_segmentation_cropped_mask(
+    payload: dict[str, Any],
+) -> tuple[np.ndarray, tuple[float, float]] | None:
+    full_mask = _annotation_segmentation_mask_array(payload)
+    if full_mask is None:
+        return None
+
+    ys, xs = np.nonzero(full_mask)
+    if ys.size == 0 or xs.size == 0:
+        return None
+
+    min_y = int(ys.min())
+    max_y = int(ys.max())
+    min_x = int(xs.min())
+    max_x = int(xs.max())
+    cropped = np.array(full_mask[min_y : max_y + 1, min_x : max_x + 1], dtype=np.uint8, copy=True)
+    return (cropped, (float(min_x), float(min_y)))
+
+
 def _mask_array_to_coco_rle(mask_array: np.ndarray) -> dict[str, Any]:
     mask_uint8 = np.array(mask_array > 0, dtype=np.uint8, order="F", copy=True)
     encoded = coco_mask.encode(mask_uint8)
@@ -236,7 +255,20 @@ def _build_annotation_render_entry(
     index: int,
 ) -> dict[str, Any]:
     segmentation = annotation.get("segmentation") if isinstance(annotation.get("segmentation"), dict) else None
-    mask_array = _annotation_segmentation_mask_array(annotation)
+    cropped_mask = _annotation_segmentation_cropped_mask(annotation)
+    mask_array = cropped_mask[0] if isinstance(cropped_mask, tuple) else None
+    mask_origin = cropped_mask[1] if isinstance(cropped_mask, tuple) else None
+    mask_pixel_anchor_local = _annotation_mask_pixel_anchor(mask_array)
+    mask_pixel_anchor = None
+    if (
+        isinstance(mask_pixel_anchor_local, tuple)
+        and isinstance(mask_origin, tuple)
+        and len(mask_origin) == 2
+    ):
+        mask_pixel_anchor = (
+            float(mask_pixel_anchor_local[0]) + float(mask_origin[0]),
+            float(mask_pixel_anchor_local[1]) + float(mask_origin[1]),
+        )
     annotation_key = _annotation_visibility_key(annotation, index)
     return {
         "annotation": annotation,
@@ -250,8 +282,9 @@ def _build_annotation_render_entry(
         "polygon_anchor": _annotation_segmentation_center(annotation),
         "segmentation": segmentation,
         "mask_array": mask_array,
+        "mask_origin": mask_origin,
         "mask_anchor": _annotation_segmentation_mask_anchor(annotation),
-        "mask_pixel_anchor": _annotation_mask_pixel_anchor(mask_array),
+        "mask_pixel_anchor": mask_pixel_anchor,
         "keypoint_anchor": _annotation_keypoints_anchor(annotation),
     }
 

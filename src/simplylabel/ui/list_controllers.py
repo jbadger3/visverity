@@ -66,6 +66,12 @@ class ImageListController:
         self._has_more = project is not None
         self._model.clear()
         self.load_next_page()
+        if self._model.rowCount() <= 0:
+            return
+        first_index = self._model.index(0, 0)
+        if not first_index.isValid():
+            return
+        self._list_view.setCurrentIndex(first_index)
 
     def load_next_page(self) -> None:
         if self._project is None or not self._has_more or self._is_loading:
@@ -638,13 +644,63 @@ class AnnotationListController:
             self._pressed_clicked_key = key_value
 
     def _on_table_clicked(self, _index: QModelIndex) -> None:
-        if self._pressed_modifiers != Qt.KeyboardModifier.NoModifier:
-            return
         clicked_key = self._pressed_clicked_key
         if not isinstance(clicked_key, str):
             return
-        if len(self._pressed_selected_keys) != 1 or self._pressed_selected_keys[0] != clicked_key:
-            return
+        self.apply_click_selection(clicked_key, self._pressed_modifiers)
+
+    def _proxy_index_for_annotation_key(self, annotation_key: str) -> QModelIndex:
+        for row in range(self._model.rowCount()):
+            source_index = self._model.index(row, 0)
+            row_key = self._model.data(source_index, ANNOTATION_KEY_ROLE)
+            if row_key != annotation_key:
+                continue
+            proxy_index = self._proxy_model.mapFromSource(source_index)
+            if proxy_index.isValid():
+                return proxy_index
+        return QModelIndex()
+
+    def clear_selection(self) -> None:
         selection_model = self._table_view.selectionModel()
         if selection_model is not None:
             selection_model.clearSelection()
+
+    def apply_click_selection(self, annotation_key: str | None, modifiers: Qt.KeyboardModifier) -> None:
+        selection_model = self._table_view.selectionModel()
+        if selection_model is None:
+            return
+
+        if annotation_key is None:
+            selection_model.clearSelection()
+            return
+
+        proxy_index = self._proxy_index_for_annotation_key(annotation_key)
+        if not proxy_index.isValid():
+            return
+
+        selected_keys = self.selected_annotation_keys()
+        has_ctrl = bool(modifiers & Qt.KeyboardModifier.ControlModifier)
+        has_shift = bool(modifiers & Qt.KeyboardModifier.ShiftModifier)
+
+        if not has_ctrl and not has_shift:
+            if len(selected_keys) == 1 and selected_keys[0] == annotation_key:
+                selection_model.clearSelection()
+                return
+            selection_model.clearSelection()
+            selection_model.select(
+                proxy_index,
+                QItemSelectionModel.SelectionFlag.Select | QItemSelectionModel.SelectionFlag.Rows,
+            )
+            return
+
+        if has_ctrl and annotation_key in selected_keys:
+            selection_model.select(
+                proxy_index,
+                QItemSelectionModel.SelectionFlag.Deselect | QItemSelectionModel.SelectionFlag.Rows,
+            )
+            return
+
+        selection_model.select(
+            proxy_index,
+            QItemSelectionModel.SelectionFlag.Select | QItemSelectionModel.SelectionFlag.Rows,
+        )

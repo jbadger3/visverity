@@ -7,6 +7,7 @@ from PySide6.QtGui import QAction, QActionGroup, QIcon
 from PySide6.QtWidgets import (
     QButtonGroup,
     QComboBox,
+    QHBoxLayout,
     QLabel,
     QLineEdit,
     QMainWindow,
@@ -248,24 +249,59 @@ def _wire_sam_controls(
     settings_sam_point_label: str,
     settings_sam_prompt: str,
 ) -> None:
-    model_combo = window.findChild(QComboBox, "samModelComboBox")
-    point_button = window.findChild(QToolButton, "samPointModeButton")
-    point_label_widget = window.findChild(QWidget, "samPointLabelWidget")
-    point_pos_radio = window.findChild(QRadioButton, "samPointPosRadio")
-    point_neg_radio = window.findChild(QRadioButton, "samPointNegRadio")
-    box_button = window.findChild(QToolButton, "samBoxModeButton")
-    prompt_edit = window.findChild(QLineEdit, "samPromptLineEdit")
+    toolbar = window.findChild(QToolBar, "toolBar")
     image_view = window.findChild(annotation_view_type, "imageView")
-    if (
-        model_combo is None
-        or point_button is None
-        or point_label_widget is None
-        or point_pos_radio is None
-        or point_neg_radio is None
-        or box_button is None
-        or prompt_edit is None
-    ):
+    if toolbar is None:
         return
+
+    model_label = QLabel("Model:")
+    model_label.setObjectName("samModelLabel")
+
+    model_combo = QComboBox()
+    model_combo.setObjectName("samModelComboBox")
+    model_combo.setMinimumWidth(160)
+
+    point_button = QToolButton()
+    point_button.setObjectName("samPointModeButton")
+    point_button.setText("Point")
+    point_button.setCheckable(True)
+    point_button.setChecked(True)
+    point_button.setToolTip("SAM point prompt mode")
+
+    box_button = QToolButton()
+    box_button.setObjectName("samBoxModeButton")
+    box_button.setText("Box")
+    box_button.setCheckable(True)
+    box_button.setToolTip("SAM box prompt mode")
+
+    point_label_widget = QWidget()
+    point_label_widget.setObjectName("samPointLabelWidget")
+    _plw_layout = QHBoxLayout(point_label_widget)
+    _plw_layout.setContentsMargins(4, 0, 4, 0)
+    _plw_layout.setSpacing(4)
+    point_pos_radio = QRadioButton("Pos")
+    point_pos_radio.setObjectName("samPointPosRadio")
+    point_pos_radio.setChecked(True)
+    point_neg_radio = QRadioButton("Neg")
+    point_neg_radio.setObjectName("samPointNegRadio")
+    _plw_layout.addWidget(point_pos_radio)
+    _plw_layout.addWidget(point_neg_radio)
+
+    prompt_edit = QLineEdit()
+    prompt_edit.setObjectName("samPromptLineEdit")
+    prompt_edit.setMinimumWidth(120)
+    prompt_edit.setPlaceholderText("Text prompt (SAM 3)")
+
+    toolbar.addSeparator()
+    toolbar.addWidget(model_label)
+    toolbar.addWidget(model_combo)
+    toolbar.addSeparator()
+    toolbar.addWidget(point_button)
+    toolbar.addWidget(box_button)
+    toolbar.addSeparator()
+    toolbar.addWidget(point_label_widget)
+    toolbar.addSeparator()
+    toolbar.addWidget(prompt_edit)
 
     model_combo.blockSignals(True)
     model_combo.clear()

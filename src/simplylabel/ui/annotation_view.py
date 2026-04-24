@@ -19,6 +19,7 @@ from PySide6.QtGui import (
     QWheelEvent,
 )
 from PySide6.QtWidgets import (
+    QApplication,
     QGraphicsItem,
     QGraphicsPathItem,
     QGraphicsPixmapItem,
@@ -27,6 +28,8 @@ from PySide6.QtWidgets import (
     QGraphicsScene,
     QGraphicsSimpleTextItem,
     QGraphicsView,
+    QStyle,
+    QStyleOptionGraphicsItem,
     QWidget,
 )
 
@@ -53,6 +56,36 @@ def _build_mask_rgba(mask_array: np.ndarray, rgba_color: tuple[int, int, int, in
     return rgba
 
 
+def _create_label_badge(
+    text: str,
+    color: QColor,
+    parent: QGraphicsItem | None = None,
+) -> QGraphicsPathItem:
+    badge = QGraphicsPathItem(parent)
+    text_item = QGraphicsSimpleTextItem(text, badge)
+    text_item.setBrush(QColor("black"))
+
+    text_bounds = text_item.boundingRect()
+    pad_x = 6.0
+    pad_y = 3.0
+    badge_rect = QRectF(
+        0.0,
+        0.0,
+        text_bounds.width() + (pad_x * 2.0),
+        text_bounds.height() + (pad_y * 2.0),
+    )
+    path = QPainterPath()
+    path.addRoundedRect(badge_rect, 5.0, 5.0)
+
+    fill = QColor(color)
+    fill.setAlpha(max(80, fill.alpha()))
+    badge.setPath(path)
+    badge.setBrush(QBrush(fill))
+    badge.setPen(QPen(QColor(0, 0, 0, 80), 1))
+    text_item.setPos(pad_x, pad_y)
+    return badge
+
+
 class AnnotationView(QGraphicsView):
     """Graphics view with fit-to-window behavior and wheel zoom."""
 
@@ -67,6 +100,7 @@ class AnnotationView(QGraphicsView):
         self._polygon_overlay_state: dict[str, tuple[Any, ...]] = {}
         self._mask_overlay_items: dict[str, dict[str, Any]] = {}
         self._mask_overlay_arrays: dict[str, np.ndarray] = {}
+        self._mask_overlay_origins: dict[str, tuple[float, float]] = {}
         self._mask_overlay_state: dict[str, tuple[Any, ...]] = {}
         self._mask_overlay_generation: dict[str, int] = {}
         self._point_overlay_items: dict[str, list[Any]] = {}
@@ -88,14 +122,15 @@ class AnnotationView(QGraphicsView):
         self._polygon_preview_item: QGraphicsPathItem | None = None
         self._selected_mask_annotation_key: str | None = None
         self._brush_drag_active = False
-        self._brush_drag_key: str | None = None
-        self._brush_before_mask: np.ndarray | None = None
-        self._brush_work_mask: np.ndarray | None = None
+        self._brush_session_key: str | None = None
+        self._brush_session_before_mask: np.ndarray | None = None
+        self._brush_session_mask: np.ndarray | None = None
+        self._brush_session_dirty = False
         self._eraser_drag_active = False
         self._eraser_drag_key: str | None = None
         self._eraser_before_mask: np.ndarray | None = None
         self._eraser_work_mask: np.ndarray | None = None
-        self._on_bbox_selected: Callable[[str], None] | None = None
+        self._on_bbox_selected: Callable[[str | None, Qt.KeyboardModifier], None] | None = None
         self._on_bbox_changed: Callable[
             [str, tuple[float, float, float, float], tuple[float, float, float, float]], None
         ] | None = None
@@ -110,6 +145,7 @@ class AnnotationView(QGraphicsView):
         self._on_sam_point_prompt: Callable[[float, float, str], None] | None = None
         self._on_sam_box_prompt: Callable[[float, float, float, float], None] | None = None
         self._on_sam_commit_requested: Callable[[], None] | None = None
+        self._suppress_select_release_once = False
         self._mask_raster_executor = ThreadPoolExecutor(max_workers=2)
         self._mask_raster_bridge = _MaskRasterBridge(self)
         self._mask_raster_bridge.raster_ready.connect(self._on_mask_raster_ready)
@@ -295,6 +331,106 @@ class AnnotationView(QGraphicsView):
             canvas[:copy_h, :copy_w] = source[:copy_h, :copy_w]
         return canvas
 
+    def _mask_with_origin_to_canvas(
+        self,
+        mask_array: np.ndarray,
+        origin: tuple[float, float] | None,
+    ) -> np.ndarray:
+        shape = self._scene_mask_shape()
+        if shape is None:
+            return np.array(mask_array, dtype=np.uint8, copy=True)
+        canvas_h, canvas_w = shape
+
+        source = np.array(mask_array, dtype=np.uint8, copy=False)
+        if source.ndim == 3:
+            source = source[:, :, 0]
+        if source.ndim != 2:
+            return np.zeros((canvas_h, canvas_w), dtype=np.uint8)
+
+        ox = int(round(float(origin[0]))) if isinstance(origin, tuple) and len(origin) == 2 else 0
+        oy = int(round(float(origin[1]))) if isinstance(origin, tuple) and len(origin) == 2 else 0
+
+        x0 = max(0, ox)
+        y0 = max(0, oy)
+        x1 = min(canvas_w, ox + source.shape[1])
+        y1 = min(canvas_h, oy + source.shape[0])
+        if x0 >= x1 or y0 >= y1:
+            return np.zeros((canvas_h, canvas_w), dtype=np.uint8)
+
+        src_x0 = max(0, -ox)
+        src_y0 = max(0, -oy)
+        src_x1 = src_x0 + (x1 - x0)
+        src_y1 = src_y0 + (y1 - y0)
+
+        canvas = np.zeros((canvas_h, canvas_w), dtype=np.uint8)
+        canvas[y0:y1, x0:x1] = source[src_y0:src_y1, src_x0:src_x1]
+        return canvas
+
+    def _ensure_brush_session(self, annotation_key: str | None) -> bool:
+        scene_shape = self._scene_mask_shape()
+        if scene_shape is None:
+            return False
+
+        if (
+            self._brush_session_mask is not None
+            and self._brush_session_mask.ndim == 2
+            and self._brush_session_mask.shape == scene_shape
+            and self._brush_session_key == annotation_key
+        ):
+            return True
+
+        source_mask: np.ndarray | None = None
+        if isinstance(annotation_key, str):
+            cropped = self._mask_overlay_arrays.get(annotation_key)
+            if isinstance(cropped, np.ndarray):
+                source_mask = self._mask_with_origin_to_canvas(
+                    cropped,
+                    self._mask_overlay_origins.get(annotation_key),
+                )
+
+        if source_mask is None:
+            source_mask = np.zeros(scene_shape, dtype=np.uint8)
+
+        self._brush_session_key = annotation_key if isinstance(annotation_key, str) else None
+        self._brush_session_before_mask = np.array(source_mask, dtype=np.uint8, copy=True)
+        self._brush_session_mask = np.array(source_mask, dtype=np.uint8, copy=True)
+        self._brush_session_dirty = False
+
+        if isinstance(self._brush_session_key, str):
+            self._render_mask_overlay(self._brush_session_key, self._brush_session_mask, (0.0, 0.0))
+        return True
+
+    def flush_brush_session(self) -> None:
+        key = self._brush_session_key
+        before = self._brush_session_before_mask
+        after = self._brush_session_mask
+        dirty = (
+            self._brush_session_dirty
+            and isinstance(before, np.ndarray)
+            and isinstance(after, np.ndarray)
+            and not np.array_equal(before, after)
+        )
+
+        if dirty and self._on_mask_brushed is not None:
+            _ = self._on_mask_brushed(key if isinstance(key, str) else None, before, after)
+        elif isinstance(key, str):
+            cropped = self._mask_overlay_arrays.get(key)
+            if isinstance(cropped, np.ndarray):
+                self._render_mask_overlay(key, cropped, self._mask_overlay_origins.get(key, (0.0, 0.0)))
+
+        self._brush_drag_active = False
+        self._brush_session_key = None
+        self._brush_session_before_mask = None
+        self._brush_session_mask = None
+        self._brush_session_dirty = False
+
+    def prepare_brush_session(self, annotation_key: str | None) -> None:
+        if self._tool_mode != "brush":
+            return
+        if self._brush_session_key == annotation_key and isinstance(self._brush_session_mask, np.ndarray):
+            return
+        self._ensure_brush_session(annotation_key)
+
     class _ResizeHandle(QGraphicsRectItem):
         def __init__(self, owner: "AnnotationView._EditableBBoxItem", role: str) -> None:
             super().__init__(owner)
@@ -332,7 +468,7 @@ class AnnotationView(QGraphicsView):
             selected: bool,
             interactive: bool,
             scene_bounds: QRectF,
-            on_selected: Callable[[str], None] | None,
+            on_selected: Callable[[str | None, Qt.KeyboardModifier], None] | None,
             on_changed: Callable[
                 [str, tuple[float, float, float, float], tuple[float, float, float, float]], None
             ]
@@ -361,9 +497,8 @@ class AnnotationView(QGraphicsView):
             self._apply_pen(color, selected)
 
             if label:
-                label_item = QGraphicsSimpleTextItem(label, self)
-                label_item.setBrush(color)
-                label_item.setPos(0.0, -18.0)
+                label_item = _create_label_badge(label, color, self)
+                label_item.setPos(0.0, -24.0)
 
             if anno_id:
                 id_font = QFont()
@@ -476,7 +611,7 @@ class AnnotationView(QGraphicsView):
             before = self._start_bbox
             after = self.current_bbox()
             if self._on_selected is not None:
-                self._on_selected(self.annotation_key)
+                self._on_selected(self.annotation_key, QApplication.keyboardModifiers())
             if self._on_changed is not None and before != after:
                 self._on_changed(self.annotation_key, before, after)
 
@@ -507,7 +642,7 @@ class AnnotationView(QGraphicsView):
             if self._resizing:
                 return
             if self._on_selected is not None:
-                self._on_selected(self.annotation_key)
+                self._on_selected(self.annotation_key, event.modifiers())
             before = self._start_bbox
             after = self.current_bbox()
             if self._on_changed is not None and before != after:
@@ -542,7 +677,7 @@ class AnnotationView(QGraphicsView):
             self,
             annotation_key: str,
             interactive: bool,
-            on_selected: Callable[[str], None] | None,
+            on_selected: Callable[[str | None, Qt.KeyboardModifier], None] | None,
             on_changed: Callable[[list[tuple[float, float]], list[tuple[float, float]]], None] | None,
             scene_bounds: QRectF,
             parent: QGraphicsItem | None = None,
@@ -618,7 +753,7 @@ class AnnotationView(QGraphicsView):
             before = self._vertex_drag_start_points
             after = self._polygon_points()
             if self._on_selected is not None:
-                self._on_selected(self.annotation_key)
+                self._on_selected(self.annotation_key, QApplication.keyboardModifiers())
             if self._on_changed is not None and before != after:
                 self._on_changed(before, after)
 
@@ -646,14 +781,14 @@ class AnnotationView(QGraphicsView):
             if not self.isSelected():
                 self.setSelected(True)
             if self._on_selected is not None:
-                self._on_selected(self.annotation_key)
+                self._on_selected(self.annotation_key, event.modifiers())
 
     class _SelectableMaskItem(QGraphicsPixmapItem):
         def __init__(
             self,
             annotation_key: str,
             interactive: bool,
-            on_selected: Callable[[str], None] | None,
+            on_selected: Callable[[str | None, Qt.KeyboardModifier], None] | None,
             parent: QGraphicsItem | None = None,
         ) -> None:
             super().__init__(parent)
@@ -681,7 +816,13 @@ class AnnotationView(QGraphicsView):
             if not self.isSelected():
                 self.setSelected(True)
             if self._on_selected is not None:
-                self._on_selected(self.annotation_key)
+                self._on_selected(self.annotation_key, event.modifiers())
+
+        def paint(self, painter, option, widget=None) -> None:
+            # Keep selection style driven by overlay coloring; suppress Qt's dotted selected frame.
+            opt = QStyleOptionGraphicsItem(option)
+            opt.state &= ~QStyle.StateFlag.State_Selected
+            super().paint(painter, opt, widget)
 
     def clear_image(self) -> None:
         self._scene.clear()
@@ -693,13 +834,15 @@ class AnnotationView(QGraphicsView):
         self._polygon_overlay_state.clear()
         self._mask_overlay_items.clear()
         self._mask_overlay_arrays.clear()
+        self._mask_overlay_origins.clear()
         self._mask_overlay_state.clear()
         self._mask_overlay_generation.clear()
         self._selected_mask_annotation_key = None
         self._brush_drag_active = False
-        self._brush_drag_key = None
-        self._brush_before_mask = None
-        self._brush_work_mask = None
+        self._brush_session_key = None
+        self._brush_session_before_mask = None
+        self._brush_session_mask = None
+        self._brush_session_dirty = False
         self._eraser_drag_active = False
         self._eraser_drag_key = None
         self._eraser_before_mask = None
@@ -728,13 +871,15 @@ class AnnotationView(QGraphicsView):
         self._polygon_overlay_state.clear()
         self._mask_overlay_items.clear()
         self._mask_overlay_arrays.clear()
+        self._mask_overlay_origins.clear()
         self._mask_overlay_state.clear()
         self._mask_overlay_generation.clear()
         self._selected_mask_annotation_key = None
         self._brush_drag_active = False
-        self._brush_drag_key = None
-        self._brush_before_mask = None
-        self._brush_work_mask = None
+        self._brush_session_key = None
+        self._brush_session_before_mask = None
+        self._brush_session_mask = None
+        self._brush_session_dirty = False
         self._eraser_drag_active = False
         self._eraser_drag_key = None
         self._eraser_before_mask = None
@@ -765,13 +910,15 @@ class AnnotationView(QGraphicsView):
         self._polygon_overlay_state.clear()
         self._mask_overlay_items.clear()
         self._mask_overlay_arrays.clear()
+        self._mask_overlay_origins.clear()
         self._mask_overlay_state.clear()
         self._mask_overlay_generation.clear()
         self._selected_mask_annotation_key = None
         self._brush_drag_active = False
-        self._brush_drag_key = None
-        self._brush_before_mask = None
-        self._brush_work_mask = None
+        self._brush_session_key = None
+        self._brush_session_before_mask = None
+        self._brush_session_mask = None
+        self._brush_session_dirty = False
         self._eraser_drag_active = False
         self._eraser_drag_key = None
         self._eraser_before_mask = None
@@ -838,6 +985,9 @@ class AnnotationView(QGraphicsView):
             self._overlay_items.append(pixmap_item)
         else:
             pixmap_item.setPixmap(pixmap)
+        origin = mask_entry.get("origin")
+        if isinstance(origin, tuple) and len(origin) == 2:
+            pixmap_item.setPos(float(origin[0]), float(origin[1]))
 
     def set_tool_mode(self, mode: str) -> None:
         self._tool_mode = mode
@@ -845,7 +995,7 @@ class AnnotationView(QGraphicsView):
 
     def set_annotation_callbacks(
         self,
-        on_bbox_selected: Callable[[str], None] | None,
+        on_bbox_selected: Callable[[str | None, Qt.KeyboardModifier], None] | None,
         on_bbox_changed: Callable[
             [str, tuple[float, float, float, float], tuple[float, float, float, float]], None
         ]
@@ -874,6 +1024,39 @@ class AnnotationView(QGraphicsView):
         self._on_sam_point_prompt = on_sam_point_prompt
         self._on_sam_box_prompt = on_sam_box_prompt
         self._on_sam_commit_requested = on_sam_commit_requested
+
+    def _is_selectable_annotation_item(self, item: Any) -> bool:
+        current = item
+        while current is not None:
+            if isinstance(
+                current,
+                (
+                    AnnotationView._EditableBBoxItem,
+                    AnnotationView._SelectablePolygonItem,
+                    AnnotationView._SelectableMaskItem,
+                ),
+            ):
+                return True
+            current = current.parentItem() if hasattr(current, "parentItem") else None
+        return False
+
+    def _annotation_key_for_item(self, item: Any) -> str | None:
+        current = item
+        while current is not None:
+            if isinstance(
+                current,
+                (
+                    AnnotationView._EditableBBoxItem,
+                    AnnotationView._SelectablePolygonItem,
+                    AnnotationView._SelectableMaskItem,
+                ),
+            ):
+                return current.annotation_key
+            key_value = current.data(0) if hasattr(current, "data") else None
+            if isinstance(key_value, str) and key_value:
+                return key_value
+            current = current.parentItem() if hasattr(current, "parentItem") else None
+        return None
 
     def _clamp_scene_position(self, scene_pos: QPointF) -> QPointF:
         scene_rect = self._scene.sceneRect()
@@ -1079,7 +1262,17 @@ class AnnotationView(QGraphicsView):
             tuple[list[list[tuple[float, float]]], tuple[float, float] | None, str, QColor, str, bool, str]
         ],
         mask_overlays: list[
-            tuple[np.ndarray, tuple[float, float] | None, str, QColor, str, bool, str]
+            tuple[
+                np.ndarray,
+                tuple[float, float] | None,
+                tuple[float, float] | None,
+                tuple[float, float] | None,
+                str,
+                QColor,
+                str,
+                bool,
+                str,
+            ]
         ],
         id_font_size: int = 9,
     ) -> None:
@@ -1163,10 +1356,19 @@ class AnnotationView(QGraphicsView):
                 polygon_item.setPen(pen)
                 polygon_item.setBrush(brush)
                 self._scene.addItem(polygon_item)
+                if is_selected and is_select_mode:
+                    polygon_item.setSelected(True)
                 self._track_overlay_item(polygon_item)
                 created_items.append(polygon_item)
 
-            label_items = self._create_overlay_labels(anchor, label, color, anno_id, id_font_size)
+            label_items = self._create_overlay_labels(
+                anchor,
+                label,
+                color,
+                anno_id,
+                id_font_size,
+                annotation_key=key,
+            )
             for item in label_items:
                 if item is not None:
                     self._track_overlay_item(item)
@@ -1186,11 +1388,20 @@ class AnnotationView(QGraphicsView):
 
         seen_mask_keys: set[str] = set()
         for index, overlay in enumerate(mask_overlays):
-            if len(overlay) == 7:
+            if len(overlay) == 9:
+                mask_array, anchor, id_anchor, mask_origin, label, color, anno_id, is_selected, annotation_key = overlay
+            elif len(overlay) == 8:
+                mask_array, anchor, mask_origin, label, color, anno_id, is_selected, annotation_key = overlay
+                id_anchor = anchor
+            elif len(overlay) == 7:
                 mask_array, anchor, label, color, anno_id, is_selected, annotation_key = overlay
+                id_anchor = anchor
+                mask_origin = (0.0, 0.0)
             else:
                 mask_array, anchor, label, color, anno_id, is_selected = overlay
                 annotation_key = f"mask:{index}"
+                id_anchor = anchor
+                mask_origin = (0.0, 0.0)
 
             if mask_array.ndim == 3:
                 mask_array = mask_array[:, :, 0]
@@ -1199,17 +1410,21 @@ class AnnotationView(QGraphicsView):
 
             key = annotation_key if isinstance(annotation_key, str) and annotation_key else f"mask:{index}"
             seen_mask_keys.add(key)
-            canvas_mask = self._mask_to_canvas(mask_array)
-            self._mask_overlay_arrays[key] = canvas_mask
+            cropped_mask = np.array(mask_array, dtype=np.uint8, copy=True)
+            self._mask_overlay_arrays[key] = cropped_mask
+            origin = mask_origin if isinstance(mask_origin, tuple) and len(mask_origin) == 2 else (0.0, 0.0)
+            self._mask_overlay_origins[key] = (float(origin[0]), float(origin[1]))
             if bool(is_selected):
                 self._selected_mask_annotation_key = key
             fill_color = QColor(color)
             fill_color.setAlpha(min(140, max(40, color.alpha() // (2 if is_selected else 3))))
 
             state = (
-                int(id(canvas_mask)),
-                canvas_mask.shape,
+                int(id(cropped_mask)),
+                cropped_mask.shape,
+                self._mask_overlay_origins[key],
                 anchor,
+                id_anchor,
                 label,
                 fill_color.rgba(),
                 anno_id,
@@ -1230,13 +1445,18 @@ class AnnotationView(QGraphicsView):
                     "pixmap_item": pixmap_item,
                     "label_item": None,
                     "id_item": None,
+                    "origin": (0.0, 0.0),
                 }
                 self._track_overlay_item(mask_entry["pixmap_item"])
                 self._mask_overlay_items[key] = mask_entry
+            mask_entry["origin"] = self._mask_overlay_origins[key]
 
             pixmap_item = mask_entry.get("pixmap_item")
             if isinstance(pixmap_item, AnnotationView._SelectableMaskItem):
                 pixmap_item.set_interactive(is_select_mode)
+                pixmap_item.setPos(float(self._mask_overlay_origins[key][0]), float(self._mask_overlay_origins[key][1]))
+                if is_select_mode:
+                    pixmap_item.setSelected(bool(is_selected))
 
             if self._mask_overlay_state.get(key) != state:
                 rgba_color = (
@@ -1247,7 +1467,7 @@ class AnnotationView(QGraphicsView):
                 )
                 generation = self._mask_overlay_generation.get(key, 0) + 1
                 self._mask_overlay_generation[key] = generation
-                mask_copy = np.array(canvas_mask, copy=True)
+                mask_copy = np.array(cropped_mask, copy=True)
                 future = self._mask_raster_executor.submit(_build_mask_rgba, mask_copy, rgba_color)
 
                 def _emit_ready(result_future, annotation_key: str = key, generation_id: int = generation) -> None:
@@ -1267,7 +1487,15 @@ class AnnotationView(QGraphicsView):
                     self._untrack_overlay_item(previous_item)
                 mask_entry[label_item_key] = None
 
-            label_item, id_item = self._create_overlay_labels(anchor, label, color, anno_id, id_font_size)
+            label_item, id_item = self._create_overlay_labels(
+                anchor,
+                label,
+                color,
+                anno_id,
+                id_font_size,
+                id_anchor=id_anchor,
+                annotation_key=key,
+            )
             if label_item is not None:
                 self._track_overlay_item(label_item)
             if id_item is not None:
@@ -1288,6 +1516,7 @@ class AnnotationView(QGraphicsView):
             self._mask_overlay_state.pop(key, None)
             self._mask_overlay_generation.pop(key, None)
             self._mask_overlay_arrays.pop(key, None)
+            self._mask_overlay_origins.pop(key, None)
 
     def _set_mask_entry_pixmap(self, mask_entry: dict[str, Any], rgba: np.ndarray) -> None:
         if not isinstance(rgba, np.ndarray) or rgba.ndim != 3 or rgba.shape[2] != 4:
@@ -1305,7 +1534,12 @@ class AnnotationView(QGraphicsView):
         if pixmap_item is not None:
             pixmap_item.setPixmap(pixmap)
 
-    def _render_mask_overlay(self, annotation_key: str, mask_array: np.ndarray) -> None:
+    def _render_mask_overlay(
+        self,
+        annotation_key: str,
+        mask_array: np.ndarray,
+        origin: tuple[float, float] | None = None,
+    ) -> None:
         mask_entry = self._mask_overlay_items.get(annotation_key)
         if mask_entry is None:
             return
@@ -1321,6 +1555,11 @@ class AnnotationView(QGraphicsView):
             (color.red(), color.green(), color.blue(), color.alpha()),
         )
         self._set_mask_entry_pixmap(mask_entry, rgba)
+        pixmap_item = mask_entry.get("pixmap_item")
+        if pixmap_item is not None:
+            target_origin = origin if isinstance(origin, tuple) and len(origin) == 2 else mask_entry.get("origin")
+            if isinstance(target_origin, tuple) and len(target_origin) == 2:
+                pixmap_item.setPos(float(target_origin[0]), float(target_origin[1]))
 
     def _erase_mask_at(self, annotation_key: str, scene_pos: QPointF) -> bool:
         mask_array = self._eraser_work_mask
@@ -1351,11 +1590,11 @@ class AnnotationView(QGraphicsView):
             return False
 
         region[to_clear] = 0
-        self._render_mask_overlay(annotation_key, mask_array)
+        self._render_mask_overlay(annotation_key, mask_array, (0.0, 0.0))
         return True
 
     def _paint_mask_at(self, annotation_key: str | None, scene_pos: QPointF) -> bool:
-        mask_array = self._brush_work_mask
+        mask_array = self._brush_session_mask
         if mask_array is None or mask_array.ndim != 2:
             return False
 
@@ -1382,11 +1621,32 @@ class AnnotationView(QGraphicsView):
             return False
 
         region[to_set] = 1
+        self._brush_session_dirty = True
         if isinstance(annotation_key, str):
-            self._render_mask_overlay(annotation_key, mask_array)
+            self._render_mask_overlay(annotation_key, mask_array, (0.0, 0.0))
         return True
 
     def mousePressEvent(self, event) -> None:
+        if self._tool_mode == "select" and event.button() == Qt.MouseButton.LeftButton:
+            self._suppress_select_release_once = False
+            modifiers = event.modifiers()
+            has_multi = bool(modifiers & (Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.ShiftModifier))
+            if not has_multi:
+                clicked_item = self.itemAt(event.position().toPoint())
+                clicked_key = self._annotation_key_for_item(clicked_item)
+                if clicked_key is None:
+                    if self._on_bbox_selected is not None:
+                        self._on_bbox_selected(None, modifiers)
+                    self._suppress_select_release_once = True
+                    event.accept()
+                    return
+                if not self._is_selectable_annotation_item(clicked_item):
+                    if self._on_bbox_selected is not None:
+                        self._on_bbox_selected(clicked_key, modifiers)
+                    self._suppress_select_release_once = True
+                    event.accept()
+                    return
+
         if (
             self._tool_mode == "sam"
             and self._sam_input_mode == "point"
@@ -1455,38 +1715,13 @@ class AnnotationView(QGraphicsView):
                 return
 
             selected_key = self._selected_mask_annotation_key
-            source_mask: np.ndarray | None = None
-            if isinstance(selected_key, str):
-                source_mask = self._mask_overlay_arrays.get(selected_key)
-                if isinstance(source_mask, np.ndarray):
-                    source_mask = self._mask_to_canvas(source_mask)
-
-            if source_mask is None:
-                scene_shape = self._scene_mask_shape()
-                if scene_shape is None:
-                    event.accept()
-                    return
-                source_mask = np.zeros(scene_shape, dtype=np.uint8)
+            if not self._ensure_brush_session(selected_key if isinstance(selected_key, str) else None):
+                event.accept()
+                return
 
             self._brush_drag_active = True
-            self._brush_drag_key = selected_key if isinstance(selected_key, str) else None
-            self._brush_before_mask = np.array(source_mask, dtype=np.uint8, copy=True)
-            self._brush_work_mask = np.array(source_mask, dtype=np.uint8, copy=True)
             scene_pos = self.mapToScene(event.position().toPoint())
-            self._paint_mask_at(self._brush_drag_key, scene_pos)
-
-            if self._brush_drag_key is None and self._on_mask_brushed is not None:
-                created_key = self._on_mask_brushed(None, self._brush_before_mask, self._brush_work_mask)
-                if isinstance(created_key, str):
-                    self._brush_drag_key = created_key
-                    self._selected_mask_annotation_key = created_key
-                    self._mask_overlay_arrays[created_key] = np.array(
-                        self._brush_work_mask,
-                        dtype=np.uint8,
-                        copy=True,
-                    )
-                    # Continue drag edits from current stroke state after the initial creation.
-                    self._brush_before_mask = np.array(self._brush_work_mask, dtype=np.uint8, copy=True)
+            self._paint_mask_at(self._brush_session_key, scene_pos)
             event.accept()
             return
 
@@ -1507,6 +1742,8 @@ class AnnotationView(QGraphicsView):
         if not isinstance(source_mask, np.ndarray) or source_mask.ndim != 2:
             event.accept()
             return
+
+        source_mask = self._mask_with_origin_to_canvas(source_mask, self._mask_overlay_origins.get(key))
 
         self._eraser_drag_active = True
         self._eraser_drag_key = key
@@ -1532,7 +1769,7 @@ class AnnotationView(QGraphicsView):
             return
         if self._tool_mode == "brush" and self._brush_drag_active:
             scene_pos = self.mapToScene(event.position().toPoint())
-            self._paint_mask_at(self._brush_drag_key, scene_pos)
+            self._paint_mask_at(self._brush_session_key, scene_pos)
             event.accept()
             return
         if self._tool_mode == "eraser" and self._eraser_drag_active and self._eraser_drag_key is not None:
@@ -1543,6 +1780,15 @@ class AnnotationView(QGraphicsView):
         super().mouseMoveEvent(event)
 
     def mouseReleaseEvent(self, event) -> None:
+        if (
+            self._tool_mode == "select"
+            and event.button() == Qt.MouseButton.LeftButton
+            and self._suppress_select_release_once
+        ):
+            self._suppress_select_release_once = False
+            event.accept()
+            return
+
         if (
             self._tool_mode == "sam"
             and self._sam_input_mode == "box"
@@ -1572,26 +1818,7 @@ class AnnotationView(QGraphicsView):
             if not self._brush_drag_active:
                 event.accept()
                 return
-
-            key = self._brush_drag_key
-            before = self._brush_before_mask
-            after = self._brush_work_mask
             self._brush_drag_active = False
-            self._brush_drag_key = None
-            self._brush_before_mask = None
-            self._brush_work_mask = None
-
-            if isinstance(after, np.ndarray):
-                if isinstance(key, str):
-                    self._mask_overlay_arrays[key] = np.array(after, dtype=np.uint8, copy=True)
-                if self._on_mask_brushed is not None and (
-                    not isinstance(before, np.ndarray) or not np.array_equal(before, after)
-                ):
-                    _ = self._on_mask_brushed(
-                        key if isinstance(key, str) else None,
-                        before if isinstance(before, np.ndarray) else None,
-                        after,
-                    )
             event.accept()
             return
 
@@ -1642,6 +1869,8 @@ class AnnotationView(QGraphicsView):
         color: QColor,
         anno_id: str,
         id_font_size: int,
+        id_anchor: tuple[float, float] | None = None,
+        annotation_key: str | None = None,
     ) -> tuple[Any | None, Any | None]:
         if anchor is None:
             return (None, None)
@@ -1651,18 +1880,27 @@ class AnnotationView(QGraphicsView):
         id_item: Any | None = None
 
         if label:
-            label_item = self._scene.addSimpleText(label)
-            label_item.setBrush(color)
-            label_item.setPos(float(x), max(0.0, float(y) - 18.0))
+            label_item = _create_label_badge(label, color)
+            label_item.setPos(float(x), max(0.0, float(y) - 24.0))
+            if isinstance(annotation_key, str) and annotation_key:
+                label_item.setData(0, annotation_key)
+            self._scene.addItem(label_item)
 
         if anno_id:
+            id_x = float(x)
+            id_y = float(y)
+            if isinstance(id_anchor, tuple) and len(id_anchor) == 2:
+                id_x = float(id_anchor[0])
+                id_y = float(id_anchor[1])
             id_font = QFont()
             id_font.setPointSize(max(1, int(id_font_size)))
             id_item = self._scene.addSimpleText(anno_id)
             id_item.setFont(id_font)
             id_item.setBrush(QColor("black"))
+            if isinstance(annotation_key, str) and annotation_key:
+                id_item.setData(0, annotation_key)
             br = id_item.boundingRect()
-            id_item.setPos(float(x) - br.width() / 2.0, float(y) - br.height() / 2.0)
+            id_item.setPos(id_x - br.width() / 2.0, id_y - br.height() / 2.0)
 
         return (label_item, id_item)
 
