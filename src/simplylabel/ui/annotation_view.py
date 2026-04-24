@@ -5,8 +5,30 @@ from typing import Any, Callable
 
 import numpy as np
 from PySide6.QtCore import QObject, QPointF, QRectF, Qt, Signal
-from PySide6.QtGui import QBrush, QColor, QCursor, QFont, QImage, QPainter, QPen, QPixmap, QPolygonF, QWheelEvent
-from PySide6.QtWidgets import QGraphicsItem, QGraphicsPixmapItem, QGraphicsPolygonItem, QGraphicsRectItem, QGraphicsScene, QGraphicsSimpleTextItem, QGraphicsView, QWidget
+from PySide6.QtGui import (
+    QBrush,
+    QColor,
+    QCursor,
+    QFont,
+    QImage,
+    QPainter,
+    QPainterPath,
+    QPen,
+    QPixmap,
+    QPolygonF,
+    QWheelEvent,
+)
+from PySide6.QtWidgets import (
+    QGraphicsItem,
+    QGraphicsPathItem,
+    QGraphicsPixmapItem,
+    QGraphicsPolygonItem,
+    QGraphicsRectItem,
+    QGraphicsScene,
+    QGraphicsSimpleTextItem,
+    QGraphicsView,
+    QWidget,
+)
 
 
 class _MaskRasterBridge(QObject):
@@ -61,6 +83,9 @@ class AnnotationView(QGraphicsView):
         self._box_drag_start: QPointF | None = None
         self._box_drag_current: QPointF | None = None
         self._box_preview_item: QGraphicsRectItem | None = None
+        self._polygon_draw_points: list[QPointF] = []
+        self._polygon_hover_point: QPointF | None = None
+        self._polygon_preview_item: QGraphicsPathItem | None = None
         self._selected_mask_annotation_key: str | None = None
         self._brush_drag_active = False
         self._brush_drag_key: str | None = None
@@ -74,10 +99,14 @@ class AnnotationView(QGraphicsView):
         self._on_bbox_changed: Callable[
             [str, tuple[float, float, float, float], tuple[float, float, float, float]], None
         ] | None = None
+        self._on_polygon_changed: Callable[
+            [str, list[list[tuple[float, float]]], list[list[tuple[float, float]]]], None
+        ] | None = None
         self._can_edit_mask: Callable[[], bool] | None = None
         self._on_mask_brushed: Callable[[str | None, np.ndarray | None, np.ndarray], str | None] | None = None
         self._on_mask_erased: Callable[[str, np.ndarray, np.ndarray], None] | None = None
         self._on_bbox_prompt: Callable[[float, float, float, float], None] | None = None
+        self._on_polygon_prompt: Callable[[list[tuple[float, float]]], None] | None = None
         self._on_sam_point_prompt: Callable[[float, float, str], None] | None = None
         self._on_sam_box_prompt: Callable[[float, float, float, float], None] | None = None
         self._on_sam_commit_requested: Callable[[], None] | None = None
@@ -208,6 +237,8 @@ class AnnotationView(QGraphicsView):
         elif mode == "eraser":
             self.setCursor(self._build_eraser_cursor())
         elif mode == "bbox":
+            self.setCursor(self._build_sam_box_cursor())
+        elif mode == "polygon":
             self.setCursor(self._build_sam_box_cursor())
         elif mode == "sam" and self._sam_input_mode == "point":
             self.setCursor(self._build_sam_point_cursor())
@@ -483,18 +514,113 @@ class AnnotationView(QGraphicsView):
                 self._on_changed(self.annotation_key, before, after)
 
     class _SelectablePolygonItem(QGraphicsPolygonItem):
+        HANDLE_SIZE = 9.0
+
+        class _VertexHandle(QGraphicsRectItem):
+            def __init__(self, owner: "AnnotationView._SelectablePolygonItem", index: int) -> None:
+                super().__init__(owner)
+                self._owner = owner
+                self._index = index
+                self.setZValue(3.0)
+                self.setBrush(QBrush(QColor("#FFFFFF")))
+                self.setPen(QPen(QColor("#111111")))
+                self.setAcceptedMouseButtons(Qt.MouseButton.LeftButton)
+
+            def mousePressEvent(self, event) -> None:
+                self._owner.start_vertex_drag(self._index)
+                event.accept()
+
+            def mouseMoveEvent(self, event) -> None:
+                self._owner.update_vertex_drag(self._index, event.scenePos())
+                event.accept()
+
+            def mouseReleaseEvent(self, event) -> None:
+                self._owner.finish_vertex_drag()
+                event.accept()
+
         def __init__(
             self,
             annotation_key: str,
             interactive: bool,
             on_selected: Callable[[str], None] | None,
+            on_changed: Callable[[list[tuple[float, float]], list[tuple[float, float]]], None] | None,
+            scene_bounds: QRectF,
             parent: QGraphicsItem | None = None,
         ) -> None:
             super().__init__(parent)
             self.annotation_key = annotation_key
             self._interactive = interactive
             self._on_selected = on_selected
+            self._on_changed = on_changed
+            self._scene_bounds = scene_bounds
+            self._vertex_drag_active = False
+            self._vertex_drag_start_points: list[tuple[float, float]] = []
+            self._vertex_handles: list[AnnotationView._SelectablePolygonItem._VertexHandle] = []
             self.set_interactive(interactive)
+
+        def _polygon_points(self) -> list[tuple[float, float]]:
+            return [
+                (float(point.x()), float(point.y()))
+                for point in self.polygon()
+            ]
+
+        def _layout_handles(self) -> None:
+            while len(self._vertex_handles) < self.polygon().count():
+                handle = AnnotationView._SelectablePolygonItem._VertexHandle(self, len(self._vertex_handles))
+                self._vertex_handles.append(handle)
+            while len(self._vertex_handles) > self.polygon().count():
+                handle = self._vertex_handles.pop()
+                handle.setParentItem(None)
+                handle.scene().removeItem(handle) if handle.scene() is not None else None
+
+            hs = self.HANDLE_SIZE
+            half = hs / 2.0
+            for index, handle in enumerate(self._vertex_handles):
+                point = self.polygon().at(index)
+                handle.setRect(point.x() - half, point.y() - half, hs, hs)
+                handle.setVisible(self._interactive and self.isSelected())
+
+        def setPolygon(self, polygon: QPolygonF) -> None:
+            super().setPolygon(polygon)
+            self._layout_handles()
+
+        def start_vertex_drag(self, index: int) -> None:
+            if index < 0 or index >= self.polygon().count():
+                return
+            self._vertex_drag_active = True
+            self._vertex_drag_start_points = self._polygon_points()
+
+        def update_vertex_drag(self, index: int, scene_pos: QPointF) -> None:
+            if not self._vertex_drag_active:
+                return
+            if index < 0 or index >= self.polygon().count():
+                return
+
+            clamped_x = min(
+                max(float(scene_pos.x()), float(self._scene_bounds.left())),
+                float(self._scene_bounds.right()),
+            )
+            clamped_y = min(
+                max(float(scene_pos.y()), float(self._scene_bounds.top())),
+                float(self._scene_bounds.bottom()),
+            )
+
+            polygon = QPolygonF(self.polygon())
+            polygon[index] = QPointF(clamped_x, clamped_y)
+            super().setPolygon(polygon)
+            self._layout_handles()
+
+        def finish_vertex_drag(self) -> None:
+            if not self._vertex_drag_active:
+                return
+            self._vertex_drag_active = False
+
+            before = self._vertex_drag_start_points
+            after = self._polygon_points()
+            if self._on_selected is not None:
+                self._on_selected(self.annotation_key)
+            if self._on_changed is not None and before != after:
+                self._on_changed(before, after)
 
         def set_interactive(self, interactive: bool) -> None:
             self._interactive = interactive
@@ -504,6 +630,12 @@ class AnnotationView(QGraphicsView):
             self.setAcceptedMouseButtons(
                 Qt.MouseButton.LeftButton if interactive else Qt.MouseButton.NoButton
             )
+            self._layout_handles()
+
+        def itemChange(self, change, value):
+            if change == QGraphicsItem.GraphicsItemChange.ItemSelectedHasChanged:
+                self._layout_handles()
+            return super().itemChange(change, value)
 
         def mouseReleaseEvent(self, event) -> None:
             super().mouseReleaseEvent(event)
@@ -577,9 +709,12 @@ class AnnotationView(QGraphicsView):
         self._sam_prompt_overlay_items.clear()
         self._sam_prompt_overlay_state.clear()
         self._clear_box_preview()
+        self._clear_polygon_preview()
         self._box_drag_active = False
         self._box_drag_start = None
         self._box_drag_current = None
+        self._polygon_draw_points = []
+        self._polygon_hover_point = None
         self._manual_zoom = False
         self.resetTransform()
 
@@ -609,9 +744,12 @@ class AnnotationView(QGraphicsView):
         self._sam_prompt_overlay_items.clear()
         self._sam_prompt_overlay_state.clear()
         self._clear_box_preview()
+        self._clear_polygon_preview()
         self._box_drag_active = False
         self._box_drag_start = None
         self._box_drag_current = None
+        self._polygon_draw_points = []
+        self._polygon_hover_point = None
         self._scene.setSceneRect(0, 0, pixmap.width(), pixmap.height())
         self._manual_zoom = False
         self.resetTransform()
@@ -643,9 +781,12 @@ class AnnotationView(QGraphicsView):
         self._sam_prompt_overlay_items.clear()
         self._sam_prompt_overlay_state.clear()
         self._clear_box_preview()
+        self._clear_polygon_preview()
         self._box_drag_active = False
         self._box_drag_start = None
         self._box_drag_current = None
+        self._polygon_draw_points = []
+        self._polygon_hover_point = None
 
     def __del__(self) -> None:
         try:
@@ -709,20 +850,27 @@ class AnnotationView(QGraphicsView):
             [str, tuple[float, float, float, float], tuple[float, float, float, float]], None
         ]
         | None,
+        on_polygon_changed: Callable[
+            [str, list[list[tuple[float, float]]], list[list[tuple[float, float]]]], None
+        ]
+        | None,
         can_edit_mask: Callable[[], bool] | None,
         on_mask_brushed: Callable[[str | None, np.ndarray | None, np.ndarray], str | None] | None,
         on_mask_erased: Callable[[str, np.ndarray, np.ndarray], None] | None,
         on_bbox_prompt: Callable[[float, float, float, float], None] | None,
+        on_polygon_prompt: Callable[[list[tuple[float, float]]], None] | None,
         on_sam_point_prompt: Callable[[float, float, str], None] | None,
         on_sam_box_prompt: Callable[[float, float, float, float], None] | None,
         on_sam_commit_requested: Callable[[], None] | None,
     ) -> None:
         self._on_bbox_selected = on_bbox_selected
         self._on_bbox_changed = on_bbox_changed
+        self._on_polygon_changed = on_polygon_changed
         self._can_edit_mask = can_edit_mask
         self._on_mask_brushed = on_mask_brushed
         self._on_mask_erased = on_mask_erased
         self._on_bbox_prompt = on_bbox_prompt
+        self._on_polygon_prompt = on_polygon_prompt
         self._on_sam_point_prompt = on_sam_point_prompt
         self._on_sam_box_prompt = on_sam_box_prompt
         self._on_sam_commit_requested = on_sam_commit_requested
@@ -791,6 +939,74 @@ class AnnotationView(QGraphicsView):
         if (x1 - x0) < 1.0 or (y1 - y0) < 1.0:
             return None
         return (x0, y0, x1, y1)
+
+    def _update_polygon_preview(self) -> None:
+        if not self._polygon_draw_points:
+            self._clear_polygon_preview()
+            return
+
+        path = QPainterPath()
+        path.moveTo(self._polygon_draw_points[0])
+        for point in self._polygon_draw_points[1:]:
+            path.lineTo(point)
+
+        if isinstance(self._polygon_hover_point, QPointF):
+            path.lineTo(self._polygon_hover_point)
+
+        if len(self._polygon_draw_points) >= 2:
+            path.lineTo(self._polygon_draw_points[0])
+
+        if self._polygon_preview_item is None:
+            item = QGraphicsPathItem()
+            pen = QPen(QColor(0, 255, 0, 245))
+            pen.setWidth(2)
+            item.setPen(pen)
+            item.setBrush(QBrush(QColor(0, 255, 0, 30)))
+            item.setZValue(5.0)
+            self._scene.addItem(item)
+            self._polygon_preview_item = item
+
+        self._polygon_preview_item.setPath(path)
+
+    def _clear_polygon_preview(self) -> None:
+        if self._polygon_preview_item is not None:
+            self._remove_scene_item(self._polygon_preview_item)
+            self._polygon_preview_item = None
+
+    def _cancel_polygon_draw(self) -> None:
+        self._polygon_draw_points = []
+        self._polygon_hover_point = None
+        self._clear_polygon_preview()
+
+    def _add_polygon_point(self, scene_pos: QPointF) -> tuple[bool, list[tuple[float, float]] | None]:
+        if not self._polygon_draw_points:
+            self._polygon_draw_points = [scene_pos]
+            self._polygon_hover_point = scene_pos
+            self._update_polygon_preview()
+            return (False, None)
+
+        first = self._polygon_draw_points[0]
+        if len(self._polygon_draw_points) >= 3:
+            close_threshold = 8.0
+            dx = float(scene_pos.x() - first.x())
+            dy = float(scene_pos.y() - first.y())
+            if (dx * dx + dy * dy) <= (close_threshold * close_threshold):
+                points = [(float(point.x()), float(point.y())) for point in self._polygon_draw_points]
+                self._cancel_polygon_draw()
+                return (True, points)
+
+        self._polygon_draw_points.append(scene_pos)
+        self._polygon_hover_point = scene_pos
+        self._update_polygon_preview()
+        return (False, None)
+
+    def _finish_polygon_draw(self) -> list[tuple[float, float]] | None:
+        if len(self._polygon_draw_points) < 3:
+            self._cancel_polygon_draw()
+            return None
+        points = [(float(point.x()), float(point.y())) for point in self._polygon_draw_points]
+        self._cancel_polygon_draw()
+        return points
 
     def set_bbox_overlays(
         self,
@@ -915,10 +1131,33 @@ class AnnotationView(QGraphicsView):
 
             for polygon in polygons:
                 qpolygon = QPolygonF([QPointF(x, y) for x, y in polygon])
+
+                polygon_index = len(created_items)
+
+                def _on_polygon_item_changed(
+                    before: list[tuple[float, float]],
+                    after: list[tuple[float, float]],
+                    *,
+                    annotation_key: str = key,
+                    target_index: int = polygon_index,
+                    original_polygons: list[list[tuple[float, float]]] = polygons,
+                ) -> None:
+                    if self._on_polygon_changed is None:
+                        return
+                    if target_index < 0 or target_index >= len(original_polygons):
+                        return
+                    before_all = [list(points) for points in original_polygons]
+                    after_all = [list(points) for points in original_polygons]
+                    before_all[target_index] = list(before)
+                    after_all[target_index] = list(after)
+                    self._on_polygon_changed(annotation_key, before_all, after_all)
+
                 polygon_item = AnnotationView._SelectablePolygonItem(
                     annotation_key=key,
                     interactive=is_select_mode,
                     on_selected=self._on_bbox_selected,
+                    on_changed=_on_polygon_item_changed,
+                    scene_bounds=self._scene.sceneRect(),
                 )
                 polygon_item.setPolygon(qpolygon)
                 polygon_item.setPen(pen)
@@ -1192,6 +1431,24 @@ class AnnotationView(QGraphicsView):
             event.accept()
             return
 
+        if self._tool_mode == "polygon" and event.button() == Qt.MouseButton.LeftButton:
+            if self._pixmap_item is None:
+                event.accept()
+                return
+            scene_pos = self._clamp_scene_position(self.mapToScene(event.position().toPoint()))
+            finished, points = self._add_polygon_point(scene_pos)
+            if finished and points is not None and self._on_polygon_prompt is not None:
+                self._on_polygon_prompt(points)
+            event.accept()
+            return
+
+        if self._tool_mode == "polygon" and event.button() == Qt.MouseButton.RightButton:
+            points = self._finish_polygon_draw()
+            if points is not None and self._on_polygon_prompt is not None:
+                self._on_polygon_prompt(points)
+            event.accept()
+            return
+
         if self._tool_mode == "brush" and event.button() == Qt.MouseButton.LeftButton:
             if self._can_edit_mask is not None and not self._can_edit_mask():
                 event.accept()
@@ -1268,6 +1525,11 @@ class AnnotationView(QGraphicsView):
             self._update_box_drag(self._clamp_scene_position(self.mapToScene(event.position().toPoint())))
             event.accept()
             return
+        if self._tool_mode == "polygon" and self._polygon_draw_points:
+            self._polygon_hover_point = self._clamp_scene_position(self.mapToScene(event.position().toPoint()))
+            self._update_polygon_preview()
+            event.accept()
+            return
         if self._tool_mode == "brush" and self._brush_drag_active:
             scene_pos = self.mapToScene(event.position().toPoint())
             self._paint_mask_at(self._brush_drag_key, scene_pos)
@@ -1296,6 +1558,13 @@ class AnnotationView(QGraphicsView):
             box = self._finish_box_drag()
             if box is not None and self._on_bbox_prompt is not None:
                 self._on_bbox_prompt(*box)
+            event.accept()
+            return
+
+        if self._tool_mode == "polygon" and event.button() in {
+            Qt.MouseButton.LeftButton,
+            Qt.MouseButton.RightButton,
+        }:
             event.accept()
             return
 
@@ -1352,6 +1621,19 @@ class AnnotationView(QGraphicsView):
             if self._on_mask_erased is not None:
                 self._on_mask_erased(key, before, after)
         event.accept()
+
+    def keyPressEvent(self, event) -> None:
+        if self._tool_mode == "polygon" and event.key() == Qt.Key.Key_Escape:
+            self._cancel_polygon_draw()
+            event.accept()
+            return
+        if self._tool_mode == "polygon" and event.key() in {Qt.Key.Key_Return, Qt.Key.Key_Enter}:
+            points = self._finish_polygon_draw()
+            if points is not None and self._on_polygon_prompt is not None:
+                self._on_polygon_prompt(points)
+            event.accept()
+            return
+        super().keyPressEvent(event)
 
     def _create_overlay_labels(
         self,

@@ -423,6 +423,21 @@ def _apply_annotation_mask_change(
     )
 
 
+def _apply_annotation_polygon_change(
+    window: QMainWindow,
+    app_state: AppState,
+    annotation_key: str,
+    polygons: list[list[tuple[float, float]]],
+) -> bool:
+    return annotation_controller_module._apply_annotation_polygon_change(
+        window,
+        app_state,
+        annotation_key,
+        polygons,
+        refresh_annotation_visibility=_refresh_annotation_visibility,
+    )
+
+
 def _apply_annotations_snapshot(
     window: QMainWindow,
     app_state: AppState,
@@ -484,6 +499,23 @@ def _on_bbox_geometry_changed(
         old_bbox,
         new_bbox,
         apply_annotation_bbox_change=_apply_annotation_bbox_change,
+    )
+
+
+def _on_polygon_geometry_changed(
+    window: QMainWindow,
+    app_state: AppState,
+    annotation_key: str,
+    old_polygons: list[list[tuple[float, float]]],
+    new_polygons: list[list[tuple[float, float]]],
+) -> None:
+    annotation_controller_module._on_polygon_geometry_changed(
+        window,
+        app_state,
+        annotation_key,
+        old_polygons,
+        new_polygons,
+        apply_annotation_polygon_change=_apply_annotation_polygon_change,
     )
 
 
@@ -741,6 +773,98 @@ def _on_bbox_prompt(
             new_selected_key,
             _apply_annotations_snapshot,
             description="Add Bounding Box",
+        )
+        undo_manager.push_command(command)
+        return
+
+    _apply_annotations_snapshot(window, app_state, new_annotations, new_selected_key)
+
+
+def _polygon_bbox(points: list[tuple[float, float]]) -> tuple[float, float, float, float] | None:
+    if len(points) < 3:
+        return None
+    xs = [float(x) for x, _ in points]
+    ys = [float(y) for _, y in points]
+    min_x = min(xs)
+    min_y = min(ys)
+    max_x = max(xs)
+    max_y = max(ys)
+    return (min_x, min_y, max(0.0, max_x - min_x), max(0.0, max_y - min_y))
+
+
+def _polygon_area(points: list[tuple[float, float]]) -> float:
+    if len(points) < 3:
+        return 0.0
+    area2 = 0.0
+    for index, (x0, y0) in enumerate(points):
+        x1, y1 = points[(index + 1) % len(points)]
+        area2 += (float(x0) * float(y1)) - (float(x1) * float(y0))
+    return abs(area2) * 0.5
+
+
+def _on_polygon_prompt(
+    window: QMainWindow,
+    app_state: AppState,
+    points: list[tuple[float, float]],
+) -> None:
+    if app_state.selected_image_path is None:
+        return
+
+    selected_category_id = _ensure_categories_list_controller(window, app_state).selected_category_id()
+    if selected_category_id is None:
+        QMessageBox.information(window, "Polygon", "Please select a category for this annotation.")
+        return
+
+    if len(points) < 3:
+        return
+
+    bbox = _polygon_bbox(points)
+    if bbox is None:
+        return
+
+    annotations = [
+        annotation for annotation in (app_state.selected_image_annotations or []) if isinstance(annotation, dict)
+    ]
+    new_id = _next_annotation_id(annotations)
+
+    segmentation = [
+        [
+            coord
+            for point in points
+            for coord in (float(point[0]), float(point[1]))
+        ]
+    ]
+
+    polygon_annotation: dict[str, Any] = {
+        "id": new_id,
+        "category_id": int(selected_category_id),
+        "segmentation": segmentation,
+        "bbox": [bbox[0], bbox[1], bbox[2], bbox[3]],
+        "area": float(_polygon_area(points)),
+        "iscrowd": 0,
+    }
+
+    selected_image_info = app_state.selected_image_info or {}
+    image_id = selected_image_info.get("asset_id")
+    if isinstance(image_id, int):
+        polygon_annotation["image_id"] = image_id
+
+    old_annotations = [dict(annotation) for annotation in annotations]
+    old_selected_key = app_state.selected_annotation_key
+    new_annotations = old_annotations + [polygon_annotation]
+    new_selected_key = _annotation_visibility_key(polygon_annotation, len(new_annotations))
+
+    undo_manager = getattr(window, "undo_manager", None)
+    if undo_manager is not None:
+        command = ReplaceImageAnnotationsCommand(
+            window,
+            app_state,
+            old_annotations,
+            new_annotations,
+            old_selected_key,
+            new_selected_key,
+            _apply_annotations_snapshot,
+            description="Add Polygon",
         )
         undo_manager.push_command(command)
         return
@@ -1398,10 +1522,12 @@ def main() -> int:
         image_view.set_annotation_callbacks(
             on_bbox_selected=context.on_annotation_selected,
             on_bbox_changed=context.on_bbox_geometry_changed,
+            on_polygon_changed=partial(_on_polygon_geometry_changed, window, app_state),
             can_edit_mask=context.can_edit_mask,
             on_mask_brushed=context.on_mask_brushed,
             on_mask_erased=context.on_mask_erased,
             on_bbox_prompt=partial(_on_bbox_prompt, window, app_state),
+            on_polygon_prompt=partial(_on_polygon_prompt, window, app_state),
             on_sam_point_prompt=partial(_on_sam_point_prompt, window, app_state),
             on_sam_box_prompt=partial(_on_sam_box_prompt, window, app_state),
             on_sam_commit_requested=partial(_commit_sam_preview_annotation, window, app_state),

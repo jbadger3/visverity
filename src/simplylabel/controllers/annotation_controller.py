@@ -27,7 +27,34 @@ from simplylabel.undo_commands import (
     ReplaceImageAnnotationsCommand,
     UpdateAnnotationBBoxCommand,
     UpdateAnnotationMaskCommand,
+    UpdateAnnotationPolygonCommand,
 )
+
+
+def _polygon_area(points: list[tuple[float, float]]) -> float:
+    if len(points) < 3:
+        return 0.0
+    area2 = 0.0
+    for index, (x0, y0) in enumerate(points):
+        x1, y1 = points[(index + 1) % len(points)]
+        area2 += (float(x0) * float(y1)) - (float(x1) * float(y0))
+    return abs(area2) * 0.5
+
+
+def _polygon_bbox(polygons: list[list[tuple[float, float]]]) -> tuple[float, float, float, float] | None:
+    xs: list[float] = []
+    ys: list[float] = []
+    for polygon in polygons:
+        for x, y in polygon:
+            xs.append(float(x))
+            ys.append(float(y))
+    if not xs or not ys:
+        return None
+    min_x = min(xs)
+    min_y = min(ys)
+    max_x = max(xs)
+    max_y = max(ys)
+    return (min_x, min_y, max(0.0, max_x - min_x), max(0.0, max_y - min_y))
 
 
 def _render_selected_image(window: QMainWindow, image_path: Path | None) -> None:
@@ -550,6 +577,69 @@ def _apply_annotation_mask_change(
     return saved
 
 
+def _apply_annotation_polygon_change(
+    window: QMainWindow,
+    app_state: AppState,
+    annotation_key: str,
+    polygons: list[list[tuple[float, float]]],
+    *,
+    refresh_annotation_visibility: Callable[[QMainWindow, AppState], None],
+) -> bool:
+    annotation_index = _find_selected_annotation_index(app_state, annotation_key)
+    if annotation_index is None:
+        return False
+
+    annotations = app_state.selected_image_annotations
+    if annotations is None:
+        return False
+
+    target = annotations[annotation_index]
+    if not isinstance(target, dict):
+        return False
+    if _annotation_primary_modality(target) != "Segmentation (polygon)":
+        return False
+
+    normalized_polygons: list[list[float]] = []
+    for polygon in polygons:
+        if not isinstance(polygon, list) or len(polygon) < 3:
+            continue
+        flattened: list[float] = []
+        for point in polygon:
+            if not isinstance(point, tuple) or len(point) != 2:
+                continue
+            x, y = point
+            flattened.extend((float(x), float(y)))
+        if len(flattened) >= 6:
+            normalized_polygons.append(flattened)
+
+    if not normalized_polygons:
+        return False
+
+    target["segmentation"] = normalized_polygons
+
+    bbox = _polygon_bbox([
+        [(float(polygon[i]), float(polygon[i + 1])) for i in range(0, len(polygon) - 1, 2)]
+        for polygon in normalized_polygons
+    ])
+    if bbox is not None:
+        target["bbox"] = [bbox[0], bbox[1], bbox[2], bbox[3]]
+
+    area = 0.0
+    for polygon in normalized_polygons:
+        points = [(float(polygon[i]), float(polygon[i + 1])) for i in range(0, len(polygon) - 1, 2)]
+        area += _polygon_area(points)
+    target["area"] = float(area)
+
+    _update_cached_annotation_entry(app_state, annotation_key, target, annotation_index + 1)
+    app_state.is_dirty = True
+
+    saved = _save_selected_image_annotations(app_state)
+    refresh_annotation_visibility(window, app_state)
+    if not saved:
+        window.statusBar().showMessage("Unable to save annotation changes.", 5000)
+    return saved
+
+
 def _apply_annotations_snapshot(
     window: QMainWindow,
     app_state: AppState,
@@ -677,6 +767,34 @@ def _on_bbox_geometry_changed(
         return
 
     apply_annotation_bbox_change(window, app_state, annotation_key, new_bbox)
+
+
+def _on_polygon_geometry_changed(
+    window: QMainWindow,
+    app_state: AppState,
+    annotation_key: str,
+    old_polygons: list[list[tuple[float, float]]],
+    new_polygons: list[list[tuple[float, float]]],
+    *,
+    apply_annotation_polygon_change: Callable[[QMainWindow, AppState, str, list[list[tuple[float, float]]]], bool],
+) -> None:
+    if old_polygons == new_polygons:
+        return
+
+    undo_manager = getattr(window, "undo_manager", None)
+    if undo_manager is not None:
+        command = UpdateAnnotationPolygonCommand(
+            window,
+            app_state,
+            annotation_key,
+            old_polygons,
+            new_polygons,
+            apply_annotation_polygon_change,
+        )
+        undo_manager.push_command(command)
+        return
+
+    apply_annotation_polygon_change(window, app_state, annotation_key, new_polygons)
 
 
 def _on_mask_erased(

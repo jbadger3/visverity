@@ -209,6 +209,58 @@ class UpdateAnnotationMaskCommand(AnnotationCommand):
         self.on_apply(self.window, self.app_state, self.annotation_key, self.old_segmentation)
 
 
+class UpdateAnnotationPolygonCommand(AnnotationCommand):
+    """Command for editing a single annotation polygon segmentation."""
+
+    MERGE_ID = 0x534C02
+
+    def __init__(
+        self,
+        window: QMainWindow,
+        app_state: AppState,
+        annotation_key: str,
+        old_polygons: list[list[tuple[float, float]]],
+        new_polygons: list[list[tuple[float, float]]],
+        on_apply: Callable[[QMainWindow, AppState, str, list[list[tuple[float, float]]]], bool],
+    ):
+        super().__init__(f"Edit Polygon '{annotation_key}'")
+        self.window = window
+        self.app_state = app_state
+        self.annotation_key = annotation_key
+        self.old_polygons = copy.deepcopy(old_polygons)
+        self.new_polygons = copy.deepcopy(new_polygons)
+        self.on_apply = on_apply
+
+    def id(self) -> int:
+        return self.MERGE_ID
+
+    def mergeWith(self, other: QUndoCommand) -> bool:
+        if not isinstance(other, UpdateAnnotationPolygonCommand):
+            return False
+        if self.window is not other.window:
+            return False
+        if self.annotation_key != other.annotation_key:
+            return False
+        self.new_polygons = copy.deepcopy(other.new_polygons)
+        return True
+
+    def redo(self) -> None:
+        self.on_apply(
+            self.window,
+            self.app_state,
+            self.annotation_key,
+            copy.deepcopy(self.new_polygons),
+        )
+
+    def undo(self) -> None:
+        self.on_apply(
+            self.window,
+            self.app_state,
+            self.annotation_key,
+            copy.deepcopy(self.old_polygons),
+        )
+
+
 class CategoryCommand(SimplyLabelCommand):
     """Base class for category-related undo commands."""
 
