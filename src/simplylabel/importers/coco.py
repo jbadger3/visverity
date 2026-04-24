@@ -220,8 +220,13 @@ class CocoImportWorker(ImportWorkerBase):
                         write_total,
                         f"Writing annotations {offset}/{write_total}",
                     )
+                    image_annotations = annotations_by_image_id.get(image_id, [])
+                    reassigned = [
+                        {**ann, "id": new_id}
+                        for new_id, ann in enumerate(image_annotations, start=1)
+                    ]
                     with open(annotation_file_path, "w", encoding="utf-8") as handle:
-                        json.dump(annotations_by_image_id.get(image_id, []), handle, indent=2)
+                        json.dump(reassigned, handle, indent=2)
 
                 project.modalities = sorted(list(all_modalities))
                 project.save_metadata()

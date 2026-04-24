@@ -34,8 +34,19 @@ def _wire_tool_mode_actions(
     on_sam_mode_selected: Callable[[], bool] | None = None,
     on_tool_mode_changed: Callable[[str], None] | None = None,
 ) -> None:
+    mode_shortcuts: dict[str, str] = {
+        "actionModeSelect": "V",
+        "actionModePan": "H",
+        "actionModeBBox": "R",
+        "actionModePolygon": "P",
+        "actionModePoint": "K",
+        "actionModeBrush": "B",
+        "actionModeEraser": "E",
+        "actionModeSAM": "S",
+    }
+
     mode_actions: list[tuple[str, str]] = [
-        ("actionModePanZoom", "pan_zoom"),
+        ("actionModePan", "pan_zoom"),
         ("actionModeSelect", "select"),
         ("actionModeBBox", "bbox"),
         ("actionModePoint", "point"),
@@ -84,6 +95,10 @@ def _wire_tool_mode_actions(
         if action is None:
             continue
 
+        shortcut = mode_shortcuts.get(action_name)
+        if shortcut is not None:
+            action.setShortcut(shortcut)
+        action.setShortcutContext(Qt.ShortcutContext.ApplicationShortcut)
         action.setCheckable(True)
         action_group.addAction(action)
         action.triggered.connect(
@@ -93,7 +108,7 @@ def _wire_tool_mode_actions(
             selected_action = action
 
     if selected_action is None:
-        default_action = window.findChild(QAction, "actionModePanZoom")
+        default_action = window.findChild(QAction, "actionModePan")
         if default_action is not None:
             default_action.setChecked(True)
             selected_action = default_action
@@ -150,12 +165,11 @@ def _wire_eraser_size_selector(
     def _apply_eraser_size(size: int) -> None:
         clamped = max(4, int(size))
         app_state.eraser_size_px = clamped
-        radius = max(1, clamped // 2)
-        value_label.setText(f"Radius: {radius}px | Diameter: {clamped}px")
+        value_label.setText(f"Diameter: {clamped}px")
         eraser_action.setToolTip(
-            f"Eraser mode (R {radius}px / D {clamped}px) - use button arrow to change size"
+            f"Eraser (E) - Diameter: {clamped}px"
         )
-        eraser_action.setStatusTip(f"Eraser size: radius {radius}px, diameter {clamped}px")
+        eraser_action.setStatusTip(f"Eraser (E) - Diameter: {clamped}px")
         if image_view is not None:
             image_view.set_eraser_size(clamped)
         save_setting(settings_eraser_size, clamped)
@@ -214,12 +228,11 @@ def _wire_brush_size_selector(
     def _apply_brush_size(size: int) -> None:
         clamped = max(4, int(size))
         app_state.brush_size_px = clamped
-        radius = max(1, clamped // 2)
-        value_label.setText(f"Radius: {radius}px | Diameter: {clamped}px")
+        value_label.setText(f"Diameter: {clamped}px")
         brush_action.setToolTip(
-            f"Brush mode (R {radius}px / D {clamped}px) - use button arrow to change size"
+            f"Brush (B) - Diameter: {clamped}px"
         )
-        brush_action.setStatusTip(f"Brush size: radius {radius}px, diameter {clamped}px")
+        brush_action.setStatusTip(f"Brush (B) - Diameter: {clamped}px")
         if image_view is not None:
             image_view.set_brush_size(clamped)
         save_setting(settings_brush_size, clamped)

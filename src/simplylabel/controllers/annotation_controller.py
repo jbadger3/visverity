@@ -22,6 +22,7 @@ from simplylabel.annotation import (
     _update_cached_annotation_entry,
 )
 from simplylabel.annotation_cache_service import _queue_annotation_render_cache_rebuild
+from simplylabel.debug_trace import is_enabled as is_debug_trace_enabled
 from simplylabel.state import AppState
 from simplylabel.undo_commands import (
     ReplaceImageAnnotationsCommand,
@@ -29,6 +30,17 @@ from simplylabel.undo_commands import (
     UpdateAnnotationMaskCommand,
     UpdateAnnotationPolygonCommand,
 )
+
+
+_DEBUG_TRACE_COUNTER = 0
+
+
+def _debug_trace(message: str) -> None:
+    if not is_debug_trace_enabled():
+        return
+    global _DEBUG_TRACE_COUNTER
+    _DEBUG_TRACE_COUNTER += 1
+    print(f"[TRACE annoctl {_DEBUG_TRACE_COUNTER:05d}] {message}", flush=True)
 
 
 def _polygon_area(points: list[tuple[float, float]]) -> float:
@@ -82,6 +94,7 @@ def _update_selected_image(
     *,
     refresh_annotation_visibility: Callable[[QMainWindow, AppState], None],
 ) -> None:
+    _debug_trace(f"_update_selected_image start image_path={image_path!s}")
     app_state.selected_image_path = image_path
     app_state.selected_annotation_path = None
     app_state.selected_image_info = None
@@ -94,7 +107,9 @@ def _update_selected_image(
     app_state.sam_box_prompt = None
     app_state.sam_current_mask = None
 
+    _debug_trace("_update_selected_image render selected image")
     _render_selected_image(window, image_path)
+    _debug_trace("_update_selected_image refresh annotation visibility (pre-load)")
     refresh_annotation_visibility(window, app_state)
 
     project = app_state.current_project
@@ -143,13 +158,19 @@ def _update_selected_image(
                         for annotation in annotation_payload
                         if isinstance(annotation, dict)
                     ]
+                    _debug_trace(
+                        f"_update_selected_image loaded annotations count={len(app_state.selected_image_annotations)}"
+                    )
             except Exception as exc:
                 window.statusBar().showMessage(
                     f"Unable to load annotations: {annotation_path} ({exc})",
                     5000,
                 )
+                _debug_trace(f"_update_selected_image annotation load error: {exc}")
 
+    _debug_trace("_update_selected_image queue annotation render cache rebuild")
     _queue_annotation_render_cache_rebuild(window, app_state, refresh_annotation_visibility)
+    _debug_trace("_update_selected_image end")
 
 
 def _visible_annotations_for_selected_image(app_state: AppState) -> list[tuple[str, dict[str, Any]]]:
@@ -189,12 +210,17 @@ def _refresh_annotation_visibility(
     *,
     ensure_annotations_list_controller: Callable[[QMainWindow], Any],
 ) -> None:
+    _debug_trace(
+        f"_refresh_annotation_visibility start selected_image={app_state.selected_image_path!s} selected_annotation={app_state.selected_annotation_key!s}"
+    )
     annotations_controller = ensure_annotations_list_controller(window)
     if app_state.selected_image_path is None:
+        _debug_trace("_refresh_annotation_visibility no selected image -> clear UI")
         annotations_controller.clear()
         image_view = window.findChild(type(window.centralWidget()), "imageView")
         if image_view is not None:
             image_view.clear_overlays()
+        _debug_trace("_refresh_annotation_visibility end (cleared)")
         return
 
     category_names = {
@@ -265,6 +291,12 @@ def _refresh_annotation_visibility(
         anno_id = entry.get("annotation_id")
         anno_id_label = anno_id if show_anno_ids and isinstance(anno_id, str) else ""
         is_selected = annotation_key in selected_annotation_key_set
+        # Increase contrast: boost selected by 15%, dim non-selected by 15%
+        overlay_color = QColor(color)
+        if is_selected:
+            overlay_color.setAlpha(min(255, int(marker_alpha * 1.15)))
+        else:
+            overlay_color.setAlpha(max(0, int(marker_alpha * 0.85)))
         modality = entry.get("primary_modality")
         if isinstance(modality, str) and not modality_visibility.get(modality, True):
             continue
@@ -284,7 +316,7 @@ def _refresh_annotation_visibility(
                 (
                     bbox,
                     category_name,
-                    color,
+                    overlay_color,
                     anno_id_label,
                     is_selected,
                     annotation_key,
@@ -302,7 +334,7 @@ def _refresh_annotation_visibility(
                     polygons,
                     polygon_anchor if isinstance(polygon_anchor, tuple) else None,
                     category_name,
-                    color,
+                    overlay_color,
                     anno_id_label,
                     is_selected,
                     annotation_key,
@@ -342,7 +374,7 @@ def _refresh_annotation_visibility(
                     id_anchor,
                     mask_origin if isinstance(mask_origin, tuple) else (0.0, 0.0),
                     category_name,
-                    color,
+                    overlay_color,
                     anno_id_label,
                     is_selected,
                     annotation_key,
@@ -354,11 +386,14 @@ def _refresh_annotation_visibility(
             and isinstance(keypoint_anchor, tuple)
             and modality_visibility.get("Keypoints", True)
         ):
-            point_overlays.append((keypoint_anchor[0], keypoint_anchor[1], color, anno_id_label, annotation_key))
+            point_overlays.append((keypoint_anchor[0], keypoint_anchor[1], overlay_color, anno_id_label, annotation_key))
 
     app_state.annotation_visibility = annotation_visibility
 
     annotations_controller.set_rows(rows, selected_annotation_keys)
+    _debug_trace(
+        f"_refresh_annotation_visibility rows={len(rows)} visible_annotations={len(visible_annotations)} selected_keys={selected_annotation_keys!r}"
+    )
 
     image_view = window.findChild(type(window.centralWidget()), "imageView")
     if image_view is not None:
@@ -369,7 +404,7 @@ def _refresh_annotation_visibility(
             height = max(0.0, float(y1) - float(y0))
             if width > 0.0 and height > 0.0:
                 prompt_color = QColor("#00FF00")
-                prompt_color.setAlpha(marker_alpha)
+                prompt_color.setAlpha(min(255, int(marker_alpha * 1.15)))
                 overlays.append(
                     (
                         (float(x0), float(y0), float(width), float(height)),
@@ -384,7 +419,7 @@ def _refresh_annotation_visibility(
         sam_preview_mask = app_state.sam_current_mask
         if isinstance(sam_preview_mask, np.ndarray) and sam_preview_mask.ndim == 2 and np.any(sam_preview_mask > 0):
             preview_color = QColor("#00FF00")
-            preview_color.setAlpha(marker_alpha)
+            preview_color.setAlpha(min(255, int(marker_alpha * 1.15)))
             ys, xs = np.nonzero(sam_preview_mask)
             anchor: tuple[float, float] | None = None
             if ys.size > 0 and xs.size > 0:
@@ -412,6 +447,7 @@ def _refresh_annotation_visibility(
             if isinstance(prompt, tuple) and len(prompt) == 3
         ]
         image_view.set_sam_prompt_overlays(sam_prompts)
+    _debug_trace("_refresh_annotation_visibility end")
 
 
 def _on_annotation_visibility_changed(

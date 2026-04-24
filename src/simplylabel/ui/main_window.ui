@@ -225,7 +225,7 @@
    </widget>
    <widget class="QMenu" name="menuTools">
     <property name="title">
-     <string>Tools</string>
+     <string>&amp;Tools</string>
     </property>
    </widget>
    <addaction name="menuFile"/>
@@ -252,7 +252,7 @@
    <addaction name="actionUndo"/>
    <addaction name="actionRedo"/>
    <addaction name="separator"/>
-   <addaction name="actionModePanZoom"/>
+   <addaction name="actionModePan"/>
    <addaction name="actionModeSelect"/>
    <addaction name="actionModeBBox"/>
    <addaction name="actionModePoint"/>
@@ -274,6 +274,9 @@
    <property name="text">
     <string>Import...</string>
    </property>
+   <property name="shortcut">
+    <string>Ctrl+I</string>
+   </property>
   </action>
   <action name="actionNew">
    <property name="text">
@@ -286,6 +289,9 @@
   <action name="actionOpen">
    <property name="text">
     <string>Open...</string>
+   </property>
+   <property name="shortcut">
+    <string>Ctrl+O</string>
    </property>
   </action>
   <action name="actionOpen_Recent">
@@ -309,7 +315,7 @@
     <string>Ctrl+Shift+Z</string>
    </property>
   </action>
-  <action name="actionModePanZoom">
+  <action name="actionModePan">
    <property name="checkable">
     <bool>true</bool>
    </property>
@@ -317,10 +323,10 @@
     <bool>true</bool>
    </property>
    <property name="text">
-    <string>Pan/Zoom</string>
+    <string>Pan</string>
    </property>
    <property name="toolTip">
-    <string>Pan/Zoom mode</string>
+    <string>Pan / Hand (H)</string>
    </property>
   </action>
   <action name="actionModeSelect">
@@ -331,7 +337,7 @@
     <string>Select</string>
    </property>
    <property name="toolTip">
-    <string>Select mode</string>
+    <string>Select (V)</string>
    </property>
   </action>
   <action name="actionModeBBox">
@@ -342,7 +348,7 @@
     <string>BBox</string>
    </property>
    <property name="toolTip">
-    <string>BBox mode</string>
+    <string>Bounding Box (R)</string>
    </property>
   </action>
   <action name="actionModePoint">
@@ -353,7 +359,7 @@
     <string>Point</string>
    </property>
    <property name="toolTip">
-    <string>Point mode</string>
+    <string>Keypoint Skeleton (K) - K for Keypoint (CVAT and Label Studio standard).</string>
    </property>
   </action>
   <action name="actionModePolygon">
@@ -364,7 +370,7 @@
     <string>Polygon</string>
    </property>
    <property name="toolTip">
-    <string>Polygon mode</string>
+    <string>Polygon (P)</string>
    </property>
   </action>
   <action name="actionModeBrush">
@@ -375,7 +381,7 @@
     <string>Brush</string>
    </property>
    <property name="toolTip">
-    <string>Brush mode</string>
+    <string>Brush (B)</string>
    </property>
   </action>
   <action name="actionModeEraser">
@@ -386,7 +392,7 @@
     <string>Eraser</string>
    </property>
    <property name="toolTip">
-    <string>Eraser mode (use button arrow to set size)</string>
+    <string>Eraser (E)</string>
    </property>
   </action>
   <action name="actionModeSAM">
@@ -397,12 +403,15 @@
     <string>SAM</string>
    </property>
    <property name="toolTip">
-    <string>SAM mode</string>
+    <string>SAM (S)</string>
    </property>
   </action>
   <action name="actionExport">
    <property name="text">
     <string>Export...</string>
+   </property>
+   <property name="shortcut">
+    <string>Ctrl+E</string>
    </property>
   </action>
  </widget>

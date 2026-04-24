@@ -20,6 +20,7 @@ from simplylabel.annotation import (
     _default_category_color,
     _normalize_category_color,
 )
+from simplylabel.debug_trace import is_enabled as is_debug_trace_enabled
 from simplylabel.project import Project
 
 IMAGE_LIST_PAGE_SIZE = 200
@@ -27,6 +28,15 @@ IMAGE_PATH_ROLE = Qt.ItemDataRole.UserRole + 1
 CATEGORY_ID_ROLE = Qt.ItemDataRole.UserRole + 2
 CATEGORY_COLOR_ROLE = Qt.ItemDataRole.UserRole + 3
 ANNOTATION_KEY_ROLE = Qt.ItemDataRole.UserRole + 4
+_DEBUG_TRACE_COUNTER = 0
+
+
+def _debug_trace(message: str) -> None:
+    if not is_debug_trace_enabled():
+        return
+    global _DEBUG_TRACE_COUNTER
+    _DEBUG_TRACE_COUNTER += 1
+    print(f"[TRACE list {_DEBUG_TRACE_COUNTER:05d}] {message}", flush=True)
 
 
 class ImageListController:
@@ -117,6 +127,9 @@ class ImageListController:
 
     def _on_current_changed(self, current, previous) -> None:
         del previous
+        _debug_trace(
+            f"ImageListController._on_current_changed valid={current.isValid() if current is not None else False} row={current.row() if current is not None and current.isValid() else -1}"
+        )
         if self._on_selection_changed is None:
             return
 
@@ -125,6 +138,7 @@ class ImageListController:
             return
 
         path_value = self._model.data(current, IMAGE_PATH_ROLE)
+        _debug_trace(f"ImageListController._on_current_changed path_value={path_value!s}")
         if path_value:
             self._on_selection_changed(Path(path_value))
             return
@@ -213,8 +227,18 @@ class ModalityListController:
         self._model.itemChanged.connect(self._on_item_changed)
 
     def clear(self) -> None:
-        if self._model.rowCount() > 0:
+        if self._model.rowCount() <= 0:
+            return
+
+        previous_suppression = self._suppress_selection_changes
+        self._suppress_selection_changes = True
+        try:
+            selection_model = self._table_view.selectionModel()
+            if selection_model is not None:
+                selection_model.clearSelection()
             self._model.removeRows(0, self._model.rowCount())
+        finally:
+            self._suppress_selection_changes = previous_suppression
 
     def set_modalities(self, modalities: list[str], visibility_by_name: dict[str, bool]) -> None:
         self._suppress_changes = True
@@ -434,6 +458,39 @@ class CategoryListController:
 
         return self._category_id_for_row(source_index.row())
 
+    def select_category_id(self, category_id: int) -> bool:
+        source_row = -1
+        for row in range(self._model.rowCount()):
+            if self._category_id_for_row(row) == category_id:
+                source_row = row
+                break
+
+        if source_row < 0:
+            return False
+
+        source_index = self._model.index(source_row, 0)
+        if not source_index.isValid():
+            return False
+
+        proxy_index = self._proxy_model.mapFromSource(source_index)
+        if not proxy_index.isValid():
+            return False
+
+        selection_model = self._table_view.selectionModel()
+        if selection_model is None:
+            return False
+
+        self._table_view.setFocus(Qt.FocusReason.ShortcutFocusReason)
+        selection_model.setCurrentIndex(
+            proxy_index,
+            QItemSelectionModel.SelectionFlag.ClearAndSelect
+            | QItemSelectionModel.SelectionFlag.Rows
+            | QItemSelectionModel.SelectionFlag.Current,
+        )
+        self._table_view.selectRow(proxy_index.row())
+        self._table_view.scrollTo(proxy_index)
+        return True
+
     def _on_header_clicked(self, section: int) -> None:
         if section not in (1, 2):
             return
@@ -514,9 +571,22 @@ class AnnotationListController:
 
         self._model.itemChanged.connect(self._on_item_changed)
 
+    def _clear_selection_model_state(self) -> None:
+        selection_model = self._table_view.selectionModel()
+        if selection_model is not None:
+            selection_model.clear()
+
     def clear(self) -> None:
-        if self._model.rowCount() > 0:
+        if self._model.rowCount() <= 0:
+            return
+
+        previous_suppression = self._suppress_selection_changes
+        self._suppress_selection_changes = True
+        try:
+            self._clear_selection_model_state()
             self._model.removeRows(0, self._model.rowCount())
+        finally:
+            self._suppress_selection_changes = previous_suppression
 
     def set_rows(
         self,
@@ -545,7 +615,7 @@ class AnnotationListController:
 
         selection_model = self._table_view.selectionModel()
         if selection_model is not None:
-            selection_model.clearSelection()
+            self._clear_selection_model_state()
             requested_keys = [key for key in (selected_annotation_keys or []) if isinstance(key, str)]
             if requested_keys:
                 requested_key_set = set(requested_keys)
@@ -597,13 +667,20 @@ class AnnotationListController:
         self._table_view.sortByColumn(self._sort_section, self._sort_order)
 
     def _on_selection_changed_internal(self, *_: Any) -> None:
+        _debug_trace(
+            f"AnnotationListController._on_selection_changed_internal suppress={self._suppress_selection_changes}"
+        )
         if self._suppress_selection_changes:
             return
 
         if self._on_selection_changed is None:
             return
 
-        self._on_selection_changed(self._selected_annotation_key())
+        selected_key = self._selected_annotation_key()
+        _debug_trace(
+            f"AnnotationListController._on_selection_changed_internal selected_key={selected_key!s}"
+        )
+        self._on_selection_changed(selected_key)
 
     def _selected_annotation_key(self) -> str | None:
         keys = self.selected_annotation_keys()
@@ -633,6 +710,9 @@ class AnnotationListController:
         self._pressed_selected_keys = self.selected_annotation_keys()
         self._pressed_modifiers = QApplication.keyboardModifiers()
         self._pressed_clicked_key = None
+        _debug_trace(
+            f"AnnotationListController._on_table_pressed selected_keys={self._pressed_selected_keys!r} modifiers={self._pressed_modifiers!s}"
+        )
         if not index.isValid():
             return
         source_index = self._proxy_model.mapToSource(index)
@@ -642,9 +722,13 @@ class AnnotationListController:
         key_value = self._model.data(key_index, ANNOTATION_KEY_ROLE)
         if isinstance(key_value, str):
             self._pressed_clicked_key = key_value
+        _debug_trace(
+            f"AnnotationListController._on_table_pressed clicked_key={self._pressed_clicked_key!s}"
+        )
 
     def _on_table_clicked(self, _index: QModelIndex) -> None:
         clicked_key = self._pressed_clicked_key
+        _debug_trace(f"AnnotationListController._on_table_clicked clicked_key={clicked_key!s}")
         if not isinstance(clicked_key, str):
             return
         self.apply_click_selection(clicked_key, self._pressed_modifiers)
@@ -661,32 +745,41 @@ class AnnotationListController:
         return QModelIndex()
 
     def clear_selection(self) -> None:
-        selection_model = self._table_view.selectionModel()
-        if selection_model is not None:
-            selection_model.clearSelection()
+        self._clear_selection_model_state()
 
     def apply_click_selection(self, annotation_key: str | None, modifiers: Qt.KeyboardModifier) -> None:
+        _debug_trace(
+            f"AnnotationListController.apply_click_selection start key={annotation_key!s} modifiers={modifiers!s}"
+        )
         selection_model = self._table_view.selectionModel()
         if selection_model is None:
+            _debug_trace("AnnotationListController.apply_click_selection selection_model missing")
             return
 
         if annotation_key is None:
-            selection_model.clearSelection()
+            _debug_trace("AnnotationListController.apply_click_selection clear selection")
+            self._clear_selection_model_state()
             return
 
         proxy_index = self._proxy_index_for_annotation_key(annotation_key)
         if not proxy_index.isValid():
+            _debug_trace("AnnotationListController.apply_click_selection invalid proxy index")
             return
 
         selected_keys = self.selected_annotation_keys()
         has_ctrl = bool(modifiers & Qt.KeyboardModifier.ControlModifier)
         has_shift = bool(modifiers & Qt.KeyboardModifier.ShiftModifier)
+        _debug_trace(
+            f"AnnotationListController.apply_click_selection selected_keys_before={selected_keys!r} has_ctrl={has_ctrl} has_shift={has_shift}"
+        )
 
         if not has_ctrl and not has_shift:
             if len(selected_keys) == 1 and selected_keys[0] == annotation_key:
-                selection_model.clearSelection()
+                _debug_trace("AnnotationListController.apply_click_selection toggling off single-selected row")
+                self._clear_selection_model_state()
                 return
-            selection_model.clearSelection()
+            _debug_trace("AnnotationListController.apply_click_selection replacing selection")
+            self._clear_selection_model_state()
             selection_model.select(
                 proxy_index,
                 QItemSelectionModel.SelectionFlag.Select | QItemSelectionModel.SelectionFlag.Rows,
@@ -694,12 +787,14 @@ class AnnotationListController:
             return
 
         if has_ctrl and annotation_key in selected_keys:
+            _debug_trace("AnnotationListController.apply_click_selection ctrl-deselect")
             selection_model.select(
                 proxy_index,
                 QItemSelectionModel.SelectionFlag.Deselect | QItemSelectionModel.SelectionFlag.Rows,
             )
             return
 
+        _debug_trace("AnnotationListController.apply_click_selection additive select")
         selection_model.select(
             proxy_index,
             QItemSelectionModel.SelectionFlag.Select | QItemSelectionModel.SelectionFlag.Rows,

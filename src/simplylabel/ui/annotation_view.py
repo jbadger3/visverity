@@ -32,10 +32,22 @@ from PySide6.QtWidgets import (
     QStyleOptionGraphicsItem,
     QWidget,
 )
+from simplylabel.debug_trace import is_enabled as is_debug_trace_enabled
 
 
 class _MaskRasterBridge(QObject):
     raster_ready = Signal(str, int, object)
+
+
+_DEBUG_TRACE_COUNTER = 0
+
+
+def _debug_trace(message: str) -> None:
+    if not is_debug_trace_enabled():
+        return
+    global _DEBUG_TRACE_COUNTER
+    _DEBUG_TRACE_COUNTER += 1
+    print(f"[TRACE view {_DEBUG_TRACE_COUNTER:05d}] {message}", flush=True)
 
 
 def _build_mask_rgba(mask_array: np.ndarray, rgba_color: tuple[int, int, int, int]) -> np.ndarray:
@@ -128,6 +140,7 @@ class AnnotationView(QGraphicsView):
         self._brush_session_dirty = False
         self._eraser_drag_active = False
         self._eraser_drag_key: str | None = None
+        self._eraser_last_scene_pos: QPointF | None = None
         self._eraser_before_mask: np.ndarray | None = None
         self._eraser_work_mask: np.ndarray | None = None
         self._on_bbox_selected: Callable[[str | None, Qt.KeyboardModifier], None] | None = None
@@ -145,6 +158,7 @@ class AnnotationView(QGraphicsView):
         self._on_sam_point_prompt: Callable[[float, float, str], None] | None = None
         self._on_sam_box_prompt: Callable[[float, float, float, float], None] | None = None
         self._on_sam_commit_requested: Callable[[], None] | None = None
+        self._on_sam_reset_requested: Callable[[], None] | None = None
         self._suppress_select_release_once = False
         self._mask_raster_executor = ThreadPoolExecutor(max_workers=2)
         self._mask_raster_bridge = _MaskRasterBridge(self)
@@ -431,6 +445,20 @@ class AnnotationView(QGraphicsView):
             return
         self._ensure_brush_session(annotation_key)
 
+    def _schedule_annotation_selected(
+        self,
+        annotation_key: str | None,
+        modifiers: Qt.KeyboardModifier,
+    ) -> None:
+        callback = self._on_bbox_selected
+        if callback is None:
+            _debug_trace("_schedule_annotation_selected skipped (no callback)")
+            return
+        _debug_trace(
+            f"_schedule_annotation_selected key={annotation_key!s} modifiers={modifiers!s}"
+        )
+        callback(annotation_key, modifiers)
+
     class _ResizeHandle(QGraphicsRectItem):
         def __init__(self, owner: "AnnotationView._EditableBBoxItem", role: str) -> None:
             super().__init__(owner)
@@ -610,10 +638,11 @@ class AnnotationView(QGraphicsView):
             self._resize_role = None
             before = self._start_bbox
             after = self.current_bbox()
-            if self._on_selected is not None:
-                self._on_selected(self.annotation_key, QApplication.keyboardModifiers())
             if self._on_changed is not None and before != after:
                 self._on_changed(self.annotation_key, before, after)
+            callback = self._on_selected
+            if callback is not None:
+                callback(self.annotation_key, QApplication.keyboardModifiers())
 
         def itemChange(self, change, value):
             if change == QGraphicsItem.GraphicsItemChange.ItemSelectedHasChanged:
@@ -641,12 +670,13 @@ class AnnotationView(QGraphicsView):
             super().mouseReleaseEvent(event)
             if self._resizing:
                 return
-            if self._on_selected is not None:
-                self._on_selected(self.annotation_key, event.modifiers())
             before = self._start_bbox
             after = self.current_bbox()
             if self._on_changed is not None and before != after:
                 self._on_changed(self.annotation_key, before, after)
+            callback = self._on_selected
+            if callback is not None:
+                callback(self.annotation_key, event.modifiers())
 
     class _SelectablePolygonItem(QGraphicsPolygonItem):
         HANDLE_SIZE = 9.0
@@ -752,10 +782,11 @@ class AnnotationView(QGraphicsView):
 
             before = self._vertex_drag_start_points
             after = self._polygon_points()
-            if self._on_selected is not None:
-                self._on_selected(self.annotation_key, QApplication.keyboardModifiers())
             if self._on_changed is not None and before != after:
                 self._on_changed(before, after)
+            callback = self._on_selected
+            if callback is not None:
+                callback(self.annotation_key, QApplication.keyboardModifiers())
 
         def set_interactive(self, interactive: bool) -> None:
             self._interactive = interactive
@@ -780,8 +811,9 @@ class AnnotationView(QGraphicsView):
                 return
             if not self.isSelected():
                 self.setSelected(True)
-            if self._on_selected is not None:
-                self._on_selected(self.annotation_key, event.modifiers())
+            callback = self._on_selected
+            if callback is not None:
+                callback(self.annotation_key, event.modifiers())
 
     class _SelectableMaskItem(QGraphicsPixmapItem):
         def __init__(
@@ -815,8 +847,9 @@ class AnnotationView(QGraphicsView):
                 return
             if not self.isSelected():
                 self.setSelected(True)
-            if self._on_selected is not None:
-                self._on_selected(self.annotation_key, event.modifiers())
+            callback = self._on_selected
+            if callback is not None:
+                callback(self.annotation_key, event.modifiers())
 
         def paint(self, painter, option, widget=None) -> None:
             # Keep selection style driven by overlay coloring; suppress Qt's dotted selected frame.
@@ -825,7 +858,8 @@ class AnnotationView(QGraphicsView):
             super().paint(painter, opt, widget)
 
     def clear_image(self) -> None:
-        self._scene.clear()
+        _debug_trace("clear_image start")
+        self._replace_scene()
         self._pixmap_item = None
         self._overlay_items.clear()
         self._bbox_overlay_items.clear()
@@ -845,14 +879,15 @@ class AnnotationView(QGraphicsView):
         self._brush_session_dirty = False
         self._eraser_drag_active = False
         self._eraser_drag_key = None
+        self._eraser_last_scene_pos = None
         self._eraser_before_mask = None
         self._eraser_work_mask = None
         self._point_overlay_items.clear()
         self._point_overlay_state.clear()
         self._sam_prompt_overlay_items.clear()
         self._sam_prompt_overlay_state.clear()
-        self._clear_box_preview()
-        self._clear_polygon_preview()
+        self._box_preview_item = None
+        self._polygon_preview_item = None
         self._box_drag_active = False
         self._box_drag_start = None
         self._box_drag_current = None
@@ -860,9 +895,13 @@ class AnnotationView(QGraphicsView):
         self._polygon_hover_point = None
         self._manual_zoom = False
         self.resetTransform()
+        _debug_trace("clear_image end")
 
     def set_image(self, pixmap: QPixmap) -> None:
-        self._scene.clear()
+        _debug_trace(
+            f"set_image start width={pixmap.width()} height={pixmap.height()}"
+        )
+        self._replace_scene()
         self._pixmap_item = self._scene.addPixmap(pixmap)
         self._overlay_items.clear()
         self._bbox_overlay_items.clear()
@@ -882,14 +921,15 @@ class AnnotationView(QGraphicsView):
         self._brush_session_dirty = False
         self._eraser_drag_active = False
         self._eraser_drag_key = None
+        self._eraser_last_scene_pos = None
         self._eraser_before_mask = None
         self._eraser_work_mask = None
         self._point_overlay_items.clear()
         self._point_overlay_state.clear()
         self._sam_prompt_overlay_items.clear()
         self._sam_prompt_overlay_state.clear()
-        self._clear_box_preview()
-        self._clear_polygon_preview()
+        self._box_preview_item = None
+        self._polygon_preview_item = None
         self._box_drag_active = False
         self._box_drag_start = None
         self._box_drag_current = None
@@ -899,8 +939,10 @@ class AnnotationView(QGraphicsView):
         self._manual_zoom = False
         self.resetTransform()
         self._fit_scene()
+        _debug_trace("set_image end")
 
     def clear_overlays(self) -> None:
+        _debug_trace("clear_overlays start")
         for item in self._overlay_items:
             self._remove_scene_item(item)
         self._overlay_items.clear()
@@ -921,6 +963,7 @@ class AnnotationView(QGraphicsView):
         self._brush_session_dirty = False
         self._eraser_drag_active = False
         self._eraser_drag_key = None
+        self._eraser_last_scene_pos = None
         self._eraser_before_mask = None
         self._eraser_work_mask = None
         self._point_overlay_items.clear()
@@ -934,6 +977,7 @@ class AnnotationView(QGraphicsView):
         self._box_drag_current = None
         self._polygon_draw_points = []
         self._polygon_hover_point = None
+        _debug_trace("clear_overlays end")
 
     def __del__(self) -> None:
         try:
@@ -943,9 +987,21 @@ class AnnotationView(QGraphicsView):
 
     def _remove_scene_item(self, item: Any) -> None:
         try:
-            self._scene.removeItem(item)
+            owner_scene = item.scene() if hasattr(item, "scene") else None
+            if owner_scene is not None:
+                owner_scene.removeItem(item)
+            else:
+                self._scene.removeItem(item)
         except RuntimeError:
             pass
+
+    def _replace_scene(self) -> None:
+        old_scene = self._scene
+        new_scene = QGraphicsScene(self)
+        self._scene = new_scene
+        self.setScene(new_scene)
+        if old_scene is not None and old_scene is not new_scene:
+            old_scene.deleteLater()
 
     def _remove_scene_items(self, items: list[Any]) -> None:
         for item in items:
@@ -1012,6 +1068,7 @@ class AnnotationView(QGraphicsView):
         on_sam_point_prompt: Callable[[float, float, str], None] | None,
         on_sam_box_prompt: Callable[[float, float, float, float], None] | None,
         on_sam_commit_requested: Callable[[], None] | None,
+        on_sam_reset_requested: Callable[[], None] | None,
     ) -> None:
         self._on_bbox_selected = on_bbox_selected
         self._on_bbox_changed = on_bbox_changed
@@ -1024,6 +1081,7 @@ class AnnotationView(QGraphicsView):
         self._on_sam_point_prompt = on_sam_point_prompt
         self._on_sam_box_prompt = on_sam_box_prompt
         self._on_sam_commit_requested = on_sam_commit_requested
+        self._on_sam_reset_requested = on_sam_reset_requested
 
     def _is_selectable_annotation_item(self, item: Any) -> bool:
         current = item
@@ -1317,7 +1375,8 @@ class AnnotationView(QGraphicsView):
             pen.setCapStyle(Qt.PenCapStyle.SquareCap)
 
             fill_color = QColor(color)
-            fill_color.setAlpha(min(96, max(24, color.alpha() // 3)))
+            # For selected polygons, divide by 1.2; unselected by 1.5 - gentler to preserve slider responsiveness
+            fill_color.setAlpha(max(20, (color.alpha() * 5 // 6) if is_selected else (color.alpha() * 2 // 3)))
             brush = QBrush(fill_color)
 
             created_items: list[Any] = []
@@ -1417,7 +1476,8 @@ class AnnotationView(QGraphicsView):
             if bool(is_selected):
                 self._selected_mask_annotation_key = key
             fill_color = QColor(color)
-            fill_color.setAlpha(min(140, max(40, color.alpha() // (2 if is_selected else 3))))
+            # For selected masks, divide by 1.2; unselected by 1.5 - gentler to preserve slider responsiveness
+            fill_color.setAlpha(max(20, (color.alpha() * 5 // 6) if is_selected else (color.alpha() * 2 // 3)))
 
             state = (
                 int(id(cropped_mask)),
@@ -1561,7 +1621,7 @@ class AnnotationView(QGraphicsView):
             if isinstance(target_origin, tuple) and len(target_origin) == 2:
                 pixmap_item.setPos(float(target_origin[0]), float(target_origin[1]))
 
-    def _erase_mask_at(self, annotation_key: str, scene_pos: QPointF) -> bool:
+    def _erase_mask_at(self, annotation_key: str, scene_pos: QPointF, *, render: bool = True) -> bool:
         mask_array = self._eraser_work_mask
         if mask_array is None or mask_array.ndim != 2:
             return False
@@ -1590,8 +1650,37 @@ class AnnotationView(QGraphicsView):
             return False
 
         region[to_clear] = 0
-        self._render_mask_overlay(annotation_key, mask_array, (0.0, 0.0))
+        if render:
+            self._render_mask_overlay(annotation_key, mask_array, (0.0, 0.0))
+            self.viewport().update()
         return True
+
+    def _erase_mask_stroke(self, annotation_key: str, start_pos: QPointF, end_pos: QPointF) -> bool:
+        radius = max(1, int(self._eraser_size_px) // 2)
+        step = max(1.0, radius * 0.5)
+
+        x0 = float(start_pos.x())
+        y0 = float(start_pos.y())
+        x1 = float(end_pos.x())
+        y1 = float(end_pos.y())
+        dx = x1 - x0
+        dy = y1 - y0
+        distance = float((dx * dx + dy * dy) ** 0.5)
+        steps = max(1, int(distance / step))
+
+        changed = False
+        for idx in range(steps + 1):
+            t = float(idx) / float(steps)
+            point = QPointF(x0 + (dx * t), y0 + (dy * t))
+            if self._erase_mask_at(annotation_key, point, render=False):
+                changed = True
+
+        if changed:
+            mask_array = self._eraser_work_mask
+            if isinstance(mask_array, np.ndarray):
+                self._render_mask_overlay(annotation_key, mask_array, (0.0, 0.0))
+                self.viewport().update()
+        return changed
 
     def _paint_mask_at(self, annotation_key: str | None, scene_pos: QPointF) -> bool:
         mask_array = self._brush_session_mask
@@ -1634,15 +1723,18 @@ class AnnotationView(QGraphicsView):
             if not has_multi:
                 clicked_item = self.itemAt(event.position().toPoint())
                 clicked_key = self._annotation_key_for_item(clicked_item)
+                _debug_trace(
+                    f"mousePressEvent(select) clicked_key={clicked_key!s} item_type={type(clicked_item).__name__ if clicked_item is not None else 'None'}"
+                )
                 if clicked_key is None:
-                    if self._on_bbox_selected is not None:
-                        self._on_bbox_selected(None, modifiers)
+                    _debug_trace("mousePressEvent(select) -> clear selection")
+                    self._schedule_annotation_selected(None, modifiers)
                     self._suppress_select_release_once = True
                     event.accept()
                     return
                 if not self._is_selectable_annotation_item(clicked_item):
-                    if self._on_bbox_selected is not None:
-                        self._on_bbox_selected(clicked_key, modifiers)
+                    _debug_trace("mousePressEvent(select) non-selectable child -> select owning annotation")
+                    self._schedule_annotation_selected(clicked_key, modifiers)
                     self._suppress_select_release_once = True
                     event.accept()
                     return
@@ -1750,7 +1842,8 @@ class AnnotationView(QGraphicsView):
         self._eraser_before_mask = np.array(source_mask, dtype=np.uint8, copy=True)
         self._eraser_work_mask = np.array(source_mask, dtype=np.uint8, copy=True)
         scene_pos = self.mapToScene(event.position().toPoint())
-        self._erase_mask_at(key, scene_pos)
+        self._eraser_last_scene_pos = scene_pos
+        self._erase_mask_stroke(key, scene_pos, scene_pos)
         event.accept()
 
     def mouseMoveEvent(self, event) -> None:
@@ -1774,7 +1867,9 @@ class AnnotationView(QGraphicsView):
             return
         if self._tool_mode == "eraser" and self._eraser_drag_active and self._eraser_drag_key is not None:
             scene_pos = self.mapToScene(event.position().toPoint())
-            self._erase_mask_at(self._eraser_drag_key, scene_pos)
+            start_pos = self._eraser_last_scene_pos if isinstance(self._eraser_last_scene_pos, QPointF) else scene_pos
+            self._erase_mask_stroke(self._eraser_drag_key, start_pos, scene_pos)
+            self._eraser_last_scene_pos = scene_pos
             event.accept()
             return
         super().mouseMoveEvent(event)
@@ -1785,6 +1880,7 @@ class AnnotationView(QGraphicsView):
             and event.button() == Qt.MouseButton.LeftButton
             and self._suppress_select_release_once
         ):
+            _debug_trace("mouseReleaseEvent(select) suppressed due to pre-handled click")
             self._suppress_select_release_once = False
             event.accept()
             return
@@ -1823,6 +1919,8 @@ class AnnotationView(QGraphicsView):
             return
 
         if self._tool_mode != "eraser" or event.button() != Qt.MouseButton.LeftButton:
+            if self._tool_mode == "select" and event.button() == Qt.MouseButton.LeftButton:
+                _debug_trace("mouseReleaseEvent(select) forwarding to super")
             super().mouseReleaseEvent(event)
             return
 
@@ -1835,6 +1933,7 @@ class AnnotationView(QGraphicsView):
         after = self._eraser_work_mask
         self._eraser_drag_active = False
         self._eraser_drag_key = None
+        self._eraser_last_scene_pos = None
         self._eraser_before_mask = None
         self._eraser_work_mask = None
 
@@ -2047,6 +2146,16 @@ class AnnotationView(QGraphicsView):
         self._manual_zoom = True
 
     def keyPressEvent(self, event) -> None:
+        if self._tool_mode == "sam" and event.key() == Qt.Key.Key_Escape:
+            # Cancel an in-progress SAM box drag preview immediately.
+            self._box_drag_active = False
+            self._box_drag_start = None
+            self._box_drag_current = None
+            self._clear_box_preview()
+            if self._on_sam_reset_requested is not None:
+                self._on_sam_reset_requested()
+            event.accept()
+            return
         if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
             if self._on_sam_commit_requested is not None:
                 self._on_sam_commit_requested()

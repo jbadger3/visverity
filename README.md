@@ -18,6 +18,20 @@ Start the desktop app:
 simplylabel
 ```
 
+### Debug Tracing
+
+Enable trace logging for development with a CLI flag:
+
+```bash
+python -m simplylabel --debug-trace
+```
+
+You can also control this with an environment variable:
+
+```bash
+SIMPLYLABEL_DEBUG_TRACE=1 python -m simplylabel
+```
+
 ## Current status
 
 - Loads the main application window from `src/simplylabel/ui/main_window.ui`

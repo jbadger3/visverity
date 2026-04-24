@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import faulthandler
 import sys
 from functools import partial
 from pathlib import Path
@@ -12,6 +13,7 @@ import numpy as np
 from pycocotools import mask as coco_mask
 from PySide6.QtCore import (
     QObject,
+    QEvent,
     QEventLoop,
     QStandardPaths,
     QThread,
@@ -23,6 +25,7 @@ from PySide6.QtCore import (
 from PySide6.QtGui import QImage, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QApplication,
+    QLabel,
     QMainWindow,
     QMenu,
     QMessageBox,
@@ -60,6 +63,7 @@ from simplylabel.sam.sam2.sam2_models import SAM2_MODELS
 from simplylabel.state import AppState
 from simplylabel.undo_commands import DeleteImageAnnotationsCommand, ReplaceImageAnnotationsCommand
 from simplylabel.undo_manager import UndoManager
+from simplylabel.debug_trace import configure_from_argv, is_enabled as is_debug_trace_enabled
 
 
 IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".bmp", ".tif", ".tiff", ".webp"}
@@ -84,10 +88,164 @@ SAM_MODEL_OPTIONS = (SAM_MODEL_NO_SELECTION, *(model["display_name"] for model i
 SAM2_MODELS_BY_DISPLAY_NAME = {
     model["display_name"]: model for model in SAM2_MODELS.values()
 }
+CATEGORY_HOTKEY_SEQUENCE_TIMEOUT_MS = 2000
+_DEBUG_TRACE_COUNTER = 0
+
+
+def _debug_trace(message: str) -> None:
+    if not is_debug_trace_enabled():
+        return
+    global _DEBUG_TRACE_COUNTER
+    _DEBUG_TRACE_COUNTER += 1
+    print(f"[TRACE app {_DEBUG_TRACE_COUNTER:05d}] {message}", flush=True)
 
 
 class _CheckpointDownloadCanceled(Exception):
     pass
+
+
+class _CategoryNumpadHotkeyFilter(QObject):
+    def __init__(self, window: QMainWindow, app_state: AppState) -> None:
+        super().__init__(window)
+        self._window = window
+        self._app_state = app_state
+        self._digit_buffer = ""
+        self._available_ids_by_text: dict[str, int] = {}
+        self._timer = QTimer(self)
+        self._timer.setSingleShot(True)
+        self._timer.timeout.connect(self._clear_buffer)
+
+    def refresh_available_categories(self) -> None:
+        ids_by_text: dict[str, int] = {}
+        for category in (self._app_state.categories or []):
+            if not isinstance(category, dict):
+                continue
+            raw_id = category.get("id")
+            if isinstance(raw_id, int) and raw_id >= 0:
+                ids_by_text[str(raw_id)] = raw_id
+
+        self._available_ids_by_text = ids_by_text
+        if self._digit_buffer and not self._has_prefix(self._digit_buffer):
+            self._clear_buffer()
+
+    def eventFilter(self, watched: QObject, event: QEvent) -> bool:
+        del watched
+        if event.type() != QEvent.Type.KeyPress:
+            return False
+        if self._window is None or not self._window.isVisible():
+            return False
+
+        modifiers = event.modifiers()
+        if modifiers & (
+            Qt.KeyboardModifier.ControlModifier
+            | Qt.KeyboardModifier.AltModifier
+            | Qt.KeyboardModifier.MetaModifier
+        ):
+            return False
+
+        digit = self._digit_for_event(event)
+        if digit is None:
+            return False
+
+        if event.isAutoRepeat():
+            return True
+
+        buffer_active = self._timer.isActive() and bool(self._digit_buffer)
+        current_buffer = self._digit_buffer if buffer_active else ""
+        combined = f"{current_buffer}{digit}"
+
+        if self._select_if_exists(combined):
+            if self._has_longer_prefix(combined):
+                self._digit_buffer = combined
+                self._timer.start(CATEGORY_HOTKEY_SEQUENCE_TIMEOUT_MS)
+            else:
+                self._clear_buffer()
+            return True
+
+        if self._select_if_exists(digit):
+            if self._has_longer_prefix(digit):
+                self._digit_buffer = digit
+                self._timer.start(CATEGORY_HOTKEY_SEQUENCE_TIMEOUT_MS)
+            else:
+                self._clear_buffer()
+            return True
+
+        if self._has_prefix(combined):
+            self._digit_buffer = combined
+            self._timer.start(CATEGORY_HOTKEY_SEQUENCE_TIMEOUT_MS)
+            return True
+
+        if self._has_prefix(digit):
+            self._digit_buffer = digit
+            self._timer.start(CATEGORY_HOTKEY_SEQUENCE_TIMEOUT_MS)
+            return True
+
+        return False
+
+    def _clear_buffer(self) -> None:
+        self._digit_buffer = ""
+        self._timer.stop()
+
+    def _has_prefix(self, prefix: str) -> bool:
+        for category_id_text in self._available_ids_by_text:
+            if category_id_text.startswith(prefix):
+                return True
+        return False
+
+    def _has_longer_prefix(self, prefix: str) -> bool:
+        for category_id_text in self._available_ids_by_text:
+            if category_id_text.startswith(prefix) and len(category_id_text) > len(prefix):
+                return True
+        return False
+
+    def _select_if_exists(self, category_id_text: str) -> bool:
+        category_id = self._available_ids_by_text.get(category_id_text)
+        if category_id is None:
+            return False
+
+        controller = _ensure_categories_list_controller(self._window, self._app_state)
+        return controller.select_category_id(category_id)
+
+    @staticmethod
+    def _digit_for_event(event: QEvent) -> str | None:
+        event_text = event.text()
+        if len(event_text) == 1 and event_text.isdigit():
+            return event_text
+
+        key = int(event.key())
+        key_map: dict[int, str] = {
+            int(Qt.Key.Key_0): "0",
+            int(Qt.Key.Key_1): "1",
+            int(Qt.Key.Key_2): "2",
+            int(Qt.Key.Key_3): "3",
+            int(Qt.Key.Key_4): "4",
+            int(Qt.Key.Key_5): "5",
+            int(Qt.Key.Key_6): "6",
+            int(Qt.Key.Key_7): "7",
+            int(Qt.Key.Key_8): "8",
+            int(Qt.Key.Key_9): "9",
+        }
+        digit = key_map.get(key)
+        if digit is not None:
+            return digit
+
+        if not (event.modifiers() & Qt.KeyboardModifier.KeypadModifier):
+            return None
+
+        # NumLock-off keypad often emits navigation keys; map them back to digits.
+        keypad_nav_map: dict[int, str] = {
+            int(Qt.Key.Key_Insert): "0",
+            int(Qt.Key.Key_End): "1",
+            int(Qt.Key.Key_Down): "2",
+            int(Qt.Key.Key_PageDown): "3",
+            int(Qt.Key.Key_Left): "4",
+            int(Qt.Key.Key_Clear): "5",
+            int(Qt.Key.Key_Right): "6",
+            int(Qt.Key.Key_Home): "7",
+            int(Qt.Key.Key_Up): "8",
+            int(Qt.Key.Key_PageUp): "9",
+        }
+        return keypad_nav_map.get(key)
 
 
 class _CheckpointDownloadWorker(QObject):
@@ -178,18 +336,49 @@ class _CheckpointDownloadWorker(QObject):
 
 
 def _update_selected_image(window: QMainWindow, app_state: AppState, image_path: Path | None) -> None:
-    image_view = window.findChild(AnnotationView, "imageView")
-    if image_view is not None:
-        image_view.flush_brush_session()
-    annotation_controller_module._update_selected_image(
-        window,
-        app_state,
-        image_path,
-        refresh_annotation_visibility=_refresh_annotation_visibility,
+    _debug_trace(
+        f"_update_selected_image requested image_path={image_path!s} prev_selected={app_state.selected_image_path!s}"
     )
-    controller = getattr(window, "_sam2_controller", None)
-    if isinstance(controller, SAM2Controller):
-        controller.clear_prompts()
+    generation = int(getattr(window, "_image_update_generation", 0)) + 1
+    window._image_update_generation = generation
+    _debug_trace(f"_update_selected_image queued generation={generation}")
+
+    def _apply_selected_image_update(
+        expected_generation: int = generation,
+        selected_path: Path | None = image_path,
+    ) -> None:
+        if int(getattr(window, "_image_update_generation", 0)) != expected_generation:
+            _debug_trace(
+                f"_apply_selected_image_update skipped stale expected={expected_generation} current={int(getattr(window, '_image_update_generation', 0))}"
+            )
+            return
+
+        _debug_trace(
+            f"_apply_selected_image_update start generation={expected_generation} selected_path={selected_path!s}"
+        )
+
+        image_view = window.findChild(AnnotationView, "imageView")
+        if image_view is not None:
+            _debug_trace("_apply_selected_image_update flushing brush session")
+            image_view.flush_brush_session()
+
+        _debug_trace("_apply_selected_image_update calling annotation_controller._update_selected_image")
+        annotation_controller_module._update_selected_image(
+            window,
+            app_state,
+            selected_path,
+            refresh_annotation_visibility=_refresh_annotation_visibility,
+        )
+        _debug_trace("_apply_selected_image_update finished annotation_controller._update_selected_image")
+
+        controller = getattr(window, "_sam2_controller", None)
+        if isinstance(controller, SAM2Controller):
+            _debug_trace("_apply_selected_image_update clearing SAM prompts")
+            controller.clear_prompts()
+
+        _debug_trace("_apply_selected_image_update done")
+
+    QTimer.singleShot(0, _apply_selected_image_update)
 
 
 def _render_selected_image(window: QMainWindow, image_path: Path | None) -> None:
@@ -258,6 +447,20 @@ def _set_categories_in_state(
         ensure_categories_list_controller=_ensure_categories_list_controller,
         update_remove_category_button_state=_update_remove_category_button_state,
     )
+    _refresh_category_hotkeys(window)
+
+
+def _refresh_category_hotkeys(window: QMainWindow) -> None:
+    hotkey_filter = getattr(window, "_category_numpad_hotkey_filter", None)
+    if isinstance(hotkey_filter, _CategoryNumpadHotkeyFilter):
+        hotkey_filter.refresh_available_categories()
+
+
+def _wire_category_hotkeys(app: QApplication, window: QMainWindow, app_state: AppState) -> None:
+    hotkey_filter = _CategoryNumpadHotkeyFilter(window, app_state)
+    hotkey_filter.refresh_available_categories()
+    app.installEventFilter(hotkey_filter)
+    window._category_numpad_hotkey_filter = hotkey_filter
 
 
 def _next_category_id(categories: list[dict[str, Any]]) -> int:
@@ -269,11 +472,30 @@ def _visible_annotations_for_selected_image(app_state: AppState) -> list[tuple[s
 
 
 def _refresh_annotation_visibility(window: QMainWindow, app_state: AppState) -> None:
-    annotation_controller_module._refresh_annotation_visibility(
-        window,
-        app_state,
-        ensure_annotations_list_controller=_ensure_annotations_list_controller,
+    if bool(getattr(window, "_refresh_annotation_visibility_in_progress", False)):
+        _debug_trace("_refresh_annotation_visibility reentrant -> mark pending")
+        window._refresh_annotation_visibility_pending = True
+        return
+
+    window._refresh_annotation_visibility_pending = False
+    window._refresh_annotation_visibility_in_progress = True
+    _debug_trace(
+        f"_refresh_annotation_visibility start selected_image={app_state.selected_image_path!s} selected_annotation={app_state.selected_annotation_key!s}"
     )
+    try:
+        annotation_controller_module._refresh_annotation_visibility(
+            window,
+            app_state,
+            ensure_annotations_list_controller=_ensure_annotations_list_controller,
+        )
+    finally:
+        window._refresh_annotation_visibility_in_progress = False
+        _debug_trace("_refresh_annotation_visibility end")
+
+    if bool(getattr(window, "_refresh_annotation_visibility_pending", False)):
+        _debug_trace("_refresh_annotation_visibility scheduling pending refresh")
+        window._refresh_annotation_visibility_pending = False
+        QTimer.singleShot(0, lambda: _refresh_annotation_visibility(window, app_state))
 
 
 def _on_category_visibility_changed(
@@ -369,9 +591,13 @@ def _on_annotation_selected(
     app_state: AppState,
     annotation_key: str | None,
 ) -> None:
+    _debug_trace(
+        f"_on_annotation_selected start previous={app_state.selected_annotation_key!s} incoming={annotation_key!s}"
+    )
     previous_key = app_state.selected_annotation_key
     image_view = window.findChild(AnnotationView, "imageView")
     if image_view is not None and previous_key != annotation_key:
+        _debug_trace("_on_annotation_selected flushing brush session due to selection change")
         image_view.flush_brush_session()
 
     annotation_controller_module._on_annotation_selected(
@@ -380,9 +606,14 @@ def _on_annotation_selected(
         annotation_key,
         refresh_annotation_visibility=_refresh_annotation_visibility,
     )
+    _debug_trace(
+        f"_on_annotation_selected applied state selected_annotation={app_state.selected_annotation_key!s}"
+    )
 
     if image_view is not None and app_state.current_tool_mode == "brush":
+        _debug_trace("_on_annotation_selected preparing brush session")
         image_view.prepare_brush_session(annotation_key)
+    _debug_trace("_on_annotation_selected end")
 
 
 def _on_overlay_annotation_clicked(
@@ -392,8 +623,12 @@ def _on_overlay_annotation_clicked(
     modifiers: Qt.KeyboardModifier,
 ) -> None:
     del app_state
+    _debug_trace(
+        f"_on_overlay_annotation_clicked key={annotation_key!s} modifiers={modifiers!s}"
+    )
     controller = _ensure_annotations_list_controller(window)
     controller.apply_click_selection(annotation_key, modifiers)
+    _debug_trace("_on_overlay_annotation_clicked apply_click_selection done")
 
 
 def _allow_mask_tool_action(window: QMainWindow, show_popup: bool = True) -> bool:
@@ -633,6 +868,142 @@ def _extract_sam_best_mask(prediction: Any) -> np.ndarray | None:
         return None
 
     return np.array(best_mask > 0, dtype=np.uint8, copy=True)
+
+
+class _SAMModelInitWorker(QObject):
+    finished = Signal()
+    failed = Signal(str)
+
+    def __init__(self, controller: SAM2Controller) -> None:
+        super().__init__()
+        self._controller = controller
+
+    @Slot()
+    def run(self) -> None:
+        try:
+            self._controller.init_model()
+            self.finished.emit()
+        except Exception as exc:
+            self.failed.emit(str(exc))
+
+
+_SPINNER_FRAMES = ("⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏")
+
+
+def _get_or_create_sam_spinner(window: QMainWindow) -> QLabel:
+    sb = window.statusBar()
+    label = sb.findChild(QLabel, "_samLoadingSpinner")
+    if label is None:
+        label = QLabel(sb)  # child of status bar but NOT in its layout
+        label.setObjectName("_samLoadingSpinner")
+        label.setContentsMargins(2, 0, 6, 0)
+        label.setAutoFillBackground(True)
+        label.hide()
+    return label  # type: ignore[return-value]
+
+
+def _reposition_sam_spinner(window: QMainWindow) -> None:
+    sb = window.statusBar()
+    label = sb.findChild(QLabel, "_samLoadingSpinner")
+    if label is None or not label.isVisible():
+        return
+    label.adjustSize()
+    margin = 6
+    y = max(0, (sb.height() - label.height()) // 2)
+    label.move(margin, y)
+
+
+def _show_sam_loading_spinner(window: QMainWindow, message: str) -> None:
+    sb = window.statusBar()
+    label = _get_or_create_sam_spinner(window)
+    label.setProperty("_spinnerMessage", message)
+
+    timer = label.findChild(QTimer, "_samSpinnerTimer")
+    if timer is None:
+        timer = QTimer(label)
+        timer.setObjectName("_samSpinnerTimer")
+        timer.setInterval(80)
+        frame_state: list[int] = [0]
+
+        def _advance() -> None:
+            frame_state[0] = (frame_state[0] + 1) % len(_SPINNER_FRAMES)
+            msg = label.property("_spinnerMessage") or ""
+            label.setText(f"{_SPINNER_FRAMES[frame_state[0]]}  {msg}")
+            _reposition_sam_spinner(window)
+
+        timer.timeout.connect(_advance)
+
+    label.setText(f"{_SPINNER_FRAMES[0]}  {message}")
+    label.adjustSize()
+    margin = 6
+    y = max(0, (sb.height() - label.height()) // 2)
+    label.move(margin, y)
+    label.raise_()
+    label.show()
+    timer.start()
+
+
+def _hide_sam_loading_spinner(window: QMainWindow) -> None:
+    sb = window.statusBar()
+    label = sb.findChild(QLabel, "_samLoadingSpinner")
+    if label is not None:
+        timer = label.findChild(QTimer, "_samSpinnerTimer")
+        if timer is not None:
+            timer.stop()
+        label.hide()
+
+
+def _start_sam_model_init_async(
+    window: QMainWindow,
+    app_state: AppState,
+    controller: SAM2Controller,
+    model_name: str,
+) -> None:
+    _show_sam_loading_spinner(window, f"Loading SAM model: {model_name}…")
+
+    thread = QThread()
+    worker = _SAMModelInitWorker(controller)
+    worker.moveToThread(thread)
+
+    class _LoadBridge(QObject):
+        @Slot()
+        def on_finished(self) -> None:
+            window._sam2_controller = controller  # type: ignore[attr-defined]
+            window._sam2_controller_loading = False  # type: ignore[attr-defined]
+            window._sam2_load_bridge = None  # type: ignore[attr-defined]
+            window._sam2_load_thread = None  # type: ignore[attr-defined]
+            window._sam2_load_worker = None  # type: ignore[attr-defined]
+            _hide_sam_loading_spinner(window)
+            window.statusBar().showMessage(f"SAM model ready: {model_name}", 5000)
+            thread.quit()
+            self.deleteLater()
+
+        @Slot(str)
+        def on_failed(self, error_msg: str) -> None:
+            window._sam2_controller = None  # type: ignore[attr-defined]
+            window._sam2_controller_loading = False  # type: ignore[attr-defined]
+            window._sam2_load_bridge = None  # type: ignore[attr-defined]
+            window._sam2_load_thread = None  # type: ignore[attr-defined]
+            window._sam2_load_worker = None  # type: ignore[attr-defined]
+            _hide_sam_loading_spinner(window)
+            window.statusBar().clearMessage()
+            QMessageBox.critical(window, "SAM", f"Unable to load SAM 2 model:\n{error_msg}")
+            thread.quit()
+            self.deleteLater()
+
+    bridge = _LoadBridge()  # no parent — lives in the main thread
+    # Keep references on window to prevent Python GC from destroying them
+    # before the background thread finishes and signals are delivered.
+    window._sam2_load_bridge = bridge  # type: ignore[attr-defined]
+    window._sam2_load_thread = thread  # type: ignore[attr-defined]
+    window._sam2_load_worker = worker  # type: ignore[attr-defined]
+
+    thread.started.connect(worker.run)
+    worker.finished.connect(bridge.on_finished)
+    worker.failed.connect(bridge.on_failed)
+    thread.finished.connect(worker.deleteLater)
+    thread.finished.connect(thread.deleteLater)
+    thread.start()
 
 
 def _on_sam_point_prompt(
@@ -967,16 +1338,11 @@ def _commit_sam_preview_annotation(window: QMainWindow, app_state: AppState) -> 
 
 
 def _wire_sam_commit_shortcuts(window: QMainWindow, app_state: AppState) -> None:
-    enter_shortcut = QShortcut(QKeySequence(Qt.Key.Key_Return), window)
-    enter_shortcut.setContext(Qt.ShortcutContext.WindowShortcut)
-    enter_shortcut.activated.connect(lambda: _commit_sam_preview_annotation(window, app_state))
+    space_shortcut = QShortcut(QKeySequence(Qt.Key.Key_Space), window)
+    space_shortcut.setContext(Qt.ShortcutContext.WindowShortcut)
+    space_shortcut.activated.connect(lambda: _commit_sam_preview_annotation(window, app_state))
 
-    numpad_enter_shortcut = QShortcut(QKeySequence(Qt.Key.Key_Enter), window)
-    numpad_enter_shortcut.setContext(Qt.ShortcutContext.WindowShortcut)
-    numpad_enter_shortcut.activated.connect(lambda: _commit_sam_preview_annotation(window, app_state))
-
-    window._sam_commit_shortcut_enter = enter_shortcut
-    window._sam_commit_shortcut_numpad_enter = numpad_enter_shortcut
+    window._sam_commit_shortcut_space = space_shortcut
 
 
 def _delete_selected_annotations(window: QMainWindow, app_state: AppState) -> None:
@@ -1122,6 +1488,7 @@ def _set_active_project(context: AppContext, project: Project) -> None:
         ensure_annotations_list_controller=_ensure_annotations_list_controller,
         ensure_image_list_controller=_ensure_image_list_controller,
     )
+    _refresh_category_hotkeys(context.window)
 
 
 def _populate_open_recent_menu(
@@ -1405,13 +1772,18 @@ def _ensure_selected_sam_model_ready(window: QMainWindow, app_state: AppState) -
     if app_state.sam_model == SAM_MODEL_NO_SELECTION:
         QMessageBox.information(window, "SAM", "Select a SAM 2 model before using the SAM tool.")
         return False
+    if getattr(window, "_sam2_controller_loading", False):
+        window.statusBar().showMessage("SAM model is still loading, please wait…", 3000)
+        return False
     return _apply_sam_model_selection(window, app_state, app_state.sam_model)
 
 
 def _apply_sam_model_selection(window: QMainWindow, app_state: AppState, model_name: str) -> bool:
     previous_model_name = app_state.sam_model
     if model_name == SAM_MODEL_NO_SELECTION:
-        window._sam2_controller = None
+        window._sam2_controller = None  # type: ignore[attr-defined]
+        window._sam2_controller_loading = False  # type: ignore[attr-defined]
+        _hide_sam_loading_spinner(window)
         if previous_model_name != SAM_MODEL_NO_SELECTION:
             _reset_pending_sam_preview(window, app_state)
         return True
@@ -1444,15 +1816,12 @@ def _apply_sam_model_selection(window: QMainWindow, app_state: AppState, model_n
         config=model_config["config"],
         checkpoint_path=checkpoint_path,
     )
-    try:
-        controller.init_model()
-    except Exception as exc:
-        QMessageBox.critical(window, "SAM", f"Unable to load SAM 2 model:\n{exc}")
-        return False
 
-    window._sam2_controller = controller
+    window._sam2_controller = None  # type: ignore[attr-defined]
+    window._sam2_controller_loading = True  # type: ignore[attr-defined]
     if previous_model_name != model_name:
         _reset_pending_sam_preview(window, app_state)
+    _start_sam_model_init_async(window, app_state, controller, model_name)
     return True
 
 
@@ -1504,9 +1873,15 @@ def create_main_window() -> QMainWindow:
 
 
 def main() -> int:
+    sys.argv = configure_from_argv(sys.argv)
+
     app = QApplication.instance()
     if app is None:
         app = QApplication(sys.argv)
+
+    if is_debug_trace_enabled():
+        faulthandler.enable(all_threads=True)
+        _debug_trace("faulthandler enabled")
 
     app.setOrganizationName("DabblingBadgerLLC")
     app.setApplicationName("SimplyLabel")
@@ -1544,6 +1919,7 @@ def main() -> int:
     _wire_sam_commit_shortcuts(window, app_state)
     _wire_annotation_delete_shortcuts(window, app_state)
     _wire_category_buttons(window, app_state)
+    _wire_category_hotkeys(app, window, app_state)
 
     image_view = window.findChild(AnnotationView, "imageView")
     if image_view is not None:
@@ -1563,6 +1939,7 @@ def main() -> int:
             on_sam_point_prompt=partial(_on_sam_point_prompt, window, app_state),
             on_sam_box_prompt=partial(_on_sam_box_prompt, window, app_state),
             on_sam_commit_requested=partial(_commit_sam_preview_annotation, window, app_state),
+            on_sam_reset_requested=partial(_reset_pending_sam_preview, window, app_state),
         )
 
     _wire_display_settings_bindings(window, app_state)
