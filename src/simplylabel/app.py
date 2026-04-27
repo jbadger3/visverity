@@ -25,16 +25,20 @@ from PySide6.QtCore import (
 from PySide6.QtGui import QImage, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QApplication,
+    QInputDialog,
     QLabel,
     QMainWindow,
     QMenu,
     QMessageBox,
+    QPushButton,
     QProgressDialog,
 )
 
 from simplylabel.app_context import AppContext
 from simplylabel.annotation import (
     _annotation_visibility_key,
+    _category_id_value,
+    _category_label,
     _mask_array_to_coco_rle,
     _next_annotation_id,
 )
@@ -616,7 +620,137 @@ def _on_annotation_selected(
     if image_view is not None and app_state.current_tool_mode == "brush":
         _debug_trace("_on_annotation_selected preparing brush session")
         image_view.prepare_brush_session(annotation_key)
+    _update_change_annotation_category_button_state(window, app_state)
     _debug_trace("_on_annotation_selected end")
+
+
+def _update_change_annotation_category_button_state(window: QMainWindow, app_state: AppState) -> None:
+    button = window.findChild(QPushButton, "changeAnnotationCategoryButton")
+    if button is None:
+        return
+    button.setEnabled(isinstance(app_state.selected_annotation_key, str))
+
+
+def _set_all_annotations_visibility(window: QMainWindow, app_state: AppState, visible: bool) -> None:
+    annotations = [
+        annotation for annotation in (app_state.selected_image_annotations or []) if isinstance(annotation, dict)
+    ]
+    annotation_visibility = app_state.annotation_visibility or {}
+    for index, annotation in enumerate(annotations, start=1):
+        annotation_key = _annotation_visibility_key(annotation, index)
+        annotation_visibility[annotation_key] = visible
+    app_state.annotation_visibility = annotation_visibility
+    _refresh_annotation_visibility(window, app_state)
+
+
+def _show_all_annotations(window: QMainWindow, app_state: AppState) -> None:
+    _set_all_annotations_visibility(window, app_state, True)
+
+
+def _hide_all_annotations(window: QMainWindow, app_state: AppState) -> None:
+    _set_all_annotations_visibility(window, app_state, False)
+
+
+def _change_selected_annotation_category(window: QMainWindow, app_state: AppState) -> None:
+    selected_key = app_state.selected_annotation_key
+    if not isinstance(selected_key, str):
+        _update_change_annotation_category_button_state(window, app_state)
+        return
+
+    categories = [category for category in (app_state.categories or []) if isinstance(category, dict)]
+    category_options: list[tuple[str, int]] = []
+    for category in categories:
+        category_id = _category_id_value(category)
+        if category_id is None:
+            continue
+        category_label = _category_label(category, category_id)
+        category_options.append((f"{category_id}: {category_label}", int(category_id)))
+
+    if not category_options:
+        QMessageBox.information(window, "Change Category", "No categories are available.")
+        return
+
+    annotation_index = _find_selected_annotation_index(app_state, selected_key)
+    if annotation_index is None:
+        _update_change_annotation_category_button_state(window, app_state)
+        return
+
+    annotations = [
+        annotation for annotation in (app_state.selected_image_annotations or []) if isinstance(annotation, dict)
+    ]
+    if annotation_index < 0 or annotation_index >= len(annotations):
+        return
+
+    selected_annotation = annotations[annotation_index]
+    current_category_id = _category_id_value(selected_annotation)
+
+    labels = [option[0] for option in category_options]
+    selected_index = 0
+    for index, (_, category_id) in enumerate(category_options):
+        if current_category_id == category_id:
+            selected_index = index
+            break
+
+    selected_label, accepted = QInputDialog.getItem(
+        window,
+        "Change Category",
+        "Select a new category:",
+        labels,
+        selected_index,
+        False,
+    )
+    if not accepted:
+        return
+
+    selected_category_id: int | None = None
+    for label, category_id in category_options:
+        if label == selected_label:
+            selected_category_id = category_id
+            break
+    if selected_category_id is None or selected_category_id == current_category_id:
+        return
+
+    old_annotations = [dict(annotation) for annotation in annotations]
+    new_annotations = [dict(annotation) for annotation in annotations]
+    updated_annotation = dict(new_annotations[annotation_index])
+    updated_annotation["category_id"] = int(selected_category_id)
+    new_annotations[annotation_index] = updated_annotation
+    selected_annotation_key = app_state.selected_annotation_key
+
+    undo_manager = getattr(window, "undo_manager", None)
+    if undo_manager is not None:
+        command = ReplaceImageAnnotationsCommand(
+            window,
+            app_state,
+            old_annotations,
+            new_annotations,
+            selected_annotation_key,
+            selected_annotation_key,
+            _apply_annotations_snapshot,
+            description="Change Annotation Category",
+        )
+        undo_manager.push_command(command)
+        return
+
+    _apply_annotations_snapshot(window, app_state, new_annotations, selected_annotation_key)
+
+
+def _wire_annotation_buttons(window: QMainWindow, app_state: AppState) -> None:
+    show_all_button = window.findChild(QPushButton, "showAllAnnotationsButton")
+    if show_all_button is not None:
+        show_all_button.clicked.connect(lambda: _show_all_annotations(window, app_state))
+
+    hide_all_button = window.findChild(QPushButton, "hideAllAnnotationsButton")
+    if hide_all_button is not None:
+        hide_all_button.clicked.connect(lambda: _hide_all_annotations(window, app_state))
+
+    change_category_button = window.findChild(QPushButton, "changeAnnotationCategoryButton")
+    if change_category_button is not None:
+        change_category_button.clicked.connect(
+            lambda: _change_selected_annotation_category(window, app_state)
+        )
+
+    _update_change_annotation_category_button_state(window, app_state)
 
 
 
@@ -1934,6 +2068,7 @@ def main() -> int:
     _wire_sam_controls(window, app_state)
     _wire_sam_commit_shortcuts(window, app_state)
     _wire_annotation_delete_shortcuts(window, app_state)
+    _wire_annotation_buttons(window, app_state)
     _wire_category_buttons(window, app_state)
     _wire_category_hotkeys(app, window, app_state)
 
