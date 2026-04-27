@@ -150,6 +150,7 @@ class AnnotationView(QGraphicsView):
         self._on_polygon_changed: Callable[
             [str, list[list[tuple[float, float]]], list[list[tuple[float, float]]]], None
         ] | None = None
+        self._on_polygon_draw_start: Callable[[], bool] | None = None
         self._can_edit_mask: Callable[[], bool] | None = None
         self._on_mask_brushed: Callable[[str | None, np.ndarray | None, np.ndarray], str | None] | None = None
         self._on_mask_erased: Callable[[str, np.ndarray, np.ndarray], None] | None = None
@@ -1102,6 +1103,7 @@ class AnnotationView(QGraphicsView):
         on_mask_brushed: Callable[[str | None, np.ndarray | None, np.ndarray], str | None] | None,
         on_mask_erased: Callable[[str, np.ndarray, np.ndarray], None] | None,
         on_bbox_prompt: Callable[[float, float, float, float], None] | None,
+        on_polygon_draw_start: Callable[[], bool] | None,
         on_polygon_prompt: Callable[[list[tuple[float, float]]], None] | None,
         on_sam_point_prompt: Callable[[float, float, str], None] | None,
         on_sam_box_prompt: Callable[[float, float, float, float], None] | None,
@@ -1115,6 +1117,7 @@ class AnnotationView(QGraphicsView):
         self._on_mask_brushed = on_mask_brushed
         self._on_mask_erased = on_mask_erased
         self._on_bbox_prompt = on_bbox_prompt
+        self._on_polygon_draw_start = on_polygon_draw_start
         self._on_polygon_prompt = on_polygon_prompt
         self._on_sam_point_prompt = on_sam_point_prompt
         self._on_sam_box_prompt = on_sam_box_prompt
@@ -1876,6 +1879,10 @@ class AnnotationView(QGraphicsView):
                 event.accept()
                 return
             scene_pos = self._clamp_scene_position(self.mapToScene(event.position().toPoint()))
+            if not self._polygon_draw_points and self._on_polygon_draw_start is not None:
+                if not self._on_polygon_draw_start():
+                    event.accept()
+                    return
             finished, points = self._add_polygon_point(scene_pos)
             if finished and points is not None and self._on_polygon_prompt is not None:
                 self._on_polygon_prompt(points)

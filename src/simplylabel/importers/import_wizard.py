@@ -4,6 +4,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from PySide6.QtWidgets import (
+    QCheckBox,
     QFileDialog,
     QDialog,
     QDialogButtonBox,
@@ -41,6 +42,10 @@ class ImportWizardDialog(QDialog):
         source_layout.addWidget(self._coco_radio)
         layout.addRow("Import source:", source_widget)
 
+        self._copy_checkbox = QCheckBox("Copy images into project")
+        self._copy_checkbox.setChecked(False)
+        layout.addRow(self._copy_checkbox)
+
         buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
         )
@@ -54,6 +59,46 @@ class ImportWizardDialog(QDialog):
     @property
     def import_type(self) -> str:
         return "coco" if self._coco_radio.isChecked() else "raw_images"
+
+    @property
+    def should_copy_images(self) -> bool:
+        return self._copy_checkbox.isChecked()
+
+
+class DirectorySelectionDialog(QDialog):
+    """Simple dialog wrapper for selecting a directory."""
+
+    def __init__(
+        self,
+        parent=None,
+        title: str = "Select Folder",
+        initial_dir: str | None = None,
+    ) -> None:
+        super().__init__(parent)
+        self._selected_directory = ""
+        self._title = title
+        self._initial_dir = initial_dir if initial_dir else str(Path.home())
+        self._parent = parent
+
+    def exec(self) -> int:
+        selected_dir = QFileDialog.getExistingDirectory(
+            self._parent,
+            self._title,
+            self._initial_dir,
+            QFileDialog.Option.ShowDirsOnly,
+        )
+        
+        if not selected_dir:
+            return QDialog.DialogCode.Rejected
+        
+        self._selected_directory = selected_dir
+        return QDialog.DialogCode.Accepted
+
+    def selected_directory(self) -> str:
+        return self._selected_directory
+
+    def should_copy_images(self) -> bool:
+        return self._copy_checkbox.isChecked() if self._copy_checkbox else False
 
 
 def _on_raw_import_finished(
@@ -87,7 +132,6 @@ def _on_raw_import_finished(
     )
 
     ensure_image_list_controller(window, app_state).set_project(project)
-    update_selected_image(window, app_state, None)
     refresh_annotation_visibility(window, app_state)
 
 
@@ -134,13 +178,13 @@ def _on_coco_import_finished(
     )
 
     ensure_image_list_controller(window, app_state).set_project(project)
-    update_selected_image(window, app_state, None)
     refresh_annotation_visibility(window, app_state)
 
 
 def _import_raw_images(
     window: QMainWindow,
     app_state: AppState,
+    copy_images: bool,
     ensure_image_list_controller: Callable[[QMainWindow, AppState], Any],
     update_selected_image: Callable[[QMainWindow, AppState, Path | None], None],
     refresh_annotation_visibility: Callable[[QMainWindow, AppState], None],
@@ -150,25 +194,19 @@ def _import_raw_images(
         QMessageBox.information(window, "Import", "Open or create a project first.")
         return
 
-    source_dir = QFileDialog.getExistingDirectory(
+    dialog = DirectorySelectionDialog(
         window,
-        "Select Image Folder to Import",
-        str(Path.home()),
+        title="Select Image Folder to Import",
+        initial_dir=str(Path.home()),
     )
+    if dialog.exec() != QDialog.DialogCode.Accepted:
+        return
+
+    source_dir = dialog.selected_directory()
     if not source_dir:
         return
 
     source_root = Path(source_dir)
-    copy_decision = QMessageBox.question(
-        window,
-        "Import",
-        "Copy images into this project?\n\n"
-        "Yes: copy files into project-managed storage.\n"
-        "No: keep external references (default).",
-        QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-        QMessageBox.StandardButton.No,
-    )
-    copy_images = copy_decision == QMessageBox.StandardButton.Yes
 
     worker = RawImportWorker(project.path, source_root, copy_images)
     _run_import_worker(
@@ -188,6 +226,7 @@ def _import_raw_images(
 def _import_coco_dataset(
     window: QMainWindow,
     app_state: AppState,
+    copy_images: bool,
     set_categories_in_state: Callable[[QMainWindow, AppState, list[dict[str, Any]]], None],
     set_modalities_in_state: Callable[[QMainWindow, AppState, list[str]], None],
     ensure_image_list_controller: Callable[[QMainWindow, AppState], Any],
@@ -210,26 +249,19 @@ def _import_coco_dataset(
 
     coco_json_path = Path(annotation_path)
 
-    selected_images_root = QFileDialog.getExistingDirectory(
+    dialog = DirectorySelectionDialog(
         window,
-        "Select COCO Images Root",
-        str(coco_json_path.parent),
+        title="Select COCO Images Root",
+        initial_dir=str(coco_json_path.parent),
     )
+    if dialog.exec() != QDialog.DialogCode.Accepted:
+        return
+
+    selected_images_root = dialog.selected_directory()
     if not selected_images_root:
         return
 
     images_root = Path(selected_images_root)
-
-    copy_decision = QMessageBox.question(
-        window,
-        "Import",
-        "Copy images into this project?\n\n"
-        "Yes: copy files into project-managed storage.\n"
-        "No: keep external references (default).",
-        QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-        QMessageBox.StandardButton.No,
-    )
-    copy_images = copy_decision == QMessageBox.StandardButton.Yes
 
     worker = CocoImportWorker(project.path, coco_json_path, images_root, copy_images)
     _run_import_worker(
@@ -262,10 +294,13 @@ def _run_import_wizard(
     if dialog.exec() != QDialog.DialogCode.Accepted:
         return
 
+    copy_images = dialog.should_copy_images
+
     if dialog.import_type == "coco":
         _import_coco_dataset(
             window,
             app_state,
+            copy_images,
             set_categories_in_state,
             set_modalities_in_state,
             ensure_image_list_controller,
@@ -277,6 +312,7 @@ def _run_import_wizard(
     _import_raw_images(
         window,
         app_state,
+        copy_images,
         ensure_image_list_controller,
         update_selected_image,
         refresh_annotation_visibility,

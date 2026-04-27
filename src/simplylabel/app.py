@@ -1333,6 +1333,18 @@ def _polygon_area(points: list[tuple[float, float]]) -> float:
     return abs(area2) * 0.5
 
 
+def _on_polygon_draw_start(window: QMainWindow, app_state: AppState) -> bool:
+    if app_state.selected_image_path is None:
+        return False
+
+    selected_category_id = _ensure_categories_list_controller(window, app_state).selected_category_id()
+    if selected_category_id is None:
+        QMessageBox.information(window, "Polygon", "Please select a category for this annotation.")
+        return False
+
+    return True
+
+
 def _on_polygon_prompt(
     window: QMainWindow,
     app_state: AppState,
@@ -1341,12 +1353,11 @@ def _on_polygon_prompt(
     if app_state.selected_image_path is None:
         return
 
-    selected_category_id = _ensure_categories_list_controller(window, app_state).selected_category_id()
-    if selected_category_id is None:
-        QMessageBox.information(window, "Polygon", "Please select a category for this annotation.")
+    if len(points) < 3:
         return
 
-    if len(points) < 3:
+    selected_category_id = _ensure_categories_list_controller(window, app_state).selected_category_id()
+    if selected_category_id is None:
         return
 
     bbox = _polygon_bbox(points)
@@ -2028,6 +2039,7 @@ def main() -> int:
     app = QApplication.instance()
     if app is None:
         app = QApplication(sys.argv)
+    app.setStyle("Fusion") #enable automatic support for dark mode
 
     if is_debug_trace_enabled():
         faulthandler.enable(all_threads=True)
@@ -2086,6 +2098,7 @@ def main() -> int:
             on_mask_brushed=context.on_mask_brushed,
             on_mask_erased=context.on_mask_erased,
             on_bbox_prompt=partial(_on_bbox_prompt, window, app_state),
+            on_polygon_draw_start=partial(_on_polygon_draw_start, window, app_state),
             on_polygon_prompt=partial(_on_polygon_prompt, window, app_state),
             on_sam_point_prompt=partial(_on_sam_point_prompt, window, app_state),
             on_sam_box_prompt=partial(_on_sam_box_prompt, window, app_state),
