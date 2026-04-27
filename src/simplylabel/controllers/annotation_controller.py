@@ -513,6 +513,8 @@ def _on_annotation_selected(
     refresh_annotation_visibility(window, app_state)
 
 
+
+
 def _allow_mask_tool_action(
     window: QMainWindow,
     *,

@@ -107,9 +107,9 @@ def _annotation_id_value(payload: dict[str, Any], fallback: int) -> str:
 def _annotation_type(payload: dict[str, Any]) -> str:
     modality = _annotation_primary_modality(payload)
     if modality == "Segmentation (mask)":
-        return "segmentation_mask"
+        return "segmentation (mask)"
     if modality == "Segmentation (polygon)":
-        return "segmentation_polygon"
+        return "segmentation (poly)"
     if modality == "Keypoints":
         return "keypoints"
     if modality == "Bounding Box":

@@ -67,13 +67,21 @@ class ImageListController:
         self._offset = 0
         self._is_loading = False
         self._has_more = False
+        self._list_view.clearSelection()
+        self._list_view.setCurrentIndex(QModelIndex())
         self._model.clear()
+        if self._on_selection_changed is not None:
+            self._on_selection_changed(None)
 
     def set_project(self, project: Project | None) -> None:
+        if project is None:
+            self.clear()
+            return
+
         self._project = project
         self._offset = 0
         self._is_loading = False
-        self._has_more = project is not None
+        self._has_more = True
         self._model.clear()
         self.load_next_page()
         if self._model.rowCount() <= 0:
@@ -230,15 +238,15 @@ class ModalityListController:
         if self._model.rowCount() <= 0:
             return
 
-        previous_suppression = self._suppress_selection_changes
-        self._suppress_selection_changes = True
+        previous_suppression = self._suppress_changes
+        self._suppress_changes = True
         try:
             selection_model = self._table_view.selectionModel()
             if selection_model is not None:
                 selection_model.clearSelection()
             self._model.removeRows(0, self._model.rowCount())
         finally:
-            self._suppress_selection_changes = previous_suppression
+            self._suppress_changes = previous_suppression
 
     def set_modalities(self, modalities: list[str], visibility_by_name: dict[str, bool]) -> None:
         self._suppress_changes = True

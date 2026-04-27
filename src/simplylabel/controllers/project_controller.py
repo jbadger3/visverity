@@ -180,6 +180,42 @@ def _create_new_project(
     window.statusBar().showMessage(f"Created project: {project.path}", 5000)
 
 
+def _close_active_project(
+    context: AppContext,
+    *,
+    update_selected_image: Callable[[QMainWindow, Any, Path | None], None],
+    set_categories_in_state: Callable[[QMainWindow, Any, list[dict[str, Any]]], None],
+    set_modalities_in_state: Callable[[QMainWindow, Any, list[str]], None],
+    ensure_annotations_list_controller: Callable[[QMainWindow], Any],
+    ensure_image_list_controller: Callable[[QMainWindow, Any], Any],
+) -> None:
+    window = context.window
+    app_state = context.app_state
+    project = app_state.current_project
+
+    if project is None:
+        window.statusBar().showMessage("No project is currently open.", 3000)
+        return
+
+    closed_project_path = project.path
+    app_state.current_project = None
+
+    # Reuse image-selection cleanup for annotation + SAM transient state.
+    update_selected_image(window, app_state, None)
+    set_categories_in_state(window, app_state, [])
+    set_modalities_in_state(window, app_state, [])
+    ensure_annotations_list_controller(window).clear()
+    ensure_image_list_controller(window, app_state).clear()
+    app_state.is_dirty = False
+
+    undo_manager = getattr(window, "undo_manager", None)
+    if undo_manager is not None:
+        undo_manager.clear()
+
+    window.setWindowTitle("SimplyLabel")
+    window.statusBar().showMessage(f"Closed project: {closed_project_path}", 5000)
+
+
 def _wire_actions(
     context: AppContext,
     app: QApplication,
@@ -187,6 +223,7 @@ def _wire_actions(
     open_project: Callable[[AppContext], None],
     populate_open_recent_menu: Callable[[QMenu, AppContext], None],
     create_new_project: Callable[[AppContext], None],
+    close_active_project: Callable[[AppContext], None],
     set_categories_in_state: Callable[[QMainWindow, Any, list[dict[str, Any]]], None],
     set_modalities_in_state: Callable[[QMainWindow, Any, list[str]], None],
     ensure_image_list_controller: Callable[[QMainWindow, Any], Any],
@@ -216,6 +253,10 @@ def _wire_actions(
     action_new_project = window.findChild(QAction, "actionNew")
     if action_new_project is not None:
         action_new_project.triggered.connect(lambda: create_new_project(context))
+
+    action_close_project = window.findChild(QAction, "actionClose_project")
+    if action_close_project is not None:
+        action_close_project.triggered.connect(lambda: close_active_project(context))
 
     action_import = window.findChild(QAction, "actionImport")
     if action_import is not None:

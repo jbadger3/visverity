@@ -597,8 +597,11 @@ def _on_annotation_selected(
     previous_key = app_state.selected_annotation_key
     image_view = window.findChild(AnnotationView, "imageView")
     if image_view is not None and previous_key != annotation_key:
-        _debug_trace("_on_annotation_selected flushing brush session due to selection change")
-        image_view.flush_brush_session()
+        if app_state.current_tool_mode == "brush" and image_view.is_brush_drag_active():
+            _debug_trace("_on_annotation_selected skipping brush flush during active brush drag")
+        else:
+            _debug_trace("_on_annotation_selected flushing brush session due to selection change")
+            image_view.flush_brush_session()
 
     annotation_controller_module._on_annotation_selected(
         window,
@@ -614,6 +617,7 @@ def _on_annotation_selected(
         _debug_trace("_on_annotation_selected preparing brush session")
         image_view.prepare_brush_session(annotation_key)
     _debug_trace("_on_annotation_selected end")
+
 
 
 def _on_overlay_annotation_clicked(
@@ -1535,6 +1539,17 @@ def _create_new_project(context: AppContext) -> None:
     )
 
 
+def _close_active_project(context: AppContext) -> None:
+    project_controller_module._close_active_project(
+        context,
+        update_selected_image=_update_selected_image,
+        set_categories_in_state=_set_categories_in_state,
+        set_modalities_in_state=_set_modalities_in_state,
+        ensure_annotations_list_controller=_ensure_annotations_list_controller,
+        ensure_image_list_controller=_ensure_image_list_controller,
+    )
+
+
 def _wire_actions(app: QApplication, context: AppContext) -> None:
     project_controller_module._wire_actions(
         context,
@@ -1542,6 +1557,7 @@ def _wire_actions(app: QApplication, context: AppContext) -> None:
         open_project=_open_project,
         populate_open_recent_menu=_populate_open_recent_menu,
         create_new_project=_create_new_project,
+        close_active_project=_close_active_project,
         set_categories_in_state=_set_categories_in_state,
         set_modalities_in_state=_set_modalities_in_state,
         ensure_image_list_controller=_ensure_image_list_controller,

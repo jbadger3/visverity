@@ -25,6 +25,10 @@ from PySide6.QtWidgets import (
 from simplylabel.state import AppState
 
 
+TOOL_SIZE_MIN = 1
+TOOL_SIZE_MAX = 120
+
+
 def _wire_tool_mode_actions(
     window: QMainWindow,
     app_state: AppState,
@@ -137,7 +141,7 @@ def _wire_eraser_size_selector(
     if toolbar is None or eraser_action is None:
         return
 
-    current_size = max(4, int(app_state.eraser_size_px))
+    current_size = max(TOOL_SIZE_MIN, min(TOOL_SIZE_MAX, int(app_state.eraser_size_px)))
     app_state.eraser_size_px = current_size
 
     menu = QMenu(window)
@@ -150,8 +154,8 @@ def _wire_eraser_size_selector(
     label = QLabel("Eraser Size", row)
     value_label = QLabel(row)
     slider = QSlider(Qt.Orientation.Horizontal, row)
-    slider.setRange(4, 256)
-    slider.setSingleStep(2)
+    slider.setRange(TOOL_SIZE_MIN, TOOL_SIZE_MAX)
+    slider.setSingleStep(1)
     slider.setPageStep(8)
     slider.setValue(current_size)
     row_layout.addWidget(label)
@@ -163,7 +167,7 @@ def _wire_eraser_size_selector(
     menu.addAction(row_action)
 
     def _apply_eraser_size(size: int) -> None:
-        clamped = max(4, int(size))
+        clamped = max(TOOL_SIZE_MIN, min(TOOL_SIZE_MAX, int(size)))
         app_state.eraser_size_px = clamped
         value_label.setText(f"Diameter: {clamped}px")
         eraser_action.setToolTip(
@@ -200,7 +204,7 @@ def _wire_brush_size_selector(
     if toolbar is None or brush_action is None:
         return
 
-    current_size = max(4, int(app_state.brush_size_px))
+    current_size = max(TOOL_SIZE_MIN, min(TOOL_SIZE_MAX, int(app_state.brush_size_px)))
     app_state.brush_size_px = current_size
 
     menu = QMenu(window)
@@ -213,8 +217,8 @@ def _wire_brush_size_selector(
     label = QLabel("Brush Size", row)
     value_label = QLabel(row)
     slider = QSlider(Qt.Orientation.Horizontal, row)
-    slider.setRange(4, 256)
-    slider.setSingleStep(2)
+    slider.setRange(TOOL_SIZE_MIN, TOOL_SIZE_MAX)
+    slider.setSingleStep(1)
     slider.setPageStep(8)
     slider.setValue(current_size)
     row_layout.addWidget(label)
@@ -226,7 +230,7 @@ def _wire_brush_size_selector(
     menu.addAction(row_action)
 
     def _apply_brush_size(size: int) -> None:
-        clamped = max(4, int(size))
+        clamped = max(TOOL_SIZE_MIN, min(TOOL_SIZE_MAX, int(size)))
         app_state.brush_size_px = clamped
         value_label.setText(f"Diameter: {clamped}px")
         brush_action.setToolTip(

@@ -8,6 +8,10 @@ from PySide6.QtWidgets import QCheckBox, QMainWindow, QSlider
 from simplylabel.state import AppState
 
 
+TOOL_SIZE_MIN = 1
+TOOL_SIZE_MAX = 120
+
+
 def _save_setting(key: str, value: Any) -> None:
     settings = QSettings()
     settings.setValue(key, value)
@@ -85,14 +89,14 @@ def _restore_application_settings(
         app_state.eraser_size_px,
         type=int,
     )
-    app_state.eraser_size_px = max(4, int(eraser_size))
+    app_state.eraser_size_px = max(TOOL_SIZE_MIN, min(TOOL_SIZE_MAX, int(eraser_size)))
 
     brush_size = settings.value(
         settings_brush_size,
         app_state.brush_size_px,
         type=int,
     )
-    app_state.brush_size_px = max(4, int(brush_size))
+    app_state.brush_size_px = max(TOOL_SIZE_MIN, min(TOOL_SIZE_MAX, int(brush_size)))
 
     sam_model = settings.value(
         settings_sam_model,
