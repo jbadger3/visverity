@@ -1,4 +1,4 @@
-# simplylabel
+# visverity
 
 Cross platform computer vision labeling tool.
 
@@ -7,7 +7,7 @@ Cross platform computer vision labeling tool.
 Install in editable mode so the CLI command is available:
 
 ```bash
-/home/jonathan/.pyenv/versions/3.13.3/bin/python -m pip install -e .
+python -m pip install -e .
 ```
 
 ## Run
@@ -15,27 +15,49 @@ Install in editable mode so the CLI command is available:
 Start the desktop app:
 
 ```bash
-simplylabel
+visverity
 ```
+
+## Build a standalone executable (PyInstaller)
+
+Build from the project root after installing dependencies:
+
+```bash
+python -m PyInstaller \
+	--noconfirm \
+	--clean \
+	--windowed \
+	--onefolder \
+	--name VisVerity \
+	--collect-data visverity \
+	src/visverity/__main__.py
+```
+
+Output files are written to:
+
+- `dist/visverity` (Linux/macOS)
+- `dist/visverity.exe` (Windows)
+
+Optional: for easier debugging during packaging, remove `--onefile` to produce a folder-based build in `dist/`.
 
 ### Debug Tracing
 
 Enable trace logging for development with a CLI flag:
 
 ```bash
-python -m simplylabel --debug-trace
+python -m visverity --debug-trace
 ```
 
 You can also control this with an environment variable:
 
 ```bash
-SIMPLYLABEL_DEBUG_TRACE=1 python -m simplylabel
+VISVERITY_DEBUG_TRACE=1 python -m visverity
 ```
 
 ## Current status
 
-- Loads the main application window from `src/simplylabel/ui/main_window.ui`
-- Package entry point is wired to `simplylabel.app:main`
+- Loads the main application window from `src/visverity/ui/main_window.ui`
+- Package entry point is wired to `visverity.app:main`
 
 ## Loading the Qt Widgets Designer
 
