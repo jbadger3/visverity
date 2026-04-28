@@ -1788,7 +1788,7 @@ def _sam2_license_path() -> Path:
 
 
 def _sam2_checkpoint_path(model_config: dict[str, Any]) -> Path:
-    checkpoint_name = Path(urlparse(model_config["pt_url"]).path).name
+    checkpoint_name = Path(urlparse(model_config["onnx_url"]).path).name
     if not checkpoint_name:
         raise ValueError("Unable to determine checkpoint file name from model URL")
 
@@ -1806,7 +1806,7 @@ def _ensure_sam2_checkpoint_available(window: QMainWindow, model_config: dict[st
     if checkpoint_path.exists():
         return checkpoint_path
 
-    checkpoint_url = str(model_config.get("pt_url", "")).strip()
+    checkpoint_url = str(model_config.get("onnx_url", "")).strip()
     if not checkpoint_url:
         QMessageBox.critical(window, "SAM", "Model checkpoint URL is missing.")
         return None
