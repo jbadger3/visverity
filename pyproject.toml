@@ -10,9 +10,14 @@ readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [
     "PySide6>=6.7",
+    "numpy>=1.26",
     "pycocotools>=2.0.7",
-    "onnxruntime-gpu>=1.20.0",
-    "pyinstaller>=6.20.0"
+    "onnxruntime-gpu>=1.20.0"
+]
+
+[project.optional-dependencies]
+build = [
+    "briefcase>=0.3.26"
 ]
 
 [project.scripts]
@@ -26,3 +31,34 @@ where = ["src"]
 
 [tool.setuptools.package-data]
 visverity = ["ui/*.ui", "resources/*.qrc", "resources/icons/*.svg", "resources_rc.py"]
+
+[tool.briefcase]
+project_name = "VisVerity"
+bundle = "com.dabblingbadger.visverity"
+version = "0.1.0"
+url = "https://example.com/visverity"
+license.text = "Proprietary"
+author = "VisVerity"
+author_email = "dabblingbadger@gmail.com"
+
+[tool.briefcase.app.visverity]
+formal_name = "VisVerity"
+description = "Cross platform computer vision labeling tool"
+long_description = ""
+console_app = false
+sources = ["src/visverity"]
+requires = [
+    "PySide6>=6.7",
+    "numpy>=1.26",
+    "pycocotools>=2.0.7",
+    "onnxruntime-gpu>=1.20.0"
+]
+
+[tool.briefcase.app.visverity.macOS]
+requires = []
+
+[tool.briefcase.app.visverity.linux]
+requires = []
+
+[tool.briefcase.app.visverity.windows]
+requires = []
