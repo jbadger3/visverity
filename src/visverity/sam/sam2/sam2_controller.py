@@ -1,32 +1,180 @@
 from __future__ import annotations
 
+import ctypes
+import os
+import traceback
 from pathlib import Path
 from typing import Any
 
 import numpy as np
+
+from visverity.debug_trace import is_enabled as is_debug_trace_enabled
 
 
 PointPrompt = tuple[float, float]
 BoxPrompt = tuple[float, float, float, float]
 PointLabel = str
 
+_DEBUG_TRACE_COUNTER = 0
+
+
+def _debug_trace(message: str) -> None:
+    if not is_debug_trace_enabled():
+        return
+    global _DEBUG_TRACE_COUNTER
+    _DEBUG_TRACE_COUNTER += 1
+    print(f"[TRACE sam2 {_DEBUG_TRACE_COUNTER:05d}] {message}", flush=True)
+
+
+def _describe_debug_value(name: str, value: Any) -> str:
+    if value is None:
+        return f"{name}=None"
+    if isinstance(value, np.ndarray):
+        return f"{name}=ndarray shape={value.shape} dtype={value.dtype}"
+    if isinstance(value, dict):
+        preview_keys = list(value.keys())[:6]
+        return f"{name}=dict len={len(value)} keys={preview_keys}"
+    if isinstance(value, (list, tuple)):
+        return f"{name}={type(value).__name__} len={len(value)}"
+
+    shape = getattr(value, "shape", None)
+    dtype = getattr(value, "dtype", None)
+    if shape is not None or dtype is not None:
+        return f"{name}={type(value).__name__} shape={shape} dtype={dtype}"
+
+    return f"{name}={type(value).__name__} value={value!r}"
+
+
+def _describe_array_min_max(name: str, value: Any) -> str:
+    try:
+        array = np.asarray(value)
+    except Exception:
+        return f"{name}_min_max=unavailable"
+
+    if array.size == 0:
+        return f"{name}_min_max=empty"
+
+    return (
+        f"{name}_min={float(np.min(array)):.6f} "
+        f"{name}_max={float(np.max(array)):.6f}"
+    )
+
+
+def _looks_like_mask_tensor(value: Any) -> bool:
+    try:
+        array = np.asarray(value)
+    except Exception:
+        return False
+    return array.ndim >= 3
+
+
+def _looks_like_score_tensor(value: Any) -> bool:
+    try:
+        array = np.asarray(value)
+    except Exception:
+        return False
+    return array.ndim <= 2
+
+
+def _prepend_env_path(var_name: str, paths: list[Path]) -> None:
+    existing_parts = [part for part in os.environ.get(var_name, "").split(os.pathsep) if part]
+    existing_set = set(existing_parts)
+    new_parts = [str(path) for path in paths if str(path) not in existing_set]
+    if new_parts:
+        os.environ[var_name] = os.pathsep.join(new_parts + existing_parts)
+
+
+def _packaged_nvidia_lib_dirs(extra_packages_dir: Path) -> list[Path]:
+    nvidia_root = extra_packages_dir / "nvidia"
+    if not nvidia_root.is_dir():
+        return []
+    return sorted(path for path in nvidia_root.glob("*/lib") if path.is_dir())
+
+
+def _preload_packaged_nvidia_runtime_libraries(extra_packages_dir: Path) -> None:
+    lib_dirs = _packaged_nvidia_lib_dirs(extra_packages_dir)
+    if not lib_dirs:
+        _debug_trace(f"No packaged NVIDIA lib directories found under {extra_packages_dir}")
+        return
+
+    # PATH helps subprocesses and some toolchains; LD_LIBRARY_PATH documents the
+    # intended runtime search roots for diagnostics. The actual fix is preloading
+    # the packaged shared objects into the current process before ORT loads CUDA.
+    _prepend_env_path("PATH", lib_dirs)
+    _prepend_env_path("LD_LIBRARY_PATH", lib_dirs)
+
+    rtld_global = getattr(os, "RTLD_GLOBAL", 0)
+    rtld_now = getattr(os, "RTLD_NOW", 0)
+    load_mode = rtld_global | rtld_now
+    preload_patterns = [
+        "libcudart.so*",
+        "libcublasLt.so*",
+        "libcublas.so*",
+        "libnvrtc.so*",
+        "libcudnn.so*",
+        "libcudnn_*.so*",
+    ]
+
+    loaded: set[Path] = set()
+    for pattern in preload_patterns:
+        for lib_dir in lib_dirs:
+            for library_path in sorted(lib_dir.glob(pattern)):
+                if library_path in loaded or not library_path.is_file():
+                    continue
+                try:
+                    ctypes.CDLL(str(library_path), mode=load_mode)
+                    loaded.add(library_path)
+                except OSError as exc:
+                    _debug_trace(f"Failed to preload packaged library {library_path}: {exc}")
+
+
+def _preload_ort_gpu_libraries(ort: Any) -> None:
+    extra_packages = os.environ.get("VISVERITY_SAM2_EXTRA_PACKAGES", "").strip()
+    if extra_packages:
+        _debug_trace(f"ORT preload using extra_packages directory: {extra_packages}")
+        _preload_packaged_nvidia_runtime_libraries(Path(extra_packages))
+        try:
+            ort.preload_dlls(directory=extra_packages)
+            return
+        except TypeError:
+            # Older ORT builds may not support the directory kwarg.
+            _debug_trace("ORT preload_dlls(directory=...) unsupported; using default preload")
+        except Exception as exc:
+            _debug_trace(f"ORT preload_dlls(directory=...) failed: {exc}")
+
+    ort.preload_dlls()
+
 
 class SAM2Controller:
-    def __init__(self, config: str, checkpoint_path: Path) -> None:
+    def __init__(self, config: str, encoder_checkpoint_path: Path, decoder_checkpoint_path: Path) -> None:
         self.config = config
-        self.checkpoint_path = checkpoint_path
+        self.encoder_checkpoint_path = encoder_checkpoint_path
+        self.decoder_checkpoint_path = decoder_checkpoint_path
+        self.encoder_model: Any | None = None
+        self.decoder_model: Any | None = None
+        # Backward-compatible alias used by app-level readiness checks.
         self.model: Any | None = None
         self.current_image: Any | None = None
         self.point_prompts: list[PointPrompt] = []
         self.point_prompt_labels: list[PointLabel] = []
         self.box_prompts: list[BoxPrompt] = []
 
-    def set_model(self, config: str, checkpoint_path: Path) -> bool | None:
-        if self.config == config and self.checkpoint_path == checkpoint_path:
+    def set_model(
+        self,
+        config: str,
+        encoder_checkpoint_path: Path,
+        decoder_checkpoint_path: Path,
+    ) -> bool | None:
+        if (
+            self.config == config
+            and self.encoder_checkpoint_path == encoder_checkpoint_path
+            and self.decoder_checkpoint_path == decoder_checkpoint_path
+        ):
             return None
 
         self.config = config
-        self.checkpoint_path = checkpoint_path
+        self.encoder_checkpoint_path = encoder_checkpoint_path
+        self.decoder_checkpoint_path = decoder_checkpoint_path
         return self.init_model()
 
     def init_model(self) -> bool:
@@ -41,30 +189,41 @@ class SAM2Controller:
         if not configured_providers:
             configured_providers = ["CPUExecutionProvider"]
 
-        try:
-            self.model = ort.InferenceSession(str(self.checkpoint_path), providers=configured_providers)
-        except Exception as exc:
-            if configured_providers != ["CPUExecutionProvider"]:
-                try:
-                    self.model = ort.InferenceSession(
-                        str(self.checkpoint_path),
-                        providers=["CPUExecutionProvider"],
-                    )
-                except Exception as cpu_exc:
-                    self.model = None
-                    raise RuntimeError(
-                        "Failed to initialize ONNX model "
-                        f"with checkpoint '{self.checkpoint_path}'. "
-                        f"CUDA attempt failed: {exc}; CPU fallback failed: {cpu_exc}"
-                    ) from cpu_exc
-            else:
-                self.model = None
+        def _create_session(checkpoint_path: Path, checkpoint_label: str) -> Any:
+            try:
+                # Preload GPU support libraries before provider initialization.
+                _preload_ort_gpu_libraries(ort)
+                return ort.InferenceSession(str(checkpoint_path), providers=configured_providers)
+            except Exception as exc:
+                if configured_providers != ["CPUExecutionProvider"]:
+                    try:
+                        return ort.InferenceSession(
+                            str(checkpoint_path),
+                            providers=["CPUExecutionProvider"],
+                        )
+                    except Exception as cpu_exc:
+                        raise RuntimeError(
+                            "Failed to initialize ONNX model "
+                            f"for {checkpoint_label} with checkpoint '{checkpoint_path}'. "
+                            f"CUDA attempt failed: {exc}; CPU fallback failed: {cpu_exc}"
+                        ) from cpu_exc
+
                 raise RuntimeError(
                     "Failed to initialize ONNX model "
-                    f"with checkpoint '{self.checkpoint_path}': {exc}"
+                    f"for {checkpoint_label} with checkpoint '{checkpoint_path}': {exc}"
                 ) from exc
 
-        return self.model is not None
+        try:
+            self.encoder_model = _create_session(self.encoder_checkpoint_path, "encoder")
+            self.decoder_model = _create_session(self.decoder_checkpoint_path, "decoder")
+            self.model = self.decoder_model
+        except Exception:
+            self.encoder_model = None
+            self.decoder_model = None
+            self.model = None
+            raise
+
+        return self.encoder_model is not None and self.decoder_model is not None
 
     def add_point_prompt(self, point: PointPrompt, label: PointLabel) -> None:
         normalized_label = label.strip().lower()
@@ -90,97 +249,261 @@ class SAM2Controller:
 
     def set_current_image(self, image: Any) -> None:
         self.current_image = image
+        self._original_image_height: int = 0
+        self._original_image_width: int = 0
+        self._preprocess_scale: float = 1.0
+        self._preprocess_pad_x: int = 0
+        self._preprocess_pad_y: int = 0
+        self._preprocess_resized_height: int = 0
+        self._preprocess_resized_width: int = 0
 
-    @staticmethod
-    def _prepare_image_input(image: Any, expected_rank: int | None) -> np.ndarray:
-        image_array = np.asarray(image)
+    # SAM2 encoder expects images resized to this square side length.
+    _ENCODER_IMAGE_SIZE: int = 1024
+
+    def _run_encoder(self) -> dict[str, np.ndarray]:
+        if self.encoder_model is None:
+            raise RuntimeError("Encoder ONNX model has not been initialized")
+        if self.current_image is None:
+            raise RuntimeError("No current image has been set")
+
+        image_array = np.asarray(self.current_image)
+        _debug_trace(_describe_debug_value("current_image", image_array))
         if image_array.ndim != 3 or image_array.shape[2] != 3:
             raise RuntimeError("Expected image input with shape [H, W, 3]")
 
-        float_image = image_array.astype(np.float32, copy=False)
-        if np.max(float_image) > 1.0:
-            float_image = float_image / 255.0
+        self._original_image_height = image_array.shape[0]
+        self._original_image_width = image_array.shape[1]
+        orig_h = self._original_image_height
+        orig_w = self._original_image_width
 
-        if expected_rank == 4:
-            # Convert RGB HWC image to NCHW batch format.
-            return np.expand_dims(np.transpose(float_image, (2, 0, 1)), axis=0)
+        encoder_size = self._ENCODER_IMAGE_SIZE
+        scale = min(encoder_size / float(orig_w), encoder_size / float(orig_h))
+        resized_w = max(1, min(encoder_size, int(round(orig_w * scale))))
+        resized_h = max(1, min(encoder_size, int(round(orig_h * scale))))
+        pad_x = (encoder_size - resized_w) // 2
+        pad_y = (encoder_size - resized_h) // 2
+        self._preprocess_scale = scale
+        self._preprocess_pad_x = pad_x
+        self._preprocess_pad_y = pad_y
+        self._preprocess_resized_width = resized_w
+        self._preprocess_resized_height = resized_h
+        _debug_trace(
+            "preprocess_transform "
+            f"orig=({orig_w},{orig_h}) resized=({resized_w},{resized_h}) "
+            f"pad=({pad_x},{pad_y}) scale={scale:.6f}"
+        )
 
-        return float_image
+        # Resize with aspect-ratio preservation and letterbox pad to encoder square.
+        try:
+            from PIL import Image as _PILImage  # type: ignore[import-not-found]
+            pil_img = _PILImage.fromarray(image_array.astype(np.uint8))
+            pil_img = pil_img.resize((resized_w, resized_h), _PILImage.BILINEAR)
+            resized = np.asarray(pil_img, dtype=np.float32)
+        except ImportError:
+            # Fallback: nearest-neighbour resize via numpy slicing.
+            h_idx = np.linspace(0, image_array.shape[0] - 1, resized_h).round().astype(np.int32)
+            w_idx = np.linspace(0, image_array.shape[1] - 1, resized_w).round().astype(np.int32)
+            resized = image_array[np.ix_(h_idx, w_idx)].astype(np.float32)
 
-    def _build_onnx_inputs(self) -> dict[str, np.ndarray]:
-        if self.model is None:
-            raise RuntimeError("ONNX model has not been initialized")
+        letterboxed = np.zeros((encoder_size, encoder_size, 3), dtype=np.float32)
+        letterboxed[pad_y : pad_y + resized_h, pad_x : pad_x + resized_w] = resized
 
-        session = self.model
-        input_tensors: dict[str, np.ndarray] = {}
+        # Normalize to [0, 1] and convert HWC -> NCHW [1, 3, H, W].
+        letterboxed /= 255.0
+        encoder_input = np.expand_dims(np.transpose(letterboxed, (2, 0, 1)), axis=0)
+        _debug_trace(_describe_debug_value("encoder_input", encoder_input))
 
-        image_array = np.asarray(self.current_image)
-        image_height, image_width = image_array.shape[:2]
-
-        for input_meta in session.get_inputs():
-            input_name = input_meta.name
-            lowered_name = input_name.lower()
-            shape = input_meta.shape
-            expected_rank = len(shape) if isinstance(shape, (list, tuple)) else None
-
-            if "image" in lowered_name or "pixel" in lowered_name:
-                input_tensors[input_name] = self._prepare_image_input(self.current_image, expected_rank)
-                continue
-
-            if "point" in lowered_name and ("coord" in lowered_name or lowered_name.endswith("points")):
-                if not self.point_prompts:
-                    continue
-                point_coords = np.asarray(self.point_prompts, dtype=np.float32)
-                if expected_rank == 3:
-                    point_coords = np.expand_dims(point_coords, axis=0)
-                input_tensors[input_name] = point_coords
-                continue
-
-            if "point" in lowered_name and "label" in lowered_name:
-                if not self.point_prompts:
-                    continue
-                point_labels = np.asarray(
-                    [1 if label == "pos" else 0 for label in self.point_prompt_labels],
-                    dtype=np.int64,
-                )
-                if expected_rank == 2:
-                    point_labels = np.expand_dims(point_labels, axis=0)
-                input_tensors[input_name] = point_labels
-                continue
-
-            if "box" in lowered_name:
-                if not self.box_prompts:
-                    continue
-                box = np.asarray(self.box_prompts[-1], dtype=np.float32)
-                if expected_rank == 2:
-                    box = np.expand_dims(box, axis=0)
-                elif expected_rank == 3:
-                    box = np.expand_dims(box, axis=(0, 1))
-                input_tensors[input_name] = box
-                continue
-
-            if "orig_im_size" in lowered_name or "original_size" in lowered_name:
-                original_size = np.asarray([image_height, image_width], dtype=np.float32)
-                if expected_rank == 2:
-                    original_size = np.expand_dims(original_size, axis=0)
-                input_tensors[input_name] = original_size
-
-        missing_required_inputs = [
-            input_meta.name
-            for input_meta in session.get_inputs()
-            if input_meta.name not in input_tensors
-        ]
-        if missing_required_inputs:
-            raise RuntimeError(
-                "Unable to prepare ONNX model inputs. Missing required tensors: "
-                + ", ".join(missing_required_inputs)
+        encoder_outputs_raw = self.encoder_model.run(None, {"image": encoder_input})
+        encoder_output_names = [output_meta.name for output_meta in self.encoder_model.get_outputs()]
+        encoder_outputs = {
+            name: encoder_outputs_raw[index]
+            for index, name in enumerate(encoder_output_names)
+            if index < len(encoder_outputs_raw)
+        }
+        _debug_trace(
+            "encoder_outputs "
+            + ", ".join(
+                _describe_debug_value(name, value) for name, value in encoder_outputs.items()
             )
+        )
+        return encoder_outputs
 
-        return input_tensors
+    @staticmethod
+    def _normalized_name(name: str) -> str:
+        return "".join(ch for ch in name.lower() if ch.isalnum())
+
+    @staticmethod
+    def _probe_single_onnx_file(model_path: Path) -> dict[str, Any]:
+        try:
+            import onnxruntime as ort  # type: ignore[import-not-found]
+        except Exception as exc:
+            raise RuntimeError("Unable to import ONNX Runtime") from exc
+
+        available_providers = set(ort.get_available_providers())
+        preferred_providers = ["CUDAExecutionProvider", "CPUExecutionProvider"]
+        configured_providers = [provider for provider in preferred_providers if provider in available_providers]
+        if not configured_providers:
+            configured_providers = ["CPUExecutionProvider"]
+
+        session = ort.InferenceSession(str(model_path), providers=configured_providers)
+        model_meta = session.get_modelmeta()
+
+        return {
+            "path": str(model_path),
+            "providers": configured_providers,
+            "inputs": [
+                {
+                    "name": input_meta.name,
+                    "shape": input_meta.shape,
+                    "type": input_meta.type,
+                }
+                for input_meta in session.get_inputs()
+            ],
+            "outputs": [
+                {
+                    "name": output_meta.name,
+                    "shape": output_meta.shape,
+                    "type": output_meta.type,
+                }
+                for output_meta in session.get_outputs()
+            ],
+            "metadata": {
+                "producer_name": model_meta.producer_name,
+                "graph_name": model_meta.graph_name,
+                "domain": model_meta.domain,
+                "description": model_meta.description,
+                "graph_description": model_meta.graph_description,
+                "version": model_meta.version,
+                "custom_metadata_map": dict(model_meta.custom_metadata_map or {}),
+            },
+        }
+
+    @classmethod
+    def probe_model_pair(
+        cls,
+        encoder_checkpoint_path: Path,
+        decoder_checkpoint_path: Path,
+    ) -> dict[str, Any]:
+        encoder_info = cls._probe_single_onnx_file(encoder_checkpoint_path)
+        decoder_info = cls._probe_single_onnx_file(decoder_checkpoint_path)
+
+        encoder_output_names = {
+            cls._normalized_name(str(item.get("name", ""))): str(item.get("name", ""))
+            for item in encoder_info.get("outputs", [])
+        }
+        decoder_input_names = {
+            cls._normalized_name(str(item.get("name", ""))): str(item.get("name", ""))
+            for item in decoder_info.get("inputs", [])
+        }
+        matched_keys = sorted(set(encoder_output_names) & set(decoder_input_names))
+        suggested_mapping = {
+            decoder_input_names[key]: encoder_output_names[key]
+            for key in matched_keys
+            if key
+        }
+
+        return {
+            "encoder": encoder_info,
+            "decoder": decoder_info,
+            "suggested_encoder_to_decoder_mapping": suggested_mapping,
+        }
+
+    def _build_decoder_inputs(self, encoder_outputs: dict[str, np.ndarray]) -> dict[str, np.ndarray]:
+        if self.decoder_model is None:
+            raise RuntimeError("Decoder ONNX model has not been initialized")
+
+        scale = self._preprocess_scale if self._preprocess_scale > 0 else 1.0
+        pad_x = float(self._preprocess_pad_x)
+        pad_y = float(self._preprocess_pad_y)
+
+        # Build a flat list of (x, y, label_float) for all prompts.
+        # Point prompts: pos=1.0, neg=0.0
+        # Box prompts: encoded as two corner points with labels 2.0 (top-left) and 3.0 (bottom-right)
+        all_coords: list[list[float]] = []
+        all_labels: list[float] = []
+
+        for (px, py), label in zip(self.point_prompts, self.point_prompt_labels):
+            all_coords.append([px * scale + pad_x, py * scale + pad_y])
+            all_labels.append(1.0 if label == "pos" else 0.0)
+
+        if self.box_prompts:
+            x0, y0, x1, y1 = self.box_prompts[-1]
+            all_coords.append([x0 * scale + pad_x, y0 * scale + pad_y])
+            all_labels.append(2.0)  # SAM2 top-left corner label
+            all_coords.append([x1 * scale + pad_x, y1 * scale + pad_y])
+            all_labels.append(3.0)  # SAM2 bottom-right corner label
+
+        # point_coords: [1, num_points, 2]  float32
+        # point_labels: [1, num_points]     float32  (NOT int64 — SAM2 decoder expects float)
+        point_coords = np.array(all_coords, dtype=np.float32).reshape(1, -1, 2)
+        point_labels = np.array(all_labels, dtype=np.float32).reshape(1, -1)
+
+        # No prior mask — supply zeros so the decoder skips the mask branch.
+        mask_input = np.zeros((1, 1, 256, 256), dtype=np.float32)
+        has_mask_input = np.zeros((1,), dtype=np.float32)
+
+        decoder_inputs = {
+            "image_embed": encoder_outputs["image_embed"],
+            "high_res_feats_0": encoder_outputs["high_res_feats_0"],
+            "high_res_feats_1": encoder_outputs["high_res_feats_1"],
+            "point_coords": point_coords,
+            "point_labels": point_labels,
+            "mask_input": mask_input,
+            "has_mask_input": has_mask_input,
+        }
+        _debug_trace(
+            "decoder_inputs "
+            f"point_count={point_coords.shape[1]} box_count={len(self.box_prompts)} "
+            + ", ".join(
+                _describe_debug_value(name, value) for name, value in decoder_inputs.items()
+            )
+        )
+        return decoder_inputs
+
+    def _select_decoder_output(
+        self,
+        output_by_name: dict[str, Any],
+        session_outputs: list[Any] | tuple[Any, ...],
+        exact_names: tuple[str, ...],
+        fuzzy_tokens: tuple[str, ...],
+        predicate: Any,
+        fallback_index: int | None = None,
+    ) -> Any:
+        for name in exact_names:
+            value = output_by_name.get(name)
+            if value is not None and predicate(value):
+                _debug_trace(f"_select_decoder_output exact name={name!r}")
+                return value
+
+        normalized_items = [
+            (name, self._normalized_name(name), value)
+            for name, value in output_by_name.items()
+        ]
+        for name, normalized_name, value in normalized_items:
+            if any(token in normalized_name for token in fuzzy_tokens) and predicate(value):
+                _debug_trace(f"_select_decoder_output fuzzy name={name!r}")
+                return value
+
+        for name, _normalized_name, value in normalized_items:
+            if predicate(value):
+                _debug_trace(f"_select_decoder_output shape fallback name={name!r}")
+                return value
+
+        if fallback_index is not None and len(session_outputs) > fallback_index:
+            value = session_outputs[fallback_index]
+            if predicate(value):
+                _debug_trace(f"_select_decoder_output positional fallback index={fallback_index}")
+                return value
+
+        _debug_trace(
+            "_select_decoder_output no match "
+            f"exact_names={exact_names!r} fuzzy_tokens={fuzzy_tokens!r}"
+        )
+        return None
 
     def perform_inference(self) -> Any:
-        if self.model is None:
-            raise RuntimeError("ONNX model has not been initialized")
+        if self.decoder_model is None:
+            raise RuntimeError("Decoder ONNX model has not been initialized")
 
         if self.current_image is None:
             raise RuntimeError("No current image has been set")
@@ -188,29 +511,233 @@ class SAM2Controller:
         if not self.point_prompts and not self.box_prompts:
             raise ValueError("At least one point or box prompt is required for inference")
 
-        inputs = self._build_onnx_inputs()
-        session_outputs = self.model.run(None, inputs)
-        output_names = [output_meta.name for output_meta in self.model.get_outputs()]
+        try:
+            _debug_trace(
+                "perform_inference start "
+                f"points={len(self.point_prompts)} point_labels={self.point_prompt_labels!r} "
+                f"boxes={len(self.box_prompts)}"
+            )
+            encoder_outputs = self._run_encoder()
+            inputs = self._build_decoder_inputs(encoder_outputs)
+            session_outputs = self.decoder_model.run(None, inputs)
+            _debug_trace(_describe_debug_value("session_outputs", session_outputs))
+            output_names = [output_meta.name for output_meta in self.decoder_model.get_outputs()]
+            _debug_trace(f"decoder_output_names={output_names!r}")
 
-        output_by_name = {
-            name: session_outputs[index]
-            for index, name in enumerate(output_names)
-            if index < len(session_outputs)
-        }
+            output_by_name = {
+                name: session_outputs[index]
+                for index, name in enumerate(output_names)
+                if index < len(session_outputs)
+            }
+            _debug_trace(
+                "output_by_name "
+                + ", ".join(
+                    _describe_debug_value(name, value) for name, value in output_by_name.items()
+                )
+            )
 
-        masks = (
-            output_by_name.get("masks")
-            or output_by_name.get("low_res_masks")
-            or (session_outputs[0] if session_outputs else None)
+            # masks: float logits [1, num_candidates, H, W] — H/W may be 1024 or original size.
+            # iou_predictions: [1, num_candidates] float32 — pick candidate with highest score.
+            masks_raw = self._select_decoder_output(
+                output_by_name=output_by_name,
+                session_outputs=session_outputs,
+                exact_names=("masks", "mask", "low_res_masks"),
+                fuzzy_tokens=("mask",),
+                predicate=_looks_like_mask_tensor,
+                fallback_index=0,
+            )
+
+            scores = self._select_decoder_output(
+                output_by_name=output_by_name,
+                session_outputs=session_outputs,
+                exact_names=("iou_predictions", "iou_prediction", "scores", "object_scores"),
+                fuzzy_tokens=("iou", "score"),
+                predicate=_looks_like_score_tensor,
+                fallback_index=1,
+            )
+
+            _debug_trace(_describe_debug_value("masks_raw", masks_raw))
+            if masks_raw is not None:
+                _debug_trace(_describe_array_min_max("masks_raw", masks_raw))
+            _debug_trace(_describe_debug_value("scores", scores))
+
+            masks_raw = np.asarray(masks_raw) if masks_raw is not None else None
+            if isinstance(masks_raw, np.ndarray) and masks_raw.ndim == 4:
+                masks = self._postprocess_mask_logits(masks_raw)
+            
+            _debug_trace(_describe_debug_value("masks", masks))
+            # Resize mask logits back to original image dimensions if needed.
+            masks = self._resize_masks_to_original(masks_raw)
+            return {
+                "masks": masks,
+                "scores": scores,
+                "outputs": output_by_name,
+            }
+        except Exception as exc:
+            _debug_trace(f"perform_inference failed {type(exc).__name__}: {exc}")
+            _debug_trace(traceback.format_exc().rstrip())
+            raise
+
+    def _resize_masks_to_original(self, masks_raw: Any) -> Any:
+        if masks_raw is None:
+            _debug_trace("_resize_masks_to_original masks_raw=None")
+            return None
+        if self._original_image_height == 0 or self._original_image_width == 0:
+            _debug_trace(
+                "_resize_masks_to_original original_size_unset "
+                f"height={self._original_image_height} width={self._original_image_width}"
+            )
+            return masks_raw
+
+        masks_array = np.asarray(masks_raw)
+        _debug_trace(_describe_debug_value("masks_array", masks_array))
+        # Expected shape: [batch, candidates, H, W]
+        if masks_array.ndim != 4:
+            _debug_trace(f"_resize_masks_to_original bypass ndim={masks_array.ndim}")
+            return masks_raw
+
+        out_h = self._original_image_height
+        out_w = self._original_image_width
+        mask_h = masks_array.shape[2]
+        mask_w = masks_array.shape[3]
+
+        if mask_h == out_h and mask_w == out_w:
+            _debug_trace("_resize_masks_to_original bypass already_original_size")
+            return masks_array
+
+        # Undo letterbox padding in mask space before resizing back to original image size.
+        encoder_size = float(self._ENCODER_IMAGE_SIZE)
+        pad_x = float(self._preprocess_pad_x)
+        pad_y = float(self._preprocess_pad_y)
+        resized_w = float(self._preprocess_resized_width)
+        resized_h = float(self._preprocess_resized_height)
+        if resized_w <= 0 or resized_h <= 0:
+            resized_w = encoder_size
+            resized_h = encoder_size
+
+        scale_to_mask_x = mask_w / encoder_size
+        scale_to_mask_y = mask_h / encoder_size
+        crop_left = int(round(pad_x * scale_to_mask_x))
+        crop_top = int(round(pad_y * scale_to_mask_y))
+        crop_right = int(round((pad_x + resized_w) * scale_to_mask_x))
+        crop_bottom = int(round((pad_y + resized_h) * scale_to_mask_y))
+        crop_left = max(0, min(mask_w - 1, crop_left))
+        crop_top = max(0, min(mask_h - 1, crop_top))
+        crop_right = max(crop_left + 1, min(mask_w, crop_right))
+        crop_bottom = max(crop_top + 1, min(mask_h, crop_bottom))
+        masks_cropped = masks_array[:, :, crop_top:crop_bottom, crop_left:crop_right]
+        _debug_trace(
+            "_resize_masks_to_original crop "
+            f"mask_shape=({mask_h},{mask_w}) crop=({crop_left},{crop_top})-({crop_right},{crop_bottom}) "
+            f"cropped_shape={masks_cropped.shape}"
         )
-        scores = (
-            output_by_name.get("scores")
-            or output_by_name.get("iou_predictions")
-            or (session_outputs[1] if len(session_outputs) > 1 else None)
-        )
 
-        return {
-            "masks": masks,
-            "scores": scores,
-            "outputs": output_by_name,
-        }
+        # Resize each mask candidate back to original image dimensions.
+        try:
+            from PIL import Image as _PILImage  # type: ignore[import-not-found]
+            batch, candidates = masks_cropped.shape[:2]
+            crop_h = masks_cropped.shape[2]
+            crop_w = masks_cropped.shape[3]
+            is_upscale = out_h > crop_h or out_w > crop_w
+            resample_filter = _PILImage.LANCZOS if is_upscale else _PILImage.BILINEAR
+            _debug_trace(
+                "_resize_masks_to_original resample "
+                f"is_upscale={is_upscale} filter={'LANCZOS' if is_upscale else 'BILINEAR'} "
+                f"from=({crop_w},{crop_h}) to=({out_w},{out_h})"
+            )
+            resized = np.empty((batch, candidates, out_h, out_w), dtype=np.float32)
+            for b in range(batch):
+                for c in range(candidates):
+                    pil_mask = _PILImage.fromarray(masks_cropped[b, c].astype(np.float32), mode="F")
+                    pil_mask = pil_mask.resize((out_w, out_h), resample_filter)
+                    resized[b, c] = np.asarray(pil_mask)
+            return resized
+        except ImportError:
+            # Nearest-neighbour fallback without PIL.
+            crop_h = masks_cropped.shape[2]
+            crop_w = masks_cropped.shape[3]
+            h_idx = np.linspace(0, crop_h - 1, out_h).round().astype(np.int32)
+            w_idx = np.linspace(0, crop_w - 1, out_w).round().astype(np.int32)
+            h_idx_grid, w_idx_grid = np.ix_(h_idx, w_idx)
+            return masks_cropped[:, :, h_idx_grid, w_idx_grid]
+
+    # Logit value used to decide foreground vs background (matches SAM2 default).
+    _MASK_THRESHOLD: float = 0.0
+    # Boost applied to logits when filling holes or removing sprinkles.
+    _POSTPROCESS_LOGIT_BOOST: float = 10.0
+    # Morphology kernel size for opening+closing.  Keep fixed at 3 to avoid
+    # over-smoothing while removing tiny artefacts.
+    _POSTPROCESS_MORPH_KERNEL: int = 3
+
+    def _postprocess_mask_logits(self, masks_array: np.ndarray) -> np.ndarray:
+        """Fill small holes and remove small sprinkles from mask logits.
+
+        Approximates the connected-components post-processing from the original
+        SAM2 implementation using binary morphology (opening + closing)
+        implemented via PIL MinFilter/MaxFilter. Pixels whose binary label
+        flips after morphology are pushed away from the threshold
+        by *_POSTPROCESS_LOGIT_BOOST* so the change survives downstream
+        binarisation at any reasonable threshold.
+
+        Args:
+            masks_array: float32 logits with shape [batch, candidates, H, W].
+
+        Returns:
+            Post-processed logits, same shape and dtype.
+        """
+        try:
+            from PIL import Image as _PILImage  # type: ignore[import-not-found]
+            from PIL import ImageFilter as _PILImageFilter  # type: ignore[import-not-found]
+        except ImportError:
+            _debug_trace("_postprocess_mask_logits skipped: PIL unavailable")
+            return masks_array
+
+        threshold = self._MASK_THRESHOLD
+        boost = self._POSTPROCESS_LOGIT_BOOST
+        kernel = self._POSTPROCESS_MORPH_KERNEL
+        # Kernel must be a positive odd integer.
+        if kernel < 3:
+            _debug_trace("_postprocess_mask_logits skipped: kernel < 3")
+            return masks_array
+        if kernel % 2 == 0:
+            kernel += 1
+
+        batch, candidates = masks_array.shape[:2]
+        result = masks_array.copy()
+
+        for b in range(batch):
+            for c in range(candidates):
+                logits = masks_array[b, c]  # [H, W]
+
+                # Threshold to a binary image [0, 255] for morphology.
+                binary_u8 = ((logits > threshold).astype(np.uint8)) * 255
+                pil_binary = _PILImage.fromarray(binary_u8, mode="L")
+
+                # Opening: erosion then dilation (remove small foreground specks).
+                pil_filtered = pil_binary.filter(_PILImageFilter.MinFilter(kernel))
+                pil_filtered = pil_filtered.filter(_PILImageFilter.MaxFilter(kernel))
+                # Closing: dilation then erosion (fill small background holes).
+                pil_filtered = pil_filtered.filter(_PILImageFilter.MaxFilter(kernel))
+                pil_filtered = pil_filtered.filter(_PILImageFilter.MinFilter(kernel))
+
+                filtered_fg = np.asarray(pil_filtered) > 127
+
+                original_fg = logits > threshold
+
+                # Pixels that were background but become foreground → holes.
+                is_hole = (~original_fg) & filtered_fg
+                # Pixels that were foreground but become background → sprinkles.
+                is_sprinkle = original_fg & (~filtered_fg)
+
+                if is_hole.any() or is_sprinkle.any():
+                    _debug_trace(
+                        f"_postprocess_mask_logits b={b} c={c} "
+                        f"holes={int(is_hole.sum())} sprinkles={int(is_sprinkle.sum())}"
+                    )
+                    result[b, c] = np.where(
+                        is_hole,
+                        threshold + boost,
+                        np.where(is_sprinkle, threshold - boost, logits),
+                    )
+
+        return result

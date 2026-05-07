@@ -35,5 +35,6 @@ class AppState:
     sam_point_prompts: list[tuple[float, float, str]] | None = None
     sam_box_prompt: tuple[float, float, float, float] | None = None
     sam_current_mask: Any | None = None
+    sam_current_score: float | None = None
     sam_prompt: str = ""
     is_dirty: bool = False

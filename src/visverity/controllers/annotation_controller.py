@@ -43,6 +43,24 @@ def _debug_trace(message: str) -> None:
     print(f"[TRACE annoctl {_DEBUG_TRACE_COUNTER:05d}] {message}", flush=True)
 
 
+def _coerce_score_value(value: Any) -> float | None:
+    if isinstance(value, bool):
+        return None
+    try:
+        score = float(value)
+    except (TypeError, ValueError):
+        return None
+    if not np.isfinite(score):
+        return None
+    return score
+
+
+def _sam_label_with_score(score: float | None) -> str:
+    if score is None:
+        return "SAM"
+    return f"SAM {score:.3f}"
+
+
 def _polygon_area(points: list[tuple[float, float]]) -> float:
     if len(points) < 3:
         return 0.0
@@ -106,6 +124,7 @@ def _update_selected_image(
     app_state.sam_point_prompts = []
     app_state.sam_box_prompt = None
     app_state.sam_current_mask = None
+    app_state.sam_current_score = None
 
     _debug_trace("_update_selected_image render selected image")
     _render_selected_image(window, image_path)
@@ -290,6 +309,15 @@ def _refresh_annotation_visibility(
         color.setAlpha(marker_alpha)
         anno_id = entry.get("annotation_id")
         anno_id_label = anno_id if show_anno_ids and isinstance(anno_id, str) else ""
+        annotation_payload = entry.get("annotation")
+        source_type = annotation_payload.get("source_type") if isinstance(annotation_payload, dict) else None
+        annotation_score = (
+            _coerce_score_value(annotation_payload.get("score"))
+            if isinstance(annotation_payload, dict)
+            else None
+        )
+        is_sam_annotation = source_type == "sam_annotation"
+        label_text = _sam_label_with_score(annotation_score) if is_sam_annotation else category_name
         is_selected = annotation_key in selected_annotation_key_set
         # Increase contrast: boost selected by 15%, dim non-selected by 15%
         overlay_color = QColor(color)
@@ -315,7 +343,7 @@ def _refresh_annotation_visibility(
             overlays.append(
                 (
                     bbox,
-                    category_name,
+                    label_text,
                     overlay_color,
                     anno_id_label,
                     is_selected,
@@ -333,7 +361,7 @@ def _refresh_annotation_visibility(
                 (
                     polygons,
                     polygon_anchor if isinstance(polygon_anchor, tuple) else None,
-                    category_name,
+                    label_text,
                     overlay_color,
                     anno_id_label,
                     is_selected,
@@ -373,7 +401,7 @@ def _refresh_annotation_visibility(
                     label_anchor,
                     id_anchor,
                     mask_origin if isinstance(mask_origin, tuple) else (0.0, 0.0),
-                    category_name,
+                    label_text,
                     overlay_color,
                     anno_id_label,
                     is_selected,
@@ -420,6 +448,7 @@ def _refresh_annotation_visibility(
         if isinstance(sam_preview_mask, np.ndarray) and sam_preview_mask.ndim == 2 and np.any(sam_preview_mask > 0):
             preview_color = QColor("#00FF00")
             preview_color.setAlpha(min(255, int(marker_alpha * 1.15)))
+            preview_label = _sam_label_with_score(_coerce_score_value(app_state.sam_current_score))
             ys, xs = np.nonzero(sam_preview_mask)
             anchor: tuple[float, float] | None = None
             if ys.size > 0 and xs.size > 0:
@@ -430,7 +459,7 @@ def _refresh_annotation_visibility(
                     anchor,
                     anchor,
                     (0.0, 0.0),
-                    "SAM",
+                    preview_label,
                     preview_color,
                     "",
                     False,
