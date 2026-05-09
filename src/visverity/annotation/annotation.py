@@ -6,7 +6,7 @@ import numpy as np
 from PySide6.QtGui import QColor
 from pycocotools import mask as coco_mask
 
-from visverity.state import AppState
+from visverity.app_state import AppState
 
 
 def _get_annotation_modalities(annotation: dict[str, Any]) -> list[str]:

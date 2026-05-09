@@ -7,7 +7,7 @@ from PySide6.QtCore import QFile, QIODevice
 from PySide6.QtUiTools import QUiLoader
 from PySide6.QtWidgets import QListView, QMainWindow, QSplitter, QTableView
 
-from visverity.state import AppState
+from visverity.app_state import AppState
 from visverity.ui.list_controllers import (
     AnnotationListController,
     CategoryListController,

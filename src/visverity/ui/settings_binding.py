@@ -5,7 +5,7 @@ from typing import Any, Callable
 from PySide6.QtCore import QSettings, QTimer
 from PySide6.QtWidgets import QCheckBox, QMainWindow, QSlider
 
-from visverity.state import AppState
+from visverity.app_state import AppState
 
 
 TOOL_SIZE_MIN = 1
@@ -86,45 +86,46 @@ def _restore_application_settings(
 
     eraser_size = settings.value(
         settings_eraser_size,
-        app_state.eraser_size_px,
+        app_state.tool.eraser_size_px,
         type=int,
     )
-    app_state.eraser_size_px = max(TOOL_SIZE_MIN, min(TOOL_SIZE_MAX, int(eraser_size)))
+    app_state.tool.eraser_size_px = max(TOOL_SIZE_MIN, min(TOOL_SIZE_MAX, int(eraser_size)))
 
     brush_size = settings.value(
         settings_brush_size,
-        app_state.brush_size_px,
+        app_state.tool.brush_size_px,
         type=int,
     )
-    app_state.brush_size_px = max(TOOL_SIZE_MIN, min(TOOL_SIZE_MAX, int(brush_size)))
+    app_state.tool.brush_size_px = max(TOOL_SIZE_MIN, min(TOOL_SIZE_MAX, int(brush_size)))
 
     sam_model = settings.value(
         settings_sam_model,
-        app_state.sam_model,
+        app_state.sam.sam_model,
         type=str,
     )
-    app_state.sam_model = (sam_model or app_state.sam_model).strip() or app_state.sam_model
+    current_sam_model = app_state.sam.sam_model
+    app_state.sam.sam_model = (sam_model or current_sam_model).strip() or current_sam_model
 
     sam_input_mode = settings.value(
         settings_sam_input_mode,
-        app_state.sam_input_mode,
+        app_state.sam.sam_input_mode,
         type=str,
     )
-    app_state.sam_input_mode = "box" if sam_input_mode == "box" else "point"
+    app_state.sam.sam_input_mode = "box" if sam_input_mode == "box" else "point"
 
     sam_point_label = settings.value(
         settings_sam_point_label,
-        app_state.sam_point_label,
+        app_state.sam.sam_point_label,
         type=str,
     )
-    app_state.sam_point_label = "neg" if sam_point_label == "neg" else "pos"
+    app_state.sam.sam_point_label = "neg" if sam_point_label == "neg" else "pos"
 
     sam_prompt = settings.value(
         settings_sam_prompt,
-        app_state.sam_prompt,
+        app_state.sam.sam_prompt,
         type=str,
     )
-    app_state.sam_prompt = sam_prompt or ""
+    app_state.sam.sam_prompt = sam_prompt or ""
 
 
 def _wire_display_settings_bindings(

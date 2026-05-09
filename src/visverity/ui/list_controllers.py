@@ -14,7 +14,7 @@ from PySide6.QtWidgets import (
     QTableView,
 )
 
-from visverity.annotation import (
+from visverity.annotation.annotation import (
     _category_id_value,
     _category_label,
     _default_category_color,

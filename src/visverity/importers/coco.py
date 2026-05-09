@@ -8,7 +8,7 @@ from typing import Any
 
 from PySide6.QtCore import Slot
 
-from visverity.annotation import _get_annotation_modalities
+from visverity.annotation.annotation import _get_annotation_modalities
 from visverity.importers.base import IMAGE_EXTENSIONS, ImportWorkerBase
 from visverity.project import Project
 

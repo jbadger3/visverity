@@ -9,7 +9,7 @@ from PySide6.QtGui import QUndoCommand
 
 if TYPE_CHECKING:
     from PySide6.QtWidgets import QMainWindow
-    from visverity.state import AppState
+    from visverity.app_state import AppState
 
 
 class VisverityCommand(QUndoCommand):

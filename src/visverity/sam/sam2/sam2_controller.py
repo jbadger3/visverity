@@ -1,13 +1,13 @@
 from __future__ import annotations
 
-import ctypes
-import os
+import sys
 import traceback
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 
+from visverity.app_support.paths import get_extra_packages_dir
 from visverity.debug_trace import is_enabled as is_debug_trace_enabled
 
 
@@ -76,73 +76,33 @@ def _looks_like_score_tensor(value: Any) -> bool:
     return array.ndim <= 2
 
 
-def _prepend_env_path(var_name: str, paths: list[Path]) -> None:
-    existing_parts = [part for part in os.environ.get(var_name, "").split(os.pathsep) if part]
-    existing_set = set(existing_parts)
-    new_parts = [str(path) for path in paths if str(path) not in existing_set]
-    if new_parts:
-        os.environ[var_name] = os.pathsep.join(new_parts + existing_parts)
-
-
-def _packaged_nvidia_lib_dirs(extra_packages_dir: Path) -> list[Path]:
-    nvidia_root = extra_packages_dir / "nvidia"
-    if not nvidia_root.is_dir():
-        return []
-    return sorted(path for path in nvidia_root.glob("*/lib") if path.is_dir())
-
-
-def _preload_packaged_nvidia_runtime_libraries(extra_packages_dir: Path) -> None:
-    lib_dirs = _packaged_nvidia_lib_dirs(extra_packages_dir)
-    if not lib_dirs:
-        _debug_trace(f"No packaged NVIDIA lib directories found under {extra_packages_dir}")
-        return
-
-    # PATH helps subprocesses and some toolchains; LD_LIBRARY_PATH documents the
-    # intended runtime search roots for diagnostics. The actual fix is preloading
-    # the packaged shared objects into the current process before ORT loads CUDA.
-    _prepend_env_path("PATH", lib_dirs)
-    _prepend_env_path("LD_LIBRARY_PATH", lib_dirs)
-
-    rtld_global = getattr(os, "RTLD_GLOBAL", 0)
-    rtld_now = getattr(os, "RTLD_NOW", 0)
-    load_mode = rtld_global | rtld_now
-    preload_patterns = [
-        "libcudart.so*",
-        "libcublasLt.so*",
-        "libcublas.so*",
-        "libnvrtc.so*",
-        "libcudnn.so*",
-        "libcudnn_*.so*",
-    ]
-
-    loaded: set[Path] = set()
-    for pattern in preload_patterns:
-        for lib_dir in lib_dirs:
-            for library_path in sorted(lib_dir.glob(pattern)):
-                if library_path in loaded or not library_path.is_file():
-                    continue
-                try:
-                    ctypes.CDLL(str(library_path), mode=load_mode)
-                    loaded.add(library_path)
-                except OSError as exc:
-                    _debug_trace(f"Failed to preload packaged library {library_path}: {exc}")
-
 
 def _preload_ort_gpu_libraries(ort: Any) -> None:
-    extra_packages = os.environ.get("VISVERITY_SAM2_EXTRA_PACKAGES", "").strip()
-    if extra_packages:
-        _debug_trace(f"ORT preload using extra_packages directory: {extra_packages}")
-        _preload_packaged_nvidia_runtime_libraries(Path(extra_packages))
+    """
+    Preloads dlls for the Onnx runtime.
+
+    * GPU support for Linux requires preloading CUDA and cuDNN libraries from the extra_packages directory
+        since they are not included in the app site-packages directory.
+        see https://onnxruntime.ai/docs/execution-providers/CUDA-ExecutionProvider.html#preload-dlls
+    """
+    current_platform = sys.platform.lower()
+    if current_platform == "linux":
         try:
-            ort.preload_dlls(directory=extra_packages)
+            extra_packages_dir = get_extra_packages_dir()
+            _debug_trace(f"ORT preload using extra_packages directory: {extra_packages_dir}")
+            print(extra_packages_dir)
+            cuda_path = str(extra_packages_dir / "nvidia" / "cuda_runtime" / "lib")
+            ort.preload_dlls(cuda=True, cudnn=False, msvc=False, directory=cuda_path)
+            cudnn_path = str(extra_packages_dir / "nvidia" / "cudnn" / "lib") 
+            ort.preload_dlls(cuda=False, cudnn=True, msvc=False,  directory=cudnn_path)
             return
         except TypeError:
             # Older ORT builds may not support the directory kwarg.
             _debug_trace("ORT preload_dlls(directory=...) unsupported; using default preload")
         except Exception as exc:
             _debug_trace(f"ORT preload_dlls(directory=...) failed: {exc}")
-
-    ort.preload_dlls()
+    else:
+        ort.preload_dlls()
 
 
 class SAM2Controller:
@@ -195,6 +155,7 @@ class SAM2Controller:
                 _preload_ort_gpu_libraries(ort)
                 return ort.InferenceSession(str(checkpoint_path), providers=configured_providers)
             except Exception as exc:
+                _debug_trace(message=f"Failed to initialize ONNX model for {checkpoint_label} with checkpoint '{checkpoint_path}' using providers {configured_providers}: {exc}")
                 if configured_providers != ["CPUExecutionProvider"]:
                     try:
                         return ort.InferenceSession(

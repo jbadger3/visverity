@@ -6,8 +6,8 @@ from typing import Callable
 from PySide6.QtCore import QObject, Signal
 from PySide6.QtWidgets import QMainWindow
 
-from visverity.annotation import _build_annotation_render_cache_from_annotations
-from visverity.state import AppState
+from visverity.annotation.annotation import _build_annotation_render_cache_from_annotations
+from visverity.app_state import AppState
 
 
 class _AnnotationCacheBridge(QObject):

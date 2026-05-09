@@ -7,8 +7,8 @@ from typing import Callable
 import numpy as np
 from PySide6.QtWidgets import QMainWindow
 
-from visverity.recent_projects import RecentProjectsManager
-from visverity.state import AppState
+from visverity.controllers.recent_projects_controller import RecentProjectsController
+from visverity.app_state import AppState
 
 
 @dataclass(slots=True)
@@ -17,7 +17,7 @@ class AppContext:
 
     window: QMainWindow
     app_state: AppState
-    recent_projects: RecentProjectsManager
+    recent_projects: RecentProjectsController
 
     update_selected_image: Callable[[Path | None], None]
     refresh_annotation_visibility: Callable[[], None]

@@ -22,7 +22,7 @@ from PySide6.QtWidgets import (
     QWidgetAction,
 )
 
-from visverity.state import AppState
+from visverity.app_state import AppState
 
 
 TOOL_SIZE_MIN = 1
@@ -65,7 +65,7 @@ def _wire_tool_mode_actions(
     window._tool_mode_action_group = action_group
 
     def _apply_mode(mode_name: str) -> None:
-        app_state.current_tool_mode = mode_name
+        app_state.tool.current_tool_mode = mode_name
         image_view = window.findChild(annotation_view_type, "imageView")
         if image_view is not None:
             image_view.set_tool_mode(mode_name)
@@ -117,7 +117,7 @@ def _wire_tool_mode_actions(
             default_action.setChecked(True)
             selected_action = default_action
 
-    app_state.current_tool_mode = "pan_zoom"
+    app_state.tool.current_tool_mode = "pan_zoom"
     if selected_action is not None:
         mode_by_action_name = dict(mode_actions)
         window._selected_tool_action = selected_action
@@ -141,8 +141,8 @@ def _wire_eraser_size_selector(
     if toolbar is None or eraser_action is None:
         return
 
-    current_size = max(TOOL_SIZE_MIN, min(TOOL_SIZE_MAX, int(app_state.eraser_size_px)))
-    app_state.eraser_size_px = current_size
+    current_size = max(TOOL_SIZE_MIN, min(TOOL_SIZE_MAX, int(app_state.tool.eraser_size_px)))
+    app_state.tool.eraser_size_px = current_size
 
     menu = QMenu(window)
     menu.setTitle("Eraser Size")
@@ -168,7 +168,7 @@ def _wire_eraser_size_selector(
 
     def _apply_eraser_size(size: int) -> None:
         clamped = max(TOOL_SIZE_MIN, min(TOOL_SIZE_MAX, int(size)))
-        app_state.eraser_size_px = clamped
+        app_state.tool.eraser_size_px = clamped
         value_label.setText(f"Diameter: {clamped}px")
         eraser_action.setToolTip(
             f"Eraser (E) - Diameter: {clamped}px"
@@ -204,8 +204,8 @@ def _wire_brush_size_selector(
     if toolbar is None or brush_action is None:
         return
 
-    current_size = max(TOOL_SIZE_MIN, min(TOOL_SIZE_MAX, int(app_state.brush_size_px)))
-    app_state.brush_size_px = current_size
+    current_size = max(TOOL_SIZE_MIN, min(TOOL_SIZE_MAX, int(app_state.tool.brush_size_px)))
+    app_state.tool.brush_size_px = current_size
 
     menu = QMenu(window)
     menu.setTitle("Brush Size")
@@ -231,7 +231,7 @@ def _wire_brush_size_selector(
 
     def _apply_brush_size(size: int) -> None:
         clamped = max(TOOL_SIZE_MIN, min(TOOL_SIZE_MAX, int(size)))
-        app_state.brush_size_px = clamped
+        app_state.tool.brush_size_px = clamped
         value_label.setText(f"Diameter: {clamped}px")
         brush_action.setToolTip(
             f"Brush (B) - Diameter: {clamped}px"
@@ -323,9 +323,10 @@ def _wire_sam_controls(
     model_combo.blockSignals(True)
     model_combo.clear()
     model_combo.addItems(list(sam_model_options))
-    initial_model = app_state.sam_model if app_state.sam_model in sam_model_options else sam_model_options[0]
-    app_state.sam_model = initial_model
-    model_combo.setCurrentText(app_state.sam_model)
+    current_model = app_state.sam.sam_model
+    initial_model = current_model if current_model in sam_model_options else sam_model_options[0]
+    app_state.sam.sam_model = initial_model
+    model_combo.setCurrentText(app_state.sam.sam_model)
     model_combo.blockSignals(False)
 
     mode_group = QButtonGroup(window)
@@ -338,10 +339,10 @@ def _wire_sam_controls(
     point_label_group.addButton(point_pos_radio)
     point_label_group.addButton(point_neg_radio)
 
-    prompt_edit.setText(app_state.sam_prompt)
+    prompt_edit.setText(app_state.sam.sam_prompt)
 
     def _sync_prompt_enabled_state() -> None:
-        is_sam3 = app_state.sam_model.strip().lower() == "sam 3"
+        is_sam3 = app_state.sam.sam_model.strip().lower() == "sam 3"
         prompt_edit.setEnabled(is_sam3)
         if is_sam3:
             prompt_edit.setStatusTip("Text prompt used for SAM 3 prompt mode")
@@ -350,7 +351,7 @@ def _wire_sam_controls(
 
     def _apply_sam_model(model_name: str) -> None:
         selected_model = model_name.strip() or sam_model_options[0]
-        previous_model = app_state.sam_model
+        previous_model = app_state.sam.sam_model
         if selected_model == previous_model:
             _sync_prompt_enabled_state()
             return
@@ -362,13 +363,13 @@ def _wire_sam_controls(
             _sync_prompt_enabled_state()
             return
 
-        app_state.sam_model = selected_model
+        app_state.sam.sam_model = selected_model
         save_setting(settings_sam_model, selected_model)
         _sync_prompt_enabled_state()
 
     def _apply_sam_input_mode(mode_name: str) -> None:
         selected_mode = "box" if mode_name == "box" else "point"
-        app_state.sam_input_mode = selected_mode
+        app_state.sam.sam_input_mode = selected_mode
         point_button.setChecked(selected_mode == "point")
         box_button.setChecked(selected_mode == "box")
         point_label_widget.setEnabled(selected_mode == "point")
@@ -378,7 +379,7 @@ def _wire_sam_controls(
 
     def _apply_sam_point_label(label_name: str) -> None:
         selected_label = "neg" if label_name == "neg" else "pos"
-        app_state.sam_point_label = selected_label
+        app_state.sam.sam_point_label = selected_label
         point_pos_radio.setChecked(selected_label == "pos")
         point_neg_radio.setChecked(selected_label == "neg")
         if image_view is not None:
@@ -386,7 +387,7 @@ def _wire_sam_controls(
         save_setting(settings_sam_point_label, selected_label)
 
     def _apply_sam_prompt(prompt_text: str) -> None:
-        app_state.sam_prompt = prompt_text
+        app_state.sam.sam_prompt = prompt_text
         save_setting(settings_sam_prompt, prompt_text)
 
     model_combo.currentTextChanged.connect(_apply_sam_model)
@@ -400,8 +401,8 @@ def _wire_sam_controls(
     )
     prompt_edit.textChanged.connect(_apply_sam_prompt)
 
-    _apply_sam_input_mode(app_state.sam_input_mode)
-    _apply_sam_point_label(app_state.sam_point_label)
+    _apply_sam_input_mode(app_state.sam.sam_input_mode)
+    _apply_sam_point_label(app_state.sam.sam_point_label)
     _sync_prompt_enabled_state()
 
     window._sam_model_combo = model_combo

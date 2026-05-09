@@ -10,6 +10,7 @@ from visverity.app_context import AppContext
 from visverity.exporters.export_wizard import _run_export_wizard
 from visverity.importers.import_wizard import _run_import_wizard
 from visverity.project import Project
+from visverity.controllers.recent_projects_controller import RecentProjectsController
 
 
 def _set_active_project(
@@ -88,7 +89,7 @@ def _populate_open_recent_menu(
 
 def _clear_recent_and_repopulate(
     menu: QMenu,
-    recent_projects: RecentProjectsManager,
+    recent_projects: RecentProjectsController,
 ) -> None:
     recent_projects.clear()
     menu.clear()

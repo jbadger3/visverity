@@ -19,7 +19,7 @@ from PySide6.QtWidgets import (
 from visverity.importers.coco import CocoImportWorker
 from visverity.importers.import_controller import _run_import_worker
 from visverity.importers.raw import RawImportWorker
-from visverity.state import AppState
+from visverity.app_state import AppState
 
 
 class ImportWizardDialog(QDialog):

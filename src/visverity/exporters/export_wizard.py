@@ -19,7 +19,7 @@ from PySide6.QtWidgets import (
 
 from visverity.exporters.coco import CocoExportWorker
 from visverity.exporters.export_controller import _run_export_worker
-from visverity.state import AppState
+from visverity.app_state import AppState
 
 
 def _is_simple_relative_name(value: str) -> bool:

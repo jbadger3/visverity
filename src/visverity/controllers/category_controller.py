@@ -4,8 +4,8 @@ from typing import Any, Callable
 
 from PySide6.QtWidgets import QInputDialog, QMainWindow, QMessageBox, QPushButton, QTableView
 
-from visverity.annotation import _category_id_value, _normalize_category_color
-from visverity.state import AppState
+from visverity.annotation.annotation import _category_id_value, _normalize_category_color
+from visverity.app_state import AppState
 from visverity.undo_commands import AddCategoryCommand, RemoveCategoryCommand
 
 

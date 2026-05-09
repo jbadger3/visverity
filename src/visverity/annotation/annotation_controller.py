@@ -9,7 +9,7 @@ from pycocotools import mask as coco_mask
 from PySide6.QtGui import QColor, QPixmap
 from PySide6.QtWidgets import QCheckBox, QMainWindow, QMessageBox, QSlider
 
-from visverity.annotation import (
+from visverity.annotation.annotation import (
     _annotation_primary_modality,
     _annotation_visibility_key,
     _category_color_from_state,
@@ -21,9 +21,9 @@ from visverity.annotation import (
     _rebuild_annotation_render_cache,
     _update_cached_annotation_entry,
 )
-from visverity.annotation_cache_service import _queue_annotation_render_cache_rebuild
+from visverity.annotation.annotation_cache_service import _queue_annotation_render_cache_rebuild
 from visverity.debug_trace import is_enabled as is_debug_trace_enabled
-from visverity.state import AppState
+from visverity.app_state import AppState
 from visverity.undo_commands import (
     ReplaceImageAnnotationsCommand,
     UpdateAnnotationBBoxCommand,

@@ -98,6 +98,12 @@ def _create_label_badge(
     return badge
 
 
+def _without_qt_selected_style(option: QStyleOptionGraphicsItem) -> QStyleOptionGraphicsItem:
+    opt = QStyleOptionGraphicsItem(option)
+    opt.state &= ~QStyle.StateFlag.State_Selected
+    return opt
+
+
 class AnnotationView(QGraphicsView):
     """Graphics view with fit-to-window behavior and wheel zoom."""
 
@@ -677,9 +683,8 @@ class AnnotationView(QGraphicsView):
             after = self.current_bbox()
             if self._on_changed is not None and before != after:
                 self._on_changed(self.annotation_key, before, after)
-            callback = self._on_selected
-            if callback is not None:
-                callback(self.annotation_key, QApplication.keyboardModifiers())
+            if self._interactive and not self.isSelected():
+                self.setSelected(True)
 
         def itemChange(self, change, value):
             if change == QGraphicsItem.GraphicsItemChange.ItemSelectedHasChanged:
@@ -714,6 +719,9 @@ class AnnotationView(QGraphicsView):
             callback = self._on_selected
             if callback is not None:
                 callback(self.annotation_key, event.modifiers())
+
+        def paint(self, painter, option, widget=None) -> None:
+            super().paint(painter, _without_qt_selected_style(option), widget)
 
     class _SelectablePolygonItem(QGraphicsPolygonItem):
         HANDLE_SIZE = 9.0
@@ -821,9 +829,8 @@ class AnnotationView(QGraphicsView):
             after = self._polygon_points()
             if self._on_changed is not None and before != after:
                 self._on_changed(before, after)
-            callback = self._on_selected
-            if callback is not None:
-                callback(self.annotation_key, QApplication.keyboardModifiers())
+            if self._interactive and not self.isSelected():
+                self.setSelected(True)
 
         def set_interactive(self, interactive: bool) -> None:
             self._interactive = interactive
@@ -851,6 +858,9 @@ class AnnotationView(QGraphicsView):
             callback = self._on_selected
             if callback is not None:
                 callback(self.annotation_key, event.modifiers())
+
+        def paint(self, painter, option, widget=None) -> None:
+            super().paint(painter, _without_qt_selected_style(option), widget)
 
     class _SelectableMaskItem(QGraphicsPixmapItem):
         def __init__(
@@ -890,9 +900,7 @@ class AnnotationView(QGraphicsView):
 
         def paint(self, painter, option, widget=None) -> None:
             # Keep selection style driven by overlay coloring; suppress Qt's dotted selected frame.
-            opt = QStyleOptionGraphicsItem(option)
-            opt.state &= ~QStyle.StateFlag.State_Selected
-            super().paint(painter, opt, widget)
+            super().paint(painter, _without_qt_selected_style(option), widget)
 
     def clear_image(self) -> None:
         _debug_trace("clear_image start")

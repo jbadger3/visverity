@@ -1,0 +1,140 @@
+"""SAM model and prompting state for Visverity."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from PySide6.QtCore import QObject, Signal
+
+
+class SAMState(QObject):
+    """Reactive SAM state with Qt signals for state changes."""
+
+    modelChanged = Signal(str)
+    inputModeChanged = Signal(str)
+    pointLabelChanged = Signal(str)
+    pointPromptsChanged = Signal(list)
+    boxPromptChanged = Signal(object)
+    currentMaskChanged = Signal(object)
+    currentScoreChanged = Signal(object)
+    promptChanged = Signal(str)
+    changed = Signal(str)
+
+    def __init__(
+        self,
+        sam_model: str = "No model selected",
+        sam_input_mode: str = "point",
+        sam_point_label: str = "pos",
+        sam_point_prompts: list[tuple[float, float, str]] | None = None,
+        sam_box_prompt: tuple[float, float, float, float] | None = None,
+        sam_current_mask: Any | None = None,
+        sam_current_score: float | None = None,
+        sam_prompt: str = "",
+        parent: QObject | None = None,
+    ) -> None:
+        super().__init__(parent)
+        self._sam_model = str(sam_model)
+        self._sam_input_mode = str(sam_input_mode)
+        self._sam_point_label = str(sam_point_label)
+        self._sam_point_prompts = list(sam_point_prompts or [])
+        self._sam_box_prompt = sam_box_prompt
+        self._sam_current_mask = sam_current_mask
+        self._sam_current_score = sam_current_score
+        self._sam_prompt = str(sam_prompt)
+
+    @property
+    def sam_model(self) -> str:
+        return self._sam_model
+
+    @sam_model.setter
+    def sam_model(self, value: str) -> None:
+        normalized = str(value)
+        if normalized == self._sam_model:
+            return
+        self._sam_model = normalized
+        self.modelChanged.emit(normalized)
+        self.changed.emit("sam_model")
+
+    @property
+    def sam_input_mode(self) -> str:
+        return self._sam_input_mode
+
+    @sam_input_mode.setter
+    def sam_input_mode(self, value: str) -> None:
+        normalized = str(value)
+        if normalized == self._sam_input_mode:
+            return
+        self._sam_input_mode = normalized
+        self.inputModeChanged.emit(normalized)
+        self.changed.emit("sam_input_mode")
+
+    @property
+    def sam_point_label(self) -> str:
+        return self._sam_point_label
+
+    @sam_point_label.setter
+    def sam_point_label(self, value: str) -> None:
+        normalized = str(value)
+        if normalized == self._sam_point_label:
+            return
+        self._sam_point_label = normalized
+        self.pointLabelChanged.emit(normalized)
+        self.changed.emit("sam_point_label")
+
+    @property
+    def sam_point_prompts(self) -> list[tuple[float, float, str]]:
+        return self._sam_point_prompts
+
+    @sam_point_prompts.setter
+    def sam_point_prompts(self, value: list[tuple[float, float, str]] | None) -> None:
+        normalized = list(value or [])
+        self._sam_point_prompts = normalized
+        self.pointPromptsChanged.emit(list(normalized))
+        self.changed.emit("sam_point_prompts")
+
+    @property
+    def sam_box_prompt(self) -> tuple[float, float, float, float] | None:
+        return self._sam_box_prompt
+
+    @sam_box_prompt.setter
+    def sam_box_prompt(self, value: tuple[float, float, float, float] | None) -> None:
+        if value == self._sam_box_prompt:
+            return
+        self._sam_box_prompt = value
+        self.boxPromptChanged.emit(value)
+        self.changed.emit("sam_box_prompt")
+
+    @property
+    def sam_current_mask(self) -> Any | None:
+        return self._sam_current_mask
+
+    @sam_current_mask.setter
+    def sam_current_mask(self, value: Any | None) -> None:
+        self._sam_current_mask = value
+        self.currentMaskChanged.emit(value)
+        self.changed.emit("sam_current_mask")
+
+    @property
+    def sam_current_score(self) -> float | None:
+        return self._sam_current_score
+
+    @sam_current_score.setter
+    def sam_current_score(self, value: float | None) -> None:
+        if value == self._sam_current_score:
+            return
+        self._sam_current_score = value
+        self.currentScoreChanged.emit(value)
+        self.changed.emit("sam_current_score")
+
+    @property
+    def sam_prompt(self) -> str:
+        return self._sam_prompt
+
+    @sam_prompt.setter
+    def sam_prompt(self, value: str) -> None:
+        normalized = str(value)
+        if normalized == self._sam_prompt:
+            return
+        self._sam_prompt = normalized
+        self.promptChanged.emit(normalized)
+        self.changed.emit("sam_prompt")

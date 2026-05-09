@@ -7,7 +7,7 @@ from pathlib import Path
 from PySide6.QtCore import QSettings
 
 
-class RecentProjectsManager:
+class RecentProjectsController:
     """Stores and retrieves recent .slproj folders via QSettings."""
 
     SETTINGS_KEY = "recentProjects"
