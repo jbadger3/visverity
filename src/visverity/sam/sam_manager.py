@@ -398,14 +398,14 @@ class SAMManager(QObject):
 
         self._current_controller = None
         self._is_loading = True
-        self._app_state.sam_model = model_name
+        self._app_state.sam.sam_model = model_name
         self.model_loading.emit(model_name)
         self._start_init_async(window, controller, model_name)
         return True
 
     def ensure_selected_model_ready(self, window: QMainWindow) -> bool:
         """Ensure the selected SAM model is ready before prompt/inference actions."""
-        model_name = (self._app_state.sam_model or "").strip()
+        model_name = (self._app_state.sam.sam_model or "").strip()
         if model_name == SAM_MODEL_NO_SELECTION:
             QMessageBox.information(window, "SAM", "Select a SAM model before using the SAM tool.")
             return False
@@ -425,22 +425,22 @@ class SAMManager(QObject):
         Returns True when preview state was changed.
         """
         has_pending_mask = (
-            isinstance(self._app_state.sam_current_mask, np.ndarray)
-            and self._app_state.sam_current_mask.ndim == 2
+            isinstance(self._app_state.sam.sam_current_mask, np.ndarray)
+            and self._app_state.sam.sam_current_mask.ndim == 2
         )
-        has_pending_prompts = bool(self._app_state.sam_point_prompts)
+        has_pending_prompts = bool(self._app_state.sam.sam_point_prompts)
         has_pending_box = (
-            isinstance(self._app_state.sam_box_prompt, tuple)
-            and len(self._app_state.sam_box_prompt) == 4
+            isinstance(self._app_state.sam.sam_box_prompt, tuple)
+            and len(self._app_state.sam.sam_box_prompt) == 4
         )
         if not has_pending_mask and not has_pending_prompts and not has_pending_box:
             return False
 
         self.clear_prompts()
-        self._app_state.sam_current_mask = None
-        self._app_state.sam_current_score = None
-        self._app_state.sam_point_prompts = []
-        self._app_state.sam_box_prompt = None
+        self._app_state.sam.sam_current_mask = None
+        self._app_state.sam.sam_current_score = None
+        self._app_state.sam.sam_point_prompts = []
+        self._app_state.sam.sam_box_prompt = None
         return True
 
     def cancel_loading(self) -> None:
@@ -483,7 +483,7 @@ class SAMManager(QObject):
             y: Y coordinate of point.
             label: Label for point ("pos" or "neg").
         """
-        if self._app_state.selected_image_path is None:
+        if self._app_state.selection.selected_image_path is None:
             return
         
         if not self.is_model_ready():
@@ -494,7 +494,7 @@ class SAMManager(QObject):
             return
         
         normalized_label = "neg" if label == "neg" else "pos"
-        prompts = list(self._app_state.sam_point_prompts or [])
+        prompts = list(self._app_state.sam.sam_point_prompts or [])
         prompts.append((float(x), float(y), normalized_label))
         
         try:
@@ -503,10 +503,10 @@ class SAMManager(QObject):
             return
         
         # Update SAMState to reflect new prompts (triggers signal)
-        self._app_state.sam_point_prompts = prompts
+        self._app_state.sam.sam_point_prompts = prompts
         
         # Prepare image and run inference
-        image = QImage(str(self._app_state.selected_image_path))
+        image = QImage(str(self._app_state.selection.selected_image_path))
         image_array = self._qimage_to_rgb_array(image)
         if image_array is None:
             return
@@ -522,12 +522,12 @@ class SAMManager(QObject):
         # Extract best mask and update SAMState reactively
         best_mask, best_score = self._extract_best_mask_from_prediction(prediction)
         if best_mask is None or best_mask.ndim != 2 or not np.any(best_mask > 0):
-            self._app_state.sam_current_mask = None
-            self._app_state.sam_current_score = None
+            self._app_state.sam.sam_current_mask = None
+            self._app_state.sam.sam_current_score = None
             return
         
-        self._app_state.sam_current_mask = np.array(best_mask, dtype=np.uint8, copy=True)
-        self._app_state.sam_current_score = self._coerce_sam_score(best_score)
+        self._app_state.sam.sam_current_mask = np.array(best_mask, dtype=np.uint8, copy=True)
+        self._app_state.sam.sam_current_score = self._coerce_sam_score(best_score)
 
     def add_box_prompt(self, x0: float, y0: float, x1: float, y1: float) -> None:
         """Add a box prompt and run SAM inference, updating SAMState reactively.
@@ -535,7 +535,7 @@ class SAMManager(QObject):
         Args:
             x0, y0, x1, y1: Coordinates of box.
         """
-        if self._app_state.selected_image_path is None:
+        if self._app_state.selection.selected_image_path is None:
             return
         
         if not self.is_model_ready():
@@ -554,10 +554,10 @@ class SAMManager(QObject):
             return
         
         # Update SAMState to reflect new box prompt (triggers signal)
-        self._app_state.sam_box_prompt = box_prompt
+        self._app_state.sam.sam_box_prompt = box_prompt
         
         # Prepare image and run inference
-        image = QImage(str(self._app_state.selected_image_path))
+        image = QImage(str(self._app_state.selection.selected_image_path))
         image_array = self._qimage_to_rgb_array(image)
         if image_array is None:
             return
@@ -573,12 +573,12 @@ class SAMManager(QObject):
         # Extract best mask and update SAMState reactively
         best_mask, best_score = self._extract_best_mask_from_prediction(prediction)
         if best_mask is None or best_mask.ndim != 2 or not np.any(best_mask > 0):
-            self._app_state.sam_current_mask = None
-            self._app_state.sam_current_score = None
+            self._app_state.sam.sam_current_mask = None
+            self._app_state.sam.sam_current_score = None
             return
         
-        self._app_state.sam_current_mask = np.array(best_mask, dtype=np.uint8, copy=True)
-        self._app_state.sam_current_score = self._coerce_sam_score(best_score)
+        self._app_state.sam.sam_current_mask = np.array(best_mask, dtype=np.uint8, copy=True)
+        self._app_state.sam.sam_current_score = self._coerce_sam_score(best_score)
 
     # Private methods
 
@@ -680,7 +680,7 @@ class SAMManager(QObject):
         """Deselect the current model."""
         self._current_controller = None
         self._is_loading = False
-        self._app_state.sam_model = SAM_MODEL_NO_SELECTION
+        self._app_state.sam.sam_model = SAM_MODEL_NO_SELECTION
         return True
 
     def _is_model_already_loaded(self, model_name: str, model_config: dict[str, Any]) -> bool:

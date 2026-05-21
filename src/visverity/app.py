@@ -172,10 +172,10 @@ def _wire_application(
 
     image_view = window.findChild(AnnotationView, "imageView")
     if image_view is not None:
-        image_view.set_brush_size(app_state.brush_size_px)
-        image_view.set_eraser_size(app_state.eraser_size_px)
-        image_view.set_sam_input_mode(app_state.sam_input_mode)
-        image_view.set_sam_point_label(app_state.sam_point_label)
+        image_view.set_brush_size(app_state.tool.brush_size_px)
+        image_view.set_eraser_size(app_state.tool.eraser_size_px)
+        image_view.set_sam_input_mode(app_state.sam.sam_input_mode)
+        image_view.set_sam_point_label(app_state.sam.sam_point_label)
         ui_initialization_module.wire_reactive_state_bindings(
             window,
             app_state,

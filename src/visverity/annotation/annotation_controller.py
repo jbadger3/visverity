@@ -113,18 +113,18 @@ def _update_selected_image(
     refresh_annotation_visibility: Callable[[QMainWindow, AppState], None],
 ) -> None:
     _debug_trace(f"_update_selected_image start image_path={image_path!s}")
-    app_state.selected_image_path = image_path
+    app_state.selection.selected_image_path = image_path
     app_state.project.selected_annotation_path = None
     app_state.project.selected_image_info = None
     app_state.project.selected_image_annotations = []
-    app_state.selected_annotation_key = None
+    app_state.selection.selected_annotation_key = None
     app_state.project.annotation_visibility = {}
     app_state.project.annotation_render_entries = None
     app_state.project.annotation_render_index_by_key = None
-    app_state.sam_point_prompts = []
-    app_state.sam_box_prompt = None
-    app_state.sam_current_mask = None
-    app_state.sam_current_score = None
+    app_state.sam.sam_point_prompts = []
+    app_state.sam.sam_box_prompt = None
+    app_state.sam.sam_current_mask = None
+    app_state.sam.sam_current_score = None
 
     _debug_trace("_update_selected_image render selected image")
     _render_selected_image(window, image_path)
@@ -193,7 +193,7 @@ def _update_selected_image(
 
 
 def _visible_annotations_for_selected_image(app_state: AppState) -> list[tuple[str, dict[str, Any]]]:
-    if app_state.selected_image_path is None:
+    if app_state.selection.selected_image_path is None:
         return []
 
     entries = _ensure_annotation_render_cache(app_state, allow_rebuild=False)
@@ -230,10 +230,10 @@ def _refresh_annotation_visibility(
     annotations_list_controller: Callable[[QMainWindow], Any],
 ) -> None:
     _debug_trace(
-        f"_refresh_annotation_visibility start selected_image={app_state.selected_image_path!s} selected_annotation={app_state.selected_annotation_key!s}"
+        f"_refresh_annotation_visibility start selected_image={app_state.selection.selected_image_path!s} selected_annotation={app_state.selection.selected_annotation_key!s}"
     )
     annotations_controller = annotations_list_controller(window)
-    if app_state.selected_image_path is None:
+    if app_state.selection.selected_image_path is None:
         _debug_trace("_refresh_annotation_visibility no selected image -> clear UI")
         annotations_controller.clear()
         image_view = window.findChild(type(window.centralWidget()), "imageView")
@@ -274,8 +274,8 @@ def _refresh_annotation_visibility(
         rows.append((annotation_key, annotation_visible, annotation_id, category_name, annotation_type))
 
     selected_annotation_keys = annotations_controller.selected_annotation_keys()
-    if not selected_annotation_keys and isinstance(app_state.selected_annotation_key, str):
-        selected_annotation_keys = [app_state.selected_annotation_key]
+    if not selected_annotation_keys and isinstance(app_state.selection.selected_annotation_key, str):
+        selected_annotation_keys = [app_state.selection.selected_annotation_key]
     selected_annotation_key_set = set(selected_annotation_keys)
 
     overlays: list[tuple[tuple[float, float, float, float], str, QColor, str, bool, str]] = []
@@ -423,7 +423,7 @@ def _refresh_annotation_visibility(
 
     image_view = window.findChild(type(window.centralWidget()), "imageView")
     if image_view is not None:
-        sam_box_prompt = app_state.sam_box_prompt
+        sam_box_prompt = app_state.sam.sam_box_prompt
         if isinstance(sam_box_prompt, tuple) and len(sam_box_prompt) == 4:
             x0, y0, x1, y1 = sam_box_prompt
             width = max(0.0, float(x1) - float(x0))
@@ -442,11 +442,11 @@ def _refresh_annotation_visibility(
                     )
                 )
 
-        sam_preview_mask = app_state.sam_current_mask
+        sam_preview_mask = app_state.sam.sam_current_mask
         if isinstance(sam_preview_mask, np.ndarray) and sam_preview_mask.ndim == 2 and np.any(sam_preview_mask > 0):
             preview_color = QColor("#00FF00")
             preview_color.setAlpha(min(255, int(marker_alpha * 1.15)))
-            preview_label = _sam_label_with_score(_coerce_score_value(app_state.sam_current_score))
+            preview_label = _sam_label_with_score(_coerce_score_value(app_state.sam.sam_current_score))
             ys, xs = np.nonzero(sam_preview_mask)
             anchor: tuple[float, float] | None = None
             if ys.size > 0 and xs.size > 0:
@@ -470,7 +470,7 @@ def _refresh_annotation_visibility(
         image_view.set_point_overlays(point_overlays)
         sam_prompts = [
             prompt
-            for prompt in (app_state.sam_point_prompts or [])
+            for prompt in (app_state.sam.sam_point_prompts or [])
             if isinstance(prompt, tuple) and len(prompt) == 3
         ]
         image_view.set_sam_prompt_overlays(sam_prompts)
@@ -531,7 +531,7 @@ def _on_annotation_selected(
     annotation_key: str | None,
 ) -> None:
     del window
-    app_state.selected_annotation_key = annotation_key
+    app_state.selection.selected_annotation_key = annotation_key
 
 
 
@@ -738,7 +738,7 @@ def _apply_annotations_snapshot(
     app_state.project.selected_image_annotations = [
         annotation for annotation in annotations if isinstance(annotation, dict)
     ]
-    app_state.selected_annotation_key = selected_annotation_key
+    app_state.selection.selected_annotation_key = selected_annotation_key
     _rebuild_annotation_render_cache(app_state)
     app_state.project.is_dirty = True
 
@@ -775,7 +775,7 @@ def _apply_deleted_annotations(
                 del annotations[remove_index]
 
     app_state.project.selected_image_annotations = annotations
-    app_state.selected_annotation_key = selected_annotation_key
+    app_state.selection.selected_annotation_key = selected_annotation_key
     _rebuild_annotation_render_cache(app_state)
     app_state.project.is_dirty = True
 
@@ -887,7 +887,7 @@ def _on_mask_erased(
     if not allow_mask_tool_action(window, False):
         return
 
-    selected_key = app_state.selected_annotation_key
+    selected_key = app_state.selection.selected_annotation_key
     if not isinstance(selected_key, str) or selected_key != annotation_key:
         return
 
@@ -925,7 +925,7 @@ def _on_mask_brushed(
         commit_mask_edit(window, app_state, annotation_key, after_mask)
         return annotation_key
 
-    if app_state.selected_annotation_key is not None:
+    if app_state.selection.selected_annotation_key is not None:
         return None
 
     if not np.any(after_mask > 0):
@@ -972,7 +972,7 @@ def _on_mask_brushed(
         new_annotation["image_id"] = image_id
 
     old_annotations = [dict(annotation) for annotation in annotations]
-    old_selected_key = app_state.selected_annotation_key
+    old_selected_key = app_state.selection.selected_annotation_key
     new_annotations = old_annotations + [new_annotation]
     new_selected_key = _annotation_visibility_key(new_annotation, len(new_annotations))
 

@@ -227,7 +227,7 @@ class AppServices:
             if previous_mode == "brush" and mode_name not in {"brush", "pan_zoom"}:
                 image_view.flush_brush_session()
             elif mode_name == "brush":
-                image_view.prepare_brush_session(self.app_state.selected_annotation_key)
+                image_view.prepare_brush_session(self.app_state.selection.selected_annotation_key)
 
         if mode_name in {"sam", "pan_zoom"}:
             return
@@ -325,8 +325,8 @@ class AppServices:
         ui_state.refresh_annotation_visibility_in_progress = True
         self.debug_trace(
             "_refresh_annotation_visibility start "
-            f"selected_image={self.app_state.selected_image_path!s} "
-            f"selected_annotation={self.app_state.selected_annotation_key!s}"
+            f"selected_image={self.app_state.selection.selected_image_path!s} "
+            f"selected_annotation={self.app_state.selection.selected_annotation_key!s}"
         )
         try:
             annotation_controller_module._refresh_annotation_visibility(
@@ -349,7 +349,7 @@ class AppServices:
     def update_selected_image(self, image_path: Path | None) -> None:
         self.debug_trace(
             f"_update_selected_image requested image_path={image_path!s} "
-            f"prev_selected={self.app_state.selected_image_path!s}"
+            f"prev_selected={self.app_state.selection.selected_image_path!s}"
         )
         ui_state = self.ui_state
         generation = ui_state.image_update_generation + 1
@@ -487,7 +487,7 @@ class AppServices:
         button = self.window.findChild(QPushButton, "changeAnnotationCategoryButton")
         if button is None:
             return
-        button.setEnabled(isinstance(self.app_state.selected_annotation_key, str))
+        button.setEnabled(isinstance(self.app_state.selection.selected_annotation_key, str))
 
     def build_app_context(
         self,

@@ -173,7 +173,7 @@ class AnnotationCallbacks:
         x1: float,
         y1: float,
     ) -> None:
-        if self._app_state.selected_image_path is None:
+        if self._app_state.selection.selected_image_path is None:
             return
 
         selected_category_id = self._categories_list_controller(
@@ -214,7 +214,7 @@ class AnnotationCallbacks:
             bbox_annotation["image_id"] = image_id
 
         old_annotations = [dict(annotation) for annotation in annotations]
-        old_selected_key = self._app_state.selected_annotation_key
+        old_selected_key = self._app_state.selection.selected_annotation_key
         new_annotations = old_annotations + [bbox_annotation]
         new_selected_key = _annotation_visibility_key(bbox_annotation, len(new_annotations))
 
@@ -232,7 +232,7 @@ class AnnotationCallbacks:
         require_app_services(self._window).undo_manager.push_command(command)
 
     def on_polygon_draw_start(self) -> bool:
-        if self._app_state.selected_image_path is None:
+        if self._app_state.selection.selected_image_path is None:
             return False
 
         selected_category_id = self._categories_list_controller(
@@ -250,7 +250,7 @@ class AnnotationCallbacks:
         return True
 
     def on_polygon_prompt(self, points: list[tuple[float, float]]) -> None:
-        if self._app_state.selected_image_path is None:
+        if self._app_state.selection.selected_image_path is None:
             return
 
         if len(points) < 3:
@@ -291,7 +291,7 @@ class AnnotationCallbacks:
             polygon_annotation["image_id"] = image_id
 
         old_annotations = [dict(annotation) for annotation in annotations]
-        old_selected_key = self._app_state.selected_annotation_key
+        old_selected_key = self._app_state.selection.selected_annotation_key
         new_annotations = old_annotations + [polygon_annotation]
         new_selected_key = _annotation_visibility_key(polygon_annotation, len(new_annotations))
 

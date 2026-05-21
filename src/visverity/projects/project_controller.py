@@ -19,11 +19,11 @@ def _set_active_project(
     window = context.window
     app_state = context.app_state
     app_state.project.current_project = project
-    app_state.selected_image_path = None
+    app_state.selection.selected_image_path = None
     app_state.project.selected_annotation_path = None
     app_state.project.selected_image_info = None
     app_state.project.selected_image_annotations = []
-    app_state.selected_annotation_key = None
+    app_state.selection.selected_annotation_key = None
     app_state.project.annotation_visibility = {}
     app_state.project.annotation_render_entries = None
     app_state.project.annotation_render_index_by_key = None

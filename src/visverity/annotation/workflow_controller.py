@@ -60,7 +60,7 @@ class AnnotationWorkflowController:
         self._update_change_annotation_category_button_state = update_change_annotation_category_button_state
 
     def change_selected_annotation_category(self) -> None:
-        selected_key = self._app_state.selected_annotation_key
+        selected_key = self._app_state.selection.selected_annotation_key
         if not isinstance(selected_key, str):
             self._update_change_annotation_category_button_state()
             return
@@ -133,7 +133,7 @@ class AnnotationWorkflowController:
         updated_annotation = dict(new_annotations[annotation_index])
         updated_annotation["category_id"] = int(selected_category_id)
         new_annotations[annotation_index] = updated_annotation
-        selected_annotation_key = self._app_state.selected_annotation_key
+        selected_annotation_key = self._app_state.selection.selected_annotation_key
 
         from visverity.app_services import require_app_services  # local import to avoid circular dep
         command = ReplaceImageAnnotationsCommand(
@@ -149,8 +149,8 @@ class AnnotationWorkflowController:
         require_app_services(self._window).undo_manager.push_command(command)
 
     def commit_sam_preview_annotation(self) -> None:
-        preview_mask = self._app_state.sam_current_mask
-        preview_score = self._coerce_sam_score(self._app_state.sam_current_score)
+        preview_mask = self._app_state.sam.sam_current_mask
+        preview_score = self._coerce_sam_score(self._app_state.sam.sam_current_score)
         if (
             not isinstance(preview_mask, np.ndarray)
             or preview_mask.ndim != 2
@@ -211,7 +211,7 @@ class AnnotationWorkflowController:
             sam_annotation["image_id"] = image_id
 
         old_annotations = [dict(annotation) for annotation in annotations]
-        old_selected_key = self._app_state.selected_annotation_key
+        old_selected_key = self._app_state.selection.selected_annotation_key
         new_annotations = old_annotations + [sam_annotation]
         new_selected_key = _annotation_visibility_key(sam_annotation, len(new_annotations))
 
@@ -219,10 +219,10 @@ class AnnotationWorkflowController:
         controller = require_app_services(self._window).runtime.sam2_controller
         if isinstance(controller, SAM2Controller):
             controller.clear_prompts()
-        self._app_state.sam_point_prompts = []
-        self._app_state.sam_box_prompt = None
-        self._app_state.sam_current_mask = None
-        self._app_state.sam_current_score = None
+        self._app_state.sam.sam_point_prompts = []
+        self._app_state.sam.sam_box_prompt = None
+        self._app_state.sam.sam_current_mask = None
+        self._app_state.sam.sam_current_score = None
 
         from visverity.app_services import require_app_services  # local import to avoid circular dep
         command = ReplaceImageAnnotationsCommand(
@@ -256,7 +256,7 @@ class AnnotationWorkflowController:
         if not annotations:
             return
 
-        old_selected_key = self._app_state.selected_annotation_key
+        old_selected_key = self._app_state.selection.selected_annotation_key
 
         removed_entries: list[tuple[int, dict[str, Any]]] = []
         removed_count = 0
