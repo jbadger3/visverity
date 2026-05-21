@@ -290,11 +290,11 @@ def _build_annotation_render_entry(
 
 
 def _rebuild_annotation_render_cache(app_state: AppState) -> list[dict[str, Any]]:
-    annotations = app_state.selected_image_annotations or []
+    annotations = app_state.project.selected_image_annotations or []
     entries, entry_by_key = _build_annotation_render_cache_from_annotations(annotations)
 
-    app_state.annotation_render_entries = entries
-    app_state.annotation_render_index_by_key = entry_by_key
+    app_state.project.annotation_render_entries = entries
+    app_state.project.annotation_render_index_by_key = entry_by_key
     return entries
 
 
@@ -314,11 +314,11 @@ def _build_annotation_render_cache_from_annotations(
 
 
 def _ensure_annotation_render_cache(app_state: AppState, allow_rebuild: bool = True) -> list[dict[str, Any]]:
-    if app_state.annotation_render_entries is None or app_state.annotation_render_index_by_key is None:
+    if app_state.project.annotation_render_entries is None or app_state.project.annotation_render_index_by_key is None:
         if not allow_rebuild:
             return []
         return _rebuild_annotation_render_cache(app_state)
-    return app_state.annotation_render_entries
+    return app_state.project.annotation_render_entries
 
 
 def _update_cached_annotation_entry(
@@ -328,7 +328,7 @@ def _update_cached_annotation_entry(
     index_1based: int,
 ) -> None:
     entries = _ensure_annotation_render_cache(app_state)
-    index_map = app_state.annotation_render_index_by_key or {}
+    index_map = app_state.project.annotation_render_index_by_key or {}
     cache_index = index_map.get(annotation_key)
     if cache_index is None or cache_index < 0 or cache_index >= len(entries):
         _rebuild_annotation_render_cache(app_state)
@@ -336,7 +336,7 @@ def _update_cached_annotation_entry(
 
     entries[cache_index] = _build_annotation_render_entry(annotation, index_1based)
     # Key can change if annotation id changed; keep lookup map in sync.
-    app_state.annotation_render_index_by_key = {
+    app_state.project.annotation_render_index_by_key = {
         entry["annotation_key"]: idx
         for idx, entry in enumerate(entries)
     }
@@ -388,7 +388,7 @@ def _normalize_category_color(raw_value: Any, category_id: int) -> str:
 
 def _category_color_from_state(app_state: AppState, category_id: int | None) -> QColor:
     if category_id is not None:
-        color_map = app_state.category_colors or {}
+        color_map = app_state.project.category_colors or {}
         raw_color = color_map.get(category_id)
         if isinstance(raw_color, str):
             parsed = QColor(raw_color)

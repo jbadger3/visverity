@@ -305,7 +305,7 @@ class AddCategoryCommand(CategoryCommand):
         self.category = category
         self.on_apply = on_apply
         # Store the state before this command
-        self.old_categories = [dict(c) for c in (app_state.categories or [])]
+        self.old_categories = [dict(c) for c in (app_state.project.categories or [])]
 
     def redo(self) -> None:
         """Add the category."""
@@ -338,7 +338,7 @@ class RemoveCategoryCommand(CategoryCommand):
         """
         # Find category name for better description
         category_name = "Unknown"
-        for cat in (app_state.categories or []):
+        for cat in (app_state.project.categories or []):
             if isinstance(cat, dict) and cat.get("id") == category_id:
                 category_name = cat.get("name", "Unknown")
                 break
@@ -349,7 +349,7 @@ class RemoveCategoryCommand(CategoryCommand):
         self.category_id = category_id
         self.on_apply = on_apply
         # Store the state before this command
-        self.old_categories = [dict(c) for c in (app_state.categories or [])]
+        self.old_categories = [dict(c) for c in (app_state.project.categories or [])]
 
     def redo(self) -> None:
         """Remove the category."""
@@ -392,16 +392,12 @@ class ReplaceImageAnnotationsCommand(AnnotationCommand):
 
     def redo(self) -> None:
         self.on_apply(
-            self.window,
-            self.app_state,
             copy.deepcopy(self.new_annotations),
             self.new_selected_key,
         )
 
     def undo(self) -> None:
         self.on_apply(
-            self.window,
-            self.app_state,
             copy.deepcopy(self.old_annotations),
             self.old_selected_key,
         )
@@ -436,8 +432,6 @@ class DeleteImageAnnotationsCommand(AnnotationCommand):
 
     def redo(self) -> None:
         self.on_apply(
-            self.window,
-            self.app_state,
             copy.deepcopy(self.removed_entries),
             self.new_selected_key,
             False,
@@ -445,8 +439,6 @@ class DeleteImageAnnotationsCommand(AnnotationCommand):
 
     def undo(self) -> None:
         self.on_apply(
-            self.window,
-            self.app_state,
             copy.deepcopy(self.removed_entries),
             self.old_selected_key,
             True,

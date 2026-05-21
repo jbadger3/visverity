@@ -7,7 +7,7 @@ from typing import Any, Callable
 import numpy as np
 from pycocotools import mask as coco_mask
 from PySide6.QtGui import QColor, QPixmap
-from PySide6.QtWidgets import QCheckBox, QMainWindow, QMessageBox, QSlider
+from PySide6.QtWidgets import QMainWindow, QMessageBox
 
 from visverity.annotation.annotation import (
     _annotation_primary_modality,
@@ -114,13 +114,13 @@ def _update_selected_image(
 ) -> None:
     _debug_trace(f"_update_selected_image start image_path={image_path!s}")
     app_state.selected_image_path = image_path
-    app_state.selected_annotation_path = None
-    app_state.selected_image_info = None
-    app_state.selected_image_annotations = []
+    app_state.project.selected_annotation_path = None
+    app_state.project.selected_image_info = None
+    app_state.project.selected_image_annotations = []
     app_state.selected_annotation_key = None
-    app_state.annotation_visibility = {}
-    app_state.annotation_render_entries = None
-    app_state.annotation_render_index_by_key = None
+    app_state.project.annotation_visibility = {}
+    app_state.project.annotation_render_entries = None
+    app_state.project.annotation_render_index_by_key = None
     app_state.sam_point_prompts = []
     app_state.sam_box_prompt = None
     app_state.sam_current_mask = None
@@ -131,10 +131,10 @@ def _update_selected_image(
     _debug_trace("_update_selected_image refresh annotation visibility (pre-load)")
     refresh_annotation_visibility(window, app_state)
 
-    project = app_state.current_project
+    project = app_state.project.current_project
     if image_path is not None and project is not None:
         annotation_path = project.annotations_dir / f"{image_path.name}.json"
-        app_state.selected_annotation_path = annotation_path
+        app_state.project.selected_annotation_path = annotation_path
 
         index = project.get_index()
         try:
@@ -147,7 +147,7 @@ def _update_selected_image(
                 record = index.find_asset_by_source_path(str(image_path.resolve()))
 
             if record is not None:
-                app_state.selected_image_info = {
+                app_state.project.selected_image_info = {
                     "asset_id": record.id,
                     "storage_mode": record.storage_mode,
                     "rel_path": record.rel_path,
@@ -156,7 +156,7 @@ def _update_selected_image(
                     "height": record.height,
                 }
             else:
-                app_state.selected_image_info = {
+                app_state.project.selected_image_info = {
                     "asset_id": None,
                     "storage_mode": None,
                     "rel_path": None,
@@ -172,13 +172,13 @@ def _update_selected_image(
                 with open(annotation_path, "r", encoding="utf-8") as handle:
                     annotation_payload = json.load(handle)
                 if isinstance(annotation_payload, list):
-                    app_state.selected_image_annotations = [
+                    app_state.project.selected_image_annotations = [
                         annotation
                         for annotation in annotation_payload
                         if isinstance(annotation, dict)
                     ]
                     _debug_trace(
-                        f"_update_selected_image loaded annotations count={len(app_state.selected_image_annotations)}"
+                        f"_update_selected_image loaded annotations count={len(app_state.project.selected_image_annotations)}"
                     )
             except Exception as exc:
                 window.statusBar().showMessage(
@@ -197,9 +197,9 @@ def _visible_annotations_for_selected_image(app_state: AppState) -> list[tuple[s
         return []
 
     entries = _ensure_annotation_render_cache(app_state, allow_rebuild=False)
-    category_visibility = app_state.category_visibility or {}
-    annotation_visibility = app_state.annotation_visibility or {}
-    modality_visibility = app_state.modality_visibility or {}
+    category_visibility = app_state.project.category_visibility or {}
+    annotation_visibility = app_state.project.annotation_visibility or {}
+    modality_visibility = app_state.project.modality_visibility or {}
     visible_annotations: list[tuple[str, dict[str, Any]]] = []
     for entry in entries:
         category_id = entry.get("category_id")
@@ -218,7 +218,7 @@ def _visible_annotations_for_selected_image(app_state: AppState) -> list[tuple[s
                 continue
             visible_annotations.append((annotation_key, annotation))
 
-    app_state.annotation_visibility = annotation_visibility
+    app_state.project.annotation_visibility = annotation_visibility
 
     return visible_annotations
 
@@ -227,12 +227,12 @@ def _refresh_annotation_visibility(
     window: QMainWindow,
     app_state: AppState,
     *,
-    ensure_annotations_list_controller: Callable[[QMainWindow], Any],
+    annotations_list_controller: Callable[[QMainWindow], Any],
 ) -> None:
     _debug_trace(
         f"_refresh_annotation_visibility start selected_image={app_state.selected_image_path!s} selected_annotation={app_state.selected_annotation_key!s}"
     )
-    annotations_controller = ensure_annotations_list_controller(window)
+    annotations_controller = annotations_list_controller(window)
     if app_state.selected_image_path is None:
         _debug_trace("_refresh_annotation_visibility no selected image -> clear UI")
         annotations_controller.clear()
@@ -244,18 +244,15 @@ def _refresh_annotation_visibility(
 
     category_names = {
         _category_id_value(category): _category_label(category, _category_id_value(category) or 0)
-        for category in (app_state.categories or [])
+        for category in (app_state.project.categories or [])
         if _category_id_value(category) is not None
     }
-    show_names_cb = window.findChild(QCheckBox, "showCategoryNamesCheckBox")
-    show_category_names = show_names_cb.isChecked() if show_names_cb is not None else True
-    show_ids_cb = window.findChild(QCheckBox, "showAnnoIdsCheckBox")
-    show_anno_ids = show_ids_cb.isChecked() if show_ids_cb is not None else False
-    opacity_slider = window.findChild(QSlider, "markerOpacitySlider")
-    marker_alpha = round((opacity_slider.value() / 100.0) * 255) if opacity_slider is not None else 204
+    show_category_names = app_state.viewport.show_category_names
+    show_anno_ids = app_state.viewport.show_annotation_ids
+    marker_alpha = round((app_state.viewport.marker_opacity / 100.0) * 255)
     entries = _ensure_annotation_render_cache(app_state, allow_rebuild=False)
-    annotation_visibility = app_state.annotation_visibility or {}
-    modality_visibility = app_state.modality_visibility or {}
+    annotation_visibility = app_state.project.annotation_visibility or {}
+    modality_visibility = app_state.project.modality_visibility or {}
     visible_annotations = _visible_annotations_for_selected_image(app_state)
 
     rows: list[tuple[str, bool, str, str, str]] = []
@@ -317,7 +314,8 @@ def _refresh_annotation_visibility(
             else None
         )
         is_sam_annotation = source_type == "sam_annotation"
-        label_text = _sam_label_with_score(annotation_score) if is_sam_annotation else category_name
+        # Show category name if enabled, otherwise show nothing for any annotation
+        label_text = category_name if show_category_names else ""
         is_selected = annotation_key in selected_annotation_key_set
         # Increase contrast: boost selected by 15%, dim non-selected by 15%
         overlay_color = QColor(color)
@@ -416,7 +414,7 @@ def _refresh_annotation_visibility(
         ):
             point_overlays.append((keypoint_anchor[0], keypoint_anchor[1], overlay_color, anno_id_label, annotation_key))
 
-    app_state.annotation_visibility = annotation_visibility
+    app_state.project.annotation_visibility = annotation_visibility
 
     annotations_controller.set_rows(rows, selected_annotation_keys)
     _debug_trace(
@@ -484,13 +482,11 @@ def _on_annotation_visibility_changed(
     app_state: AppState,
     annotation_key: str,
     visible: bool,
-    *,
-    refresh_annotation_visibility: Callable[[QMainWindow, AppState], None],
 ) -> None:
-    annotation_visibility = app_state.annotation_visibility or {}
+    del window
+    annotation_visibility = app_state.project.annotation_visibility or {}
     annotation_visibility[annotation_key] = visible
-    app_state.annotation_visibility = annotation_visibility
-    refresh_annotation_visibility(window, app_state)
+    app_state.project.annotation_visibility = annotation_visibility
 
 
 def _set_modalities_in_state(
@@ -498,20 +494,20 @@ def _set_modalities_in_state(
     app_state: AppState,
     modalities: list[str],
     *,
-    ensure_modalities_list_controller: Callable[[QMainWindow, AppState], Any],
+    modalities_list_controller: Callable[[QMainWindow, AppState], Any],
 ) -> None:
     normalized_modalities = [
         modality.strip()
         for modality in modalities
         if isinstance(modality, str) and modality.strip()
     ]
-    existing_visibility = app_state.modality_visibility or {}
+    existing_visibility = app_state.project.modality_visibility or {}
     modality_visibility = {
         modality: existing_visibility.get(modality, True)
         for modality in normalized_modalities
     }
-    app_state.modality_visibility = modality_visibility
-    ensure_modalities_list_controller(window, app_state).set_modalities(
+    app_state.project.modality_visibility = modality_visibility
+    modalities_list_controller(window, app_state).set_modalities(
         normalized_modalities,
         modality_visibility,
     )
@@ -522,24 +518,20 @@ def _on_modality_visibility_changed(
     app_state: AppState,
     modality: str,
     visible: bool,
-    *,
-    refresh_annotation_visibility: Callable[[QMainWindow, AppState], None],
 ) -> None:
-    modality_visibility = app_state.modality_visibility or {}
+    del window
+    modality_visibility = app_state.project.modality_visibility or {}
     modality_visibility[modality] = visible
-    app_state.modality_visibility = modality_visibility
-    refresh_annotation_visibility(window, app_state)
+    app_state.project.modality_visibility = modality_visibility
 
 
 def _on_annotation_selected(
     window: QMainWindow,
     app_state: AppState,
     annotation_key: str | None,
-    *,
-    refresh_annotation_visibility: Callable[[QMainWindow, AppState], None],
 ) -> None:
+    del window
     app_state.selected_annotation_key = annotation_key
-    refresh_annotation_visibility(window, app_state)
 
 
 
@@ -547,10 +539,10 @@ def _on_annotation_selected(
 def _allow_mask_tool_action(
     window: QMainWindow,
     *,
-    ensure_annotations_list_controller: Callable[[QMainWindow], Any],
+    annotations_list_controller: Callable[[QMainWindow], Any],
     show_popup: bool = True,
 ) -> bool:
-    controller = ensure_annotations_list_controller(window)
+    controller = annotations_list_controller(window)
     selected_keys = controller.selected_annotation_keys()
     if len(selected_keys) <= 1:
         return True
@@ -568,7 +560,7 @@ def _find_selected_annotation_index(
     app_state: AppState,
     annotation_key: str,
 ) -> int | None:
-    annotations = app_state.selected_image_annotations or []
+    annotations = app_state.project.selected_image_annotations or []
     for index, annotation in enumerate(annotations, start=1):
         if not isinstance(annotation, dict):
             continue
@@ -578,8 +570,8 @@ def _find_selected_annotation_index(
 
 
 def _save_selected_image_annotations(app_state: AppState) -> bool:
-    annotation_path = app_state.selected_annotation_path
-    annotations = app_state.selected_image_annotations
+    annotation_path = app_state.project.selected_annotation_path
+    annotations = app_state.project.selected_image_annotations
     if annotation_path is None or annotations is None:
         return False
 
@@ -604,7 +596,7 @@ def _apply_annotation_bbox_change(
     if annotation_index is None:
         return False
 
-    annotations = app_state.selected_image_annotations
+    annotations = app_state.project.selected_image_annotations
     if annotations is None:
         return False
 
@@ -615,7 +607,7 @@ def _apply_annotation_bbox_change(
     x, y, w, h = (float(value) for value in bbox)
     target["bbox"] = [x, y, w, h]
     _update_cached_annotation_entry(app_state, annotation_key, target, annotation_index + 1)
-    app_state.is_dirty = True
+    app_state.project.is_dirty = True
 
     saved = _save_selected_image_annotations(app_state)
     refresh_annotation_visibility(window, app_state)
@@ -636,7 +628,7 @@ def _apply_annotation_mask_change(
     if annotation_index is None:
         return False
 
-    annotations = app_state.selected_image_annotations
+    annotations = app_state.project.selected_image_annotations
     if annotations is None:
         return False
 
@@ -663,7 +655,7 @@ def _apply_annotation_mask_change(
         pass
 
     _update_cached_annotation_entry(app_state, annotation_key, target, annotation_index + 1)
-    app_state.is_dirty = True
+    app_state.project.is_dirty = True
 
     saved = _save_selected_image_annotations(app_state)
     refresh_annotation_visibility(window, app_state)
@@ -684,7 +676,7 @@ def _apply_annotation_polygon_change(
     if annotation_index is None:
         return False
 
-    annotations = app_state.selected_image_annotations
+    annotations = app_state.project.selected_image_annotations
     if annotations is None:
         return False
 
@@ -726,7 +718,7 @@ def _apply_annotation_polygon_change(
     target["area"] = float(area)
 
     _update_cached_annotation_entry(app_state, annotation_key, target, annotation_index + 1)
-    app_state.is_dirty = True
+    app_state.project.is_dirty = True
 
     saved = _save_selected_image_annotations(app_state)
     refresh_annotation_visibility(window, app_state)
@@ -743,12 +735,12 @@ def _apply_annotations_snapshot(
     *,
     refresh_annotation_visibility: Callable[[QMainWindow, AppState], None],
 ) -> bool:
-    app_state.selected_image_annotations = [
+    app_state.project.selected_image_annotations = [
         annotation for annotation in annotations if isinstance(annotation, dict)
     ]
     app_state.selected_annotation_key = selected_annotation_key
     _rebuild_annotation_render_cache(app_state)
-    app_state.is_dirty = True
+    app_state.project.is_dirty = True
 
     saved = _save_selected_image_annotations(app_state)
     refresh_annotation_visibility(window, app_state)
@@ -767,7 +759,9 @@ def _apply_deleted_annotations(
     refresh_annotation_visibility: Callable[[QMainWindow, AppState], None],
 ) -> bool:
     annotations = [
-        annotation for annotation in (app_state.selected_image_annotations or []) if isinstance(annotation, dict)
+        annotation
+        for annotation in (app_state.project.selected_image_annotations or [])
+        if isinstance(annotation, dict)
     ]
 
     if restore:
@@ -780,10 +774,10 @@ def _apply_deleted_annotations(
             if 0 <= remove_index < len(annotations):
                 del annotations[remove_index]
 
-    app_state.selected_image_annotations = annotations
+    app_state.project.selected_image_annotations = annotations
     app_state.selected_annotation_key = selected_annotation_key
     _rebuild_annotation_render_cache(app_state)
-    app_state.is_dirty = True
+    app_state.project.is_dirty = True
 
     saved = _save_selected_image_annotations(app_state)
     refresh_annotation_visibility(window, app_state)
@@ -803,7 +797,7 @@ def _commit_mask_edit(
     annotation_index = _find_selected_annotation_index(app_state, annotation_key)
     if annotation_index is None:
         return
-    annotations = app_state.selected_image_annotations
+    annotations = app_state.project.selected_image_annotations
     if annotations is None:
         return
     target = annotations[annotation_index]
@@ -820,20 +814,16 @@ def _commit_mask_edit(
     if dict(old_segmentation) == dict(new_segmentation):
         return
 
-    undo_manager = getattr(window, "undo_manager", None)
-    if undo_manager is not None:
-        command = UpdateAnnotationMaskCommand(
-            window,
-            app_state,
-            annotation_key,
-            dict(old_segmentation),
-            new_segmentation,
-            apply_annotation_mask_change,
-        )
-        undo_manager.push_command(command)
-        return
-
-    apply_annotation_mask_change(window, app_state, annotation_key, new_segmentation)
+    from visverity.app_services import require_app_services  # local import to avoid circular dep
+    command = UpdateAnnotationMaskCommand(
+        window,
+        app_state,
+        annotation_key,
+        dict(old_segmentation),
+        new_segmentation,
+        apply_annotation_mask_change,
+    )
+    require_app_services(window).undo_manager.push_command(command)
 
 
 def _on_bbox_geometry_changed(
@@ -848,20 +838,16 @@ def _on_bbox_geometry_changed(
     if old_bbox == new_bbox:
         return
 
-    undo_manager = getattr(window, "undo_manager", None)
-    if undo_manager is not None:
-        command = UpdateAnnotationBBoxCommand(
-            window,
-            app_state,
-            annotation_key,
-            old_bbox,
-            new_bbox,
-            apply_annotation_bbox_change,
-        )
-        undo_manager.push_command(command)
-        return
-
-    apply_annotation_bbox_change(window, app_state, annotation_key, new_bbox)
+    from visverity.app_services import require_app_services  # local import to avoid circular dep
+    command = UpdateAnnotationBBoxCommand(
+        window,
+        app_state,
+        annotation_key,
+        old_bbox,
+        new_bbox,
+        apply_annotation_bbox_change,
+    )
+    require_app_services(window).undo_manager.push_command(command)
 
 
 def _on_polygon_geometry_changed(
@@ -876,20 +862,16 @@ def _on_polygon_geometry_changed(
     if old_polygons == new_polygons:
         return
 
-    undo_manager = getattr(window, "undo_manager", None)
-    if undo_manager is not None:
-        command = UpdateAnnotationPolygonCommand(
-            window,
-            app_state,
-            annotation_key,
-            old_polygons,
-            new_polygons,
-            apply_annotation_polygon_change,
-        )
-        undo_manager.push_command(command)
-        return
-
-    apply_annotation_polygon_change(window, app_state, annotation_key, new_polygons)
+    from visverity.app_services import require_app_services  # local import to avoid circular dep
+    command = UpdateAnnotationPolygonCommand(
+        window,
+        app_state,
+        annotation_key,
+        old_polygons,
+        new_polygons,
+        apply_annotation_polygon_change,
+    )
+    require_app_services(window).undo_manager.push_command(command)
 
 
 def _on_mask_erased(
@@ -928,8 +910,8 @@ def _on_mask_brushed(
     *,
     allow_mask_tool_action: Callable[[QMainWindow, bool], bool],
     commit_mask_edit: Callable[[QMainWindow, AppState, str, np.ndarray], None],
-    ensure_categories_list_controller: Callable[[QMainWindow, AppState], Any],
-    apply_annotations_snapshot: Callable[[QMainWindow, AppState, list[dict[str, Any]], str | None], bool],
+    categories_list_controller: Callable[[QMainWindow, AppState], Any],
+    apply_annotations_snapshot: Callable[[list[dict[str, Any]], str | None], bool],
 ) -> str | None:
     if not allow_mask_tool_action(window, False):
         return None
@@ -949,12 +931,14 @@ def _on_mask_brushed(
     if not np.any(after_mask > 0):
         return None
 
-    selected_category_id = ensure_categories_list_controller(window, app_state).selected_category_id()
+    selected_category_id = categories_list_controller(window, app_state).selected_category_id()
     if selected_category_id is None:
         return None
 
     annotations = [
-        annotation for annotation in (app_state.selected_image_annotations or []) if isinstance(annotation, dict)
+        annotation
+        for annotation in (app_state.project.selected_image_annotations or [])
+        if isinstance(annotation, dict)
     ]
 
     segmentation = _mask_array_to_coco_rle(after_mask)
@@ -982,7 +966,7 @@ def _on_mask_brushed(
     if bbox is not None and len(bbox) == 4:
         new_annotation["bbox"] = [float(bbox[0]), float(bbox[1]), float(bbox[2]), float(bbox[3])]
 
-    selected_image_info = app_state.selected_image_info or {}
+    selected_image_info = app_state.project.selected_image_info or {}
     image_id = selected_image_info.get("asset_id")
     if isinstance(image_id, int):
         new_annotation["image_id"] = image_id
@@ -992,20 +976,16 @@ def _on_mask_brushed(
     new_annotations = old_annotations + [new_annotation]
     new_selected_key = _annotation_visibility_key(new_annotation, len(new_annotations))
 
-    undo_manager = getattr(window, "undo_manager", None)
-    if undo_manager is not None:
-        command = ReplaceImageAnnotationsCommand(
-            window,
-            app_state,
-            old_annotations,
-            new_annotations,
-            old_selected_key,
-            new_selected_key,
-            apply_annotations_snapshot,
-            description="Add Mask Annotation",
-        )
-        undo_manager.push_command(command)
-        return new_selected_key
-
-    apply_annotations_snapshot(window, app_state, new_annotations, new_selected_key)
+    from visverity.app_services import require_app_services  # local import to avoid circular dep
+    command = ReplaceImageAnnotationsCommand(
+        window,
+        app_state,
+        old_annotations,
+        new_annotations,
+        old_selected_key,
+        new_selected_key,
+        apply_annotations_snapshot,
+        description="Add Mask Annotation",
+    )
+    require_app_services(window).undo_manager.push_command(command)
     return new_selected_key

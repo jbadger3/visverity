@@ -35,24 +35,24 @@ class AnnotationWorkflowController:
         window: QMainWindow,
         app_state: AppState,
         *,
-        ensure_categories_list_controller: Callable[[QMainWindow, AppState], Any],
-        ensure_annotations_list_controller: Callable[[QMainWindow], Any],
+        categories_list_controller: Callable[[QMainWindow, AppState], Any],
+        annotations_list_controller: Callable[[QMainWindow], Any],
         find_selected_annotation_index: Callable[[AppState, str], int | None],
         apply_annotations_snapshot: Callable[
-            [QMainWindow, AppState, list[dict[str, Any]], str | None],
+            [list[dict[str, Any]], str | None],
             bool,
         ],
         apply_deleted_annotations: Callable[
-            [QMainWindow, AppState, list[tuple[int, dict[str, Any]]], str | None, bool],
+            [list[tuple[int, dict[str, Any]]], str | None, bool],
             bool,
         ],
         coerce_sam_score: Callable[[Any], float | None],
-        update_change_annotation_category_button_state: Callable[[QMainWindow, AppState], None],
+        update_change_annotation_category_button_state: Callable[[], None],
     ) -> None:
         self._window = window
         self._app_state = app_state
-        self._ensure_categories_list_controller = ensure_categories_list_controller
-        self._ensure_annotations_list_controller = ensure_annotations_list_controller
+        self._categories_list_controller = categories_list_controller
+        self._annotations_list_controller = annotations_list_controller
         self._find_selected_annotation_index = find_selected_annotation_index
         self._apply_annotations_snapshot = apply_annotations_snapshot
         self._apply_deleted_annotations = apply_deleted_annotations
@@ -62,12 +62,12 @@ class AnnotationWorkflowController:
     def change_selected_annotation_category(self) -> None:
         selected_key = self._app_state.selected_annotation_key
         if not isinstance(selected_key, str):
-            self._update_change_annotation_category_button_state(self._window, self._app_state)
+            self._update_change_annotation_category_button_state()
             return
 
         categories = [
             category
-            for category in (self._app_state.categories or [])
+            for category in (self._app_state.project.categories or [])
             if isinstance(category, dict)
         ]
         category_options: list[tuple[str, int]] = []
@@ -88,12 +88,12 @@ class AnnotationWorkflowController:
 
         annotation_index = self._find_selected_annotation_index(self._app_state, selected_key)
         if annotation_index is None:
-            self._update_change_annotation_category_button_state(self._window, self._app_state)
+            self._update_change_annotation_category_button_state()
             return
 
         annotations = [
             annotation
-            for annotation in (self._app_state.selected_image_annotations or [])
+            for annotation in (self._app_state.project.selected_image_annotations or [])
             if isinstance(annotation, dict)
         ]
         if annotation_index < 0 or annotation_index >= len(annotations):
@@ -135,27 +135,18 @@ class AnnotationWorkflowController:
         new_annotations[annotation_index] = updated_annotation
         selected_annotation_key = self._app_state.selected_annotation_key
 
-        undo_manager = getattr(self._window, "undo_manager", None)
-        if undo_manager is not None:
-            command = ReplaceImageAnnotationsCommand(
-                self._window,
-                self._app_state,
-                old_annotations,
-                new_annotations,
-                selected_annotation_key,
-                selected_annotation_key,
-                self._apply_annotations_snapshot,
-                description="Change Annotation Category",
-            )
-            undo_manager.push_command(command)
-            return
-
-        self._apply_annotations_snapshot(
+        from visverity.app_services import require_app_services  # local import to avoid circular dep
+        command = ReplaceImageAnnotationsCommand(
             self._window,
             self._app_state,
+            old_annotations,
             new_annotations,
             selected_annotation_key,
+            selected_annotation_key,
+            self._apply_annotations_snapshot,
+            description="Change Annotation Category",
         )
+        require_app_services(self._window).undo_manager.push_command(command)
 
     def commit_sam_preview_annotation(self) -> None:
         preview_mask = self._app_state.sam_current_mask
@@ -167,7 +158,7 @@ class AnnotationWorkflowController:
         ):
             return
 
-        selected_category_id = self._ensure_categories_list_controller(
+        selected_category_id = self._categories_list_controller(
             self._window,
             self._app_state,
         ).selected_category_id()
@@ -181,7 +172,7 @@ class AnnotationWorkflowController:
 
         annotations = [
             annotation
-            for annotation in (self._app_state.selected_image_annotations or [])
+            for annotation in (self._app_state.project.selected_image_annotations or [])
             if isinstance(annotation, dict)
         ]
         segmentation = _mask_array_to_coco_rle(preview_mask)
@@ -214,7 +205,7 @@ class AnnotationWorkflowController:
                 float(bbox[3]),
             ]
 
-        selected_image_info = self._app_state.selected_image_info or {}
+        selected_image_info = self._app_state.project.selected_image_info or {}
         image_id = selected_image_info.get("asset_id")
         if isinstance(image_id, int):
             sam_annotation["image_id"] = image_id
@@ -224,7 +215,8 @@ class AnnotationWorkflowController:
         new_annotations = old_annotations + [sam_annotation]
         new_selected_key = _annotation_visibility_key(sam_annotation, len(new_annotations))
 
-        controller = getattr(self._window, "_sam2_controller", None)
+        from visverity.app_services import require_app_services  # local import to avoid circular dep
+        controller = require_app_services(self._window).runtime.sam2_controller
         if isinstance(controller, SAM2Controller):
             controller.clear_prompts()
         self._app_state.sam_point_prompts = []
@@ -232,30 +224,21 @@ class AnnotationWorkflowController:
         self._app_state.sam_current_mask = None
         self._app_state.sam_current_score = None
 
-        undo_manager = getattr(self._window, "undo_manager", None)
-        if undo_manager is not None:
-            command = ReplaceImageAnnotationsCommand(
-                self._window,
-                self._app_state,
-                old_annotations,
-                new_annotations,
-                old_selected_key,
-                new_selected_key,
-                self._apply_annotations_snapshot,
-                description="Add SAM Annotation",
-            )
-            undo_manager.push_command(command)
-            return
-
-        self._apply_annotations_snapshot(
+        from visverity.app_services import require_app_services  # local import to avoid circular dep
+        command = ReplaceImageAnnotationsCommand(
             self._window,
             self._app_state,
+            old_annotations,
             new_annotations,
+            old_selected_key,
             new_selected_key,
+            self._apply_annotations_snapshot,
+            description="Add SAM Annotation",
         )
+        require_app_services(self._window).undo_manager.push_command(command)
 
     def delete_selected_annotations(self) -> None:
-        controller = self._ensure_annotations_list_controller(self._window)
+        controller = self._annotations_list_controller(self._window)
         selected_keys = [
             key
             for key in controller.selected_annotation_keys()
@@ -267,7 +250,7 @@ class AnnotationWorkflowController:
         selected_key_set = set(selected_keys)
         annotations = [
             annotation
-            for annotation in (self._app_state.selected_image_annotations or [])
+            for annotation in (self._app_state.project.selected_image_annotations or [])
             if isinstance(annotation, dict)
         ]
         if not annotations:
@@ -290,29 +273,19 @@ class AnnotationWorkflowController:
         if isinstance(old_selected_key, str) and old_selected_key in selected_key_set:
             new_selected_key = None
 
-        undo_manager = getattr(self._window, "undo_manager", None)
+        from visverity.app_services import require_app_services  # local import to avoid circular dep
         description = (
             "Delete Annotation"
             if removed_count == 1
             else f"Delete {removed_count} Annotations"
         )
-        if undo_manager is not None:
-            command = DeleteImageAnnotationsCommand(
-                self._window,
-                self._app_state,
-                removed_entries,
-                old_selected_key,
-                new_selected_key,
-                self._apply_deleted_annotations,
-                description=description,
-            )
-            undo_manager.push_command(command)
-            return
-
-        self._apply_deleted_annotations(
+        command = DeleteImageAnnotationsCommand(
             self._window,
             self._app_state,
             removed_entries,
+            old_selected_key,
             new_selected_key,
-            False,
+            self._apply_deleted_annotations,
+            description=description,
         )
+        require_app_services(self._window).undo_manager.push_command(command)
