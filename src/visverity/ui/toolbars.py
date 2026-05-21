@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Any, Callable
+from typing import TYPE_CHECKING, Any, Callable
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QAction, QActionGroup, QIcon
@@ -23,6 +23,15 @@ from PySide6.QtWidgets import (
 )
 
 from visverity.app_state import AppState
+
+if TYPE_CHECKING:
+    from visverity.app_services import UIHandles
+
+
+def _ui_handles(window) -> UIHandles:
+    from visverity.app_services import require_app_services
+
+    return require_app_services(window).ui_handles
 
 
 TOOL_SIZE_MIN = 1
@@ -62,7 +71,7 @@ def _wire_tool_mode_actions(
 
     action_group = QActionGroup(window)
     action_group.setExclusive(True)
-    window._tool_mode_action_group = action_group
+    _ui_handles(window).tool_mode_action_group = action_group
 
     def _apply_mode(mode_name: str) -> None:
         app_state.tool.current_tool_mode = mode_name
@@ -74,13 +83,12 @@ def _wire_tool_mode_actions(
         refresh_annotation_visibility(window, app_state)
 
     selected_action: QAction | None = None
-    window._selected_tool_action = None
 
     def _handle_mode_triggered(action: QAction, mode_name: str, checked: bool) -> None:
         if not checked:
             return
 
-        previous_action = getattr(window, "_selected_tool_action", None)
+        previous_action = action_group.checkedAction()
         if mode_name == "sam" and on_sam_mode_selected is not None and not on_sam_mode_selected():
             action.blockSignals(True)
             action.setChecked(False)
@@ -91,7 +99,6 @@ def _wire_tool_mode_actions(
                 previous_action.blockSignals(False)
             return
 
-        window._selected_tool_action = action
         _apply_mode(mode_name)
 
     for action_name, mode_name in mode_actions:
@@ -120,7 +127,6 @@ def _wire_tool_mode_actions(
     app_state.tool.current_tool_mode = "pan_zoom"
     if selected_action is not None:
         mode_by_action_name = dict(mode_actions)
-        window._selected_tool_action = selected_action
         _apply_mode(mode_by_action_name.get(
             selected_action.objectName(),
             "pan_zoom",
@@ -186,8 +192,9 @@ def _wire_eraser_size_selector(
         button.setMenu(menu)
         button.setPopupMode(QToolButton.ToolButtonPopupMode.MenuButtonPopup)
 
-    window._eraser_size_menu = menu
-    window._eraser_size_slider = slider
+    ui_handles = _ui_handles(window)
+    ui_handles.eraser_size_menu = menu
+    ui_handles.eraser_size_slider = slider
 
 
 def _wire_brush_size_selector(
@@ -249,8 +256,9 @@ def _wire_brush_size_selector(
         button.setMenu(menu)
         button.setPopupMode(QToolButton.ToolButtonPopupMode.MenuButtonPopup)
 
-    window._brush_size_menu = menu
-    window._brush_size_slider = slider
+    ui_handles = _ui_handles(window)
+    ui_handles.brush_size_menu = menu
+    ui_handles.brush_size_slider = slider
 
 
 def _wire_sam_controls(
@@ -405,15 +413,16 @@ def _wire_sam_controls(
     _apply_sam_point_label(app_state.sam.sam_point_label)
     _sync_prompt_enabled_state()
 
-    window._sam_model_combo = model_combo
-    window._sam_prompt_edit = prompt_edit
-    window._sam_mode_group = mode_group
-    window._sam_point_label_group = point_label_group
-    window._sam_point_button = point_button
-    window._sam_point_label_widget = point_label_widget
-    window._sam_point_pos_radio = point_pos_radio
-    window._sam_point_neg_radio = point_neg_radio
-    window._sam_box_button = box_button
+    ui_handles = _ui_handles(window)
+    ui_handles.sam_model_combo = model_combo
+    ui_handles.sam_prompt_edit = prompt_edit
+    ui_handles.sam_mode_group = mode_group
+    ui_handles.sam_point_label_group = point_label_group
+    ui_handles.sam_point_button = point_button
+    ui_handles.sam_point_label_widget = point_label_widget
+    ui_handles.sam_point_pos_radio = point_pos_radio
+    ui_handles.sam_point_neg_radio = point_neg_radio
+    ui_handles.sam_box_button = box_button
 
 
 def _apply_toolbar_icons(window: QMainWindow) -> None:

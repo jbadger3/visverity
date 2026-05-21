@@ -1,12 +1,15 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Callable
+from typing import TYPE_CHECKING, Callable
 
-from PySide6.QtCore import QFile, QIODevice
+from PySide6.QtCore import QFile, QIODevice, Qt
+from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtUiTools import QUiLoader
-from PySide6.QtWidgets import QListView, QMainWindow, QSplitter, QTableView
+from PySide6.QtWidgets import QListView, QMainWindow, QPushButton, QSplitter, QTableView
 
+from visverity.annotation.state_change_dispatcher import StateChangeDispatcher
+from visverity.annotation.workflow_controller import AnnotationWorkflowController
 from visverity.app_state import AppState
 from visverity.ui.list_controllers import (
     AnnotationListController,
@@ -15,99 +18,76 @@ from visverity.ui.list_controllers import (
     ModalityListController,
 )
 
+if TYPE_CHECKING:
+    from visverity.app_services import AppServices, UIHandles
 
-def ensure_image_list_controller(
+
+def _ui_handles(window: QMainWindow) -> UIHandles:
+    from visverity.app_services import require_app_services
+
+    return require_app_services(window).ui_handles
+
+
+def create_image_list_controller(
     window: QMainWindow,
-    app_state: AppState,
     on_selection_changed: Callable[[Path | None], None],
 ) -> ImageListController:
-    del app_state
-    controller = getattr(window, "_image_list_controller", None)
-    if isinstance(controller, ImageListController):
-        return controller
-
     list_view = window.findChild(QListView, "imagesListView")
     if list_view is None:
         raise RuntimeError("imagesListView not found in main window UI")
 
-    controller = ImageListController(
+    return ImageListController(
         list_view,
         on_selection_changed=on_selection_changed,
     )
-    window._image_list_controller = controller
-    return controller
 
 
-def ensure_categories_list_controller(
+def create_categories_list_controller(
     window: QMainWindow,
-    app_state: AppState,
     on_visibility_changed: Callable[[int, bool], None],
     on_name_changed: Callable[[int, str], None],
     on_color_changed: Callable[[int, str], None],
 ) -> CategoryListController:
-    del app_state
-    controller = getattr(window, "_categories_list_controller", None)
-    if isinstance(controller, CategoryListController):
-        return controller
-
     table_view = window.findChild(QTableView, "categoriesTableView")
     if table_view is None:
         raise RuntimeError("categoriesTableView not found in main window UI")
 
-    controller = CategoryListController(
+    return CategoryListController(
         table_view,
         on_visibility_changed=on_visibility_changed,
         on_name_changed=on_name_changed,
         on_color_changed=on_color_changed,
     )
-    window._categories_list_controller = controller
-    return controller
 
 
-def ensure_modalities_list_controller(
+def create_modalities_list_controller(
     window: QMainWindow,
-    app_state: AppState,
     on_visibility_changed: Callable[[str, bool], None],
 ) -> ModalityListController:
-    del app_state
-    controller = getattr(window, "_modalities_list_controller", None)
-    if isinstance(controller, ModalityListController):
-        return controller
-
     table_view = window.findChild(QTableView, "modalitiesTableView")
     if table_view is None:
         raise RuntimeError("modalitiesTableView not found in main window UI")
 
-    controller = ModalityListController(
+    return ModalityListController(
         table_view,
         on_visibility_changed=on_visibility_changed,
     )
-    window._modalities_list_controller = controller
-    return controller
 
 
-def ensure_annotations_list_controller(
+def create_annotations_list_controller(
     window: QMainWindow,
-    app_state_type: type[AppState],
     on_visibility_changed: Callable[[str, bool], None] | None,
     on_selection_changed: Callable[[str | None], None] | None,
 ) -> AnnotationListController:
-    controller = getattr(window, "_annotations_list_controller", None)
-    if isinstance(controller, AnnotationListController):
-        return controller
-
     table_view = window.findChild(QTableView, "annotationsTableView")
     if table_view is None:
         raise RuntimeError("annotationsTableView not found in main window UI")
 
-    app_state = getattr(window, "app_state", None)
-    controller = AnnotationListController(
+    return AnnotationListController(
         table_view,
-        on_visibility_changed=on_visibility_changed if isinstance(app_state, app_state_type) else None,
-        on_selection_changed=on_selection_changed if isinstance(app_state, app_state_type) else None,
+        on_visibility_changed=on_visibility_changed,
+        on_selection_changed=on_selection_changed,
     )
-    window._annotations_list_controller = controller
-    return controller
 
 
 def create_main_window(annotation_view_type: type) -> QMainWindow:
@@ -145,3 +125,74 @@ def apply_default_splitter_sizes(window: QMainWindow) -> None:
     quarter = max(1, total // 4)
     half = max(1, total - (quarter * 2))
     splitter.setSizes([quarter, half, quarter])
+
+
+def wire_annotation_buttons(
+    window: QMainWindow,
+    dispatcher: StateChangeDispatcher,
+    workflow_controller: AnnotationWorkflowController,
+    services: AppServices,
+) -> None:
+    show_all_button = window.findChild(QPushButton, "showAllAnnotationsButton")
+    if show_all_button is not None:
+        show_all_button.clicked.connect(dispatcher.show_all_annotations)
+
+    hide_all_button = window.findChild(QPushButton, "hideAllAnnotationsButton")
+    if hide_all_button is not None:
+        hide_all_button.clicked.connect(dispatcher.hide_all_annotations)
+
+    change_category_button = window.findChild(QPushButton, "changeAnnotationCategoryButton")
+    if change_category_button is not None:
+        change_category_button.clicked.connect(workflow_controller.change_selected_annotation_category)
+
+    services.update_change_annotation_category_button_state()
+
+
+def wire_sam_commit_shortcuts(window: QMainWindow, workflow_controller: AnnotationWorkflowController) -> None:
+    space_shortcut = QShortcut(QKeySequence(Qt.Key.Key_Space), window)
+    space_shortcut.setContext(Qt.ShortcutContext.WindowShortcut)
+    space_shortcut.activated.connect(workflow_controller.commit_sam_preview_annotation)
+
+    _ui_handles(window).sam_commit_shortcut_space = space_shortcut
+
+
+def wire_annotation_delete_shortcuts(
+    window: QMainWindow,
+    workflow_controller: AnnotationWorkflowController,
+) -> None:
+    delete_shortcut = QShortcut(QKeySequence(Qt.Key.Key_Delete), window)
+    delete_shortcut.setContext(Qt.ShortcutContext.ApplicationShortcut)
+    delete_shortcut.activated.connect(workflow_controller.delete_selected_annotations)
+
+    backspace_shortcut = QShortcut(QKeySequence(Qt.Key.Key_Backspace), window)
+    backspace_shortcut.setContext(Qt.ShortcutContext.ApplicationShortcut)
+    backspace_shortcut.activated.connect(workflow_controller.delete_selected_annotations)
+
+    ui_handles = _ui_handles(window)
+    ui_handles.annotation_delete_shortcut_delete = delete_shortcut
+    ui_handles.annotation_delete_shortcut_backspace = backspace_shortcut
+
+
+def wire_reactive_state_bindings(
+    window: QMainWindow,
+    app_state: AppState,
+    annotation_view_type: type,
+    refresh_annotation_visibility: Callable[[], None],
+) -> None:
+    image_view = window.findChild(annotation_view_type, "imageView")
+    if image_view is None:
+        return
+
+    # Direct UI updates for tool properties
+    app_state.tool.brushSizeChanged.connect(image_view.set_brush_size)
+    app_state.tool.eraserSizeChanged.connect(image_view.set_eraser_size)
+    app_state.sam.inputModeChanged.connect(image_view.set_sam_input_mode)
+    app_state.sam.pointLabelChanged.connect(image_view.set_sam_point_label)
+
+    # Refresh overlays when selection or SAM preview/prompt state changes.
+    app_state.selection.selectedImagePathChanged.connect(lambda *_: refresh_annotation_visibility())
+    app_state.selection.selectedAnnotationKeyChanged.connect(lambda *_: refresh_annotation_visibility())
+    app_state.sam.pointPromptsChanged.connect(lambda *_: refresh_annotation_visibility())
+    app_state.sam.boxPromptChanged.connect(lambda *_: refresh_annotation_visibility())
+    app_state.sam.currentMaskChanged.connect(lambda *_: refresh_annotation_visibility())
+    app_state.sam.currentScoreChanged.connect(lambda *_: refresh_annotation_visibility())

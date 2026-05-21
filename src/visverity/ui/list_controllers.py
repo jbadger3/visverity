@@ -21,7 +21,7 @@ from visverity.annotation.annotation import (
     _normalize_category_color,
 )
 from visverity.debug_trace import is_enabled as is_debug_trace_enabled
-from visverity.project import Project
+from visverity.projects.project import Project
 
 IMAGE_LIST_PAGE_SIZE = 200
 IMAGE_PATH_ROLE = Qt.ItemDataRole.UserRole + 1

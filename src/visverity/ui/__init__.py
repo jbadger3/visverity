@@ -1,1 +1,1 @@
-"""UI helper modules for dialogs, toolbars, and settings bindings."""
+"""UI helper modules for dialogs, toolbars, settings, and initialization."""
