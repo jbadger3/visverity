@@ -6,30 +6,18 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from visverity.project import Project
-from visverity.state import SAMState, SelectionState, ToolState
+from visverity.state import ProjectState, SAMState, SelectionState, ToolState, ViewportState
 
 
 @dataclass
 class AppState:
     """Holds runtime state for the application."""
 
-    current_project: Project | None = None
-    selected_annotation_path: Path | None = None
-    selected_image_info: dict[str, Any] | None = None
-    selected_image_annotations: list[dict[str, Any]] | None = None
-    annotation_visibility: dict[str, bool] | None = None
-    annotation_render_entries: list[dict[str, Any]] | None = None
-    annotation_render_index_by_key: dict[str, int] | None = None
-    categories: list[dict[str, Any]] | None = None
-    category_visibility: dict[int, bool] | None = None
-    category_colors: dict[int, str] | None = None
-    modality_visibility: dict[str, bool] | None = None
-    is_dirty: bool = False
-
+    project: ProjectState = field(default_factory=ProjectState)
     tool: ToolState = field(default_factory=ToolState)
     sam: SAMState = field(default_factory=SAMState)
     selection: SelectionState = field(default_factory=SelectionState)
+    viewport: ViewportState = field(default_factory=ViewportState)
 
     # Selection compatibility properties (forward to reactive SelectionState)
     @property
@@ -138,5 +126,27 @@ class AppState:
     def sam_prompt(self, value: str) -> None:
         self.sam.sam_prompt = str(value)
 
+    # Viewport compatibility properties
+    @property
+    def show_category_names(self) -> bool:
+        return self.viewport.show_category_names
 
-ApplicationState = AppState
+    @show_category_names.setter
+    def show_category_names(self, value: bool) -> None:
+        self.viewport.show_category_names = value
+
+    @property
+    def show_annotation_ids(self) -> bool:
+        return self.viewport.show_annotation_ids
+
+    @show_annotation_ids.setter
+    def show_annotation_ids(self, value: bool) -> None:
+        self.viewport.show_annotation_ids = value
+
+    @property
+    def marker_opacity(self) -> int:
+        return self.viewport.marker_opacity
+
+    @marker_opacity.setter
+    def marker_opacity(self, value: int) -> None:
+        self.viewport.marker_opacity = int(value)
