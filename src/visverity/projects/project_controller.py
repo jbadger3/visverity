@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any, Callable
 
 from PySide6.QtGui import QAction
 from PySide6.QtWidgets import QApplication, QDialog, QFileDialog, QMainWindow, QMenu, QMessageBox
@@ -9,37 +8,31 @@ from PySide6.QtWidgets import QApplication, QDialog, QFileDialog, QMainWindow, Q
 from visverity.app_context import AppContext
 from visverity.exporters.export_wizard import _run_export_wizard
 from visverity.importers.import_wizard import _run_import_wizard
-from visverity.project import Project
-from visverity.controllers.recent_projects_controller import RecentProjectsController
+from visverity.projects.project import Project
+from visverity.projects.recent_projects_controller import RecentProjectsController
 
 
 def _set_active_project(
     context: AppContext,
     project: Project,
-    *,
-    render_selected_image: Callable[[QMainWindow, Path | None], None],
-    set_categories_in_state: Callable[[QMainWindow, Any, list[dict[str, Any]]], None],
-    set_modalities_in_state: Callable[[QMainWindow, Any, list[str]], None],
-    ensure_annotations_list_controller: Callable[[QMainWindow], Any],
-    ensure_image_list_controller: Callable[[QMainWindow, Any], Any],
 ) -> None:
     window = context.window
     app_state = context.app_state
-    app_state.current_project = project
+    app_state.project.current_project = project
     app_state.selected_image_path = None
-    app_state.selected_annotation_path = None
-    app_state.selected_image_info = None
-    app_state.selected_image_annotations = []
+    app_state.project.selected_annotation_path = None
+    app_state.project.selected_image_info = None
+    app_state.project.selected_image_annotations = []
     app_state.selected_annotation_key = None
-    app_state.annotation_visibility = {}
-    app_state.annotation_render_entries = None
-    app_state.annotation_render_index_by_key = None
-    app_state.modality_visibility = {}
-    app_state.is_dirty = False
-    render_selected_image(window, None)
-    set_categories_in_state(window, app_state, project.categories)
-    set_modalities_in_state(window, app_state, project.modalities)
-    ensure_annotations_list_controller(window).clear()
+    app_state.project.annotation_visibility = {}
+    app_state.project.annotation_render_entries = None
+    app_state.project.annotation_render_index_by_key = None
+    app_state.project.modality_visibility = {}
+    app_state.project.is_dirty = False
+    context.render_selected_image(None)
+    context.set_categories_in_state(project.categories)
+    context.set_modalities_in_state(project.modalities)
+    context.annotations_list_controller().clear()
 
     index = project.get_index()
     counts = index.counts_by_status()
@@ -55,14 +48,13 @@ def _set_active_project(
         7000,
     )
 
-    ensure_image_list_controller(window, app_state).set_project(project)
+    context.image_list_controller().set_project(project)
+    context.refresh_category_hotkeys()
 
 
 def _populate_open_recent_menu(
     menu: QMenu,
     context: AppContext,
-    *,
-    open_project_path: Callable[[AppContext, Path], None],
 ) -> None:
     recent_projects = context.recent_projects
     menu.clear()
@@ -76,9 +68,7 @@ def _populate_open_recent_menu(
     for project_path in projects:
         action = menu.addAction(project_path.name)
         action.setToolTip(str(project_path))
-        action.triggered.connect(
-            lambda checked=False, p=project_path: open_project_path(context, p)
-        )
+        action.triggered.connect(lambda checked=False, p=project_path: _open_project_path(context, p))
 
     menu.addSeparator()
     clear_action = menu.addAction("Clear Recent Projects")
@@ -100,8 +90,6 @@ def _clear_recent_and_repopulate(
 def _open_project_path(
     context: AppContext,
     project_path: Path,
-    *,
-    set_active_project: Callable[[AppContext, Project], None],
 ) -> None:
     window = context.window
     recent_projects = context.recent_projects
@@ -127,14 +115,12 @@ def _open_project_path(
         QMessageBox.critical(window, "Open Project", f"Unable to open project:\n{exc}")
         return
 
-    set_active_project(context, project)
+    _set_active_project(context, project)
     recent_projects.add_project(project.path)
 
 
 def _open_project(
     context: AppContext,
-    *,
-    open_project_path: Callable[[AppContext, Path], None],
 ) -> None:
     window = context.window
     selected_dir = QFileDialog.getExistingDirectory(
@@ -145,18 +131,15 @@ def _open_project(
     if not selected_dir:
         return
 
-    open_project_path(context, Path(selected_dir))
+    _open_project_path(context, Path(selected_dir))
 
 
 def _create_new_project(
     context: AppContext,
-    *,
-    new_project_dialog_factory: Callable[[QMainWindow], Any],
-    set_active_project: Callable[[AppContext, Project], None],
 ) -> None:
     window = context.window
     recent_projects = context.recent_projects
-    dialog = new_project_dialog_factory(window)
+    dialog = context.new_project_dialog_factory(window)
     if dialog.exec() != QDialog.DialogCode.Accepted:
         return
 
@@ -176,42 +159,35 @@ def _create_new_project(
         QMessageBox.critical(window, "New Project", f"Unable to create project:\n{exc}")
         return
 
-    set_active_project(context, project)
+    _set_active_project(context, project)
     recent_projects.add_project(project.path)
     window.statusBar().showMessage(f"Created project: {project.path}", 5000)
 
 
 def _close_active_project(
     context: AppContext,
-    *,
-    update_selected_image: Callable[[QMainWindow, Any, Path | None], None],
-    set_categories_in_state: Callable[[QMainWindow, Any, list[dict[str, Any]]], None],
-    set_modalities_in_state: Callable[[QMainWindow, Any, list[str]], None],
-    ensure_annotations_list_controller: Callable[[QMainWindow], Any],
-    ensure_image_list_controller: Callable[[QMainWindow, Any], Any],
 ) -> None:
     window = context.window
     app_state = context.app_state
-    project = app_state.current_project
+    project = app_state.project.current_project
 
     if project is None:
         window.statusBar().showMessage("No project is currently open.", 3000)
         return
 
     closed_project_path = project.path
-    app_state.current_project = None
+    app_state.project.current_project = None
 
     # Reuse image-selection cleanup for annotation + SAM transient state.
-    update_selected_image(window, app_state, None)
-    set_categories_in_state(window, app_state, [])
-    set_modalities_in_state(window, app_state, [])
-    ensure_annotations_list_controller(window).clear()
-    ensure_image_list_controller(window, app_state).clear()
-    app_state.is_dirty = False
+    context.update_selected_image(None)
+    context.set_categories_in_state([])
+    context.set_modalities_in_state([])
+    context.annotations_list_controller().clear()
+    context.image_list_controller().clear()
+    app_state.project.is_dirty = False
 
-    undo_manager = getattr(window, "undo_manager", None)
-    if undo_manager is not None:
-        undo_manager.clear()
+    from visverity.app_services import require_app_services  # local import to avoid circular dep
+    require_app_services(window).undo_manager.clear()
 
     window.setWindowTitle("Visverity")
     window.statusBar().showMessage(f"Closed project: {closed_project_path}", 5000)
@@ -220,16 +196,6 @@ def _close_active_project(
 def _wire_actions(
     context: AppContext,
     app: QApplication,
-    *,
-    open_project: Callable[[AppContext], None],
-    populate_open_recent_menu: Callable[[QMenu, AppContext], None],
-    create_new_project: Callable[[AppContext], None],
-    close_active_project: Callable[[AppContext], None],
-    set_categories_in_state: Callable[[QMainWindow, Any, list[dict[str, Any]]], None],
-    set_modalities_in_state: Callable[[QMainWindow, Any, list[str]], None],
-    ensure_image_list_controller: Callable[[QMainWindow, Any], Any],
-    update_selected_image: Callable[[QMainWindow, Any, Path | None], None],
-    refresh_annotation_visibility: Callable[[QMainWindow, Any], None],
 ) -> None:
     window = context.window
     app_state = context.app_state
@@ -239,7 +205,7 @@ def _wire_actions(
 
     action_open = window.findChild(QAction, "actionOpen")
     if action_open is not None:
-        action_open.triggered.connect(lambda: open_project(context))
+        action_open.triggered.connect(lambda: _open_project(context))
 
     menu_file = window.findChild(QMenu, "menuFile")
     action_open_recent_placeholder = window.findChild(QAction, "actionOpen_Recent")
@@ -247,17 +213,15 @@ def _wire_actions(
         menu_open_recent = QMenu("Open Recent", window)
         menu_file.insertMenu(action_open_recent_placeholder, menu_open_recent)
         menu_file.removeAction(action_open_recent_placeholder)
-        menu_open_recent.aboutToShow.connect(
-            lambda: populate_open_recent_menu(menu_open_recent, context)
-        )
+        menu_open_recent.aboutToShow.connect(lambda: _populate_open_recent_menu(menu_open_recent, context))
 
     action_new_project = window.findChild(QAction, "actionNew")
     if action_new_project is not None:
-        action_new_project.triggered.connect(lambda: create_new_project(context))
+        action_new_project.triggered.connect(lambda: _create_new_project(context))
 
     action_close_project = window.findChild(QAction, "actionClose_project")
     if action_close_project is not None:
-        action_close_project.triggered.connect(lambda: close_active_project(context))
+        action_close_project.triggered.connect(lambda: _close_active_project(context))
 
     action_import = window.findChild(QAction, "actionImport")
     if action_import is not None:
@@ -265,11 +229,10 @@ def _wire_actions(
             lambda: _run_import_wizard(
                 window,
                 app_state,
-                set_categories_in_state=set_categories_in_state,
-                set_modalities_in_state=set_modalities_in_state,
-                ensure_image_list_controller=ensure_image_list_controller,
-                update_selected_image=update_selected_image,
-                refresh_annotation_visibility=refresh_annotation_visibility,
+                set_categories_in_state=context.set_categories_in_state,
+                set_modalities_in_state=context.set_modalities_in_state,
+                image_list_controller=context.image_list_controller,
+                refresh_annotation_visibility=context.refresh_annotation_visibility,
             )
         )
 

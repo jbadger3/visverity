@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from visverity.project_index import ProjectIndex
+from visverity.projects.project_index import ProjectIndex
 
 
 @dataclass
