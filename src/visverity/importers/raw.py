@@ -7,7 +7,7 @@ from typing import Any
 from PySide6.QtCore import Slot
 
 from visverity.importers.base import IMAGE_EXTENSIONS, ImportWorkerBase
-from visverity.project import Project
+from visverity.projects.project import Project
 
 
 def _raw_import_result_payload(

@@ -105,11 +105,10 @@ def _on_raw_import_finished(
     window: QMainWindow,
     app_state: AppState,
     payload: dict[str, Any],
-    ensure_image_list_controller: Callable[[QMainWindow, AppState], Any],
-    update_selected_image: Callable[[QMainWindow, AppState, Path | None], None],
-    refresh_annotation_visibility: Callable[[QMainWindow, AppState], None],
+    image_list_controller: Callable[[], Any],
+    refresh_annotation_visibility: Callable[[], None],
 ) -> None:
-    project = app_state.current_project
+    project = app_state.project.current_project
     if project is None:
         return
 
@@ -131,21 +130,20 @@ def _on_raw_import_finished(
         12000,
     )
 
-    ensure_image_list_controller(window, app_state).set_project(project)
-    refresh_annotation_visibility(window, app_state)
+    image_list_controller().set_project(project)
+    refresh_annotation_visibility()
 
 
 def _on_coco_import_finished(
     window: QMainWindow,
     app_state: AppState,
     payload: dict[str, Any],
-    set_categories_in_state: Callable[[QMainWindow, AppState, list[dict[str, Any]]], None],
-    set_modalities_in_state: Callable[[QMainWindow, AppState, list[str]], None],
-    ensure_image_list_controller: Callable[[QMainWindow, AppState], Any],
-    update_selected_image: Callable[[QMainWindow, AppState, Path | None], None],
-    refresh_annotation_visibility: Callable[[QMainWindow, AppState], None],
+    set_categories_in_state: Callable[[list[dict[str, Any]]], None],
+    set_modalities_in_state: Callable[[list[str]], None],
+    image_list_controller: Callable[[], Any],
+    refresh_annotation_visibility: Callable[[], None],
 ) -> None:
-    project = app_state.current_project
+    project = app_state.project.current_project
     if project is None:
         return
 
@@ -154,9 +152,9 @@ def _on_coco_import_finished(
     imported_categories = payload.get("categories", [])
     if isinstance(imported_categories, list):
         project.categories = [item for item in imported_categories if isinstance(item, dict)]
-        set_categories_in_state(window, app_state, project.categories)
+        set_categories_in_state(project.categories)
 
-    set_modalities_in_state(window, app_state, project.modalities)
+    set_modalities_in_state(project.modalities)
 
     counts = payload.get("counts", {})
     total_assets = int(payload.get("total_assets", 0))
@@ -177,19 +175,18 @@ def _on_coco_import_finished(
         12000,
     )
 
-    ensure_image_list_controller(window, app_state).set_project(project)
-    refresh_annotation_visibility(window, app_state)
+    image_list_controller().set_project(project)
+    refresh_annotation_visibility()
 
 
 def _import_raw_images(
     window: QMainWindow,
     app_state: AppState,
     copy_images: bool,
-    ensure_image_list_controller: Callable[[QMainWindow, AppState], Any],
-    update_selected_image: Callable[[QMainWindow, AppState, Path | None], None],
-    refresh_annotation_visibility: Callable[[QMainWindow, AppState], None],
+    image_list_controller: Callable[[], Any],
+    refresh_annotation_visibility: Callable[[], None],
 ) -> None:
-    project = app_state.current_project
+    project = app_state.project.current_project
     if project is None:
         QMessageBox.information(window, "Import", "Open or create a project first.")
         return
@@ -216,8 +213,7 @@ def _import_raw_images(
             window,
             app_state,
             payload,
-            ensure_image_list_controller,
-            update_selected_image,
+            image_list_controller,
             refresh_annotation_visibility,
         ),
     )
@@ -227,13 +223,12 @@ def _import_coco_dataset(
     window: QMainWindow,
     app_state: AppState,
     copy_images: bool,
-    set_categories_in_state: Callable[[QMainWindow, AppState, list[dict[str, Any]]], None],
-    set_modalities_in_state: Callable[[QMainWindow, AppState, list[str]], None],
-    ensure_image_list_controller: Callable[[QMainWindow, AppState], Any],
-    update_selected_image: Callable[[QMainWindow, AppState, Path | None], None],
-    refresh_annotation_visibility: Callable[[QMainWindow, AppState], None],
+    set_categories_in_state: Callable[[list[dict[str, Any]]], None],
+    set_modalities_in_state: Callable[[list[str]], None],
+    image_list_controller: Callable[[], Any],
+    refresh_annotation_visibility: Callable[[], None],
 ) -> None:
-    project = app_state.current_project
+    project = app_state.project.current_project
     if project is None:
         QMessageBox.information(window, "Import", "Open or create a project first.")
         return
@@ -273,8 +268,7 @@ def _import_coco_dataset(
             payload,
             set_categories_in_state,
             set_modalities_in_state,
-            ensure_image_list_controller,
-            update_selected_image,
+            image_list_controller,
             refresh_annotation_visibility,
         ),
     )
@@ -284,11 +278,10 @@ def _run_import_wizard(
     window: QMainWindow,
     app_state: AppState,
     *,
-    set_categories_in_state: Callable[[QMainWindow, AppState, list[dict[str, Any]]], None],
-    set_modalities_in_state: Callable[[QMainWindow, AppState, list[str]], None],
-    ensure_image_list_controller: Callable[[QMainWindow, AppState], Any],
-    update_selected_image: Callable[[QMainWindow, AppState, Path | None], None],
-    refresh_annotation_visibility: Callable[[QMainWindow, AppState], None],
+    set_categories_in_state: Callable[[list[dict[str, Any]]], None],
+    set_modalities_in_state: Callable[[list[str]], None],
+    image_list_controller: Callable[[], Any],
+    refresh_annotation_visibility: Callable[[], None],
 ) -> None:
     dialog = ImportWizardDialog(window)
     if dialog.exec() != QDialog.DialogCode.Accepted:
@@ -303,8 +296,7 @@ def _run_import_wizard(
             copy_images,
             set_categories_in_state,
             set_modalities_in_state,
-            ensure_image_list_controller,
-            update_selected_image,
+            image_list_controller,
             refresh_annotation_visibility,
         )
         return
@@ -313,7 +305,6 @@ def _run_import_wizard(
         window,
         app_state,
         copy_images,
-        ensure_image_list_controller,
-        update_selected_image,
+        image_list_controller,
         refresh_annotation_visibility,
     )

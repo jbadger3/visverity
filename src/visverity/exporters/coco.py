@@ -8,7 +8,7 @@ from typing import Any
 from PySide6.QtCore import Slot
 
 from visverity.exporters.base import ExportWorkerBase
-from visverity.project import Project
+from visverity.projects.project import Project
 
 
 def _export_result_payload(

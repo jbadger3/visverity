@@ -10,7 +10,7 @@ from PySide6.QtCore import Slot
 
 from visverity.annotation.annotation import _get_annotation_modalities
 from visverity.importers.base import IMAGE_EXTENSIONS, ImportWorkerBase
-from visverity.project import Project
+from visverity.projects.project import Project
 
 
 def _coco_import_result_payload(

@@ -5,20 +5,17 @@ from typing import Any, Callable
 from PySide6.QtCore import QObject, QThread, Slot, Qt
 from PySide6.QtWidgets import QMainWindow, QMessageBox, QProgressDialog
 
+from visverity.app_services import WorkerRunner, require_app_services
 from visverity.exporters.base import ExportWorkerBase
 
 
-def _track_export_runner(window: QMainWindow, runner: tuple[QThread, QObject, QProgressDialog]) -> None:
-    active = getattr(window, "_active_export_runners", None)
-    if not isinstance(active, list):
-        active = []
-        window._active_export_runners = active
-    active.append(runner)
+def _track_export_runner(window: QMainWindow, runner: WorkerRunner) -> None:
+    require_app_services(window).job_registry.active_export_runners.append(runner)
 
 
-def _untrack_export_runner(window: QMainWindow, runner: tuple[QThread, QObject, QProgressDialog]) -> None:
-    active = getattr(window, "_active_export_runners", None)
-    if isinstance(active, list) and runner in active:
+def _untrack_export_runner(window: QMainWindow, runner: WorkerRunner) -> None:
+    active = require_app_services(window).job_registry.active_export_runners
+    if runner in active:
         active.remove(runner)
 
 
@@ -38,7 +35,11 @@ def _run_export_worker(
     progress_dialog.setMinimumDuration(0)
     progress_dialog.setValue(0)
 
-    runner = (thread, worker, progress_dialog)
+    runner = WorkerRunner(
+        thread=thread,
+        worker=worker,
+        progress_dialog=progress_dialog,
+    )
     _track_export_runner(window, runner)
 
     state = {"done": False, "cancel_requested": False}

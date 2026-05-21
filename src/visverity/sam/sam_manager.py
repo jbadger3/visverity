@@ -403,6 +403,46 @@ class SAMManager(QObject):
         self._start_init_async(window, controller, model_name)
         return True
 
+    def ensure_selected_model_ready(self, window: QMainWindow) -> bool:
+        """Ensure the selected SAM model is ready before prompt/inference actions."""
+        model_name = (self._app_state.sam_model or "").strip()
+        if model_name == SAM_MODEL_NO_SELECTION:
+            QMessageBox.information(window, "SAM", "Select a SAM model before using the SAM tool.")
+            return False
+
+        if self.is_loading():
+            window.statusBar().showMessage("SAM model is still loading, please wait...", 3000)
+            return False
+
+        if self.is_model_ready():
+            return True
+
+        return self.select_model(window, model_name)
+
+    def reset_pending_preview(self) -> bool:
+        """Clear pending SAM preview mask/prompts and controller prompts.
+
+        Returns True when preview state was changed.
+        """
+        has_pending_mask = (
+            isinstance(self._app_state.sam_current_mask, np.ndarray)
+            and self._app_state.sam_current_mask.ndim == 2
+        )
+        has_pending_prompts = bool(self._app_state.sam_point_prompts)
+        has_pending_box = (
+            isinstance(self._app_state.sam_box_prompt, tuple)
+            and len(self._app_state.sam_box_prompt) == 4
+        )
+        if not has_pending_mask and not has_pending_prompts and not has_pending_box:
+            return False
+
+        self.clear_prompts()
+        self._app_state.sam_current_mask = None
+        self._app_state.sam_current_score = None
+        self._app_state.sam_point_prompts = []
+        self._app_state.sam_box_prompt = None
+        return True
+
     def cancel_loading(self) -> None:
         """Cancel an in-progress model load."""
         if self._load_worker is not None:
@@ -853,11 +893,12 @@ class SAMManager(QObject):
         class _LoadBridge(QObject):
             @Slot()
             def on_finished(inner_self) -> None:
+                from visverity.app_services import require_app_services  # local import to avoid circular dep
                 self._current_controller = controller
                 self._is_loading = False
-                # Also update window for backward compatibility
-                window._sam2_controller = controller  # type: ignore[attr-defined]
-                window._sam2_controller_loading = False  # type: ignore[attr-defined]
+                # Update runtime state instead of window fields
+                require_app_services(window).runtime.sam2_controller = controller
+                require_app_services(window).runtime.sam2_controller_loading = False
                 progress_dialog.close()
                 self._load_progress_dialog = None
                 window.statusBar().showMessage(f"SAM model ready: {model_name}", 5000)
@@ -867,11 +908,12 @@ class SAMManager(QObject):
 
             @Slot()
             def on_canceled(inner_self) -> None:
+                from visverity.app_services import require_app_services  # local import to avoid circular dep
                 self._current_controller = None
                 self._is_loading = False
-                # Also update window for backward compatibility
-                window._sam2_controller = None  # type: ignore[attr-defined]
-                window._sam2_controller_loading = False  # type: ignore[attr-defined]
+                # Update runtime state instead of window fields
+                require_app_services(window).runtime.sam2_controller = None
+                require_app_services(window).runtime.sam2_controller_loading = False
                 progress_dialog.close()
                 self._load_progress_dialog = None
                 window.statusBar().showMessage("SAM model loading canceled.", 4000)
@@ -881,17 +923,15 @@ class SAMManager(QObject):
 
             @Slot(str)
             def on_failed(inner_self, error_msg: str) -> None:
+                from visverity.app_services import require_app_services  # local import to avoid circular dep
                 self._current_controller = None
                 self._is_loading = False
-                # Also update window for backward compatibility
-                window._sam2_controller = None  # type: ignore[attr-defined]
-                window._sam2_controller_loading = False  # type: ignore[attr-defined]
+                # Update runtime state instead of window fields
+                require_app_services(window).runtime.sam2_controller = None
+                require_app_services(window).runtime.sam2_controller_loading = False
                 progress_dialog.close()
                 self._load_progress_dialog = None
-                window.statusBar().clearMessage()
-                QMessageBox.critical(
-                    window, "SAM", f"Unable to load SAM 2 model:\n{error_msg}"
-                )
+                window.statusBar().showMessage("SAM model loading failed.", 4000)
                 thread.quit()
                 self.model_failed.emit(error_msg)
                 inner_self.deleteLater()

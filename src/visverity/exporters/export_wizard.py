@@ -155,7 +155,7 @@ def _on_coco_export_finished(
 
 
 def _export_coco_dataset(window: QMainWindow, app_state: AppState) -> None:
-    project = app_state.current_project
+    project = app_state.project.current_project
     if project is None:
         QMessageBox.information(window, "Export", "Open or create a project first.")
         return
