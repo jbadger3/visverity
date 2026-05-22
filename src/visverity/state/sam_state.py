@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
+import numpy as np
 from PySide6.QtCore import QObject, Signal
 
 
@@ -105,11 +106,11 @@ class SAMState(QObject):
         self.changed.emit("sam_box_prompt")
 
     @property
-    def sam_current_mask(self) -> Any | None:
+    def sam_current_mask(self) -> np.ndarray | None:
         return self._sam_current_mask
 
     @sam_current_mask.setter
-    def sam_current_mask(self, value: Any | None) -> None:
+    def sam_current_mask(self, value: np.ndarray | None) -> None:
         self._sam_current_mask = value
         self.currentMaskChanged.emit(value)
         self.changed.emit("sam_current_mask")

@@ -48,6 +48,8 @@ class AnnotationWorkflowController:
         ],
         coerce_sam_score: Callable[[Any], float | None],
         update_change_annotation_category_button_state: Callable[[], None],
+        push_undo_command: Callable[[Any], None],
+        sam2_controller_getter: Callable[[], Any],
     ) -> None:
         self._window = window
         self._app_state = app_state
@@ -58,6 +60,8 @@ class AnnotationWorkflowController:
         self._apply_deleted_annotations = apply_deleted_annotations
         self._coerce_sam_score = coerce_sam_score
         self._update_change_annotation_category_button_state = update_change_annotation_category_button_state
+        self._push_undo_command = push_undo_command
+        self._sam2_controller_getter = sam2_controller_getter
 
     def change_selected_annotation_category(self) -> None:
         selected_key = self._app_state.selection.selected_annotation_key
@@ -135,7 +139,6 @@ class AnnotationWorkflowController:
         new_annotations[annotation_index] = updated_annotation
         selected_annotation_key = self._app_state.selection.selected_annotation_key
 
-        from visverity.app_services import require_app_services  # local import to avoid circular dep
         command = ReplaceImageAnnotationsCommand(
             self._window,
             self._app_state,
@@ -146,7 +149,7 @@ class AnnotationWorkflowController:
             self._apply_annotations_snapshot,
             description="Change Annotation Category",
         )
-        require_app_services(self._window).undo_manager.push_command(command)
+        self._push_undo_command(command)
 
     def commit_sam_preview_annotation(self) -> None:
         preview_mask = self._app_state.sam.sam_current_mask
@@ -215,8 +218,7 @@ class AnnotationWorkflowController:
         new_annotations = old_annotations + [sam_annotation]
         new_selected_key = _annotation_visibility_key(sam_annotation, len(new_annotations))
 
-        from visverity.app_services import require_app_services  # local import to avoid circular dep
-        controller = require_app_services(self._window).runtime.sam2_controller
+        controller = self._sam2_controller_getter()
         if isinstance(controller, SAM2Controller):
             controller.clear_prompts()
         self._app_state.sam.sam_point_prompts = []
@@ -224,7 +226,6 @@ class AnnotationWorkflowController:
         self._app_state.sam.sam_current_mask = None
         self._app_state.sam.sam_current_score = None
 
-        from visverity.app_services import require_app_services  # local import to avoid circular dep
         command = ReplaceImageAnnotationsCommand(
             self._window,
             self._app_state,
@@ -235,7 +236,7 @@ class AnnotationWorkflowController:
             self._apply_annotations_snapshot,
             description="Add SAM Annotation",
         )
-        require_app_services(self._window).undo_manager.push_command(command)
+        self._push_undo_command(command)
 
     def delete_selected_annotations(self) -> None:
         controller = self._annotations_list_controller(self._window)
@@ -273,7 +274,6 @@ class AnnotationWorkflowController:
         if isinstance(old_selected_key, str) and old_selected_key in selected_key_set:
             new_selected_key = None
 
-        from visverity.app_services import require_app_services  # local import to avoid circular dep
         description = (
             "Delete Annotation"
             if removed_count == 1
@@ -288,4 +288,4 @@ class AnnotationWorkflowController:
             self._apply_deleted_annotations,
             description=description,
         )
-        require_app_services(self._window).undo_manager.push_command(command)
+        self._push_undo_command(command)

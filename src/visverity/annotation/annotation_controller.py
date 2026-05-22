@@ -792,7 +792,8 @@ def _commit_mask_edit(
     annotation_key: str,
     after_mask: np.ndarray,
     *,
-    apply_annotation_mask_change: Callable[[QMainWindow, AppState, str, dict[str, Any]], bool],
+    apply_annotation_mask_change: Callable[[str, dict[str, Any]], bool],
+    push_undo_command: Callable[[Any], None],
 ) -> None:
     annotation_index = _find_selected_annotation_index(app_state, annotation_key)
     if annotation_index is None:
@@ -814,7 +815,6 @@ def _commit_mask_edit(
     if dict(old_segmentation) == dict(new_segmentation):
         return
 
-    from visverity.app_services import require_app_services  # local import to avoid circular dep
     command = UpdateAnnotationMaskCommand(
         window,
         app_state,
@@ -823,7 +823,7 @@ def _commit_mask_edit(
         new_segmentation,
         apply_annotation_mask_change,
     )
-    require_app_services(window).undo_manager.push_command(command)
+    push_undo_command(command)
 
 
 def _on_bbox_geometry_changed(
@@ -833,12 +833,12 @@ def _on_bbox_geometry_changed(
     old_bbox: tuple[float, float, float, float],
     new_bbox: tuple[float, float, float, float],
     *,
-    apply_annotation_bbox_change: Callable[[QMainWindow, AppState, str, tuple[float, float, float, float]], bool],
+    apply_annotation_bbox_change: Callable[[str, tuple[float, float, float, float]], bool],
+    push_undo_command: Callable[[Any], None],
 ) -> None:
     if old_bbox == new_bbox:
         return
 
-    from visverity.app_services import require_app_services  # local import to avoid circular dep
     command = UpdateAnnotationBBoxCommand(
         window,
         app_state,
@@ -847,7 +847,7 @@ def _on_bbox_geometry_changed(
         new_bbox,
         apply_annotation_bbox_change,
     )
-    require_app_services(window).undo_manager.push_command(command)
+    push_undo_command(command)
 
 
 def _on_polygon_geometry_changed(
@@ -857,12 +857,12 @@ def _on_polygon_geometry_changed(
     old_polygons: list[list[tuple[float, float]]],
     new_polygons: list[list[tuple[float, float]]],
     *,
-    apply_annotation_polygon_change: Callable[[QMainWindow, AppState, str, list[list[tuple[float, float]]]], bool],
+    apply_annotation_polygon_change: Callable[[str, list[list[tuple[float, float]]]], bool],
+    push_undo_command: Callable[[Any], None],
 ) -> None:
     if old_polygons == new_polygons:
         return
 
-    from visverity.app_services import require_app_services  # local import to avoid circular dep
     command = UpdateAnnotationPolygonCommand(
         window,
         app_state,
@@ -871,7 +871,7 @@ def _on_polygon_geometry_changed(
         new_polygons,
         apply_annotation_polygon_change,
     )
-    require_app_services(window).undo_manager.push_command(command)
+    push_undo_command(command)
 
 
 def _on_mask_erased(
@@ -881,10 +881,10 @@ def _on_mask_erased(
     before_mask: np.ndarray,
     after_mask: np.ndarray,
     *,
-    allow_mask_tool_action: Callable[[QMainWindow, bool], bool],
-    commit_mask_edit: Callable[[QMainWindow, AppState, str, np.ndarray], None],
+    allow_mask_tool_action: Callable[[bool], bool],
+    commit_mask_edit: Callable[[str, np.ndarray], None],
 ) -> None:
-    if not allow_mask_tool_action(window, False):
+    if not allow_mask_tool_action(False):
         return
 
     selected_key = app_state.selection.selected_annotation_key
@@ -898,7 +898,7 @@ def _on_mask_erased(
     if np.array_equal(before_mask, after_mask):
         return
 
-    commit_mask_edit(window, app_state, annotation_key, after_mask)
+    commit_mask_edit(annotation_key, after_mask)
 
 
 def _on_mask_brushed(
@@ -908,12 +908,13 @@ def _on_mask_brushed(
     before_mask: np.ndarray | None,
     after_mask: np.ndarray,
     *,
-    allow_mask_tool_action: Callable[[QMainWindow, bool], bool],
-    commit_mask_edit: Callable[[QMainWindow, AppState, str, np.ndarray], None],
+    allow_mask_tool_action: Callable[[bool], bool],
+    commit_mask_edit: Callable[[str, np.ndarray], None],
     categories_list_controller: Callable[[QMainWindow, AppState], Any],
     apply_annotations_snapshot: Callable[[list[dict[str, Any]], str | None], bool],
+    push_undo_command: Callable[[Any], None],
 ) -> str | None:
-    if not allow_mask_tool_action(window, False):
+    if not allow_mask_tool_action(False):
         return None
 
     if not isinstance(after_mask, np.ndarray) or after_mask.ndim != 2:
@@ -922,7 +923,7 @@ def _on_mask_brushed(
     if isinstance(annotation_key, str):
         if isinstance(before_mask, np.ndarray) and np.array_equal(before_mask, after_mask):
             return annotation_key
-        commit_mask_edit(window, app_state, annotation_key, after_mask)
+        commit_mask_edit(annotation_key, after_mask)
         return annotation_key
 
     if app_state.selection.selected_annotation_key is not None:
@@ -976,7 +977,6 @@ def _on_mask_brushed(
     new_annotations = old_annotations + [new_annotation]
     new_selected_key = _annotation_visibility_key(new_annotation, len(new_annotations))
 
-    from visverity.app_services import require_app_services  # local import to avoid circular dep
     command = ReplaceImageAnnotationsCommand(
         window,
         app_state,
@@ -987,5 +987,5 @@ def _on_mask_brushed(
         apply_annotations_snapshot,
         description="Add Mask Annotation",
     )
-    require_app_services(window).undo_manager.push_command(command)
+    push_undo_command(command)
     return new_selected_key

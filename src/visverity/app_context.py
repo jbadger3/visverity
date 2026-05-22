@@ -38,6 +38,7 @@ class AppContext:
     can_edit_mask: Callable[[], bool]
     on_mask_brushed: Callable[[str | None, np.ndarray | None, np.ndarray], str | None]
     on_mask_erased: Callable[[str, np.ndarray, np.ndarray], None]
+    clear_undo_history: Callable[[], None]
     save_window_settings: Callable[[], None]
     shutdown_annotation_cache_executor: Callable[[], None]
     apply_default_splitter_sizes: Callable[[], None]

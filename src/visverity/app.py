@@ -22,12 +22,13 @@ from PySide6.QtWidgets import (
 )
 
 from visverity.app_services import AppServices
+from visverity.app_context import AppContext
 from visverity.annotation.annotation_cache_service import (
     _shutdown_annotation_cache_executor,
 )
 from visverity.annotation.annotation_callbacks import AnnotationCallbacks
-from visverity.annotation.state_change_dispatcher import StateChangeDispatcher
-from visverity.annotation.workflow_controller import AnnotationWorkflowController
+from visverity.annotation.annotation_state_change_dispatcher import AnnotationStateChangeDispatcher
+from visverity.annotation.annotation_workflow_controller import AnnotationWorkflowController
 from visverity.annotation import category_controller as category_controller_module
 from visverity.projects import project_controller as project_controller_module
 from visverity.sam import SAMManager, SAM_MODEL_OPTIONS
@@ -68,7 +69,7 @@ def _wire_application(
     recent_projects: RecentProjectsController,
 ) -> None:
     services = AppServices(window, app_state)
-    services.set_dispatcher(StateChangeDispatcher(window, app_state, services))
+    services.set_dispatcher(AnnotationStateChangeDispatcher(window, app_state, services))
     services.set_on_image_selection_changed(services.update_selected_image)
     services.set_utility_functions(
         debug_trace=_debug_trace,
@@ -80,17 +81,32 @@ def _wire_application(
     annotation_callbacks = AnnotationCallbacks(
         window,
         app_state,
-        annotations_list_controller=services.annotations_list_controller_for_window,
-        categories_list_controller=services.categories_list_controller_for_window,
+        annotations_list_controller=lambda _window: services.annotations_list_controller(),
+        categories_list_controller=lambda _window, _app_state: services.categories_list_controller(),
         refresh_annotation_visibility=services.refresh_annotation_visibility,
+        push_undo_command=lambda command: services.undo_manager.push_command(command),
     )
-    context = services.build_app_context(
+    context = AppContext(
+        window=window,
+        app_state=app_state,
         recent_projects=recent_projects,
         new_project_dialog_factory=NewProjectDialog,
+        render_selected_image=services.render_selected_image,
+        update_selected_image=services.update_selected_image,
+        refresh_annotation_visibility=services.refresh_annotation_visibility,
+        refresh_category_hotkeys=services.refresh_category_hotkeys,
+        image_list_controller=services.image_list_controller,
+        categories_list_controller=services.categories_list_controller,
+        modalities_list_controller=services.modalities_list_controller,
+        annotations_list_controller=services.annotations_list_controller,
+        set_categories_in_state=services.set_categories_in_state,
+        set_modalities_in_state=services.set_modalities_in_state,
+        on_annotation_selected=dispatcher.on_annotation_selected,
         on_bbox_geometry_changed=annotation_callbacks.on_bbox_geometry_changed,
         can_edit_mask=partial(annotation_callbacks.allow_mask_tool_action, show_popup=True),
         on_mask_brushed=annotation_callbacks.on_mask_brushed,
         on_mask_erased=annotation_callbacks.on_mask_erased,
+        clear_undo_history=lambda: services.undo_manager.clear(),
         save_window_settings=partial(settings_module._save_window_settings, window),
         shutdown_annotation_cache_executor=partial(_shutdown_annotation_cache_executor, window),
         apply_default_splitter_sizes=partial(ui_initialization_module.apply_default_splitter_sizes, window),
@@ -101,13 +117,15 @@ def _wire_application(
         workflow_controller_factory=lambda: AnnotationWorkflowController(
             window,
             app_state,
-            categories_list_controller=services.categories_list_controller_for_window,
-            annotations_list_controller=services.annotations_list_controller_for_window,
+            categories_list_controller=lambda _window, _app_state: services.categories_list_controller(),
+            annotations_list_controller=lambda _window: services.annotations_list_controller(),
             find_selected_annotation_index=annotation_callbacks.find_selected_annotation_index,
             apply_annotations_snapshot=annotation_callbacks.apply_annotations_snapshot,
             apply_deleted_annotations=annotation_callbacks.apply_deleted_annotations,
             coerce_sam_score=SAMManager._coerce_sam_score,
             update_change_annotation_category_button_state=services.update_change_annotation_category_button_state,
+            push_undo_command=lambda command: services.undo_manager.push_command(command),
+            sam2_controller_getter=lambda: services.runtime.sam2_controller,
         )
     )
     sam_manager = services.sam_manager
@@ -159,15 +177,15 @@ def _wire_application(
     category_controller_module._wire_category_buttons(
         window,
         app_state,
-        add_category=services.add_category_for_window,
-        remove_selected_category=services.remove_selected_category_for_window,
-        update_remove_category_button_state=services.update_remove_category_button_state_for_window,
+        add_category=lambda _window, _app_state: services.add_category(),
+        remove_selected_category=lambda _window, _app_state: services.remove_selected_category(),
+        update_remove_category_button_state=lambda _window, _app_state: services.update_remove_category_button_state(),
     )
     wire_category_hotkeys(
         app,
         window,
         app_state,
-        services.categories_list_controller_for_window,
+        lambda _window, _app_state: services.categories_list_controller(),
     )
 
     image_view = window.findChild(AnnotationView, "imageView")

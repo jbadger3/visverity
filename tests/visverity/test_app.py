@@ -1,0 +1,317 @@
+"""Smoke tests for app bootstrap wiring.
+
+These tests protect the composition root in app.py. They do not attempt to prove
+that the full GUI works; they verify that bootstrap still assembles services,
+workflow/controller dependencies, and key wiring calls without breaking during
+refactors.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from types import SimpleNamespace
+from typing import Any
+
+from visverity import app as app_module
+from visverity.app_state import AppState
+
+
+class _FakeSignal:
+    def __init__(self) -> None:
+        self.callbacks: list[Any] = []
+
+    def connect(self, callback: Any) -> None:
+        self.callbacks.append(callback)
+
+
+class _FakeApp:
+    def __init__(self) -> None:
+        self.properties: dict[str, Any] = {}
+        self.aboutToQuit = _FakeSignal()
+
+    def setProperty(self, key: str, value: Any) -> None:
+        self.properties[key] = value
+
+    def property(self, key: str) -> Any:
+        return self.properties.get(key)
+
+
+class _FakeImageView:
+    def __init__(self) -> None:
+        self.brush_size: int | None = None
+        self.eraser_size: int | None = None
+        self.sam_input_mode: str | None = None
+        self.sam_point_label: str | None = None
+        self.annotation_callbacks: dict[str, Any] | None = None
+
+    def set_brush_size(self, value: int) -> None:
+        self.brush_size = value
+
+    def set_eraser_size(self, value: int) -> None:
+        self.eraser_size = value
+
+    def set_sam_input_mode(self, value: str) -> None:
+        self.sam_input_mode = value
+
+    def set_sam_point_label(self, value: str) -> None:
+        self.sam_point_label = value
+
+    def set_annotation_callbacks(self, **callbacks: Any) -> None:
+        self.annotation_callbacks = callbacks
+
+
+class _FakeWindow:
+    def __init__(self, image_view: _FakeImageView | None = None) -> None:
+        self._image_view = image_view
+        self.shown = False
+
+    def findChild(self, _child_type: Any, object_name: str) -> Any:
+        if object_name == "imageView":
+            return self._image_view
+        return None
+
+    def show(self) -> None:
+        self.shown = True
+
+
+class _FakeDispatcher:
+    def on_category_visibility_changed(self, *_args: Any) -> None:
+        return None
+
+    def on_category_name_changed(self, *_args: Any) -> None:
+        return None
+
+    def on_category_color_changed(self, *_args: Any) -> None:
+        return None
+
+    def on_modality_visibility_changed(self, *_args: Any) -> None:
+        return None
+
+    def on_annotation_visibility_changed(self, *_args: Any) -> None:
+        return None
+
+    def on_annotation_selected(self, *_args: Any) -> None:
+        return None
+
+    def on_overlay_annotation_clicked(self, *_args: Any) -> None:
+        return None
+
+
+class _FakeWorkflowController:
+    def change_selected_annotation_category(self) -> None:
+        return None
+
+    def commit_sam_preview_annotation(self) -> None:
+        return None
+
+    def delete_selected_annotations(self) -> None:
+        return None
+
+
+class _FakeSAMManager:
+    def __init__(self) -> None:
+        self.shutdown_called = False
+
+    def reset_pending_preview(self) -> bool:
+        return False
+
+    def ensure_selected_model_ready(self, *_args: Any) -> None:
+        return None
+
+    def select_model(self, *_args: Any) -> None:
+        return None
+
+    def add_point_prompt(self, *_args: Any) -> None:
+        return None
+
+    def add_box_prompt(self, *_args: Any) -> None:
+        return None
+
+    def shutdown(self) -> None:
+        self.shutdown_called = True
+
+
+@dataclass
+class _FakeContext:
+    on_bbox_geometry_changed: Any = field(default_factory=lambda: lambda *_args, **_kwargs: None)
+    can_edit_mask: Any = field(default_factory=lambda: lambda: True)
+    on_mask_brushed: Any = field(default_factory=lambda: lambda *_args, **_kwargs: None)
+    on_mask_erased: Any = field(default_factory=lambda: lambda *_args, **_kwargs: None)
+    save_window_settings: Any = field(default_factory=lambda: lambda: None)
+    shutdown_annotation_cache_executor: Any = field(default_factory=lambda: lambda: None)
+    apply_default_splitter_sizes: Any = field(default_factory=lambda: lambda: None)
+
+
+class _FakeAnnotationCallbacks:
+    def __init__(self, *_args: Any, **_kwargs: Any) -> None:
+        self.on_bbox_geometry_changed = lambda *_a, **_k: None
+        self.allow_mask_tool_action = lambda *args, **kwargs: True
+        self.on_mask_brushed = lambda *_a, **_k: None
+        self.on_mask_erased = lambda *_a, **_k: None
+        self.on_polygon_geometry_changed = lambda *_a, **_k: None
+        self.on_bbox_prompt = lambda *_a, **_k: None
+        self.on_polygon_draw_start = lambda *_a, **_k: None
+        self.on_polygon_prompt = lambda *_a, **_k: None
+        self.find_selected_annotation_index = lambda *_a, **_k: 0
+        self.apply_annotations_snapshot = lambda *_a, **_k: True
+        self.apply_deleted_annotations = lambda *_a, **_k: True
+
+
+class _FakeAppServices:
+    latest: "_FakeAppServices | None" = None
+
+    def __init__(self, window: Any, app_state: AppState) -> None:
+        self.window = window
+        self.app_state = app_state
+        self.dispatcher_instance: Any = None
+        self.image_selection_callback: Any = None
+        self.utility_functions: dict[str, Any] = {}
+        self.initialize_list_controllers_called = 0
+        self.initialize_called = 0
+        self.clear_all_list_controllers_called = 0
+        self.refresh_annotation_visibility = lambda *_args, **_kwargs: None
+        self.refresh_category_hotkeys = lambda *_args, **_kwargs: None
+        self.update_change_annotation_category_button_state = lambda: None
+        self.add_category = lambda *_args, **_kwargs: None
+        self.remove_selected_category = lambda *_args, **_kwargs: None
+        self.update_remove_category_button_state = lambda *_args, **_kwargs: None
+        self.render_selected_image = lambda *_args, **_kwargs: None
+        self.image_list_controller = lambda: SimpleNamespace(clear=lambda: None)
+        self.categories_list_controller = lambda: SimpleNamespace(selected_category_id=lambda: 1, clear=lambda: None)
+        self.modalities_list_controller = lambda: SimpleNamespace(clear=lambda: None)
+        self.annotations_list_controller = lambda: SimpleNamespace(selected_annotation_keys=lambda: [], clear=lambda: None)
+        self.set_categories_in_state = lambda *_args, **_kwargs: None
+        self.set_modalities_in_state = lambda *_args, **_kwargs: None
+        self.undo_manager = SimpleNamespace(push_command=lambda *_args, **_kwargs: None, clear=lambda: None)
+        self.runtime = SimpleNamespace(sam2_controller=None)
+        self._sam_manager = _FakeSAMManager()
+        self._annotation_workflow_controller: Any = None
+        self.context = _FakeContext()
+        _FakeAppServices.latest = self
+
+    def set_dispatcher(self, dispatcher: Any) -> None:
+        self.dispatcher_instance = dispatcher
+
+    @property
+    def dispatcher(self) -> Any:
+        return self.dispatcher_instance
+
+    def set_on_image_selection_changed(self, callback: Any) -> None:
+        self.image_selection_callback = callback
+
+    def set_utility_functions(self, **kwargs: Any) -> None:
+        self.utility_functions = kwargs
+
+    def update_selected_image(self, *_args: Any, **_kwargs: Any) -> None:
+        return None
+
+    def initialize_list_controllers(self) -> None:
+        self.initialize_list_controllers_called += 1
+
+    def initialize(self, *, workflow_controller_factory: Any, undo_limit: int = 100) -> None:
+        del undo_limit
+        self.initialize_called += 1
+        self._annotation_workflow_controller = workflow_controller_factory()
+
+    @property
+    def sam_manager(self) -> _FakeSAMManager:
+        return self._sam_manager
+
+    @property
+    def annotation_workflow_controller(self) -> Any:
+        return self._annotation_workflow_controller
+
+    def clear_all_list_controllers(self) -> None:
+        self.clear_all_list_controllers_called += 1
+
+    def cancel_tracked_runners(self) -> None:
+        return None
+
+    def on_tool_mode_changed(self, *_args: Any, **_kwargs: Any) -> None:
+        return None
+
+
+def test_wire_application_initializes_services_and_bootstrap_wiring(monkeypatch) -> None:
+    image_view = _FakeImageView()
+    window = _FakeWindow(image_view=image_view)
+    app = _FakeApp()
+    app_state = AppState()
+    recent_projects = object()
+
+    monkeypatch.setattr(app_module, "AppServices", _FakeAppServices)
+    monkeypatch.setattr(app_module, "AnnotationStateChangeDispatcher", lambda *_args: _FakeDispatcher())
+    monkeypatch.setattr(app_module, "AnnotationCallbacks", _FakeAnnotationCallbacks)
+    monkeypatch.setattr(app_module, "AnnotationWorkflowController", lambda *_args, **_kwargs: _FakeWorkflowController())
+    monkeypatch.setattr(app_module, "NewProjectDialog", object())
+    monkeypatch.setattr(app_module.SAMManager, "_coerce_sam_score", staticmethod(lambda value: value))
+
+    calls: dict[str, list[tuple[Any, ...]]] = {
+        "wire_actions": [],
+        "tool_mode": [],
+        "brush_size": [],
+        "eraser_size": [],
+        "sam_controls": [],
+        "wire_sam_commit_shortcuts": [],
+        "wire_annotation_delete_shortcuts": [],
+        "wire_annotation_buttons": [],
+        "wire_category_buttons": [],
+        "wire_category_hotkeys": [],
+        "wire_reactive_state_bindings": [],
+        "wire_display_settings_bindings": [],
+        "apply_toolbar_icons": [],
+        "restore_application_settings": [],
+        "singleShot": [],
+    }
+
+    monkeypatch.setattr(app_module.project_controller_module, "_wire_actions", lambda *args: calls["wire_actions"].append(args))
+    monkeypatch.setattr(app_module.ui_toolbars_module, "_wire_tool_mode_actions", lambda *args, **kwargs: calls["tool_mode"].append(args))
+    monkeypatch.setattr(app_module.ui_toolbars_module, "_wire_brush_size_selector", lambda *args, **kwargs: calls["brush_size"].append(args))
+    monkeypatch.setattr(app_module.ui_toolbars_module, "_wire_eraser_size_selector", lambda *args, **kwargs: calls["eraser_size"].append(args))
+    monkeypatch.setattr(app_module.ui_toolbars_module, "_wire_sam_controls", lambda *args, **kwargs: calls["sam_controls"].append(args))
+    monkeypatch.setattr(app_module.ui_initialization_module, "wire_sam_commit_shortcuts", lambda *args: calls["wire_sam_commit_shortcuts"].append(args))
+    monkeypatch.setattr(app_module.ui_initialization_module, "wire_annotation_delete_shortcuts", lambda *args: calls["wire_annotation_delete_shortcuts"].append(args))
+    monkeypatch.setattr(app_module.ui_initialization_module, "wire_annotation_buttons", lambda *args: calls["wire_annotation_buttons"].append(args))
+    monkeypatch.setattr(app_module.category_controller_module, "_wire_category_buttons", lambda *args, **kwargs: calls["wire_category_buttons"].append(args))
+    monkeypatch.setattr(app_module, "wire_category_hotkeys", lambda *args: calls["wire_category_hotkeys"].append(args))
+    monkeypatch.setattr(app_module.ui_initialization_module, "wire_reactive_state_bindings", lambda *args, **kwargs: calls["wire_reactive_state_bindings"].append(args))
+    monkeypatch.setattr(app_module.settings_module, "_wire_display_settings_bindings", lambda *args, **kwargs: calls["wire_display_settings_bindings"].append(args))
+    monkeypatch.setattr(app_module.ui_toolbars_module, "_apply_toolbar_icons", lambda *args: calls["apply_toolbar_icons"].append(args))
+    monkeypatch.setattr(app_module.settings_module, "_restore_application_settings", lambda *args: calls["restore_application_settings"].append(args))
+    monkeypatch.setattr(app_module.ui_initialization_module, "apply_default_splitter_sizes", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(app_module.settings_module, "_save_window_settings", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(app_module, "_shutdown_annotation_cache_executor", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(app_module, "QTimer", SimpleNamespace(singleShot=lambda delay, callback: calls["singleShot"].append((delay, callback))))
+
+    app_module._wire_application(app, window, app_state, recent_projects)
+
+    services = _FakeAppServices.latest
+    assert services is not None
+    assert app.property("app_services") is services
+    assert services.initialize_list_controllers_called == 1
+    assert services.initialize_called == 1
+    assert services.clear_all_list_controllers_called == 1
+    assert isinstance(services.dispatcher, _FakeDispatcher)
+    assert isinstance(services.annotation_workflow_controller, _FakeWorkflowController)
+    assert window.shown is True
+
+    assert image_view.brush_size == app_state.tool.brush_size_px
+    assert image_view.eraser_size == app_state.tool.eraser_size_px
+    assert image_view.sam_input_mode == app_state.sam.sam_input_mode
+    assert image_view.sam_point_label == app_state.sam.sam_point_label
+    assert image_view.annotation_callbacks is not None
+    assert image_view.annotation_callbacks["on_sam_commit_requested"] == services.annotation_workflow_controller.commit_sam_preview_annotation
+
+    assert len(calls["wire_actions"]) == 1
+    assert len(calls["wire_sam_commit_shortcuts"]) == 1
+    assert len(calls["wire_annotation_delete_shortcuts"]) == 1
+    assert len(calls["wire_annotation_buttons"]) == 1
+    assert len(calls["wire_category_buttons"]) == 1
+    assert len(calls["wire_category_hotkeys"]) == 1
+    assert len(calls["wire_reactive_state_bindings"]) == 1
+    assert len(calls["wire_display_settings_bindings"]) == 1
+    assert len(calls["apply_toolbar_icons"]) == 1
+    assert len(calls["restore_application_settings"]) == 1
+    assert len(calls["singleShot"]) == 1
+    assert calls["singleShot"][0][0] == 0
+
+    assert len(app.aboutToQuit.callbacks) == 4

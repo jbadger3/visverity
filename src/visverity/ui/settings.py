@@ -168,7 +168,11 @@ def _wire_display_settings_bindings(
     overlay_refresh_timer = QTimer(window)
     overlay_refresh_timer.setSingleShot(True)
     overlay_refresh_timer.setInterval(20)
-    overlay_refresh_timer.timeout.connect(lambda: refresh_annotation_visibility(window, app_state))
+
+    def _on_overlay_refresh_timeout() -> None:
+        refresh_annotation_visibility(window, app_state)
+
+    overlay_refresh_timer.timeout.connect(_on_overlay_refresh_timeout)
     services = require_app_services(window)
     services.ui_state.overlay_refresh_timer = overlay_refresh_timer
     if opacity_slider is not None:

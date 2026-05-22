@@ -23,12 +23,14 @@ class AnnotationCallbacks:
         annotations_list_controller: Callable[[QMainWindow], object],
         categories_list_controller: Callable[[QMainWindow, AppState], object],
         refresh_annotation_visibility: Callable[[QMainWindow, AppState], None],
+        push_undo_command: Callable[[Any], None],
     ) -> None:
         self._window = window
         self._app_state = app_state
         self._annotations_list_controller = annotations_list_controller
         self._categories_list_controller = categories_list_controller
         self._refresh_annotation_visibility = refresh_annotation_visibility
+        self._push_undo_command = push_undo_command
 
     def allow_mask_tool_action(self, show_popup: bool = True) -> bool:
         return annotation_controller_module._allow_mask_tool_action(
@@ -100,6 +102,7 @@ class AnnotationCallbacks:
             annotation_key,
             after_mask,
             apply_annotation_mask_change=self.apply_annotation_mask_change,
+            push_undo_command=self._push_undo_command,
         )
 
     def on_bbox_geometry_changed(
@@ -115,6 +118,7 @@ class AnnotationCallbacks:
             old_bbox,
             new_bbox,
             apply_annotation_bbox_change=self.apply_annotation_bbox_change,
+            push_undo_command=self._push_undo_command,
         )
 
     def on_polygon_geometry_changed(
@@ -130,6 +134,7 @@ class AnnotationCallbacks:
             old_polygons,
             new_polygons,
             apply_annotation_polygon_change=self.apply_annotation_polygon_change,
+            push_undo_command=self._push_undo_command,
         )
 
     def on_mask_erased(
@@ -164,6 +169,7 @@ class AnnotationCallbacks:
             commit_mask_edit=self.commit_mask_edit,
             categories_list_controller=self._categories_list_controller,
             apply_annotations_snapshot=self.apply_annotations_snapshot,
+            push_undo_command=self._push_undo_command,
         )
 
     def on_bbox_prompt(
@@ -218,7 +224,6 @@ class AnnotationCallbacks:
         new_annotations = old_annotations + [bbox_annotation]
         new_selected_key = _annotation_visibility_key(bbox_annotation, len(new_annotations))
 
-        from visverity.app_services import require_app_services  # local import to avoid circular dep
         command = ReplaceImageAnnotationsCommand(
             self._window,
             self._app_state,
@@ -229,7 +234,7 @@ class AnnotationCallbacks:
             self.apply_annotations_snapshot,
             description="Add Bounding Box",
         )
-        require_app_services(self._window).undo_manager.push_command(command)
+        self._push_undo_command(command)
 
     def on_polygon_draw_start(self) -> bool:
         if self._app_state.selection.selected_image_path is None:
@@ -295,7 +300,6 @@ class AnnotationCallbacks:
         new_annotations = old_annotations + [polygon_annotation]
         new_selected_key = _annotation_visibility_key(polygon_annotation, len(new_annotations))
 
-        from visverity.app_services import require_app_services  # local import to avoid circular dep
         command = ReplaceImageAnnotationsCommand(
             self._window,
             self._app_state,
@@ -306,7 +310,7 @@ class AnnotationCallbacks:
             self.apply_annotations_snapshot,
             description="Add Polygon",
         )
-        require_app_services(self._window).undo_manager.push_command(command)
+        self._push_undo_command(command)
 
     def find_selected_annotation_index(self, annotation_key: str) -> int | None:
         return annotation_controller_module._find_selected_annotation_index(self._app_state, annotation_key)

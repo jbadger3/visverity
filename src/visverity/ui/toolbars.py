@@ -25,7 +25,7 @@ from PySide6.QtWidgets import (
 from visverity.app_state import AppState
 
 if TYPE_CHECKING:
-    from visverity.app_services import UIHandles
+    from visverity.services.ui_controller_registry import UIHandles
 
 
 def _ui_handles(window) -> UIHandles:
@@ -398,15 +398,27 @@ def _wire_sam_controls(
         app_state.sam.sam_prompt = prompt_text
         save_setting(settings_sam_prompt, prompt_text)
 
+    def _on_point_button_clicked(checked: bool) -> None:
+        if checked:
+            _apply_sam_input_mode("point")
+
+    def _on_box_button_clicked(checked: bool) -> None:
+        if checked:
+            _apply_sam_input_mode("box")
+
+    def _on_point_pos_toggled(checked: bool) -> None:
+        if checked:
+            _apply_sam_point_label("pos")
+
+    def _on_point_neg_toggled(checked: bool) -> None:
+        if checked:
+            _apply_sam_point_label("neg")
+
     model_combo.currentTextChanged.connect(_apply_sam_model)
-    point_button.clicked.connect(lambda checked: _apply_sam_input_mode("point") if checked else None)
-    box_button.clicked.connect(lambda checked: _apply_sam_input_mode("box") if checked else None)
-    point_pos_radio.toggled.connect(
-        lambda checked: _apply_sam_point_label("pos") if checked else None
-    )
-    point_neg_radio.toggled.connect(
-        lambda checked: _apply_sam_point_label("neg") if checked else None
-    )
+    point_button.clicked.connect(_on_point_button_clicked)
+    box_button.clicked.connect(_on_box_button_clicked)
+    point_pos_radio.toggled.connect(_on_point_pos_toggled)
+    point_neg_radio.toggled.connect(_on_point_neg_toggled)
     prompt_edit.textChanged.connect(_apply_sam_prompt)
 
     _apply_sam_input_mode(app_state.sam.sam_input_mode)

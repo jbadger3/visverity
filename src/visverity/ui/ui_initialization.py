@@ -8,8 +8,8 @@ from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtUiTools import QUiLoader
 from PySide6.QtWidgets import QListView, QMainWindow, QPushButton, QSplitter, QTableView
 
-from visverity.annotation.state_change_dispatcher import StateChangeDispatcher
-from visverity.annotation.workflow_controller import AnnotationWorkflowController
+from visverity.annotation.annotation_state_change_dispatcher import AnnotationStateChangeDispatcher
+from visverity.annotation.annotation_workflow_controller import AnnotationWorkflowController
 from visverity.app_state import AppState
 from visverity.ui.list_controllers import (
     AnnotationListController,
@@ -19,7 +19,8 @@ from visverity.ui.list_controllers import (
 )
 
 if TYPE_CHECKING:
-    from visverity.app_services import AppServices, UIHandles
+    from visverity.app_services import AppServices
+    from visverity.services.ui_controller_registry import UIHandles
 
 
 def _ui_handles(window: QMainWindow) -> UIHandles:
@@ -129,7 +130,7 @@ def apply_default_splitter_sizes(window: QMainWindow) -> None:
 
 def wire_annotation_buttons(
     window: QMainWindow,
-    dispatcher: StateChangeDispatcher,
+    dispatcher: AnnotationStateChangeDispatcher,
     workflow_controller: AnnotationWorkflowController,
     services: AppServices,
 ) -> None:
@@ -190,9 +191,12 @@ def wire_reactive_state_bindings(
     app_state.sam.pointLabelChanged.connect(image_view.set_sam_point_label)
 
     # Refresh overlays when selection or SAM preview/prompt state changes.
-    app_state.selection.selectedImagePathChanged.connect(lambda *_: refresh_annotation_visibility())
-    app_state.selection.selectedAnnotationKeyChanged.connect(lambda *_: refresh_annotation_visibility())
-    app_state.sam.pointPromptsChanged.connect(lambda *_: refresh_annotation_visibility())
-    app_state.sam.boxPromptChanged.connect(lambda *_: refresh_annotation_visibility())
-    app_state.sam.currentMaskChanged.connect(lambda *_: refresh_annotation_visibility())
-    app_state.sam.currentScoreChanged.connect(lambda *_: refresh_annotation_visibility())
+    def _on_overlay_relevant_state_changed(*_args: object) -> None:
+        refresh_annotation_visibility()
+
+    app_state.selection.selectedImagePathChanged.connect(_on_overlay_relevant_state_changed)
+    app_state.selection.selectedAnnotationKeyChanged.connect(_on_overlay_relevant_state_changed)
+    app_state.sam.pointPromptsChanged.connect(_on_overlay_relevant_state_changed)
+    app_state.sam.boxPromptChanged.connect(_on_overlay_relevant_state_changed)
+    app_state.sam.currentMaskChanged.connect(_on_overlay_relevant_state_changed)
+    app_state.sam.currentScoreChanged.connect(_on_overlay_relevant_state_changed)

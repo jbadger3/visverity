@@ -15,7 +15,7 @@ if TYPE_CHECKING:
     from visverity.app_services import AppServices
 
 
-class StateChangeDispatcher:
+class AnnotationStateChangeDispatcher:
     """Routes UI-originated state mutations to feature controllers."""
 
     def __init__(

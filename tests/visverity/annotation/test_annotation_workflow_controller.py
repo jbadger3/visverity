@@ -1,0 +1,453 @@
+"""Behavioral tests for AnnotationWorkflowController.
+
+These tests protect the workflow-level contracts that must survive refactors:
+- category changes only create undoable commands when a real change is accepted
+- SAM preview commits only create annotations from valid preview state
+- SAM commit side effects clear transient preview state after persistence
+- bulk delete behavior computes removed rows and selected-row updates correctly
+
+This suite is intentionally not an app wiring or startup suite. Its purpose is to
+lock down the controller's decision logic and the command payloads it hands to the
+undo stack so that composition changes in app.py and app_services.py do not alter
+annotation workflow behavior.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Any
+
+import numpy as np
+
+from visverity.annotation import annotation_workflow_controller as workflow_module
+from visverity.annotation.annotation_workflow_controller import AnnotationWorkflowController
+from visverity.app_state import AppState
+from visverity.undo_commands import (
+    DeleteImageAnnotationsCommand,
+    ReplaceImageAnnotationsCommand,
+)
+
+
+class _FakeWindow:
+    pass
+
+
+@dataclass
+class _FakeUndoManager:
+    commands: list[Any] = field(default_factory=list)
+
+    def push_command(self, command: Any) -> None:
+        self.commands.append(command)
+
+
+@dataclass
+class _FakeRuntime:
+    sam2_controller: Any = None
+
+
+@dataclass
+class _FakeServices:
+    undo_manager: _FakeUndoManager
+    runtime: _FakeRuntime
+
+
+class _FakeCategoriesListController:
+    def __init__(self, selected_category_id: int | None) -> None:
+        self._selected_category_id = selected_category_id
+
+    def selected_category_id(self) -> int | None:
+        return self._selected_category_id
+
+
+class _FakeAnnotationsListController:
+    def __init__(self, selected_keys: list[Any]) -> None:
+        self._selected_keys = selected_keys
+
+    def selected_annotation_keys(self) -> list[Any]:
+        return list(self._selected_keys)
+
+
+def _build_controller(
+    app_state: AppState,
+    *,
+    categories_selected_id: int | None = 1,
+    selected_keys: list[Any] | None = None,
+    find_index: int | None = 0,
+) -> tuple[
+    AnnotationWorkflowController,
+    dict[str, int],
+    dict[str, Any],
+    _FakeServices,
+]:
+    counters = {
+        "update_category_button": 0,
+    }
+
+    callbacks_seen: dict[str, Any] = {
+        "apply_annotations_snapshot": [],
+        "apply_deleted_annotations": [],
+    }
+
+    def _categories_list_controller(_window: Any, _state: AppState) -> _FakeCategoriesListController:
+        return _FakeCategoriesListController(categories_selected_id)
+
+    def _annotations_list_controller(_window: Any) -> _FakeAnnotationsListController:
+        return _FakeAnnotationsListController(selected_keys or [])
+
+    def _find_selected_annotation_index(_state: AppState, _key: str) -> int | None:
+        return find_index
+
+    def _apply_annotations_snapshot(
+        annotations: list[dict[str, Any]],
+        selected_key: str | None,
+    ) -> bool:
+        callbacks_seen["apply_annotations_snapshot"].append((annotations, selected_key))
+        return True
+
+    def _apply_deleted_annotations(
+        removed_entries: list[tuple[int, dict[str, Any]]],
+        selected_key: str | None,
+        restoring: bool,
+    ) -> bool:
+        callbacks_seen["apply_deleted_annotations"].append(
+            (removed_entries, selected_key, restoring)
+        )
+        return True
+
+    def _coerce_sam_score(value: Any) -> float | None:
+        if value is None:
+            return None
+        return float(value)
+
+    def _update_change_annotation_category_button_state() -> None:
+        counters["update_category_button"] += 1
+
+    services = _FakeServices(
+        undo_manager=_FakeUndoManager(),
+        runtime=_FakeRuntime(sam2_controller=None),
+    )
+
+    controller = AnnotationWorkflowController(
+        _FakeWindow(),
+        app_state,
+        categories_list_controller=_categories_list_controller,
+        annotations_list_controller=_annotations_list_controller,
+        find_selected_annotation_index=_find_selected_annotation_index,
+        apply_annotations_snapshot=_apply_annotations_snapshot,
+        apply_deleted_annotations=_apply_deleted_annotations,
+        coerce_sam_score=_coerce_sam_score,
+        update_change_annotation_category_button_state=_update_change_annotation_category_button_state,
+        push_undo_command=services.undo_manager.push_command,
+        sam2_controller_getter=lambda: services.runtime.sam2_controller,
+    )
+    return controller, counters, callbacks_seen, services
+
+
+# -----------------------------------------------------------------------------
+# Category change workflow
+# These tests document the guardrails around category changes so refactors do not
+# accidentally push undo commands for invalid selection state, cancelled dialogs,
+# or no-op category choices.
+# -----------------------------------------------------------------------------
+
+def test_change_category_updates_button_when_selection_key_invalid(monkeypatch) -> None:
+    app_state = AppState()
+    app_state.selection.selected_annotation_key = None
+    controller, counters, _, services = _build_controller(app_state)
+
+    controller.change_selected_annotation_category()
+
+    assert counters["update_category_button"] == 1
+    assert services.undo_manager.commands == []
+
+
+def test_change_category_shows_message_when_no_categories(monkeypatch) -> None:
+    app_state = AppState()
+    app_state.selection.selected_annotation_key = "id:1"
+    app_state.project.categories = []
+    controller, _, _, services = _build_controller(app_state)
+    info_calls: list[tuple[Any, str, str]] = []
+
+    monkeypatch.setattr(
+        workflow_module.QMessageBox,
+        "information",
+        lambda window, title, message: info_calls.append((window, title, message)),
+    )
+
+    controller.change_selected_annotation_category()
+
+    assert info_calls == [(_FakeWindow, "Change Category", "No categories are available.")] or (
+        len(info_calls) == 1
+        and info_calls[0][1:] == ("Change Category", "No categories are available.")
+    )
+    assert services.undo_manager.commands == []
+
+
+def test_change_category_updates_button_when_selected_annotation_missing(monkeypatch) -> None:
+    app_state = AppState()
+    app_state.selection.selected_annotation_key = "id:1"
+    app_state.project.categories = [{"id": 1, "name": "Cat"}]
+    controller, counters, _, services = _build_controller(app_state, find_index=None)
+
+    controller.change_selected_annotation_category()
+
+    assert counters["update_category_button"] == 1
+    assert services.undo_manager.commands == []
+
+
+def test_change_category_returns_when_index_is_out_of_bounds(monkeypatch) -> None:
+    app_state = AppState()
+    app_state.selection.selected_annotation_key = "id:1"
+    app_state.project.categories = [{"id": 1, "name": "Cat"}]
+    app_state.project.selected_image_annotations = [{"id": 1, "category_id": 1}]
+    controller, counters, _, services = _build_controller(app_state, find_index=5)
+
+    controller.change_selected_annotation_category()
+
+    assert counters["update_category_button"] == 0
+    assert services.undo_manager.commands == []
+
+
+def test_change_category_returns_when_dialog_cancelled(monkeypatch) -> None:
+    app_state = AppState()
+    app_state.selection.selected_annotation_key = "id:1"
+    app_state.project.categories = [{"id": 1, "name": "Cat"}, {"id": 2, "name": "Dog"}]
+    app_state.project.selected_image_annotations = [{"id": 1, "category_id": 1}]
+    controller, _, _, services = _build_controller(app_state)
+
+    monkeypatch.setattr(
+        workflow_module.QInputDialog,
+        "getItem",
+        lambda *_args, **_kwargs: ("2: Dog", False),
+    )
+
+    controller.change_selected_annotation_category()
+
+    assert services.undo_manager.commands == []
+
+
+def test_change_category_returns_when_same_category_selected(monkeypatch) -> None:
+    app_state = AppState()
+    app_state.selection.selected_annotation_key = "id:1"
+    app_state.project.categories = [{"id": 1, "name": "Cat"}, {"id": 2, "name": "Dog"}]
+    app_state.project.selected_image_annotations = [{"id": 1, "category_id": 1}]
+    controller, _, _, services = _build_controller(app_state)
+
+    monkeypatch.setattr(
+        workflow_module.QInputDialog,
+        "getItem",
+        lambda *_args, **_kwargs: ("1: Cat", True),
+    )
+
+    controller.change_selected_annotation_category()
+
+    assert services.undo_manager.commands == []
+
+
+def test_change_category_pushes_replace_command_on_valid_selection(monkeypatch) -> None:
+    app_state = AppState()
+    app_state.selection.selected_annotation_key = "id:1"
+    app_state.project.categories = [{"id": 1, "name": "Cat"}, {"id": 2, "name": "Dog"}]
+    app_state.project.selected_image_annotations = [{"id": 1, "category_id": 1}]
+    controller, _, _, services = _build_controller(app_state)
+
+    monkeypatch.setattr(
+        workflow_module.QInputDialog,
+        "getItem",
+        lambda *_args, **_kwargs: ("2: Dog", True),
+    )
+
+    controller.change_selected_annotation_category()
+
+    assert len(services.undo_manager.commands) == 1
+    command = services.undo_manager.commands[0]
+    assert isinstance(command, ReplaceImageAnnotationsCommand)
+    assert command.text() == "Change Annotation Category"
+    assert command.old_selected_key == "id:1"
+    assert command.new_selected_key == "id:1"
+    assert command.old_annotations[0]["category_id"] == 1
+    assert command.new_annotations[0]["category_id"] == 2
+
+
+# -----------------------------------------------------------------------------
+# SAM preview commit workflow
+# These tests lock down the rules for when a SAM preview can be persisted, what
+# metadata is written into the new annotation, and which transient SAM fields are
+# reset after a successful commit.
+# -----------------------------------------------------------------------------
+
+def test_commit_sam_preview_returns_for_invalid_mask_shapes(monkeypatch) -> None:
+    app_state = AppState()
+    controller, _, _, services = _build_controller(app_state)
+
+    app_state.sam.sam_current_mask = None
+    controller.commit_sam_preview_annotation()
+
+    app_state.sam.sam_current_mask = np.zeros((2, 2, 1), dtype=np.uint8)
+    controller.commit_sam_preview_annotation()
+
+    app_state.sam.sam_current_mask = np.zeros((2, 2), dtype=np.uint8)
+    controller.commit_sam_preview_annotation()
+
+    assert services.undo_manager.commands == []
+
+
+def test_commit_sam_preview_shows_message_when_category_missing(monkeypatch) -> None:
+    app_state = AppState()
+    app_state.sam.sam_current_mask = np.array([[0, 1], [1, 1]], dtype=np.uint8)
+    app_state.sam.sam_current_score = 0.85
+    controller, _, _, services = _build_controller(app_state, categories_selected_id=None)
+    info_calls: list[tuple[str, str]] = []
+
+    monkeypatch.setattr(
+        workflow_module.QMessageBox,
+        "information",
+        lambda _window, title, message: info_calls.append((title, message)),
+    )
+
+    controller.commit_sam_preview_annotation()
+
+    assert info_calls == [("SAM", "Please select a category for this annotation.")]
+    assert services.undo_manager.commands == []
+    assert isinstance(app_state.sam.sam_current_mask, np.ndarray)
+
+
+def test_commit_sam_preview_pushes_replace_command_and_resets_state(monkeypatch) -> None:
+    app_state = AppState()
+    app_state.selection.selected_annotation_key = "id:existing"
+    app_state.project.selected_image_annotations = [{"id": 7, "category_id": 1}]
+    app_state.project.selected_image_info = {"asset_id": 42}
+    app_state.sam.sam_current_mask = np.array([[0, 1], [1, 1]], dtype=np.uint8)
+    app_state.sam.sam_current_score = 0.75
+    app_state.sam.sam_point_prompts = [(1.0, 2.0, "pos")]
+    app_state.sam.sam_box_prompt = (0.0, 0.0, 1.0, 1.0)
+
+    class _FakeSAM2Controller:
+        def __init__(self) -> None:
+            self.clear_prompts_calls = 0
+
+        def clear_prompts(self) -> None:
+            self.clear_prompts_calls += 1
+
+    fake_controller = _FakeSAM2Controller()
+    monkeypatch.setattr(workflow_module, "SAM2Controller", _FakeSAM2Controller)
+
+    controller, _, _, services = _build_controller(app_state, categories_selected_id=3)
+    services.runtime.sam2_controller = fake_controller
+
+    controller.commit_sam_preview_annotation()
+
+    assert fake_controller.clear_prompts_calls == 1
+    assert app_state.sam.sam_point_prompts == []
+    assert app_state.sam.sam_box_prompt is None
+    assert app_state.sam.sam_current_mask is None
+    assert app_state.sam.sam_current_score is None
+
+    assert len(services.undo_manager.commands) == 1
+    command = services.undo_manager.commands[0]
+    assert isinstance(command, ReplaceImageAnnotationsCommand)
+    assert command.text() == "Add SAM Annotation"
+    assert command.old_selected_key == "id:existing"
+    assert command.new_selected_key == "id:8"
+    assert len(command.new_annotations) == 2
+    new_annotation = command.new_annotations[-1]
+    assert new_annotation["id"] == 8
+    assert new_annotation["category_id"] == 3
+    assert new_annotation["image_id"] == 42
+    assert new_annotation["source_type"] == "sam_annotation"
+    assert isinstance(new_annotation.get("bbox"), list)
+    assert len(new_annotation.get("bbox", [])) == 4
+    assert isinstance(new_annotation["segmentation"], dict)
+
+
+def test_commit_sam_preview_handles_bbox_and_area_failures(monkeypatch) -> None:
+    app_state = AppState()
+    app_state.project.selected_image_annotations = []
+    app_state.sam.sam_current_mask = np.array([[0, 1], [1, 1]], dtype=np.uint8)
+    app_state.sam.sam_current_score = 0.25
+
+    monkeypatch.setattr(workflow_module.coco_mask, "toBbox", lambda _seg: (_ for _ in ()).throw(ValueError()))
+    monkeypatch.setattr(workflow_module.coco_mask, "area", lambda _seg: (_ for _ in ()).throw(ValueError()))
+
+    controller, _, _, services = _build_controller(app_state, categories_selected_id=5)
+    services.runtime.sam2_controller = object()
+
+    controller.commit_sam_preview_annotation()
+
+    assert len(services.undo_manager.commands) == 1
+    command = services.undo_manager.commands[0]
+    assert isinstance(command, ReplaceImageAnnotationsCommand)
+    new_annotation = command.new_annotations[-1]
+    assert "bbox" not in new_annotation
+    assert new_annotation["area"] == 0.0
+
+
+# -----------------------------------------------------------------------------
+# Annotation delete workflow
+# These tests ensure delete operations remain stable: only matched rows are
+# removed, command descriptions reflect singular vs plural deletes, and selected
+# annotation state is preserved or cleared consistently.
+# -----------------------------------------------------------------------------
+
+def test_delete_selected_annotations_returns_when_no_selected_keys(monkeypatch) -> None:
+    app_state = AppState()
+    app_state.project.selected_image_annotations = [{"id": 1}, {"id": 2}]
+    controller, _, _, services = _build_controller(app_state, selected_keys=[])
+
+    controller.delete_selected_annotations()
+
+    assert services.undo_manager.commands == []
+
+
+def test_delete_selected_annotations_returns_when_no_annotations(monkeypatch) -> None:
+    app_state = AppState()
+    controller, _, _, services = _build_controller(app_state, selected_keys=["id:1"])
+
+    controller.delete_selected_annotations()
+
+    assert services.undo_manager.commands == []
+
+
+def test_delete_selected_annotations_returns_when_selection_does_not_match(monkeypatch) -> None:
+    app_state = AppState()
+    app_state.project.selected_image_annotations = [{"id": 1}, {"id": 2}]
+    app_state.selection.selected_annotation_key = "id:2"
+    controller, _, _, services = _build_controller(app_state, selected_keys=["id:99"])
+
+    controller.delete_selected_annotations()
+
+    assert services.undo_manager.commands == []
+
+
+def test_delete_selected_annotations_pushes_singular_command_and_clears_selection(monkeypatch) -> None:
+    app_state = AppState()
+    app_state.project.selected_image_annotations = [{"id": 1}, {"id": 2}]
+    app_state.selection.selected_annotation_key = "id:2"
+    controller, _, _, services = _build_controller(app_state, selected_keys=["id:2"])
+
+    controller.delete_selected_annotations()
+
+    assert len(services.undo_manager.commands) == 1
+    command = services.undo_manager.commands[0]
+    assert isinstance(command, DeleteImageAnnotationsCommand)
+    assert command.text() == "Delete Annotation"
+    assert command.old_selected_key == "id:2"
+    assert command.new_selected_key is None
+    assert command.removed_entries == [(1, {"id": 2})]
+
+
+def test_delete_selected_annotations_pushes_plural_command_and_preserves_selection(monkeypatch) -> None:
+    app_state = AppState()
+    app_state.project.selected_image_annotations = [{"id": 1}, {"id": 2}, {"id": 3}]
+    app_state.selection.selected_annotation_key = "id:3"
+    controller, _, _, services = _build_controller(app_state, selected_keys=["id:1", "id:2"])
+
+    controller.delete_selected_annotations()
+
+    assert len(services.undo_manager.commands) == 1
+    command = services.undo_manager.commands[0]
+    assert isinstance(command, DeleteImageAnnotationsCommand)
+    assert command.text() == "Delete 2 Annotations"
+    assert command.old_selected_key == "id:3"
+    assert command.new_selected_key == "id:3"
+    assert command.removed_entries == [(0, {"id": 1}), (1, {"id": 2})]

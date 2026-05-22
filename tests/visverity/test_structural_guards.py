@@ -1,0 +1,76 @@
+"""Structural guard tests for architecture stability during refactors.
+
+These tests are intentionally lightweight and non-behavioral. They guard
+high-level structure constraints that can regress silently while functional
+tests still pass.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+import re
+
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+SRC_ROOT = REPO_ROOT / "src" / "visverity"
+
+
+def _all_source_files() -> list[Path]:
+    return sorted(SRC_ROOT.rglob("*.py"))
+
+
+# -----------------------------------------------------------------------------
+# Circular import workaround guard
+# Keep local circular workaround imports from increasing over the recorded
+# baseline while refactor slices are in progress.
+# -----------------------------------------------------------------------------
+
+def test_local_circular_workaround_count_does_not_increase() -> None:
+    marker = "# local import to avoid circular dep"
+    count = sum(path.read_text(encoding="utf-8").count(marker) for path in _all_source_files())
+    assert count <= 16, f"Circular workaround count regressed: expected <= 16, got {count}"
+
+
+# -----------------------------------------------------------------------------
+# Composition root import guard
+# Only the package entrypoint should import visverity.app directly.
+# -----------------------------------------------------------------------------
+
+def test_only_entrypoint_imports_visverity_app() -> None:
+    disallowed_imports: list[str] = []
+    pattern = re.compile(r"^\s*(from\s+visverity\.app\s+import\s+|import\s+visverity\.app\b)")
+
+    for path in _all_source_files():
+        if path == SRC_ROOT / "__main__.py":
+            continue
+        text = path.read_text(encoding="utf-8")
+        if any(pattern.search(line) for line in text.splitlines()):
+            disallowed_imports.append(str(path.relative_to(REPO_ROOT)))
+
+    assert disallowed_imports == [], (
+        "Only src/visverity/__main__.py should import visverity.app directly; "
+        f"found in: {disallowed_imports}"
+    )
+
+
+# -----------------------------------------------------------------------------
+# Window private-state containment guard
+# Keep dynamic window._... runtime state from spreading while AppServices
+# migration is underway.
+# -----------------------------------------------------------------------------
+
+def test_window_private_state_usage_is_contained() -> None:
+    pattern = re.compile(r"\bwindow\._[A-Za-z0-9_]+")
+    occurrences: list[str] = []
+
+    for path in _all_source_files():
+        text = path.read_text(encoding="utf-8")
+        for line_no, line in enumerate(text.splitlines(), start=1):
+            if pattern.search(line):
+                rel_path = path.relative_to(REPO_ROOT)
+                occurrences.append(f"{rel_path}:{line_no}")
+
+    assert occurrences == ["src/visverity/ui/category_hotkeys.py:181"], (
+        "window private-state usage changed; expected single known occurrence in "
+        f"src/visverity/ui/category_hotkeys.py:181, got: {occurrences}"
+    )

@@ -150,7 +150,7 @@ class UpdateAnnotationBBoxCommand(AnnotationCommand):
         old_bbox: tuple[float, float, float, float],
         new_bbox: tuple[float, float, float, float],
         on_apply: Callable[
-            [QMainWindow, AppState, str, tuple[float, float, float, float]],
+            [str, tuple[float, float, float, float]],
             bool,
         ],
     ):
@@ -176,10 +176,10 @@ class UpdateAnnotationBBoxCommand(AnnotationCommand):
         return True
 
     def redo(self) -> None:
-        self.on_apply(self.window, self.app_state, self.annotation_key, self.new_bbox)
+        self.on_apply(self.annotation_key, self.new_bbox)
 
     def undo(self) -> None:
-        self.on_apply(self.window, self.app_state, self.annotation_key, self.old_bbox)
+        self.on_apply(self.annotation_key, self.old_bbox)
 
 
 class UpdateAnnotationMaskCommand(AnnotationCommand):
@@ -192,7 +192,7 @@ class UpdateAnnotationMaskCommand(AnnotationCommand):
         annotation_key: str,
         old_segmentation: dict[str, Any],
         new_segmentation: dict[str, Any],
-        on_apply: Callable[[QMainWindow, AppState, str, dict[str, Any]], bool],
+        on_apply: Callable[[str, dict[str, Any]], bool],
     ):
         super().__init__(f"Edit Mask '{annotation_key}'")
         self.window = window
@@ -203,10 +203,10 @@ class UpdateAnnotationMaskCommand(AnnotationCommand):
         self.on_apply = on_apply
 
     def redo(self) -> None:
-        self.on_apply(self.window, self.app_state, self.annotation_key, self.new_segmentation)
+        self.on_apply(self.annotation_key, self.new_segmentation)
 
     def undo(self) -> None:
-        self.on_apply(self.window, self.app_state, self.annotation_key, self.old_segmentation)
+        self.on_apply(self.annotation_key, self.old_segmentation)
 
 
 class UpdateAnnotationPolygonCommand(AnnotationCommand):
@@ -221,7 +221,7 @@ class UpdateAnnotationPolygonCommand(AnnotationCommand):
         annotation_key: str,
         old_polygons: list[list[tuple[float, float]]],
         new_polygons: list[list[tuple[float, float]]],
-        on_apply: Callable[[QMainWindow, AppState, str, list[list[tuple[float, float]]]], bool],
+        on_apply: Callable[[str, list[list[tuple[float, float]]]], bool],
     ):
         super().__init__(f"Edit Polygon '{annotation_key}'")
         self.window = window
@@ -246,16 +246,12 @@ class UpdateAnnotationPolygonCommand(AnnotationCommand):
 
     def redo(self) -> None:
         self.on_apply(
-            self.window,
-            self.app_state,
             self.annotation_key,
             copy.deepcopy(self.new_polygons),
         )
 
     def undo(self) -> None:
         self.on_apply(
-            self.window,
-            self.app_state,
             self.annotation_key,
             copy.deepcopy(self.old_polygons),
         )

@@ -5,7 +5,7 @@ from __future__ import annotations
 import platform
 import threading
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 from urllib.error import HTTPError
 from urllib.parse import urlparse
 from urllib.request import Request, urlopen
@@ -326,7 +326,13 @@ class SAMManager(QObject):
     model_failed = Signal(str)  # error message
     model_canceled = Signal()
 
-    def __init__(self, app_state: AppState, parent: QObject | None = None) -> None:
+    def __init__(
+        self,
+        app_state: AppState,
+        parent: QObject | None = None,
+        *,
+        set_runtime_sam_state: Callable[[QMainWindow, SAM2Controller | None, bool], None] | None = None,
+    ) -> None:
         """Initialize SAM manager.
 
         Args:
@@ -342,6 +348,17 @@ class SAMManager(QObject):
         self._load_bridge: QObject | None = None
         self._load_status_bridge: QObject | None = None
         self._load_progress_dialog: QProgressDialog | None = None
+        self._set_runtime_sam_state = set_runtime_sam_state
+
+    def _set_runtime_state(
+        self,
+        window: QMainWindow,
+        controller: SAM2Controller | None,
+        loading: bool,
+    ) -> None:
+        callback = self._set_runtime_sam_state
+        if callback is not None:
+            callback(window, controller, loading)
 
     def is_model_ready(self) -> bool:
         """Check if a SAM model is ready for use."""
@@ -893,12 +910,9 @@ class SAMManager(QObject):
         class _LoadBridge(QObject):
             @Slot()
             def on_finished(inner_self) -> None:
-                from visverity.app_services import require_app_services  # local import to avoid circular dep
                 self._current_controller = controller
                 self._is_loading = False
-                # Update runtime state instead of window fields
-                require_app_services(window).runtime.sam2_controller = controller
-                require_app_services(window).runtime.sam2_controller_loading = False
+                self._set_runtime_state(window, controller, False)
                 progress_dialog.close()
                 self._load_progress_dialog = None
                 window.statusBar().showMessage(f"SAM model ready: {model_name}", 5000)
@@ -908,12 +922,9 @@ class SAMManager(QObject):
 
             @Slot()
             def on_canceled(inner_self) -> None:
-                from visverity.app_services import require_app_services  # local import to avoid circular dep
                 self._current_controller = None
                 self._is_loading = False
-                # Update runtime state instead of window fields
-                require_app_services(window).runtime.sam2_controller = None
-                require_app_services(window).runtime.sam2_controller_loading = False
+                self._set_runtime_state(window, None, False)
                 progress_dialog.close()
                 self._load_progress_dialog = None
                 window.statusBar().showMessage("SAM model loading canceled.", 4000)
@@ -923,12 +934,9 @@ class SAMManager(QObject):
 
             @Slot(str)
             def on_failed(inner_self, error_msg: str) -> None:
-                from visverity.app_services import require_app_services  # local import to avoid circular dep
                 self._current_controller = None
                 self._is_loading = False
-                # Update runtime state instead of window fields
-                require_app_services(window).runtime.sam2_controller = None
-                require_app_services(window).runtime.sam2_controller_loading = False
+                self._set_runtime_state(window, None, False)
                 progress_dialog.close()
                 self._load_progress_dialog = None
                 window.statusBar().showMessage("SAM model loading failed.", 4000)

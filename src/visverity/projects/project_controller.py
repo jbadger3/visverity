@@ -68,13 +68,23 @@ def _populate_open_recent_menu(
     for project_path in projects:
         action = menu.addAction(project_path.name)
         action.setToolTip(str(project_path))
-        action.triggered.connect(lambda checked=False, p=project_path: _open_project_path(context, p))
+
+        def _on_recent_project_triggered(
+            _checked: bool = False,
+            *,
+            path: Path = project_path,
+        ) -> None:
+            _open_project_path(context, path)
+
+        action.triggered.connect(_on_recent_project_triggered)
 
     menu.addSeparator()
     clear_action = menu.addAction("Clear Recent Projects")
-    clear_action.triggered.connect(
-        lambda: _clear_recent_and_repopulate(menu, recent_projects)
-    )
+
+    def _on_clear_recent_triggered() -> None:
+        _clear_recent_and_repopulate(menu, recent_projects)
+
+    clear_action.triggered.connect(_on_clear_recent_triggered)
 
 
 def _clear_recent_and_repopulate(
@@ -186,8 +196,7 @@ def _close_active_project(
     context.image_list_controller().clear()
     app_state.project.is_dirty = False
 
-    from visverity.app_services import require_app_services  # local import to avoid circular dep
-    require_app_services(window).undo_manager.clear()
+    context.clear_undo_history()
 
     window.setWindowTitle("Visverity")
     window.statusBar().showMessage(f"Closed project: {closed_project_path}", 5000)
@@ -205,7 +214,10 @@ def _wire_actions(
 
     action_open = window.findChild(QAction, "actionOpen")
     if action_open is not None:
-        action_open.triggered.connect(lambda: _open_project(context))
+        def _on_open_triggered() -> None:
+            _open_project(context)
+
+        action_open.triggered.connect(_on_open_triggered)
 
     menu_file = window.findChild(QMenu, "menuFile")
     action_open_recent_placeholder = window.findChild(QAction, "actionOpen_Recent")
@@ -213,15 +225,25 @@ def _wire_actions(
         menu_open_recent = QMenu("Open Recent", window)
         menu_file.insertMenu(action_open_recent_placeholder, menu_open_recent)
         menu_file.removeAction(action_open_recent_placeholder)
-        menu_open_recent.aboutToShow.connect(lambda: _populate_open_recent_menu(menu_open_recent, context))
+
+        def _on_open_recent_about_to_show() -> None:
+            _populate_open_recent_menu(menu_open_recent, context)
+
+        menu_open_recent.aboutToShow.connect(_on_open_recent_about_to_show)
 
     action_new_project = window.findChild(QAction, "actionNew")
     if action_new_project is not None:
-        action_new_project.triggered.connect(lambda: _create_new_project(context))
+        def _on_new_project_triggered() -> None:
+            _create_new_project(context)
+
+        action_new_project.triggered.connect(_on_new_project_triggered)
 
     action_close_project = window.findChild(QAction, "actionClose_project")
     if action_close_project is not None:
-        action_close_project.triggered.connect(lambda: _close_active_project(context))
+        def _on_close_project_triggered() -> None:
+            _close_active_project(context)
+
+        action_close_project.triggered.connect(_on_close_project_triggered)
 
     action_import = window.findChild(QAction, "actionImport")
     if action_import is not None:
