@@ -59,6 +59,20 @@ VISVERITY_DEBUG_TRACE=1 python -m visverity
 - Loads the main application window from `src/visverity/ui/main_window.ui`
 - Package entry point is wired to `visverity.app:main`
 
+## Refactor status
+
+The refactor roadmap through Phase 6 is complete. Key structure changes:
+
+- `AnnotationView` is now a thinner UI shell.
+- Overlay rendering is handled by `src/visverity/ui/annotation_overlay_renderer.py`.
+- Overlay item classes/helpers live in `src/visverity/ui/annotation_view_overlays.py`.
+- Mode-specific input handling lives in `src/visverity/ui/annotation_view_modes.py`.
+- Transient interaction state lives in `src/visverity/ui/annotation_interaction_context.py`.
+- Brush/eraser/mask interaction workflows are coordinated by `src/visverity/ui/annotation_interaction_coordinator.py`.
+- `AppServices` has been split with focused services under `src/visverity/services/`.
+
+See `REFACTOR_ROADMAP.md` for metrics and phase logs.
+
 ## Loading the Qt Widgets Designer
 
 ```bash

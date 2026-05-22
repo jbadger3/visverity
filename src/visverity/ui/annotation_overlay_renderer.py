@@ -1,0 +1,678 @@
+from __future__ import annotations
+
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
+from typing import Any
+
+import numpy as np
+from PySide6.QtCore import QPointF, Qt
+from PySide6.QtGui import QBrush, QColor, QFont, QImage, QPen, QPixmap, QPolygonF
+from PySide6.QtWidgets import QGraphicsScene
+
+from visverity.ui.annotation_view_overlays import (
+    EditableBBoxItem,
+    MaskRasterBridge,
+    SelectableMaskItem,
+    SelectablePolygonItem,
+    build_mask_rgba,
+    create_label_badge,
+)
+
+
+class AnnotationOverlayRenderer:
+    def __init__(
+        self,
+        scene: QGraphicsScene,
+        mask_raster_executor: ThreadPoolExecutor,
+        mask_raster_bridge: MaskRasterBridge,
+    ) -> None:
+        self._scene = scene
+        self._mask_raster_executor = mask_raster_executor
+        self._mask_raster_bridge = mask_raster_bridge
+
+        self._overlay_items: list[Any] = []
+        self._bbox_overlay_items: dict[str, EditableBBoxItem] = {}
+        self._bbox_overlay_state: dict[str, tuple[Any, ...]] = {}
+        self._polygon_overlay_items: dict[str, list[Any]] = {}
+        self._polygon_overlay_state: dict[str, tuple[Any, ...]] = {}
+        self._mask_overlay_items: dict[str, dict[str, Any]] = {}
+        self._mask_overlay_arrays: dict[str, np.ndarray] = {}
+        self._mask_overlay_origins: dict[str, tuple[float, float]] = {}
+        self._mask_overlay_state: dict[str, tuple[Any, ...]] = {}
+        self._mask_overlay_generation: dict[str, int] = {}
+        self._point_overlay_items: dict[str, list[Any]] = {}
+        self._point_overlay_state: dict[str, tuple[Any, ...]] = {}
+        self._sam_prompt_overlay_items: dict[str, list[Any]] = {}
+        self._sam_prompt_overlay_state: dict[str, tuple[Any, ...]] = {}
+        self._selected_mask_annotation_key: str | None = None
+
+    @property
+    def selected_mask_annotation_key(self) -> str | None:
+        return self._selected_mask_annotation_key
+
+    def mask_overlay_array(self, annotation_key: str) -> np.ndarray | None:
+        value = self._mask_overlay_arrays.get(annotation_key)
+        if isinstance(value, np.ndarray):
+            return value
+        return None
+
+    def mask_overlay_origin(self, annotation_key: str) -> tuple[float, float] | None:
+        value = self._mask_overlay_origins.get(annotation_key)
+        if isinstance(value, tuple) and len(value) == 2:
+            return (float(value[0]), float(value[1]))
+        return None
+
+    def rebind_scene(self, scene: QGraphicsScene) -> None:
+        self._scene = scene
+        self.reset_state()
+
+    def reset_state(self) -> None:
+        self._overlay_items.clear()
+        self._bbox_overlay_items.clear()
+        self._bbox_overlay_state.clear()
+        self._polygon_overlay_items.clear()
+        self._polygon_overlay_state.clear()
+        self._mask_overlay_items.clear()
+        self._mask_overlay_arrays.clear()
+        self._mask_overlay_origins.clear()
+        self._mask_overlay_state.clear()
+        self._mask_overlay_generation.clear()
+        self._point_overlay_items.clear()
+        self._point_overlay_state.clear()
+        self._sam_prompt_overlay_items.clear()
+        self._sam_prompt_overlay_state.clear()
+        self._selected_mask_annotation_key = None
+
+    def clear_overlays(self) -> None:
+        for item in self._overlay_items:
+            self._remove_scene_item(item)
+        self.reset_state()
+
+    def _remove_scene_item(self, item: Any) -> None:
+        try:
+            owner_scene = item.scene() if hasattr(item, "scene") else None
+            if owner_scene is not None:
+                owner_scene.removeItem(item)
+            else:
+                self._scene.removeItem(item)
+        except RuntimeError:
+            pass
+
+    def _remove_scene_items(self, items: list[Any]) -> None:
+        for item in items:
+            self._remove_scene_item(item)
+
+    def _track_overlay_item(self, item: Any) -> None:
+        self._overlay_items.append(item)
+
+    def _untrack_overlay_item(self, item: Any) -> None:
+        while item in self._overlay_items:
+            self._overlay_items.remove(item)
+
+    def on_mask_raster_ready(self, annotation_key: str, generation: int, rgba: object) -> None:
+        current_generation = self._mask_overlay_generation.get(annotation_key)
+        if current_generation != generation:
+            return
+        mask_entry = self._mask_overlay_items.get(annotation_key)
+        if mask_entry is None:
+            return
+        if bool(mask_entry.get("suppress_async_overwrite", False)):
+            return
+        if not isinstance(rgba, np.ndarray) or rgba.ndim != 3 or rgba.shape[2] != 4:
+            return
+
+        height, width = rgba.shape[:2]
+        image = QImage(
+            rgba.data,
+            width,
+            height,
+            width * 4,
+            QImage.Format.Format_RGBA8888,
+        ).copy()
+        pixmap = QPixmap.fromImage(image)
+
+        pixmap_item = mask_entry.get("pixmap_item")
+        if pixmap_item is None:
+            pixmap_item = self._scene.addPixmap(pixmap)
+            mask_entry["pixmap_item"] = pixmap_item
+            self._overlay_items.append(pixmap_item)
+        else:
+            pixmap_item.setPixmap(pixmap)
+        origin = mask_entry.get("origin")
+        if isinstance(origin, tuple) and len(origin) == 2:
+            pixmap_item.setPos(float(origin[0]), float(origin[1]))
+
+    def set_bbox_overlays(
+        self,
+        overlays: list[tuple[tuple[float, float, float, float], str, QColor, str, bool, str]],
+        *,
+        is_select_mode: bool,
+        on_bbox_selected: Callable[[str | None, Qt.KeyboardModifier], None] | None,
+        on_bbox_changed: Callable[[str, tuple[float, float, float, float], tuple[float, float, float, float]], None]
+        | None,
+        id_font_size: int = 9,
+    ) -> None:
+        scene_bounds = self._scene.sceneRect()
+
+        seen_keys: set[str] = set()
+        for index, overlay in enumerate(overlays):
+            (x, y, w, h), label, color, anno_id, is_selected, annotation_key = overlay
+            if w <= 0 or h <= 0:
+                continue
+
+            key = annotation_key if isinstance(annotation_key, str) and annotation_key else f"bbox:{index}"
+            seen_keys.add(key)
+            state = (
+                float(x),
+                float(y),
+                float(w),
+                float(h),
+                label,
+                color.rgba(),
+                anno_id,
+                bool(is_selected),
+                bool(is_select_mode),
+                int(id_font_size),
+            )
+            if self._bbox_overlay_state.get(key) == state:
+                continue
+
+            previous = self._bbox_overlay_items.pop(key, None)
+            if previous is not None:
+                self._remove_scene_item(previous)
+                self._untrack_overlay_item(previous)
+
+            rect_item = EditableBBoxItem(
+                annotation_key=key,
+                bbox=(float(x), float(y), float(w), float(h)),
+                color=color,
+                label=label,
+                anno_id=anno_id,
+                id_font_size=id_font_size,
+                selected=is_selected,
+                interactive=is_select_mode,
+                scene_bounds=scene_bounds,
+                on_selected=on_bbox_selected,
+                on_changed=on_bbox_changed,
+            )
+            self._scene.addItem(rect_item)
+            self._track_overlay_item(rect_item)
+            self._bbox_overlay_items[key] = rect_item
+            self._bbox_overlay_state[key] = state
+
+        stale_keys = [key for key in self._bbox_overlay_items.keys() if key not in seen_keys]
+        for key in stale_keys:
+            item = self._bbox_overlay_items.pop(key, None)
+            if item is not None:
+                self._remove_scene_item(item)
+                self._untrack_overlay_item(item)
+            self._bbox_overlay_state.pop(key, None)
+
+    def set_segmentation_overlays(
+        self,
+        polygon_overlays: list[
+            tuple[list[list[tuple[float, float]]], tuple[float, float] | None, str, QColor, str, bool, str]
+        ],
+        mask_overlays: list[
+            tuple[
+                np.ndarray,
+                tuple[float, float] | None,
+                tuple[float, float] | None,
+                tuple[float, float] | None,
+                str,
+                QColor,
+                str,
+                bool,
+                str,
+            ]
+        ],
+        *,
+        is_select_mode: bool,
+        on_bbox_selected: Callable[[str | None, Qt.KeyboardModifier], None] | None,
+        on_polygon_changed: Callable[
+            [str, list[list[tuple[float, float]]], list[list[tuple[float, float]]]], None
+        ]
+        | None,
+        id_font_size: int = 9,
+    ) -> None:
+        self._selected_mask_annotation_key = None
+
+        seen_polygon_keys: set[str] = set()
+        for index, overlay in enumerate(polygon_overlays):
+            if len(overlay) == 7:
+                polygons, anchor, label, color, anno_id, is_selected, annotation_key = overlay
+            else:
+                polygons, anchor, label, color, anno_id, is_selected = overlay
+                annotation_key = f"polygon:{index}"
+
+            key = annotation_key if isinstance(annotation_key, str) and annotation_key else f"polygon:{index}"
+            seen_polygon_keys.add(key)
+            state = (
+                tuple(tuple(tuple(point) for point in polygon) for polygon in polygons),
+                anchor,
+                label,
+                color.rgba(),
+                anno_id,
+                bool(is_selected),
+                bool(is_select_mode),
+                int(id_font_size),
+            )
+            if self._polygon_overlay_state.get(key) == state:
+                continue
+
+            previous_items = self._polygon_overlay_items.pop(key, None)
+            if previous_items is not None:
+                self._remove_scene_items(previous_items)
+                for item in previous_items:
+                    self._untrack_overlay_item(item)
+
+            pen = QPen(color)
+            pen.setWidth(4 if is_selected else 2)
+            pen.setJoinStyle(Qt.PenJoinStyle.MiterJoin)
+            pen.setCapStyle(Qt.PenCapStyle.SquareCap)
+
+            fill_color = QColor(color)
+            fill_color.setAlpha(max(20, (color.alpha() * 5 // 6) if is_selected else (color.alpha() * 2 // 3)))
+
+            created_items: list[Any] = []
+
+            for polygon in polygons:
+                qpolygon = QPolygonF([QPointF(x, y) for x, y in polygon])
+
+                polygon_index = len(created_items)
+
+                def _on_polygon_item_changed(
+                    before: list[tuple[float, float]],
+                    after: list[tuple[float, float]],
+                    *,
+                    annotation_key: str = key,
+                    target_index: int = polygon_index,
+                    original_polygons: list[list[tuple[float, float]]] = polygons,
+                ) -> None:
+                    if on_polygon_changed is None:
+                        return
+                    if target_index < 0 or target_index >= len(original_polygons):
+                        return
+                    before_all = [list(points) for points in original_polygons]
+                    after_all = [list(points) for points in original_polygons]
+                    before_all[target_index] = list(before)
+                    after_all[target_index] = list(after)
+                    on_polygon_changed(annotation_key, before_all, after_all)
+
+                polygon_item = SelectablePolygonItem(
+                    annotation_key=key,
+                    interactive=is_select_mode,
+                    on_selected=on_bbox_selected,
+                    on_changed=_on_polygon_item_changed,
+                    scene_bounds=self._scene.sceneRect(),
+                )
+                polygon_item.setPolygon(qpolygon)
+                polygon_item.setPen(pen)
+                polygon_item.setBrush(QBrush(fill_color))
+                self._scene.addItem(polygon_item)
+                if is_selected and is_select_mode:
+                    polygon_item.setSelected(True)
+                self._track_overlay_item(polygon_item)
+                created_items.append(polygon_item)
+
+            label_items = self._create_overlay_labels(
+                anchor,
+                label,
+                color,
+                anno_id,
+                id_font_size,
+                annotation_key=key,
+            )
+            for item in label_items:
+                if item is not None:
+                    self._track_overlay_item(item)
+                    created_items.append(item)
+
+            self._polygon_overlay_items[key] = created_items
+            self._polygon_overlay_state[key] = state
+
+        stale_polygon_keys = [key for key in self._polygon_overlay_items.keys() if key not in seen_polygon_keys]
+        for key in stale_polygon_keys:
+            previous_items = self._polygon_overlay_items.pop(key, None)
+            if previous_items is not None:
+                self._remove_scene_items(previous_items)
+                for item in previous_items:
+                    self._untrack_overlay_item(item)
+            self._polygon_overlay_state.pop(key, None)
+
+        seen_mask_keys: set[str] = set()
+        for index, overlay in enumerate(mask_overlays):
+            if len(overlay) == 9:
+                mask_array, anchor, id_anchor, mask_origin, label, color, anno_id, is_selected, annotation_key = overlay
+            elif len(overlay) == 8:
+                mask_array, anchor, mask_origin, label, color, anno_id, is_selected, annotation_key = overlay
+                id_anchor = anchor
+            elif len(overlay) == 7:
+                mask_array, anchor, label, color, anno_id, is_selected, annotation_key = overlay
+                id_anchor = anchor
+                mask_origin = (0.0, 0.0)
+            else:
+                mask_array, anchor, label, color, anno_id, is_selected = overlay
+                annotation_key = f"mask:{index}"
+                id_anchor = anchor
+                mask_origin = (0.0, 0.0)
+
+            if mask_array.ndim == 3:
+                mask_array = mask_array[:, :, 0]
+            if mask_array.ndim != 2:
+                continue
+
+            key = annotation_key if isinstance(annotation_key, str) and annotation_key else f"mask:{index}"
+            seen_mask_keys.add(key)
+            cropped_mask = np.array(mask_array, dtype=np.uint8, copy=True)
+            self._mask_overlay_arrays[key] = cropped_mask
+            origin = mask_origin if isinstance(mask_origin, tuple) and len(mask_origin) == 2 else (0.0, 0.0)
+            self._mask_overlay_origins[key] = (float(origin[0]), float(origin[1]))
+            if bool(is_selected):
+                self._selected_mask_annotation_key = key
+            fill_color = QColor(color)
+            fill_color.setAlpha(max(20, (color.alpha() * 5 // 6) if is_selected else (color.alpha() * 2 // 3)))
+
+            state = (
+                int(id(cropped_mask)),
+                cropped_mask.shape,
+                self._mask_overlay_origins[key],
+                anchor,
+                id_anchor,
+                label,
+                fill_color.rgba(),
+                anno_id,
+                bool(is_selected),
+                bool(is_select_mode),
+                int(id_font_size),
+            )
+
+            mask_entry = self._mask_overlay_items.get(key)
+            if mask_entry is None:
+                pixmap_item = SelectableMaskItem(
+                    annotation_key=key,
+                    interactive=is_select_mode,
+                    on_selected=on_bbox_selected,
+                )
+                self._scene.addItem(pixmap_item)
+                mask_entry = {
+                    "pixmap_item": pixmap_item,
+                    "label_item": None,
+                    "id_item": None,
+                    "origin": (0.0, 0.0),
+                    "fill_rgba": int(fill_color.rgba()),
+                    "suppress_async_overwrite": False,
+                }
+                self._track_overlay_item(mask_entry["pixmap_item"])
+                self._mask_overlay_items[key] = mask_entry
+            mask_entry["origin"] = self._mask_overlay_origins[key]
+            mask_entry["fill_rgba"] = int(fill_color.rgba())
+            mask_entry["suppress_async_overwrite"] = False
+
+            pixmap_item = mask_entry.get("pixmap_item")
+            if isinstance(pixmap_item, SelectableMaskItem):
+                pixmap_item.set_interactive(is_select_mode)
+                if is_select_mode:
+                    pixmap_item.setSelected(bool(is_selected))
+
+            if self._mask_overlay_state.get(key) != state:
+                rgba_color = (
+                    fill_color.red(),
+                    fill_color.green(),
+                    fill_color.blue(),
+                    fill_color.alpha(),
+                )
+                generation = self._mask_overlay_generation.get(key, 0) + 1
+                self._mask_overlay_generation[key] = generation
+                mask_copy = np.array(cropped_mask, copy=True)
+                future = self._mask_raster_executor.submit(build_mask_rgba, mask_copy, rgba_color)
+
+                def _emit_ready(result_future, annotation_key: str = key, generation_id: int = generation) -> None:
+                    try:
+                        rgba_result = result_future.result()
+                    except Exception:
+                        return
+                    self._mask_raster_bridge.raster_ready.emit(annotation_key, generation_id, rgba_result)
+
+                future.add_done_callback(_emit_ready)
+                self._mask_overlay_state[key] = state
+
+            for label_item_key in ("label_item", "id_item"):
+                previous_item = mask_entry.get(label_item_key)
+                if previous_item is not None:
+                    self._remove_scene_item(previous_item)
+                    self._untrack_overlay_item(previous_item)
+                mask_entry[label_item_key] = None
+
+            label_item, id_item = self._create_overlay_labels(
+                anchor,
+                label,
+                color,
+                anno_id,
+                id_font_size,
+                id_anchor=id_anchor,
+                annotation_key=key,
+            )
+            if label_item is not None:
+                self._track_overlay_item(label_item)
+            if id_item is not None:
+                self._track_overlay_item(id_item)
+            mask_entry["label_item"] = label_item
+            mask_entry["id_item"] = id_item
+
+        stale_mask_keys = [key for key in self._mask_overlay_items.keys() if key not in seen_mask_keys]
+        for key in stale_mask_keys:
+            mask_entry = self._mask_overlay_items.pop(key, None)
+            if mask_entry is None:
+                continue
+            for item_key in ("pixmap_item", "label_item", "id_item"):
+                item = mask_entry.get(item_key)
+                if item is not None:
+                    self._remove_scene_item(item)
+                    self._untrack_overlay_item(item)
+            self._mask_overlay_state.pop(key, None)
+            self._mask_overlay_generation.pop(key, None)
+            self._mask_overlay_arrays.pop(key, None)
+            self._mask_overlay_origins.pop(key, None)
+
+    def set_point_overlays(
+        self,
+        points: list[tuple[float, float, QColor, str, str]],
+        id_font_size: int = 9,
+    ) -> None:
+        seen_point_keys: set[str] = set()
+        for index, point in enumerate(points):
+            if len(point) == 5:
+                x, y, color, anno_id, annotation_key = point
+            else:
+                x, y, color, anno_id = point
+                annotation_key = f"point:{index}"
+
+            key = annotation_key if isinstance(annotation_key, str) and annotation_key else f"point:{index}"
+            seen_point_keys.add(key)
+            state = (
+                float(x),
+                float(y),
+                color.rgba(),
+                anno_id,
+                int(id_font_size),
+            )
+            if self._point_overlay_state.get(key) == state:
+                continue
+
+            previous_items = self._point_overlay_items.pop(key, None)
+            if previous_items is not None:
+                self._remove_scene_items(previous_items)
+                for item in previous_items:
+                    self._untrack_overlay_item(item)
+
+            pen = QPen(color)
+            pen.setWidth(2)
+            r = 5.0
+            h_item = self._scene.addLine(x - r, y, x + r, y, pen)
+            v_item = self._scene.addLine(x, y - r, x, y + r, pen)
+            created_items: list[Any] = [h_item, v_item]
+            self._track_overlay_item(h_item)
+            self._track_overlay_item(v_item)
+
+            if anno_id:
+                id_font = QFont()
+                id_font.setPointSize(max(1, int(id_font_size)))
+                id_item = self._scene.addSimpleText(anno_id)
+                id_item.setFont(id_font)
+                id_item.setBrush(QColor("black"))
+                id_item.setPos(x + r + 3.0, y - id_item.boundingRect().height() / 2.0)
+                self._track_overlay_item(id_item)
+                created_items.append(id_item)
+
+            self._point_overlay_items[key] = created_items
+            self._point_overlay_state[key] = state
+
+        stale_point_keys = [key for key in self._point_overlay_items.keys() if key not in seen_point_keys]
+        for key in stale_point_keys:
+            previous_items = self._point_overlay_items.pop(key, None)
+            if previous_items is not None:
+                self._remove_scene_items(previous_items)
+                for item in previous_items:
+                    self._untrack_overlay_item(item)
+            self._point_overlay_state.pop(key, None)
+
+    def set_sam_prompt_overlays(
+        self,
+        prompts: list[tuple[float, float, str]],
+    ) -> None:
+        seen_prompt_keys: set[str] = set()
+        for index, prompt in enumerate(prompts):
+            if len(prompt) != 3:
+                continue
+            x, y, label = prompt
+            key = f"sam_prompt:{index}"
+            seen_prompt_keys.add(key)
+            state = (float(x), float(y), str(label))
+            if self._sam_prompt_overlay_state.get(key) == state:
+                continue
+
+            previous_items = self._sam_prompt_overlay_items.pop(key, None)
+            if previous_items is not None:
+                self._remove_scene_items(previous_items)
+                for item in previous_items:
+                    self._untrack_overlay_item(item)
+
+            is_negative = str(label).strip().lower() == "neg"
+            fill = QColor(215, 53, 63, 230) if is_negative else QColor(26, 166, 76, 230)
+            pen = QPen(QColor(255, 255, 255, 240))
+            pen.setWidth(1)
+            radius = 3.0
+            circle_item = self._scene.addEllipse(
+                x - radius,
+                y - radius,
+                radius * 2.0,
+                radius * 2.0,
+                pen,
+                QBrush(fill),
+            )
+            self._track_overlay_item(circle_item)
+
+            self._sam_prompt_overlay_items[key] = [circle_item]
+            self._sam_prompt_overlay_state[key] = state
+
+        stale_prompt_keys = [key for key in self._sam_prompt_overlay_items.keys() if key not in seen_prompt_keys]
+        for key in stale_prompt_keys:
+            previous_items = self._sam_prompt_overlay_items.pop(key, None)
+            if previous_items is not None:
+                self._remove_scene_items(previous_items)
+                for item in previous_items:
+                    self._untrack_overlay_item(item)
+            self._sam_prompt_overlay_state.pop(key, None)
+
+    def _set_mask_entry_pixmap(self, mask_entry: dict[str, Any], rgba: np.ndarray) -> None:
+        if not isinstance(rgba, np.ndarray) or rgba.ndim != 3 or rgba.shape[2] != 4:
+            return
+        height, width = rgba.shape[:2]
+        image = QImage(
+            rgba.data,
+            width,
+            height,
+            width * 4,
+            QImage.Format.Format_RGBA8888,
+        ).copy()
+        pixmap = QPixmap.fromImage(image)
+        pixmap_item = mask_entry.get("pixmap_item")
+        if pixmap_item is not None:
+            pixmap_item.setPixmap(pixmap)
+
+    def render_mask_overlay(
+        self,
+        annotation_key: str,
+        mask_array: np.ndarray,
+        origin: tuple[float, float] | None = None,
+        *,
+        suppress_async_overwrite: bool = False,
+    ) -> None:
+        mask_entry = self._mask_overlay_items.get(annotation_key)
+        if mask_entry is None:
+            return
+        if suppress_async_overwrite:
+            mask_entry["suppress_async_overwrite"] = True
+        fill_rgba = mask_entry.get("fill_rgba")
+        if not isinstance(fill_rgba, int):
+            state = self._mask_overlay_state.get(annotation_key)
+            if isinstance(state, tuple) and len(state) > 6 and isinstance(state[6], int):
+                fill_rgba = state[6]
+            elif isinstance(state, tuple) and len(state) > 4 and isinstance(state[4], int):
+                fill_rgba = state[4]
+            else:
+                fill_rgba = QColor(0, 255, 0, 120).rgba()
+        color = QColor.fromRgba(fill_rgba)
+        rgba = build_mask_rgba(
+            mask_array,
+            (color.red(), color.green(), color.blue(), color.alpha()),
+        )
+        self._set_mask_entry_pixmap(mask_entry, rgba)
+        pixmap_item = mask_entry.get("pixmap_item")
+        if pixmap_item is not None:
+            target_origin = origin if isinstance(origin, tuple) and len(origin) == 2 else mask_entry.get("origin")
+            if isinstance(target_origin, tuple) and len(target_origin) == 2:
+                pixmap_item.setPos(float(target_origin[0]), float(target_origin[1]))
+
+    def _create_overlay_labels(
+        self,
+        anchor: tuple[float, float] | None,
+        label: str,
+        color: QColor,
+        anno_id: str,
+        id_font_size: int,
+        id_anchor: tuple[float, float] | None = None,
+        annotation_key: str | None = None,
+    ) -> tuple[Any | None, Any | None]:
+        if anchor is None:
+            return (None, None)
+
+        x, y = anchor
+        label_item: Any | None = None
+        id_item: Any | None = None
+
+        if label:
+            label_item = create_label_badge(label, color)
+            label_item.setPos(float(x), max(0.0, float(y) - 24.0))
+            if isinstance(annotation_key, str) and annotation_key:
+                label_item.setData(0, annotation_key)
+            self._scene.addItem(label_item)
+
+        if anno_id:
+            id_x = float(x)
+            id_y = float(y)
+            if isinstance(id_anchor, tuple) and len(id_anchor) == 2:
+                id_x = float(id_anchor[0])
+                id_y = float(id_anchor[1])
+            id_font = QFont()
+            id_font.setPointSize(max(1, int(id_font_size)))
+            id_item = self._scene.addSimpleText(anno_id)
+            id_item.setFont(id_font)
+            id_item.setBrush(QColor("black"))
+            if isinstance(annotation_key, str) and annotation_key:
+                id_item.setData(0, annotation_key)
+            br = id_item.boundingRect()
+            id_item.setPos(id_x - br.width() / 2.0, id_y - br.height() / 2.0)
+
+        return (label_item, id_item)
