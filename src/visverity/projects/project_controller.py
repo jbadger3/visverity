@@ -5,7 +5,7 @@ from pathlib import Path
 from PySide6.QtGui import QAction
 from PySide6.QtWidgets import QApplication, QDialog, QFileDialog, QMainWindow, QMenu, QMessageBox
 
-from visverity.app_context import AppContext
+from visverity.app_services import AppServices
 from visverity.exporters.export_wizard import _run_export_wizard
 from visverity.importers.import_wizard import _run_import_wizard
 from visverity.projects.project import Project
@@ -13,11 +13,11 @@ from visverity.projects.recent_projects_controller import RecentProjectsControll
 
 
 def _set_active_project(
-    context: AppContext,
+    services: AppServices,
     project: Project,
 ) -> None:
-    window = context.window
-    app_state = context.app_state
+    window = services.window
+    app_state = services.app_state
     app_state.project.current_project = project
     app_state.selection.selected_image_path = None
     app_state.project.selected_annotation_path = None
@@ -29,10 +29,10 @@ def _set_active_project(
     app_state.project.annotation_render_index_by_key = None
     app_state.project.modality_visibility = {}
     app_state.project.is_dirty = False
-    context.render_selected_image(None)
-    context.set_categories_in_state(project.categories)
-    context.set_modalities_in_state(project.modalities)
-    context.annotations_list_controller().clear()
+    services.render_selected_image(None)
+    services.set_categories_in_state(project.categories)
+    services.set_modalities_in_state(project.modalities)
+    services.annotations_list_controller().clear()
 
     index = project.get_index()
     counts = index.counts_by_status()
@@ -48,15 +48,15 @@ def _set_active_project(
         7000,
     )
 
-    context.image_list_controller().set_project(project)
-    context.refresh_category_hotkeys()
+    services.image_list_controller().set_project(project)
+    services.refresh_category_hotkeys()
 
 
 def _populate_open_recent_menu(
     menu: QMenu,
-    context: AppContext,
+    services: AppServices,
 ) -> None:
-    recent_projects = context.recent_projects
+    recent_projects = services.recent_projects
     menu.clear()
     projects = recent_projects.get_recent_projects()
 
@@ -74,7 +74,7 @@ def _populate_open_recent_menu(
             *,
             path: Path = project_path,
         ) -> None:
-            _open_project_path(context, path)
+            _open_project_path(services, path)
 
         action.triggered.connect(_on_recent_project_triggered)
 
@@ -98,11 +98,11 @@ def _clear_recent_and_repopulate(
 
 
 def _open_project_path(
-    context: AppContext,
+    services: AppServices,
     project_path: Path,
 ) -> None:
-    window = context.window
-    recent_projects = context.recent_projects
+    window = services.window
+    recent_projects = services.recent_projects
     if project_path.suffix.lower() != ".slproj":
         QMessageBox.warning(
             window,
@@ -125,14 +125,14 @@ def _open_project_path(
         QMessageBox.critical(window, "Open Project", f"Unable to open project:\n{exc}")
         return
 
-    _set_active_project(context, project)
+    _set_active_project(services, project)
     recent_projects.add_project(project.path)
 
 
 def _open_project(
-    context: AppContext,
+    services: AppServices,
 ) -> None:
-    window = context.window
+    window = services.window
     selected_dir = QFileDialog.getExistingDirectory(
         window,
         "Select a .slproj folder",
@@ -141,15 +141,15 @@ def _open_project(
     if not selected_dir:
         return
 
-    _open_project_path(context, Path(selected_dir))
+    _open_project_path(services, Path(selected_dir))
 
 
 def _create_new_project(
-    context: AppContext,
+    services: AppServices,
 ) -> None:
-    window = context.window
-    recent_projects = context.recent_projects
-    dialog = context.new_project_dialog_factory(window)
+    window = services.window
+    recent_projects = services.recent_projects
+    dialog = services.new_project_dialog_factory(window)
     if dialog.exec() != QDialog.DialogCode.Accepted:
         return
 
@@ -169,16 +169,16 @@ def _create_new_project(
         QMessageBox.critical(window, "New Project", f"Unable to create project:\n{exc}")
         return
 
-    _set_active_project(context, project)
+    _set_active_project(services, project)
     recent_projects.add_project(project.path)
     window.statusBar().showMessage(f"Created project: {project.path}", 5000)
 
 
 def _close_active_project(
-    context: AppContext,
+    services: AppServices,
 ) -> None:
-    window = context.window
-    app_state = context.app_state
+    window = services.window
+    app_state = services.app_state
     project = app_state.project.current_project
 
     if project is None:
@@ -189,25 +189,25 @@ def _close_active_project(
     app_state.project.current_project = None
 
     # Reuse image-selection cleanup for annotation + SAM transient state.
-    context.update_selected_image(None)
-    context.set_categories_in_state([])
-    context.set_modalities_in_state([])
-    context.annotations_list_controller().clear()
-    context.image_list_controller().clear()
+    services.update_selected_image(None)
+    services.set_categories_in_state([])
+    services.set_modalities_in_state([])
+    services.annotations_list_controller().clear()
+    services.image_list_controller().clear()
     app_state.project.is_dirty = False
 
-    context.clear_undo_history()
+    services.undo_manager.clear()
 
     window.setWindowTitle("Visverity")
     window.statusBar().showMessage(f"Closed project: {closed_project_path}", 5000)
 
 
 def _wire_actions(
-    context: AppContext,
+    services: AppServices,
     app: QApplication,
 ) -> None:
-    window = context.window
-    app_state = context.app_state
+    window = services.window
+    app_state = services.app_state
     action_quit = window.findChild(QAction, "actionQuit")
     if action_quit is not None:
         action_quit.triggered.connect(app.quit)
@@ -215,7 +215,7 @@ def _wire_actions(
     action_open = window.findChild(QAction, "actionOpen")
     if action_open is not None:
         def _on_open_triggered() -> None:
-            _open_project(context)
+            _open_project(services)
 
         action_open.triggered.connect(_on_open_triggered)
 
@@ -227,21 +227,21 @@ def _wire_actions(
         menu_file.removeAction(action_open_recent_placeholder)
 
         def _on_open_recent_about_to_show() -> None:
-            _populate_open_recent_menu(menu_open_recent, context)
+            _populate_open_recent_menu(menu_open_recent, services)
 
         menu_open_recent.aboutToShow.connect(_on_open_recent_about_to_show)
 
     action_new_project = window.findChild(QAction, "actionNew")
     if action_new_project is not None:
         def _on_new_project_triggered() -> None:
-            _create_new_project(context)
+            _create_new_project(services)
 
         action_new_project.triggered.connect(_on_new_project_triggered)
 
     action_close_project = window.findChild(QAction, "actionClose_project")
     if action_close_project is not None:
         def _on_close_project_triggered() -> None:
-            _close_active_project(context)
+            _close_active_project(services)
 
         action_close_project.triggered.connect(_on_close_project_triggered)
 
@@ -251,10 +251,10 @@ def _wire_actions(
             lambda: _run_import_wizard(
                 window,
                 app_state,
-                set_categories_in_state=context.set_categories_in_state,
-                set_modalities_in_state=context.set_modalities_in_state,
-                image_list_controller=context.image_list_controller,
-                refresh_annotation_visibility=context.refresh_annotation_visibility,
+                set_categories_in_state=services.set_categories_in_state,
+                set_modalities_in_state=services.set_modalities_in_state,
+                image_list_controller=services.image_list_controller,
+                refresh_annotation_visibility=services.refresh_annotation_visibility,
             )
         )
 

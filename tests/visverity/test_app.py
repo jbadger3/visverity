@@ -8,7 +8,6 @@ refactors.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
 from types import SimpleNamespace
 from typing import Any
 
@@ -131,17 +130,6 @@ class _FakeSAMManager:
         self.shutdown_called = True
 
 
-@dataclass
-class _FakeContext:
-    on_bbox_geometry_changed: Any = field(default_factory=lambda: lambda *_args, **_kwargs: None)
-    can_edit_mask: Any = field(default_factory=lambda: lambda: True)
-    on_mask_brushed: Any = field(default_factory=lambda: lambda *_args, **_kwargs: None)
-    on_mask_erased: Any = field(default_factory=lambda: lambda *_args, **_kwargs: None)
-    save_window_settings: Any = field(default_factory=lambda: lambda: None)
-    shutdown_annotation_cache_executor: Any = field(default_factory=lambda: lambda: None)
-    apply_default_splitter_sizes: Any = field(default_factory=lambda: lambda: None)
-
-
 class _FakeAnnotationCallbacks:
     def __init__(self, *_args: Any, **_kwargs: Any) -> None:
         self.on_bbox_geometry_changed = lambda *_a, **_k: None
@@ -160,9 +148,17 @@ class _FakeAnnotationCallbacks:
 class _FakeAppServices:
     latest: "_FakeAppServices | None" = None
 
-    def __init__(self, window: Any, app_state: AppState) -> None:
+    def __init__(
+        self,
+        window: Any,
+        app_state: AppState,
+        recent_projects: Any,
+        new_project_dialog_factory: Any,
+    ) -> None:
         self.window = window
         self.app_state = app_state
+        self.recent_projects = recent_projects
+        self.new_project_dialog_factory = new_project_dialog_factory
         self.dispatcher_instance: Any = None
         self.image_selection_callback: Any = None
         self.utility_functions: dict[str, Any] = {}
@@ -186,7 +182,6 @@ class _FakeAppServices:
         self.runtime = SimpleNamespace(sam2_controller=None)
         self._sam_manager = _FakeSAMManager()
         self._annotation_workflow_controller: Any = None
-        self.context = _FakeContext()
         _FakeAppServices.latest = self
 
     def set_dispatcher(self, dispatcher: Any) -> None:
@@ -302,6 +297,8 @@ def test_wire_application_initializes_services_and_bootstrap_wiring(monkeypatch)
     assert image_view.annotation_callbacks["on_sam_commit_requested"] == services.annotation_workflow_controller.commit_sam_preview_annotation
 
     assert len(calls["wire_actions"]) == 1
+    assert calls["wire_actions"][0][0] is services
+    assert calls["wire_actions"][0][1] is app
     assert len(calls["wire_sam_commit_shortcuts"]) == 1
     assert len(calls["wire_annotation_delete_shortcuts"]) == 1
     assert len(calls["wire_annotation_buttons"]) == 1

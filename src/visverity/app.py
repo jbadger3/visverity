@@ -22,7 +22,6 @@ from PySide6.QtWidgets import (
 )
 
 from visverity.app_services import AppServices
-from visverity.app_context import AppContext
 from visverity.annotation.annotation_cache_service import (
     _shutdown_annotation_cache_executor,
 )
@@ -58,17 +57,18 @@ def _debug_trace(message: str) -> None:
 
 
 
-def create_main_window() -> QMainWindow:
-    return ui_initialization_module.create_main_window(AnnotationView)
-
-
 def _wire_application(
     app: QApplication,
     window: QMainWindow,
     app_state: AppState,
     recent_projects: RecentProjectsController,
 ) -> None:
-    services = AppServices(window, app_state)
+    services = AppServices(
+        window,
+        app_state,
+        recent_projects=recent_projects,
+        new_project_dialog_factory=NewProjectDialog,
+    )
     services.set_dispatcher(AnnotationStateChangeDispatcher(window, app_state, services))
     services.set_on_image_selection_changed(services.update_selected_image)
     services.set_utility_functions(
@@ -86,31 +86,10 @@ def _wire_application(
         refresh_annotation_visibility=services.refresh_annotation_visibility,
         push_undo_command=lambda command: services.undo_manager.push_command(command),
     )
-    context = AppContext(
-        window=window,
-        app_state=app_state,
-        recent_projects=recent_projects,
-        new_project_dialog_factory=NewProjectDialog,
-        render_selected_image=services.render_selected_image,
-        update_selected_image=services.update_selected_image,
-        refresh_annotation_visibility=services.refresh_annotation_visibility,
-        refresh_category_hotkeys=services.refresh_category_hotkeys,
-        image_list_controller=services.image_list_controller,
-        categories_list_controller=services.categories_list_controller,
-        modalities_list_controller=services.modalities_list_controller,
-        annotations_list_controller=services.annotations_list_controller,
-        set_categories_in_state=services.set_categories_in_state,
-        set_modalities_in_state=services.set_modalities_in_state,
-        on_annotation_selected=dispatcher.on_annotation_selected,
-        on_bbox_geometry_changed=annotation_callbacks.on_bbox_geometry_changed,
-        can_edit_mask=partial(annotation_callbacks.allow_mask_tool_action, show_popup=True),
-        on_mask_brushed=annotation_callbacks.on_mask_brushed,
-        on_mask_erased=annotation_callbacks.on_mask_erased,
-        clear_undo_history=lambda: services.undo_manager.clear(),
-        save_window_settings=partial(settings_module._save_window_settings, window),
-        shutdown_annotation_cache_executor=partial(_shutdown_annotation_cache_executor, window),
-        apply_default_splitter_sizes=partial(ui_initialization_module.apply_default_splitter_sizes, window),
-    )
+    can_edit_mask = partial(annotation_callbacks.allow_mask_tool_action, show_popup=True)
+    save_window_settings = partial(settings_module._save_window_settings, window)
+    shutdown_annotation_cache_executor = partial(_shutdown_annotation_cache_executor, window)
+    apply_default_splitter_sizes = partial(ui_initialization_module.apply_default_splitter_sizes, window)
     settings_module._restore_application_settings(window, app_state)
 
     services.initialize(
@@ -136,7 +115,7 @@ def _wire_application(
             services.refresh_annotation_visibility()
 
     services.clear_all_list_controllers()
-    project_controller_module._wire_actions(context, app)
+    project_controller_module._wire_actions(services, app)
     ui_toolbars_module._wire_tool_mode_actions(
         window,
         app_state,
@@ -202,11 +181,11 @@ def _wire_application(
         )
         image_view.set_annotation_callbacks(
             on_bbox_selected=dispatcher.on_overlay_annotation_clicked,
-            on_bbox_changed=context.on_bbox_geometry_changed,
+            on_bbox_changed=annotation_callbacks.on_bbox_geometry_changed,
             on_polygon_changed=annotation_callbacks.on_polygon_geometry_changed,
-            can_edit_mask=context.can_edit_mask,
-            on_mask_brushed=context.on_mask_brushed,
-            on_mask_erased=context.on_mask_erased,
+            can_edit_mask=can_edit_mask,
+            on_mask_brushed=annotation_callbacks.on_mask_brushed,
+            on_mask_erased=annotation_callbacks.on_mask_erased,
             on_bbox_prompt=annotation_callbacks.on_bbox_prompt,
             on_polygon_draw_start=annotation_callbacks.on_polygon_draw_start,
             on_polygon_prompt=annotation_callbacks.on_polygon_prompt,
@@ -222,14 +201,14 @@ def _wire_application(
         refresh_annotation_visibility=services.refresh_annotation_visibility,
     )
 
-    app.aboutToQuit.connect(context.save_window_settings)
-    app.aboutToQuit.connect(context.shutdown_annotation_cache_executor)
+    app.aboutToQuit.connect(save_window_settings)
+    app.aboutToQuit.connect(shutdown_annotation_cache_executor)
     app.aboutToQuit.connect(services.cancel_tracked_runners)
     app.aboutToQuit.connect(sam_manager.shutdown)
 
     ui_toolbars_module._apply_toolbar_icons(window)
     window.show()
-    QTimer.singleShot(0, context.apply_default_splitter_sizes)
+    QTimer.singleShot(0, apply_default_splitter_sizes)
 
 
 def main() -> int:
@@ -251,7 +230,7 @@ def main() -> int:
     app.setProperty("app_state", app_state)
     recent_projects = RecentProjectsController()
 
-    window = create_main_window()
+    window = ui_initialization_module.create_main_window(AnnotationView)
 
     _wire_application(app, window, app_state, recent_projects)
     return app.exec()

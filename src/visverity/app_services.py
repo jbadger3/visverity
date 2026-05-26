@@ -15,6 +15,7 @@ from visverity.annotation import category_controller as category_controller_modu
 from visverity.annotation.annotation_state_change_dispatcher import AnnotationStateChangeDispatcher
 from visverity.annotation.annotation_workflow_controller import AnnotationWorkflowController
 from visverity.app_state import AppState
+from visverity.projects.recent_projects_controller import RecentProjectsController
 from visverity.sam import SAMManager
 from visverity.services.annotation_sync import AnnotationSyncService, UIRuntimeState
 from visverity.services.runtime_jobs import (
@@ -64,6 +65,8 @@ class AppServices:
 
     window: QMainWindow
     app_state: AppState
+    recent_projects: RecentProjectsController
+    new_project_dialog_factory: Callable[[QMainWindow], Any]
     _undo_manager: UndoManager | None = field(default=None, init=False, repr=False)
     _sam_manager: SAMManager | None = field(default=None, init=False, repr=False)
     _annotation_workflow_controller: AnnotationWorkflowController | None = field(

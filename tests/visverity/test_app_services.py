@@ -86,6 +86,15 @@ class _Clearable:
         self.clear_calls += 1
 
 
+def _new_services(window: Any | None = None, app_state: AppState | None = None) -> AppServices:
+    return AppServices(
+        window or _FakeWindow(),
+        app_state or AppState(),
+        recent_projects=SimpleNamespace(),
+        new_project_dialog_factory=lambda _window: SimpleNamespace(),
+    )
+
+
 def _build_workflow_controller(window: Any, app_state: AppState) -> AnnotationWorkflowController:
     pushed_commands: list[Any] = []
     return AnnotationWorkflowController(
@@ -106,7 +115,7 @@ def _build_workflow_controller(window: Any, app_state: AppState) -> AnnotationWo
 def test_initialize_stores_core_services(monkeypatch) -> None:
     window = _FakeWindow()
     app_state = AppState()
-    services = AppServices(window, app_state)
+    services = _new_services(window, app_state)
 
     monkeypatch.setattr(app_services_module, "UndoManager", _FakeUndoManager)
     monkeypatch.setattr(app_services_module, "SAMManager", _FakeSAMManager)
@@ -123,7 +132,7 @@ def test_initialize_stores_core_services(monkeypatch) -> None:
 
 
 def test_initialize_rejects_invalid_workflow_controller(monkeypatch) -> None:
-    services = AppServices(_FakeWindow(), AppState())
+    services = _new_services()
 
     monkeypatch.setattr(app_services_module, "UndoManager", _FakeUndoManager)
     monkeypatch.setattr(app_services_module, "SAMManager", _FakeSAMManager)
@@ -133,7 +142,7 @@ def test_initialize_rejects_invalid_workflow_controller(monkeypatch) -> None:
 
 
 def test_initialize_list_controllers_requires_image_selection_callback() -> None:
-    services = AppServices(_FakeWindow(), AppState())
+    services = _new_services()
     services.set_dispatcher(_FakeDispatcher())
 
     with pytest.raises(RuntimeError, match="on_image_selection_changed callback not set"):
@@ -141,7 +150,7 @@ def test_initialize_list_controllers_requires_image_selection_callback() -> None
 
 
 def test_initialize_list_controllers_requires_dispatcher() -> None:
-    services = AppServices(_FakeWindow(), AppState())
+    services = _new_services()
     services.set_on_image_selection_changed(lambda *_args: None)
 
     with pytest.raises(RuntimeError, match="Dispatcher not set"):
@@ -149,7 +158,7 @@ def test_initialize_list_controllers_requires_dispatcher() -> None:
 
 
 def test_initialize_list_controllers_creates_and_stores_all_controllers(monkeypatch) -> None:
-    services = AppServices(_FakeWindow(), AppState())
+    services = _new_services()
     dispatcher = _FakeDispatcher()
     services.set_dispatcher(dispatcher)
     selection_callback = lambda *_args: None
@@ -210,7 +219,7 @@ def test_initialize_list_controllers_creates_and_stores_all_controllers(monkeypa
 
 
 def test_clear_all_list_controllers_calls_clear_on_cached_controllers() -> None:
-    services = AppServices(_FakeWindow(), AppState())
+    services = _new_services()
     image_controller = _Clearable("image")
     categories_controller = _Clearable("categories")
     modalities_controller = _Clearable("modalities")
@@ -233,7 +242,7 @@ def test_on_tool_mode_changed_flushes_and_refreshes_when_preview_reset(monkeypat
     window = _FakeWindow(image_view=image_view)
     app_state = AppState()
     app_state.selection.selected_annotation_key = "id:9"
-    services = AppServices(window, app_state)
+    services = _new_services(window, app_state)
     services._sam_manager = _FakeSAMManager(app_state, parent=window)
     services._sam_manager.reset_return = True
     services.ui_state.last_tool_mode = "brush"
@@ -258,7 +267,7 @@ def test_on_tool_mode_changed_prepares_brush_session_when_entering_brush() -> No
     window = _FakeWindow(image_view=image_view)
     app_state = AppState()
     app_state.selection.selected_annotation_key = "id:4"
-    services = AppServices(window, app_state)
+    services = _new_services(window, app_state)
     services._sam_manager = _FakeSAMManager(app_state, parent=window)
     services.ui_state.last_tool_mode = "pan_zoom"
 
