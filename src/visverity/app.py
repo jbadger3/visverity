@@ -53,6 +53,7 @@ def _create_services(
     app_state: AppState,
     recent_projects: RecentProjectsController,
 ) -> tuple[AppServices, AnnotationStateChangeDispatcher]:
+    
     services = AppServices(
         window,
         app_state,
@@ -78,8 +79,8 @@ def _create_annotation_callbacks(
     return AnnotationCallbacks(
         window,
         app_state,
-        annotations_list_controller=lambda _window: services.ui_controller_registry.annotations_list_controller(),
-        categories_list_controller=lambda _window, _app_state: services.ui_controller_registry.categories_list_controller(),
+        annotations_list_controller=lambda _window: services.annotations_list_controller(),
+        categories_list_controller=lambda _window, _app_state: services.categories_list_controller(),
         refresh_annotation_visibility=services.refresh_annotation_visibility,
         push_undo_command=lambda command: services.undo_manager.push_command(command),
     )
@@ -95,8 +96,8 @@ def _initialize_services(
         workflow_controller_factory=lambda: AnnotationWorkflowController(
             window,
             app_state,
-            categories_list_controller=lambda _window, _app_state: services.ui_controller_registry.categories_list_controller(),
-            annotations_list_controller=lambda _window: services.ui_controller_registry.annotations_list_controller(),
+            categories_list_controller=lambda _window, _app_state: services.categories_list_controller(),
+            annotations_list_controller=lambda _window: services.annotations_list_controller(),
             find_selected_annotation_index=annotation_callbacks.find_selected_annotation_index,
             apply_annotations_snapshot=annotation_callbacks.apply_annotations_snapshot,
             apply_deleted_annotations=annotation_callbacks.apply_deleted_annotations,
@@ -117,7 +118,7 @@ def _wire_main_window_actions(
     annotation_workflow_controller: AnnotationWorkflowController,
     sam_manager: SAMManager,
 ) -> None:
-    services.ui_controller_registry.clear_all_list_controllers()
+    services.clear_all_list_controllers()
     project_controller_module._wire_actions(services, app)
     ui_toolbars_module._wire_tool_mode_actions(
         window,
@@ -167,7 +168,7 @@ def _wire_main_window_actions(
         app,
         window,
         app_state,
-        lambda _window, _app_state: services.ui_controller_registry.categories_list_controller(),
+        lambda _window, _app_state: services.categories_list_controller(),
     )
 
 

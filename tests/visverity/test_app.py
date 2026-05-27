@@ -173,13 +173,10 @@ class _FakeAppServices:
         self.remove_selected_category = lambda *_args, **_kwargs: None
         self.update_remove_category_button_state = lambda *_args, **_kwargs: None
         self.render_selected_image = lambda *_args, **_kwargs: None
-        self.ui_controller_registry = SimpleNamespace(
-            image_list_controller=lambda: SimpleNamespace(clear=lambda: None),
-            categories_list_controller=lambda: SimpleNamespace(selected_category_id=lambda: 1, clear=lambda: None),
-            modalities_list_controller=lambda: SimpleNamespace(clear=lambda: None),
-            annotations_list_controller=lambda: SimpleNamespace(selected_annotation_keys=lambda: [], clear=lambda: None),
-            clear_all_list_controllers=lambda: self._increment_clear_all_calls(),
-        )
+        self._image_list_controller = SimpleNamespace(clear=lambda: None)
+        self._categories_list_controller = SimpleNamespace(selected_category_id=lambda: 1, clear=lambda: None)
+        self._modalities_list_controller = SimpleNamespace(clear=lambda: None)
+        self._annotations_list_controller = SimpleNamespace(selected_annotation_keys=lambda: [], clear=lambda: None)
         self.set_categories_in_state = lambda *_args, **_kwargs: None
         self.set_modalities_in_state = lambda *_args, **_kwargs: None
         self.undo_manager = SimpleNamespace(push_command=lambda *_args, **_kwargs: None, clear=lambda: None)
@@ -190,6 +187,21 @@ class _FakeAppServices:
 
     def _increment_clear_all_calls(self) -> None:
         self.clear_all_list_controllers_called += 1
+
+    def clear_all_list_controllers(self) -> None:
+        self._increment_clear_all_calls()
+
+    def image_list_controller(self) -> Any:
+        return self._image_list_controller
+
+    def categories_list_controller(self) -> Any:
+        return self._categories_list_controller
+
+    def modalities_list_controller(self) -> Any:
+        return self._modalities_list_controller
+
+    def annotations_list_controller(self) -> Any:
+        return self._annotations_list_controller
 
     def set_on_image_selection_changed(self, callback: Any) -> None:
         self.image_selection_callback = callback

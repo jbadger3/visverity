@@ -6,7 +6,7 @@ from visverity.services.runtime_jobs import (
     RuntimeJobsService,
     WorkerRunner,
 )
-from visverity.services.ui_controller_registry import UIControllerRegistry, UIHandles
+from visverity.services.ui_handles import UIHandles
 
 __all__ = [
     "AnnotationCacheRuntime",
@@ -14,7 +14,6 @@ __all__ = [
     "JobRegistry",
     "RuntimeDependencies",
     "RuntimeJobsService",
-    "UIControllerRegistry",
     "UIHandles",
     "UIRuntimeState",
     "WorkerRunner",

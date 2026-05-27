@@ -16,7 +16,7 @@ from visverity import app_services as app_services_module
 from visverity.annotation.annotation_workflow_controller import AnnotationWorkflowController
 from visverity.app_services import AppServices
 from visverity.app_state import AppState
-from visverity.services import ui_controller_registry as ui_registry_module
+from visverity.ui import ui_initialization as ui_initialization_module
 
 
 class _FakeWindow:
@@ -169,7 +169,7 @@ def test_initialize_list_controllers_creates_and_stores_all_controllers(monkeypa
     created: dict[str, Any] = {}
 
     monkeypatch.setattr(
-        ui_registry_module.ui_initialization_module,
+        ui_initialization_module,
         "create_image_list_controller",
         lambda window, on_selection_changed: (
             created.setdefault("image", (window, on_selection_changed)),
@@ -177,7 +177,7 @@ def test_initialize_list_controllers_creates_and_stores_all_controllers(monkeypa
         )[1],
     )
     monkeypatch.setattr(
-        ui_registry_module.ui_initialization_module,
+        ui_initialization_module,
         "create_categories_list_controller",
         lambda window, **kwargs: (
             created.setdefault("categories", (window, kwargs)),
@@ -185,7 +185,7 @@ def test_initialize_list_controllers_creates_and_stores_all_controllers(monkeypa
         )[1],
     )
     monkeypatch.setattr(
-        ui_registry_module.ui_initialization_module,
+        ui_initialization_module,
         "create_modalities_list_controller",
         lambda window, **kwargs: (
             created.setdefault("modalities", (window, kwargs)),
@@ -193,7 +193,7 @@ def test_initialize_list_controllers_creates_and_stores_all_controllers(monkeypa
         )[1],
     )
     monkeypatch.setattr(
-        ui_registry_module.ui_initialization_module,
+        ui_initialization_module,
         "create_annotations_list_controller",
         lambda window, **kwargs: (
             created.setdefault("annotations", (window, kwargs)),
@@ -203,10 +203,10 @@ def test_initialize_list_controllers_creates_and_stores_all_controllers(monkeypa
 
     services.initialize_list_controllers(dispatcher=dispatcher)
 
-    assert services.ui_controller_registry.image_list_controller() is image_controller
-    assert services.ui_controller_registry.categories_list_controller() is categories_controller
-    assert services.ui_controller_registry.modalities_list_controller() is modalities_controller
-    assert services.ui_controller_registry.annotations_list_controller() is annotations_controller
+    assert services.image_list_controller() is image_controller
+    assert services.categories_list_controller() is categories_controller
+    assert services.modalities_list_controller() is modalities_controller
+    assert services.annotations_list_controller() is annotations_controller
     assert created["image"][1] is selection_callback
     assert created["categories"][1]["on_visibility_changed"] == dispatcher.on_category_visibility_changed
     assert created["categories"][1]["on_name_changed"] == dispatcher.on_category_name_changed
@@ -227,7 +227,7 @@ def test_clear_all_list_controllers_calls_clear_on_cached_controllers() -> None:
     services.ui_handles.modalities_list_controller = modalities_controller
     services.ui_handles.annotations_list_controller = annotations_controller
 
-    services.ui_controller_registry.clear_all_list_controllers()
+    services.clear_all_list_controllers()
 
     assert image_controller.clear_calls == 1
     assert categories_controller.clear_calls == 1

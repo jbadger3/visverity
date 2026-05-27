@@ -7,7 +7,7 @@ from typing import Any
 from PySide6.QtCore import QObject, QThread
 from PySide6.QtWidgets import QProgressDialog
 
-from visverity.services.ui_controller_registry import UIHandles
+from visverity.services.ui_handles import UIHandles
 
 
 @dataclass(slots=True)

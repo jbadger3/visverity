@@ -24,7 +24,14 @@ from visverity.services.runtime_jobs import (
     RuntimeJobsService,
     WorkerRunner,
 )
-from visverity.services.ui_controller_registry import UIControllerRegistry, UIHandles
+from visverity.services.ui_handles import UIHandles
+from visverity.ui import ui_initialization as ui_initialization_module
+from visverity.ui.list_controllers import (
+    AnnotationListController,
+    CategoryListController,
+    ImageListController,
+    ModalityListController,
+)
 from visverity.undo_manager import UndoManager
 
 
@@ -75,18 +82,17 @@ class AppServices:
         init=False,
         repr=False,
     )
-    _ui_controller_registry: UIControllerRegistry = field(init=False, repr=False)
+    _ui_handles: UIHandles = field(default_factory=UIHandles, init=False, repr=False)
     _annotation_sync: AnnotationSyncService = field(init=False, repr=False)
     _runtime_jobs: RuntimeJobsService = field(init=False, repr=False)
     _debug_trace_callback: Callable[[str], None] | None = field(default=None, init=False, repr=False)
     _refresh_category_hotkeys_callback: Callable[[], None] | None = field(default=None, init=False, repr=False)
 
     def __post_init__(self) -> None:
-        self._ui_controller_registry = UIControllerRegistry(self.window)
         self._annotation_sync = AnnotationSyncService(
             window=self.window,
             app_state=self.app_state,
-            annotations_list_controller_getter=self.ui_controller_registry.annotations_list_controller,
+            annotations_list_controller_getter=self.annotations_list_controller,
             runtime_sam2_controller_getter=lambda: self.runtime.sam2_controller,
             sam_manager_getter=lambda: self.sam_manager,
             debug_trace=self.debug_trace,
@@ -176,11 +182,7 @@ class AppServices:
 
     @property
     def ui_handles(self) -> UIHandles:
-        return self._ui_controller_registry.handles
-
-    @property
-    def ui_controller_registry(self) -> UIControllerRegistry:
-        return self._ui_controller_registry
+        return self._ui_handles
 
     @property
     def annotation_cache_runtime(self) -> AnnotationCacheRuntime:
@@ -221,7 +223,7 @@ class AppServices:
             self.window,
             self.app_state,
             categories,
-            categories_list_controller=lambda _window, _app_state: self.ui_controller_registry.categories_list_controller(),
+            categories_list_controller=lambda _window, _app_state: self.categories_list_controller(),
             update_remove_category_button_state=lambda _window, _app_state: self.update_remove_category_button_state(),
         )
         self.refresh_category_hotkeys()
@@ -235,7 +237,7 @@ class AppServices:
             self.window,
             self.app_state,
             modalities,
-            modalities_list_controller=lambda _window, _app_state: self.ui_controller_registry.modalities_list_controller(),
+            modalities_list_controller=lambda _window, _app_state: self.modalities_list_controller(),
         )
 
     def add_category(self) -> None:
@@ -250,7 +252,7 @@ class AppServices:
         category_controller_module._remove_selected_category(
             self.window,
             self.app_state,
-            categories_list_controller=lambda _window, _app_state: self.ui_controller_registry.categories_list_controller(),
+            categories_list_controller=lambda _window, _app_state: self.categories_list_controller(),
             apply_categories_and_refresh=lambda _window, _app_state, categories: self.apply_categories_and_refresh(categories),
             push_undo_command=self.undo_manager.push_command,
         )
@@ -259,7 +261,7 @@ class AppServices:
         category_controller_module._update_remove_category_button_state(
             self.window,
             self.app_state,
-            categories_list_controller=lambda _window, _app_state: self.ui_controller_registry.categories_list_controller(),
+            categories_list_controller=lambda _window, _app_state: self.categories_list_controller(),
         )
 
     def update_change_annotation_category_button_state(self) -> None:
@@ -269,9 +271,72 @@ class AppServices:
         button.setEnabled(isinstance(self.app_state.selection.selected_annotation_key, str))
 
     def initialize_list_controllers(self, *, dispatcher: Any | None) -> None:
-        self.ui_controller_registry.initialize_list_controllers(
-            app_state=self.app_state,
-            on_image_selection_changed=self._on_image_selection_changed,
-            dispatcher=dispatcher,
+        if self._on_image_selection_changed is None:
+            raise RuntimeError(
+                "on_image_selection_changed callback not set before initializing list controllers"
+            )
+        if dispatcher is None:
+            raise RuntimeError("Dispatcher not set before initializing list controllers")
+
+        self._ui_handles.image_list_controller = (
+            ui_initialization_module.create_image_list_controller(
+                self.window,
+                on_selection_changed=self._on_image_selection_changed,
+            )
         )
+        self._ui_handles.categories_list_controller = (
+            ui_initialization_module.create_categories_list_controller(
+                self.window,
+                on_visibility_changed=dispatcher.on_category_visibility_changed,
+                on_name_changed=dispatcher.on_category_name_changed,
+                on_color_changed=dispatcher.on_category_color_changed,
+            )
+        )
+        self._ui_handles.modalities_list_controller = (
+            ui_initialization_module.create_modalities_list_controller(
+                self.window,
+                on_visibility_changed=dispatcher.on_modality_visibility_changed,
+            )
+        )
+        self._ui_handles.annotations_list_controller = (
+            ui_initialization_module.create_annotations_list_controller(
+                self.window,
+                on_visibility_changed=dispatcher.on_annotation_visibility_changed,
+                on_selection_changed=dispatcher.on_annotation_selected,
+            )
+        )
+
+    def image_list_controller(self) -> ImageListController:
+        controller = self._ui_handles.image_list_controller
+        if controller is None:
+            raise RuntimeError("Image list controller is not initialized")
+        return controller
+
+    def categories_list_controller(self) -> CategoryListController:
+        controller = self._ui_handles.categories_list_controller
+        if controller is None:
+            raise RuntimeError("Categories list controller is not initialized")
+        return controller
+
+    def modalities_list_controller(self) -> ModalityListController:
+        controller = self._ui_handles.modalities_list_controller
+        if controller is None:
+            raise RuntimeError("Modalities list controller is not initialized")
+        return controller
+
+    def annotations_list_controller(self) -> AnnotationListController:
+        controller = self._ui_handles.annotations_list_controller
+        if controller is None:
+            raise RuntimeError("Annotations list controller is not initialized")
+        return controller
+
+    def clear_all_list_controllers(self) -> None:
+        if self._ui_handles.image_list_controller is not None:
+            self._ui_handles.image_list_controller.clear()
+        if self._ui_handles.categories_list_controller is not None:
+            self._ui_handles.categories_list_controller.clear()
+        if self._ui_handles.modalities_list_controller is not None:
+            self._ui_handles.modalities_list_controller.clear()
+        if self._ui_handles.annotations_list_controller is not None:
+            self._ui_handles.annotations_list_controller.clear()
 

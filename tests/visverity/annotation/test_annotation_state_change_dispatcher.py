@@ -57,13 +57,6 @@ class _FakeServices:
         default_factory=_FakeAnnotationsListController
     )
 
-    def __post_init__(self) -> None:
-        self.ui_controller_registry = type(
-            "_FakeUIControllerRegistry",
-            (),
-            {"annotations_list_controller": lambda _self: self.list_controller},
-        )()
-
     def refresh_annotation_visibility(self) -> None:
         self.refresh_calls += 1
 
@@ -72,6 +65,9 @@ class _FakeServices:
 
     def debug_trace(self, message: str) -> None:
         self.debug_messages.append(message)
+
+    def annotations_list_controller(self) -> _FakeAnnotationsListController:
+        return self.list_controller
 
 def test_on_category_visibility_changed_calls_controller_and_refresh(monkeypatch) -> None:
     app_state = AppState()

@@ -20,7 +20,7 @@ from visverity.ui.list_controllers import (
 
 if TYPE_CHECKING:
     from visverity.app_services import AppServices
-    from visverity.services.ui_controller_registry import UIHandles
+    from visverity.services.ui_handles import UIHandles
 
 
 def _ui_handles(window: QMainWindow) -> UIHandles:

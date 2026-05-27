@@ -118,7 +118,7 @@ class AnnotationStateChangeDispatcher:
         self._services.debug_trace(
             f"_on_overlay_annotation_clicked key={annotation_key!s} modifiers={modifiers!s}"
         )
-        controller = self._services.ui_controller_registry.annotations_list_controller()
+        controller = self._services.annotations_list_controller()
         controller.apply_click_selection(annotation_key, modifiers)
         self._services.debug_trace("_on_overlay_annotation_clicked apply_click_selection done")
 
