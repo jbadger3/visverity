@@ -180,15 +180,15 @@ def wire_reactive_state_bindings(
     annotation_view_type: type,
     refresh_annotation_visibility: Callable[[], None],
 ) -> None:
-    image_view = window.findChild(annotation_view_type, "imageView")
-    if image_view is None:
+    annotation_view = window.findChild(annotation_view_type, "annotationView")
+    if annotation_view is None:
         return
 
     # Direct UI updates for tool properties
-    app_state.tool.brushSizeChanged.connect(image_view.set_brush_size)
-    app_state.tool.eraserSizeChanged.connect(image_view.set_eraser_size)
-    app_state.sam.inputModeChanged.connect(image_view.set_sam_input_mode)
-    app_state.sam.pointLabelChanged.connect(image_view.set_sam_point_label)
+    app_state.tool.brushSizeChanged.connect(annotation_view.set_brush_size)
+    app_state.tool.eraserSizeChanged.connect(annotation_view.set_eraser_size)
+    app_state.sam.inputModeChanged.connect(annotation_view.set_sam_input_mode)
+    app_state.sam.pointLabelChanged.connect(annotation_view.set_sam_point_label)
 
     # Refresh overlays when selection or SAM preview/prompt state changes.
     def _on_overlay_relevant_state_changed(*_args: object) -> None:

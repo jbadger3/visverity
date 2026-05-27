@@ -79,13 +79,13 @@ class AnnotationStateChangeDispatcher:
             f"previous={self._app_state.selection.selected_annotation_key!s} incoming={annotation_key!s}"
         )
         previous_key = self._app_state.selection.selected_annotation_key
-        image_view = self._window.findChild(AnnotationView, "imageView")
-        if image_view is not None and previous_key != annotation_key:
-            if self._app_state.tool.current_tool_mode == "brush" and image_view.is_brush_drag_active():
+        annotation_view = self._window.findChild(AnnotationView, "annotationView")
+        if annotation_view is not None and previous_key != annotation_key:
+            if self._app_state.tool.current_tool_mode == "brush" and annotation_view.is_brush_drag_active():
                 self._services.debug_trace("_on_annotation_selected skipping brush flush during active brush drag")
             else:
                 self._services.debug_trace("_on_annotation_selected flushing brush session due to selection change")
-                image_view.flush_brush_session()
+                annotation_view.flush_brush_session()
 
         annotation_controller_module._on_annotation_selected(
             self._window,
@@ -98,9 +98,9 @@ class AnnotationStateChangeDispatcher:
             f"selected_annotation={self._app_state.selection.selected_annotation_key!s}"
         )
 
-        if image_view is not None and self._app_state.tool.current_tool_mode == "brush":
+        if annotation_view is not None and self._app_state.tool.current_tool_mode == "brush":
             self._services.debug_trace("_on_annotation_selected preparing brush session")
-            image_view.prepare_brush_session(annotation_key)
+            annotation_view.prepare_brush_session(annotation_key)
         self._services.update_change_annotation_category_button_state()
         self._services.debug_trace("_on_annotation_selected end")
 

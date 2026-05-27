@@ -35,7 +35,7 @@ class _FakeApp:
         return self.properties.get(key)
 
 
-class _FakeImageView:
+class _FakeAnnotationView:
     def __init__(self) -> None:
         self.brush_size: int | None = None
         self.eraser_size: int | None = None
@@ -60,13 +60,13 @@ class _FakeImageView:
 
 
 class _FakeWindow:
-    def __init__(self, image_view: _FakeImageView | None = None) -> None:
-        self._image_view = image_view
+    def __init__(self, annotation_view: _FakeAnnotationView | None = None) -> None:
+        self._annotation_view = annotation_view
         self.shown = False
 
     def findChild(self, _child_type: Any, object_name: str) -> Any:
-        if object_name == "imageView":
-            return self._image_view
+        if object_name == "annotationView":
+            return self._annotation_view
         return None
 
     def show(self) -> None:
@@ -237,8 +237,8 @@ class _FakeAppServices:
 
 
 def test_wire_application_initializes_services_and_bootstrap_wiring(monkeypatch) -> None:
-    image_view = _FakeImageView()
-    window = _FakeWindow(image_view=image_view)
+    annotation_view = _FakeAnnotationView()
+    window = _FakeWindow(annotation_view=annotation_view)
     app = _FakeApp()
     app_state = AppState()
     recent_projects = object()
@@ -299,12 +299,12 @@ def test_wire_application_initializes_services_and_bootstrap_wiring(monkeypatch)
     assert isinstance(services.annotation_workflow_controller, _FakeWorkflowController)
     assert window.shown is True
 
-    assert image_view.brush_size == app_state.tool.brush_size_px
-    assert image_view.eraser_size == app_state.tool.eraser_size_px
-    assert image_view.sam_input_mode == app_state.sam.sam_input_mode
-    assert image_view.sam_point_label == app_state.sam.sam_point_label
-    assert image_view.annotation_callbacks is not None
-    assert image_view.annotation_callbacks["on_sam_commit_requested"] == services.annotation_workflow_controller.commit_sam_preview_annotation
+    assert annotation_view.brush_size == app_state.tool.brush_size_px
+    assert annotation_view.eraser_size == app_state.tool.eraser_size_px
+    assert annotation_view.sam_input_mode == app_state.sam.sam_input_mode
+    assert annotation_view.sam_point_label == app_state.sam.sam_point_label
+    assert annotation_view.annotation_callbacks is not None
+    assert annotation_view.annotation_callbacks["on_sam_commit_requested"] == services.annotation_workflow_controller.commit_sam_preview_annotation
 
     assert len(calls["wire_actions"]) == 1
     assert calls["wire_actions"][0][0] is services

@@ -181,7 +181,7 @@ def _wire_annotation_view(
     annotation_workflow_controller: AnnotationWorkflowController,
     sam_manager: SAMManager,
 ) -> None:
-    annotation_view = window.findChild(AnnotationView, "imageView")
+    annotation_view = window.findChild(AnnotationView, "annotationView")
     if annotation_view is None:
         return
 

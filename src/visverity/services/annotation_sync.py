@@ -55,12 +55,12 @@ class AnnotationSyncService:
         previous_mode = self._state.last_tool_mode
         self._state.last_tool_mode = mode_name
 
-        image_view = self._window.findChild(AnnotationView, "imageView")
-        if image_view is not None:
+        annotation_view = self._window.findChild(AnnotationView, "annotationView")
+        if annotation_view is not None:
             if previous_mode == "brush" and mode_name not in {"brush", "pan_zoom"}:
-                image_view.flush_brush_session()
+                annotation_view.flush_brush_session()
             elif mode_name == "brush":
-                image_view.prepare_brush_session(
+                annotation_view.prepare_brush_session(
                     self._app_state.selection.selected_annotation_key
                 )
 
@@ -127,12 +127,12 @@ class AnnotationSyncService:
                 "_apply_selected_image_update start "
                 f"generation={expected_generation} selected_path={selected_path!s}"
             )
-            image_view = self._window.findChild(AnnotationView, "imageView")
-            if image_view is not None:
+            annotation_view = self._window.findChild(AnnotationView, "annotationView")
+            if annotation_view is not None:
                 self._debug_trace(
                     "_apply_selected_image_update flushing brush session"
                 )
-                image_view.flush_brush_session()
+                annotation_view.flush_brush_session()
 
             self._debug_trace(
                 "_apply_selected_image_update calling annotation_controller._update_selected_image"

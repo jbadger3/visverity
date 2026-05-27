@@ -10,7 +10,7 @@ from visverity.annotation.annotation_state_change_dispatcher import AnnotationSt
 from visverity.app_state import AppState
 
 
-class _FakeImageView:
+class _FakeAnnotationView:
     def __init__(self, *, brush_drag_active: bool) -> None:
         self._brush_drag_active = brush_drag_active
         self.flush_calls = 0
@@ -27,12 +27,12 @@ class _FakeImageView:
 
 
 class _FakeWindow:
-    def __init__(self, image_view: _FakeImageView | None = None) -> None:
-        self._image_view = image_view
+    def __init__(self, annotation_view: _FakeAnnotationView | None = None) -> None:
+        self._annotation_view = annotation_view
 
-    def findChild(self, _child_type: Any, object_name: str) -> _FakeImageView | None:
-        if object_name == "imageView":
-            return self._image_view
+    def findChild(self, _child_type: Any, object_name: str) -> _FakeAnnotationView | None:
+        if object_name == "annotationView":
+            return self._annotation_view
         return None
 
 
@@ -122,8 +122,8 @@ def test_on_annotation_selected_flushes_brush_session_and_prepares_new_session(m
     app_state = AppState()
     app_state.tool.current_tool_mode = "brush"
     app_state.selection.selected_annotation_key = "id:1"
-    image_view = _FakeImageView(brush_drag_active=False)
-    window = _FakeWindow(image_view=image_view)
+    annotation_view = _FakeAnnotationView(brush_drag_active=False)
+    window = _FakeWindow(annotation_view=annotation_view)
     services = _FakeServices()
     dispatcher = AnnotationStateChangeDispatcher(window, app_state, services)
     calls: list[tuple[Any, AppState, str | None]] = []
@@ -141,8 +141,8 @@ def test_on_annotation_selected_flushes_brush_session_and_prepares_new_session(m
     dispatcher.on_annotation_selected("id:2")
 
     assert calls == [(window, app_state, "id:2")]
-    assert image_view.flush_calls == 1
-    assert image_view.prepare_calls == ["id:2"]
+    assert annotation_view.flush_calls == 1
+    assert annotation_view.prepare_calls == ["id:2"]
     assert services.refresh_calls == 1
     assert services.update_button_calls == 1
 
@@ -151,8 +151,8 @@ def test_on_annotation_selected_skips_flush_during_active_brush_drag(monkeypatch
     app_state = AppState()
     app_state.tool.current_tool_mode = "brush"
     app_state.selection.selected_annotation_key = "id:1"
-    image_view = _FakeImageView(brush_drag_active=True)
-    window = _FakeWindow(image_view=image_view)
+    annotation_view = _FakeAnnotationView(brush_drag_active=True)
+    window = _FakeWindow(annotation_view=annotation_view)
     services = _FakeServices()
     dispatcher = AnnotationStateChangeDispatcher(window, app_state, services)
 
@@ -168,8 +168,8 @@ def test_on_annotation_selected_skips_flush_during_active_brush_drag(monkeypatch
 
     dispatcher.on_annotation_selected("id:2")
 
-    assert image_view.flush_calls == 0
-    assert image_view.prepare_calls == ["id:2"]
+    assert annotation_view.flush_calls == 0
+    assert annotation_view.prepare_calls == ["id:2"]
     assert services.refresh_calls == 1
     assert services.update_button_calls == 1
 

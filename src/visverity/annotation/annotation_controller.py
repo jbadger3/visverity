@@ -88,21 +88,21 @@ def _polygon_bbox(polygons: list[list[tuple[float, float]]]) -> tuple[float, flo
 
 
 def _render_selected_image(window: QMainWindow, image_path: Path | None) -> None:
-    image_view = window.findChild(type(window.centralWidget()), "imageView")
-    if image_view is None:
+    annotation_view = window.findChild(type(window.centralWidget()), "annotationView")
+    if annotation_view is None:
         return
 
     if image_path is None:
-        image_view.clear_image()
+        annotation_view.clear_image()
         return
 
     pixmap = QPixmap(str(image_path))
     if pixmap.isNull():
-        image_view.clear_image()
+        annotation_view.clear_image()
         window.statusBar().showMessage(f"Unable to load image: {image_path}", 5000)
         return
 
-    image_view.set_image(pixmap)
+    annotation_view.set_image(pixmap)
 
 
 def _update_selected_image(
@@ -236,9 +236,9 @@ def _refresh_annotation_visibility(
     if app_state.selection.selected_image_path is None:
         _debug_trace("_refresh_annotation_visibility no selected image -> clear UI")
         annotations_controller.clear()
-        image_view = window.findChild(type(window.centralWidget()), "imageView")
-        if image_view is not None:
-            image_view.clear_overlays()
+        annotation_view = window.findChild(type(window.centralWidget()), "annotationView")
+        if annotation_view is not None:
+            annotation_view.clear_overlays()
         _debug_trace("_refresh_annotation_visibility end (cleared)")
         return
 
@@ -421,8 +421,8 @@ def _refresh_annotation_visibility(
         f"_refresh_annotation_visibility rows={len(rows)} visible_annotations={len(visible_annotations)} selected_keys={selected_annotation_keys!r}"
     )
 
-    image_view = window.findChild(type(window.centralWidget()), "imageView")
-    if image_view is not None:
+    annotation_view = window.findChild(type(window.centralWidget()), "annotationView")
+    if annotation_view is not None:
         sam_box_prompt = app_state.sam.sam_box_prompt
         if isinstance(sam_box_prompt, tuple) and len(sam_box_prompt) == 4:
             x0, y0, x1, y1 = sam_box_prompt
@@ -465,15 +465,15 @@ def _refresh_annotation_visibility(
                 )
             )
 
-        image_view.set_bbox_overlays(overlays)
-        image_view.set_segmentation_overlays(polygon_overlays, mask_overlays)
-        image_view.set_point_overlays(point_overlays)
+        annotation_view.set_bbox_overlays(overlays)
+        annotation_view.set_segmentation_overlays(polygon_overlays, mask_overlays)
+        annotation_view.set_point_overlays(point_overlays)
         sam_prompts = [
             prompt
             for prompt in (app_state.sam.sam_point_prompts or [])
             if isinstance(prompt, tuple) and len(prompt) == 3
         ]
-        image_view.set_sam_prompt_overlays(sam_prompts)
+        annotation_view.set_sam_prompt_overlays(sam_prompts)
     _debug_trace("_refresh_annotation_visibility end")
 
 

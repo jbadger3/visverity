@@ -75,9 +75,9 @@ def _wire_tool_mode_actions(
 
     def _apply_mode(mode_name: str) -> None:
         app_state.tool.current_tool_mode = mode_name
-        image_view = window.findChild(annotation_view_type, "imageView")
-        if image_view is not None:
-            image_view.set_tool_mode(mode_name)
+        annotation_view = window.findChild(annotation_view_type, "annotationView")
+        if annotation_view is not None:
+            annotation_view.set_tool_mode(mode_name)
         if on_tool_mode_changed is not None:
             on_tool_mode_changed(mode_name)
         refresh_annotation_visibility(window, app_state)
@@ -143,7 +143,7 @@ def _wire_eraser_size_selector(
 ) -> None:
     toolbar = window.findChild(QToolBar, "toolBar")
     eraser_action = window.findChild(QAction, "actionModeEraser")
-    image_view = window.findChild(annotation_view_type, "imageView")
+    annotation_view = window.findChild(annotation_view_type, "annotationView")
     if toolbar is None or eraser_action is None:
         return
 
@@ -180,8 +180,8 @@ def _wire_eraser_size_selector(
             f"Eraser (E) - Diameter: {clamped}px"
         )
         eraser_action.setStatusTip(f"Eraser (E) - Diameter: {clamped}px")
-        if image_view is not None:
-            image_view.set_eraser_size(clamped)
+        if annotation_view is not None:
+            annotation_view.set_eraser_size(clamped)
         save_setting(settings_eraser_size, clamped)
 
     slider.valueChanged.connect(_apply_eraser_size)
@@ -207,7 +207,7 @@ def _wire_brush_size_selector(
 ) -> None:
     toolbar = window.findChild(QToolBar, "toolBar")
     brush_action = window.findChild(QAction, "actionModeBrush")
-    image_view = window.findChild(annotation_view_type, "imageView")
+    annotation_view = window.findChild(annotation_view_type, "annotationView")
     if toolbar is None or brush_action is None:
         return
 
@@ -244,8 +244,8 @@ def _wire_brush_size_selector(
             f"Brush (B) - Diameter: {clamped}px"
         )
         brush_action.setStatusTip(f"Brush (B) - Diameter: {clamped}px")
-        if image_view is not None:
-            image_view.set_brush_size(clamped)
+        if annotation_view is not None:
+            annotation_view.set_brush_size(clamped)
         save_setting(settings_brush_size, clamped)
 
     slider.valueChanged.connect(_apply_brush_size)
@@ -275,7 +275,7 @@ def _wire_sam_controls(
     settings_sam_prompt: str,
 ) -> None:
     toolbar = window.findChild(QToolBar, "toolBar")
-    image_view = window.findChild(annotation_view_type, "imageView")
+    annotation_view = window.findChild(annotation_view_type, "annotationView")
     if toolbar is None:
         return
 
@@ -381,8 +381,8 @@ def _wire_sam_controls(
         point_button.setChecked(selected_mode == "point")
         box_button.setChecked(selected_mode == "box")
         point_label_widget.setEnabled(selected_mode == "point")
-        if image_view is not None:
-            image_view.set_sam_input_mode(selected_mode)
+        if annotation_view is not None:
+            annotation_view.set_sam_input_mode(selected_mode)
         save_setting(settings_sam_input_mode, selected_mode)
 
     def _apply_sam_point_label(label_name: str) -> None:
@@ -390,8 +390,8 @@ def _wire_sam_controls(
         app_state.sam.sam_point_label = selected_label
         point_pos_radio.setChecked(selected_label == "pos")
         point_neg_radio.setChecked(selected_label == "neg")
-        if image_view is not None:
-            image_view.set_sam_point_label(selected_label)
+        if annotation_view is not None:
+            annotation_view.set_sam_point_label(selected_label)
         save_setting(settings_sam_point_label, selected_label)
 
     def _apply_sam_prompt(prompt_text: str) -> None:

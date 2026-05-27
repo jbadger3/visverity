@@ -20,12 +20,12 @@ from visverity.ui import ui_initialization as ui_initialization_module
 
 
 class _FakeWindow:
-    def __init__(self, image_view: Any = None) -> None:
-        self._image_view = image_view
+    def __init__(self, annotation_view: Any = None) -> None:
+        self._annotation_view = annotation_view
 
     def findChild(self, _child_type: Any, object_name: str) -> Any:
-        if object_name == "imageView":
-            return self._image_view
+        if object_name == "annotationView":
+            return self._annotation_view
         return None
 
 
@@ -65,7 +65,7 @@ class _FakeSAMManager:
         return self.reset_return
 
 
-class _FakeImageView:
+class _FakeAnnotationView:
     def __init__(self) -> None:
         self.flush_calls = 0
         self.prepare_calls: list[str | None] = []
@@ -236,8 +236,8 @@ def test_clear_all_list_controllers_calls_clear_on_cached_controllers() -> None:
 
 
 def test_on_tool_mode_changed_flushes_and_refreshes_when_preview_reset(monkeypatch) -> None:
-    image_view = _FakeImageView()
-    window = _FakeWindow(image_view=image_view)
+    annotation_view = _FakeAnnotationView()
+    window = _FakeWindow(annotation_view=annotation_view)
     app_state = AppState()
     app_state.selection.selected_annotation_key = "id:9"
     services = _new_services(window, app_state)
@@ -255,14 +255,14 @@ def test_on_tool_mode_changed_flushes_and_refreshes_when_preview_reset(monkeypat
     services.on_tool_mode_changed("bbox")
 
     assert services.ui_state.last_tool_mode == "bbox"
-    assert image_view.flush_calls == 1
-    assert image_view.prepare_calls == []
+    assert annotation_view.flush_calls == 1
+    assert annotation_view.prepare_calls == []
     assert refresh_calls == ["refresh"]
 
 
 def test_on_tool_mode_changed_prepares_brush_session_when_entering_brush() -> None:
-    image_view = _FakeImageView()
-    window = _FakeWindow(image_view=image_view)
+    annotation_view = _FakeAnnotationView()
+    window = _FakeWindow(annotation_view=annotation_view)
     app_state = AppState()
     app_state.selection.selected_annotation_key = "id:4"
     services = _new_services(window, app_state)
@@ -272,5 +272,5 @@ def test_on_tool_mode_changed_prepares_brush_session_when_entering_brush() -> No
     services.on_tool_mode_changed("brush")
 
     assert services.ui_state.last_tool_mode == "brush"
-    assert image_view.flush_calls == 0
-    assert image_view.prepare_calls == ["id:4"]
+    assert annotation_view.flush_calls == 0
+    assert annotation_view.prepare_calls == ["id:4"]
