@@ -163,6 +163,7 @@ class _FakeAppServices:
         self.image_selection_callback: Any = None
         self.utility_functions: dict[str, Any] = {}
         self.initialize_list_controllers_called = 0
+        self.initialize_list_controllers_dispatcher: Any = None
         self.initialize_called = 0
         self.clear_all_list_controllers_called = 0
         self.refresh_annotation_visibility = lambda *_args, **_kwargs: None
@@ -172,10 +173,13 @@ class _FakeAppServices:
         self.remove_selected_category = lambda *_args, **_kwargs: None
         self.update_remove_category_button_state = lambda *_args, **_kwargs: None
         self.render_selected_image = lambda *_args, **_kwargs: None
-        self.image_list_controller = lambda: SimpleNamespace(clear=lambda: None)
-        self.categories_list_controller = lambda: SimpleNamespace(selected_category_id=lambda: 1, clear=lambda: None)
-        self.modalities_list_controller = lambda: SimpleNamespace(clear=lambda: None)
-        self.annotations_list_controller = lambda: SimpleNamespace(selected_annotation_keys=lambda: [], clear=lambda: None)
+        self.ui_controller_registry = SimpleNamespace(
+            image_list_controller=lambda: SimpleNamespace(clear=lambda: None),
+            categories_list_controller=lambda: SimpleNamespace(selected_category_id=lambda: 1, clear=lambda: None),
+            modalities_list_controller=lambda: SimpleNamespace(clear=lambda: None),
+            annotations_list_controller=lambda: SimpleNamespace(selected_annotation_keys=lambda: [], clear=lambda: None),
+            clear_all_list_controllers=lambda: self._increment_clear_all_calls(),
+        )
         self.set_categories_in_state = lambda *_args, **_kwargs: None
         self.set_modalities_in_state = lambda *_args, **_kwargs: None
         self.undo_manager = SimpleNamespace(push_command=lambda *_args, **_kwargs: None, clear=lambda: None)
@@ -184,12 +188,8 @@ class _FakeAppServices:
         self._annotation_workflow_controller: Any = None
         _FakeAppServices.latest = self
 
-    def set_dispatcher(self, dispatcher: Any) -> None:
-        self.dispatcher_instance = dispatcher
-
-    @property
-    def dispatcher(self) -> Any:
-        return self.dispatcher_instance
+    def _increment_clear_all_calls(self) -> None:
+        self.clear_all_list_controllers_called += 1
 
     def set_on_image_selection_changed(self, callback: Any) -> None:
         self.image_selection_callback = callback
@@ -200,7 +200,8 @@ class _FakeAppServices:
     def update_selected_image(self, *_args: Any, **_kwargs: Any) -> None:
         return None
 
-    def initialize_list_controllers(self) -> None:
+    def initialize_list_controllers(self, *, dispatcher: Any) -> None:
+        self.initialize_list_controllers_dispatcher = dispatcher
         self.initialize_list_controllers_called += 1
 
     def initialize(self, *, workflow_controller_factory: Any, undo_limit: int = 100) -> None:
@@ -215,9 +216,6 @@ class _FakeAppServices:
     @property
     def annotation_workflow_controller(self) -> Any:
         return self._annotation_workflow_controller
-
-    def clear_all_list_controllers(self) -> None:
-        self.clear_all_list_controllers_called += 1
 
     def cancel_tracked_runners(self) -> None:
         return None
@@ -283,9 +281,9 @@ def test_wire_application_initializes_services_and_bootstrap_wiring(monkeypatch)
     assert services is not None
     assert app.property("app_services") is services
     assert services.initialize_list_controllers_called == 1
+    assert isinstance(services.initialize_list_controllers_dispatcher, _FakeDispatcher)
     assert services.initialize_called == 1
     assert services.clear_all_list_controllers_called == 1
-    assert isinstance(services.dispatcher, _FakeDispatcher)
     assert isinstance(services.annotation_workflow_controller, _FakeWorkflowController)
     assert window.shown is True
 

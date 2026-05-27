@@ -32,7 +32,7 @@ def _set_active_project(
     services.render_selected_image(None)
     services.set_categories_in_state(project.categories)
     services.set_modalities_in_state(project.modalities)
-    services.annotations_list_controller().clear()
+    services.ui_controller_registry.annotations_list_controller().clear()
 
     index = project.get_index()
     counts = index.counts_by_status()
@@ -48,7 +48,7 @@ def _set_active_project(
         7000,
     )
 
-    services.image_list_controller().set_project(project)
+    services.ui_controller_registry.image_list_controller().set_project(project)
     services.refresh_category_hotkeys()
 
 
@@ -192,8 +192,8 @@ def _close_active_project(
     services.update_selected_image(None)
     services.set_categories_in_state([])
     services.set_modalities_in_state([])
-    services.annotations_list_controller().clear()
-    services.image_list_controller().clear()
+    services.ui_controller_registry.annotations_list_controller().clear()
+    services.ui_controller_registry.image_list_controller().clear()
     app_state.project.is_dirty = False
 
     services.undo_manager.clear()
@@ -253,7 +253,7 @@ def _wire_actions(
                 app_state,
                 set_categories_in_state=services.set_categories_in_state,
                 set_modalities_in_state=services.set_modalities_in_state,
-                image_list_controller=services.image_list_controller,
+                image_list_controller=services.ui_controller_registry.image_list_controller,
                 refresh_annotation_visibility=services.refresh_annotation_visibility,
             )
         )

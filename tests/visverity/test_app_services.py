@@ -143,10 +143,9 @@ def test_initialize_rejects_invalid_workflow_controller(monkeypatch) -> None:
 
 def test_initialize_list_controllers_requires_image_selection_callback() -> None:
     services = _new_services()
-    services.set_dispatcher(_FakeDispatcher())
 
     with pytest.raises(RuntimeError, match="on_image_selection_changed callback not set"):
-        services.initialize_list_controllers()
+        services.initialize_list_controllers(dispatcher=_FakeDispatcher())
 
 
 def test_initialize_list_controllers_requires_dispatcher() -> None:
@@ -154,13 +153,12 @@ def test_initialize_list_controllers_requires_dispatcher() -> None:
     services.set_on_image_selection_changed(lambda *_args: None)
 
     with pytest.raises(RuntimeError, match="Dispatcher not set"):
-        services.initialize_list_controllers()
+        services.initialize_list_controllers(dispatcher=None)
 
 
 def test_initialize_list_controllers_creates_and_stores_all_controllers(monkeypatch) -> None:
     services = _new_services()
     dispatcher = _FakeDispatcher()
-    services.set_dispatcher(dispatcher)
     selection_callback = lambda *_args: None
     services.set_on_image_selection_changed(selection_callback)
 
@@ -203,12 +201,12 @@ def test_initialize_list_controllers_creates_and_stores_all_controllers(monkeypa
         )[1],
     )
 
-    services.initialize_list_controllers()
+    services.initialize_list_controllers(dispatcher=dispatcher)
 
-    assert services.image_list_controller() is image_controller
-    assert services.categories_list_controller() is categories_controller
-    assert services.modalities_list_controller() is modalities_controller
-    assert services.annotations_list_controller() is annotations_controller
+    assert services.ui_controller_registry.image_list_controller() is image_controller
+    assert services.ui_controller_registry.categories_list_controller() is categories_controller
+    assert services.ui_controller_registry.modalities_list_controller() is modalities_controller
+    assert services.ui_controller_registry.annotations_list_controller() is annotations_controller
     assert created["image"][1] is selection_callback
     assert created["categories"][1]["on_visibility_changed"] == dispatcher.on_category_visibility_changed
     assert created["categories"][1]["on_name_changed"] == dispatcher.on_category_name_changed
@@ -229,7 +227,7 @@ def test_clear_all_list_controllers_calls_clear_on_cached_controllers() -> None:
     services.ui_handles.modalities_list_controller = modalities_controller
     services.ui_handles.annotations_list_controller = annotations_controller
 
-    services.clear_all_list_controllers()
+    services.ui_controller_registry.clear_all_list_controllers()
 
     assert image_controller.clear_calls == 1
     assert categories_controller.clear_calls == 1

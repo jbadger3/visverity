@@ -1,20 +1,11 @@
 from __future__ import annotations
 
 import faulthandler
-import importlib.metadata
-import os
-import subprocess
 import sys
-import time
-from datetime import datetime
 from functools import partial
 
-import numpy as np
-from pycocotools import mask as coco_mask
 from PySide6.QtCore import (
-    QStandardPaths,
     QTimer,
-    Qt,
 )
 from PySide6.QtWidgets import (
     QApplication,
@@ -33,7 +24,6 @@ from visverity.projects import project_controller as project_controller_module
 from visverity.sam import SAMManager, SAM_MODEL_OPTIONS
 from visverity.ui.annotation_view import AnnotationView
 from visverity.ui.dialogs import NewProjectDialog
-from visverity.app_support import paths as app_paths
 from visverity.ui import ui_initialization as ui_initialization_module
 from visverity.ui import settings as settings_module
 from visverity.ui import toolbars as ui_toolbars_module
@@ -57,47 +47,56 @@ def _debug_trace(message: str) -> None:
 
 
 
-def _wire_application(
+def _create_services(
     app: QApplication,
     window: QMainWindow,
     app_state: AppState,
     recent_projects: RecentProjectsController,
-) -> None:
+) -> tuple[AppServices, AnnotationStateChangeDispatcher]:
     services = AppServices(
         window,
         app_state,
         recent_projects=recent_projects,
         new_project_dialog_factory=NewProjectDialog,
     )
-    services.set_dispatcher(AnnotationStateChangeDispatcher(window, app_state, services))
+    dispatcher = AnnotationStateChangeDispatcher(window, app_state, services)
     services.set_on_image_selection_changed(services.update_selected_image)
     services.set_utility_functions(
         debug_trace=_debug_trace,
         refresh_category_hotkeys=partial(refresh_category_hotkeys, window),
     )
     app.setProperty("app_services", services)
-    services.initialize_list_controllers()
-    dispatcher = services.dispatcher
-    annotation_callbacks = AnnotationCallbacks(
+    services.initialize_list_controllers(dispatcher=dispatcher)
+    return services, dispatcher
+
+
+def _create_annotation_callbacks(
+    window: QMainWindow,
+    app_state: AppState,
+    services: AppServices,
+) -> AnnotationCallbacks:
+    return AnnotationCallbacks(
         window,
         app_state,
-        annotations_list_controller=lambda _window: services.annotations_list_controller(),
-        categories_list_controller=lambda _window, _app_state: services.categories_list_controller(),
+        annotations_list_controller=lambda _window: services.ui_controller_registry.annotations_list_controller(),
+        categories_list_controller=lambda _window, _app_state: services.ui_controller_registry.categories_list_controller(),
         refresh_annotation_visibility=services.refresh_annotation_visibility,
         push_undo_command=lambda command: services.undo_manager.push_command(command),
     )
-    can_edit_mask = partial(annotation_callbacks.allow_mask_tool_action, show_popup=True)
-    save_window_settings = partial(settings_module._save_window_settings, window)
-    shutdown_annotation_cache_executor = partial(_shutdown_annotation_cache_executor, window)
-    apply_default_splitter_sizes = partial(ui_initialization_module.apply_default_splitter_sizes, window)
-    settings_module._restore_application_settings(window, app_state)
 
+
+def _initialize_services(
+    window: QMainWindow,
+    app_state: AppState,
+    services: AppServices,
+    annotation_callbacks: AnnotationCallbacks,
+) -> None:
     services.initialize(
         workflow_controller_factory=lambda: AnnotationWorkflowController(
             window,
             app_state,
-            categories_list_controller=lambda _window, _app_state: services.categories_list_controller(),
-            annotations_list_controller=lambda _window: services.annotations_list_controller(),
+            categories_list_controller=lambda _window, _app_state: services.ui_controller_registry.categories_list_controller(),
+            annotations_list_controller=lambda _window: services.ui_controller_registry.annotations_list_controller(),
             find_selected_annotation_index=annotation_callbacks.find_selected_annotation_index,
             apply_annotations_snapshot=annotation_callbacks.apply_annotations_snapshot,
             apply_deleted_annotations=annotation_callbacks.apply_deleted_annotations,
@@ -107,14 +106,18 @@ def _wire_application(
             sam2_controller_getter=lambda: services.runtime.sam2_controller,
         )
     )
-    sam_manager = services.sam_manager
-    annotation_workflow_controller = services.annotation_workflow_controller
 
-    def _reset_sam_preview_and_refresh() -> None:
-        if sam_manager.reset_pending_preview():
-            services.refresh_annotation_visibility()
 
-    services.clear_all_list_controllers()
+def _wire_main_window_actions(
+    app: QApplication,
+    window: QMainWindow,
+    app_state: AppState,
+    services: AppServices,
+    dispatcher: AnnotationStateChangeDispatcher,
+    annotation_workflow_controller: AnnotationWorkflowController,
+    sam_manager: SAMManager,
+) -> None:
+    services.ui_controller_registry.clear_all_list_controllers()
     project_controller_module._wire_actions(services, app)
     ui_toolbars_module._wire_tool_mode_actions(
         window,
@@ -164,51 +167,117 @@ def _wire_application(
         app,
         window,
         app_state,
-        lambda _window, _app_state: services.categories_list_controller(),
+        lambda _window, _app_state: services.ui_controller_registry.categories_list_controller(),
     )
 
-    image_view = window.findChild(AnnotationView, "imageView")
-    if image_view is not None:
-        image_view.set_brush_size(app_state.tool.brush_size_px)
-        image_view.set_eraser_size(app_state.tool.eraser_size_px)
-        image_view.set_sam_input_mode(app_state.sam.sam_input_mode)
-        image_view.set_sam_point_label(app_state.sam.sam_point_label)
-        ui_initialization_module.wire_reactive_state_bindings(
-            window,
-            app_state,
-            annotation_view_type=AnnotationView,
-            refresh_annotation_visibility=services.refresh_annotation_visibility,
-        )
-        image_view.set_annotation_callbacks(
-            on_bbox_selected=dispatcher.on_overlay_annotation_clicked,
-            on_bbox_changed=annotation_callbacks.on_bbox_geometry_changed,
-            on_polygon_changed=annotation_callbacks.on_polygon_geometry_changed,
-            can_edit_mask=can_edit_mask,
-            on_mask_brushed=annotation_callbacks.on_mask_brushed,
-            on_mask_erased=annotation_callbacks.on_mask_erased,
-            on_bbox_prompt=annotation_callbacks.on_bbox_prompt,
-            on_polygon_draw_start=annotation_callbacks.on_polygon_draw_start,
-            on_polygon_prompt=annotation_callbacks.on_polygon_prompt,
-            on_sam_point_prompt=sam_manager.add_point_prompt,
-            on_sam_box_prompt=sam_manager.add_box_prompt,
-            on_sam_commit_requested=annotation_workflow_controller.commit_sam_preview_annotation,
-            on_sam_reset_requested=_reset_sam_preview_and_refresh,
-        )
+
+def _wire_annotation_view(
+    window: QMainWindow,
+    app_state: AppState,
+    services: AppServices,
+    dispatcher: AnnotationStateChangeDispatcher,
+    annotation_callbacks: AnnotationCallbacks,
+    annotation_workflow_controller: AnnotationWorkflowController,
+    sam_manager: SAMManager,
+) -> None:
+    annotation_view = window.findChild(AnnotationView, "imageView")
+    if annotation_view is None:
+        return
+
+    can_edit_mask = partial(annotation_callbacks.allow_mask_tool_action, show_popup=True)
+
+    def _reset_sam_preview_and_refresh() -> None:
+        if sam_manager.reset_pending_preview():
+            services.refresh_annotation_visibility()
+
+    annotation_view.set_brush_size(app_state.tool.brush_size_px)
+    annotation_view.set_eraser_size(app_state.tool.eraser_size_px)
+    annotation_view.set_sam_input_mode(app_state.sam.sam_input_mode)
+    annotation_view.set_sam_point_label(app_state.sam.sam_point_label)
+    ui_initialization_module.wire_reactive_state_bindings(
+        window,
+        app_state,
+        annotation_view_type=AnnotationView,
+        refresh_annotation_visibility=services.refresh_annotation_visibility,
+    )
+    annotation_view.set_annotation_callbacks(
+        on_bbox_selected=dispatcher.on_overlay_annotation_clicked,
+        on_bbox_changed=annotation_callbacks.on_bbox_geometry_changed,
+        on_polygon_changed=annotation_callbacks.on_polygon_geometry_changed,
+        can_edit_mask=can_edit_mask,
+        on_mask_brushed=annotation_callbacks.on_mask_brushed,
+        on_mask_erased=annotation_callbacks.on_mask_erased,
+        on_bbox_prompt=annotation_callbacks.on_bbox_prompt,
+        on_polygon_draw_start=annotation_callbacks.on_polygon_draw_start,
+        on_polygon_prompt=annotation_callbacks.on_polygon_prompt,
+        on_sam_point_prompt=sam_manager.add_point_prompt,
+        on_sam_box_prompt=sam_manager.add_box_prompt,
+        on_sam_commit_requested=annotation_workflow_controller.commit_sam_preview_annotation,
+        on_sam_reset_requested=_reset_sam_preview_and_refresh,
+    )
+
+
+def _connect_application_shutdown(
+    app: QApplication,
+    window: QMainWindow,
+    services: AppServices,
+    sam_manager: SAMManager,
+) -> None:
+    save_window_settings = partial(settings_module._save_window_settings, window)
+    shutdown_annotation_cache_executor = partial(_shutdown_annotation_cache_executor, window)
+    app.aboutToQuit.connect(save_window_settings)
+    app.aboutToQuit.connect(shutdown_annotation_cache_executor)
+    app.aboutToQuit.connect(services.cancel_tracked_runners)
+    app.aboutToQuit.connect(sam_manager.shutdown)
+
+
+def _show_main_window(window: QMainWindow) -> None:
+    apply_default_splitter_sizes = partial(ui_initialization_module.apply_default_splitter_sizes, window)
+    ui_toolbars_module._apply_toolbar_icons(window)
+    window.show()
+    QTimer.singleShot(0, apply_default_splitter_sizes)
+
+
+def _wire_application(
+    app: QApplication,
+    window: QMainWindow,
+    app_state: AppState,
+    recent_projects: RecentProjectsController,
+) -> None:
+    services, dispatcher = _create_services(app, window, app_state, recent_projects)
+    annotation_callbacks = _create_annotation_callbacks(window, app_state, services)
+    settings_module._restore_application_settings(window, app_state)
+    _initialize_services(window, app_state, services, annotation_callbacks)
+
+    sam_manager = services.sam_manager
+    annotation_workflow_controller = services.annotation_workflow_controller
+
+    _wire_main_window_actions(
+        app,
+        window,
+        app_state,
+        services,
+        dispatcher,
+        annotation_workflow_controller,
+        sam_manager,
+    )
+    _wire_annotation_view(
+        window,
+        app_state,
+        services,
+        dispatcher,
+        annotation_callbacks,
+        annotation_workflow_controller,
+        sam_manager,
+    )
 
     settings_module._wire_display_settings_bindings(
         window,
         app_state,
         refresh_annotation_visibility=services.refresh_annotation_visibility,
     )
-
-    app.aboutToQuit.connect(save_window_settings)
-    app.aboutToQuit.connect(shutdown_annotation_cache_executor)
-    app.aboutToQuit.connect(services.cancel_tracked_runners)
-    app.aboutToQuit.connect(sam_manager.shutdown)
-
-    ui_toolbars_module._apply_toolbar_icons(window)
-    window.show()
-    QTimer.singleShot(0, apply_default_splitter_sizes)
+    _connect_application_shutdown(app, window, services, sam_manager)
+    _show_main_window(window)
 
 
 def main() -> int:
