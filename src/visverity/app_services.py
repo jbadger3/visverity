@@ -220,13 +220,13 @@ class AppServices:
         self._annotation_sync.refresh_annotation_visibility()
 
     def render_selected_image(self, image_path: Path | None) -> None:
-        annotation_controller_module._render_selected_image(self.window, image_path)
+        annotation_controller_module.render_selected_image(self.window, image_path)
 
     def update_selected_image(self, image_path: Path | None) -> None:
         self._annotation_sync.update_selected_image(image_path)
 
     def set_categories_in_state(self, categories: list[dict[str, Any]]) -> None:
-        category_controller_module._set_categories_in_state(
+        category_controller_module.set_categories_in_state(
             self.window,
             self.app_state,
             categories,
@@ -240,7 +240,7 @@ class AppServices:
         self.refresh_annotation_visibility()
 
     def set_modalities_in_state(self, modalities: list[str]) -> None:
-        annotation_controller_module._set_modalities_in_state(
+        annotation_controller_module.set_modalities_in_state(
             self.window,
             self.app_state,
             modalities,
@@ -248,7 +248,7 @@ class AppServices:
         )
 
     def add_category(self) -> None:
-        category_controller_module._add_category(
+        category_controller_module.add_category(
             self.window,
             self.app_state,
             apply_categories_and_refresh=lambda _window, _app_state, categories: self.apply_categories_and_refresh(categories),
@@ -256,7 +256,7 @@ class AppServices:
         )
 
     def remove_selected_category(self) -> None:
-        category_controller_module._remove_selected_category(
+        category_controller_module.remove_selected_category(
             self.window,
             self.app_state,
             categories_list_controller=lambda _window, _app_state: self.categories_list_controller(),
@@ -265,7 +265,7 @@ class AppServices:
         )
 
     def update_remove_category_button_state(self) -> None:
-        category_controller_module._update_remove_category_button_state(
+        category_controller_module.update_remove_category_button_state(
             self.window,
             self.app_state,
             categories_list_controller=lambda _window, _app_state: self.categories_list_controller(),

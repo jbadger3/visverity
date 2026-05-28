@@ -29,7 +29,7 @@ class SettingKeys:
     accepted_sam3_license = "licenses/accepted_sam3"
 
 
-def _restore_application_settings(
+def restore_application_settings(
     window: QMainWindow,
     app_state: AppState,
 ) -> None:
@@ -115,7 +115,7 @@ def _restore_application_settings(
     app_state.sam.sam_prompt = sam_prompt or ""
 
 
-def _wire_display_settings_bindings(
+def wire_display_settings_bindings(
     window: QMainWindow,
     app_state: AppState,
     *,

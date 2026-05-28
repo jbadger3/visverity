@@ -15,10 +15,10 @@ from PySide6.QtWidgets import (
 )
 
 from visverity.annotation.annotation import (
-    _category_id_value,
-    _category_label,
+    category_id_value,
+    category_label,
     _default_category_color,
-    _normalize_category_color,
+    normalize_category_color,
 )
 from visverity.debug_trace import is_enabled as is_debug_trace_enabled
 from visverity.projects.project import Project
@@ -348,7 +348,7 @@ class CategoryListController:
         self.clear()
 
         for category in categories:
-            category_id = _category_id_value(category)
+            category_id = category_id_value(category)
             if category_id is None:
                 continue
 
@@ -361,12 +361,12 @@ class CategoryListController:
             id_item = QStandardItem(str(category_id))
             id_item.setEditable(False)
 
-            name_item = QStandardItem(_category_label(category, category_id))
+            name_item = QStandardItem(category_label(category, category_id))
             name_item.setEditable(True)
 
             color_hex = colors_by_id.get(
                 category_id,
-                _normalize_category_color(category.get("color"), category_id),
+                normalize_category_color(category.get("color"), category_id),
             )
             color_item = QStandardItem("")
             color_item.setEditable(False)

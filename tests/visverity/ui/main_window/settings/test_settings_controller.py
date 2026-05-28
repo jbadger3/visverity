@@ -104,7 +104,7 @@ def test_wire_display_settings_bindings_persists_sam_selection_signals(monkeypat
     app_state = SimpleNamespace(viewport=SimpleNamespace())
     window = _FakeWindow()
 
-    settings_module._wire_display_settings_bindings(
+    settings_module.wire_display_settings_bindings(
         window,
         app_state,
         toolbar_controller=toolbar_controller,

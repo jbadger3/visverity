@@ -20,7 +20,7 @@ def _untrack_export_runner(window: QMainWindow, runner: WorkerRunner) -> None:
         active.remove(runner)
 
 
-def _run_export_worker(
+def run_export_worker(
     window: QMainWindow,
     worker: ExportWorkerBase,
     on_finished: Callable[[dict[str, Any]], None],

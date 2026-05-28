@@ -6,7 +6,7 @@ from typing import Any
 import numpy as np
 from PySide6.QtWidgets import QMainWindow, QMessageBox
 
-from visverity.annotation.annotation import _annotation_visibility_key, _next_annotation_id
+from visverity.annotation.annotation import annotation_visibility_key, next_annotation_id
 from visverity.annotation import annotation_controller as annotation_controller_module
 from visverity.app_state import AppState
 from visverity.undo_commands import ReplaceImageAnnotationsCommand
@@ -33,7 +33,7 @@ class AnnotationCallbacks:
         self._push_undo_command = push_undo_command
 
     def allow_mask_tool_action(self, show_popup: bool = True) -> bool:
-        return annotation_controller_module._allow_mask_tool_action(
+        return annotation_controller_module.allow_mask_tool_action(
             self._window,
             annotations_list_controller=self._annotations_list_controller,
             show_popup=show_popup,
@@ -44,7 +44,7 @@ class AnnotationCallbacks:
         annotation_key: str,
         bbox: tuple[float, float, float, float],
     ) -> bool:
-        return annotation_controller_module._apply_annotation_bbox_change(
+        return annotation_controller_module.apply_annotation_bbox_change(
             self._window,
             self._app_state,
             annotation_key,
@@ -57,7 +57,7 @@ class AnnotationCallbacks:
         annotation_key: str,
         segmentation_rle: dict[str, Any],
     ) -> bool:
-        return annotation_controller_module._apply_annotation_mask_change(
+        return annotation_controller_module.apply_annotation_mask_change(
             self._window,
             self._app_state,
             annotation_key,
@@ -70,7 +70,7 @@ class AnnotationCallbacks:
         annotation_key: str,
         polygons: list[list[tuple[float, float]]],
     ) -> bool:
-        return annotation_controller_module._apply_annotation_polygon_change(
+        return annotation_controller_module.apply_annotation_polygon_change(
             self._window,
             self._app_state,
             annotation_key,
@@ -83,7 +83,7 @@ class AnnotationCallbacks:
         annotations: list[dict[str, Any]],
         selected_annotation_key: str | None,
     ) -> bool:
-        return annotation_controller_module._apply_annotations_snapshot(
+        return annotation_controller_module.apply_annotations_snapshot(
             self._window,
             self._app_state,
             annotations,
@@ -96,7 +96,7 @@ class AnnotationCallbacks:
         annotation_key: str,
         after_mask: np.ndarray,
     ) -> None:
-        annotation_controller_module._commit_mask_edit(
+        annotation_controller_module.commit_mask_edit(
             self._window,
             self._app_state,
             annotation_key,
@@ -111,7 +111,7 @@ class AnnotationCallbacks:
         old_bbox: tuple[float, float, float, float],
         new_bbox: tuple[float, float, float, float],
     ) -> None:
-        annotation_controller_module._on_bbox_geometry_changed(
+        annotation_controller_module.on_bbox_geometry_changed(
             self._window,
             self._app_state,
             annotation_key,
@@ -127,7 +127,7 @@ class AnnotationCallbacks:
         old_polygons: list[list[tuple[float, float]]],
         new_polygons: list[list[tuple[float, float]]],
     ) -> None:
-        annotation_controller_module._on_polygon_geometry_changed(
+        annotation_controller_module.on_polygon_geometry_changed(
             self._window,
             self._app_state,
             annotation_key,
@@ -143,7 +143,7 @@ class AnnotationCallbacks:
         before_mask: np.ndarray,
         after_mask: np.ndarray,
     ) -> None:
-        annotation_controller_module._on_mask_erased(
+        annotation_controller_module.on_mask_erased(
             self._window,
             self._app_state,
             annotation_key,
@@ -159,7 +159,7 @@ class AnnotationCallbacks:
         before_mask: np.ndarray | None,
         after_mask: np.ndarray,
     ) -> str | None:
-        return annotation_controller_module._on_mask_brushed(
+        return annotation_controller_module.on_mask_brushed(
             self._window,
             self._app_state,
             annotation_key,
@@ -204,7 +204,7 @@ class AnnotationCallbacks:
             for annotation in (self._app_state.project.selected_image_annotations or [])
             if isinstance(annotation, dict)
         ]
-        new_id = _next_annotation_id(annotations)
+        new_id = next_annotation_id(annotations)
 
         bbox_annotation: dict[str, Any] = {
             "id": new_id,
@@ -222,7 +222,7 @@ class AnnotationCallbacks:
         old_annotations = [dict(annotation) for annotation in annotations]
         old_selected_key = self._app_state.selection.selected_annotation_key
         new_annotations = old_annotations + [bbox_annotation]
-        new_selected_key = _annotation_visibility_key(bbox_annotation, len(new_annotations))
+        new_selected_key = annotation_visibility_key(bbox_annotation, len(new_annotations))
 
         command = ReplaceImageAnnotationsCommand(
             self._window,
@@ -268,7 +268,7 @@ class AnnotationCallbacks:
         if selected_category_id is None:
             return
 
-        bbox = annotation_controller_module._polygon_bbox([points])
+        bbox = annotation_controller_module.polygon_bbox([points])
         if bbox is None:
             return
 
@@ -277,7 +277,7 @@ class AnnotationCallbacks:
             for annotation in (self._app_state.project.selected_image_annotations or [])
             if isinstance(annotation, dict)
         ]
-        new_id = _next_annotation_id(annotations)
+        new_id = next_annotation_id(annotations)
 
         segmentation = [[coord for point in points for coord in (float(point[0]), float(point[1]))]]
 
@@ -286,7 +286,7 @@ class AnnotationCallbacks:
             "category_id": int(selected_category_id),
             "segmentation": segmentation,
             "bbox": [bbox[0], bbox[1], bbox[2], bbox[3]],
-            "area": float(annotation_controller_module._polygon_area(points)),
+            "area": float(annotation_controller_module.polygon_area(points)),
             "iscrowd": 0,
         }
 
@@ -298,7 +298,7 @@ class AnnotationCallbacks:
         old_annotations = [dict(annotation) for annotation in annotations]
         old_selected_key = self._app_state.selection.selected_annotation_key
         new_annotations = old_annotations + [polygon_annotation]
-        new_selected_key = _annotation_visibility_key(polygon_annotation, len(new_annotations))
+        new_selected_key = annotation_visibility_key(polygon_annotation, len(new_annotations))
 
         command = ReplaceImageAnnotationsCommand(
             self._window,
@@ -313,7 +313,7 @@ class AnnotationCallbacks:
         self._push_undo_command(command)
 
     def find_selected_annotation_index(self, annotation_key: str) -> int | None:
-        return annotation_controller_module._find_selected_annotation_index(self._app_state, annotation_key)
+        return annotation_controller_module.find_selected_annotation_index(self._app_state, annotation_key)
 
     def apply_deleted_annotations(
         self,
@@ -321,7 +321,7 @@ class AnnotationCallbacks:
         selected_annotation_key: str | None,
         restore: bool,
     ) -> bool:
-        return annotation_controller_module._apply_deleted_annotations(
+        return annotation_controller_module.apply_deleted_annotations(
             self._window,
             self._app_state,
             removed_entries,

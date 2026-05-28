@@ -6,8 +6,8 @@ from PySide6.QtGui import QAction
 from PySide6.QtWidgets import QApplication, QDialog, QFileDialog, QMainWindow, QMenu, QMessageBox
 
 from visverity.app_services import AppServices
-from visverity.exporters.export_wizard import _run_export_wizard
-from visverity.importers.import_wizard import _run_import_wizard
+from visverity.exporters.export_wizard import run_export_wizard
+from visverity.importers.import_wizard import run_import_wizard
 from visverity.projects.project import Project
 from visverity.projects.recent_projects_controller import RecentProjectsController
 
@@ -202,7 +202,7 @@ def _close_active_project(
     window.statusBar().showMessage(f"Closed project: {closed_project_path}", 5000)
 
 
-def _wire_actions(
+def wire_actions(
     services: AppServices,
     app: QApplication,
 ) -> None:
@@ -248,7 +248,7 @@ def _wire_actions(
     action_import = window.findChild(QAction, "actionImport")
     if action_import is not None:
         action_import.triggered.connect(
-            lambda: _run_import_wizard(
+            lambda: run_import_wizard(
                 window,
                 app_state,
                 set_categories_in_state=services.set_categories_in_state,
@@ -261,7 +261,7 @@ def _wire_actions(
     action_export = window.findChild(QAction, "actionExport")
     if action_export is not None:
         action_export.triggered.connect(
-            lambda: _run_export_wizard(
+            lambda: run_export_wizard(
                 window,
                 app_state,
             )

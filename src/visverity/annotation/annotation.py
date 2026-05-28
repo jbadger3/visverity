@@ -9,19 +9,19 @@ from pycocotools import mask as coco_mask
 from visverity.app_state import AppState
 
 
-def _get_annotation_modalities(annotation: dict[str, Any]) -> list[str]:
+def get_annotation_modalities(annotation: dict[str, Any]) -> list[str]:
     """Return a single primary modality for a COCO annotation.
 
     Annotation payloads can contain both segmentation/keypoints and a bbox fallback.
     To keep UI logic simple and stable, we expose exactly one modality per annotation.
     """
-    modality = _annotation_primary_modality(annotation)
+    modality = annotation_primary_modality(annotation)
     if modality is None:
         return []
     return [modality]
 
 
-def _annotation_primary_modality(annotation: dict[str, Any]) -> str | None:
+def annotation_primary_modality(annotation: dict[str, Any]) -> str | None:
     segmentation = annotation.get("segmentation")
     if isinstance(segmentation, dict) and segmentation.get("counts") is not None:
         return "Segmentation (mask)"
@@ -46,7 +46,7 @@ def _annotation_primary_modality(annotation: dict[str, Any]) -> str | None:
     return None
 
 
-def _category_id_value(payload: dict[str, Any]) -> int | None:
+def category_id_value(payload: dict[str, Any]) -> int | None:
     raw_value = payload.get("id")
     if isinstance(raw_value, bool):
         return None
@@ -61,7 +61,7 @@ def _category_id_value(payload: dict[str, Any]) -> int | None:
     return None
 
 
-def _category_label(payload: dict[str, Any], category_id: int) -> str:
+def category_label(payload: dict[str, Any], category_id: int) -> str:
     raw_name = payload.get("name")
     if isinstance(raw_name, str) and raw_name.strip():
         return raw_name.strip()
@@ -105,7 +105,7 @@ def _annotation_id_value(payload: dict[str, Any], fallback: int) -> str:
 
 
 def _annotation_type(payload: dict[str, Any]) -> str:
-    modality = _annotation_primary_modality(payload)
+    modality = annotation_primary_modality(payload)
     if modality == "Segmentation (mask)":
         return "segmentation (mask)"
     if modality == "Segmentation (polygon)":
@@ -122,7 +122,7 @@ def _annotation_type(payload: dict[str, Any]) -> str:
 
 
 def _annotation_display_modality(payload: dict[str, Any]) -> str | None:
-    return _annotation_primary_modality(payload)
+    return annotation_primary_modality(payload)
 
 
 def _annotation_segmentation_center(payload: dict[str, Any]) -> tuple[float, float] | None:
@@ -212,7 +212,7 @@ def _annotation_segmentation_cropped_mask(
     return (cropped, (float(min_x), float(min_y)))
 
 
-def _mask_array_to_coco_rle(mask_array: np.ndarray) -> dict[str, Any]:
+def mask_array_to_coco_rle(mask_array: np.ndarray) -> dict[str, Any]:
     mask_uint8 = np.array(mask_array > 0, dtype=np.uint8, order="F", copy=True)
     encoded = coco_mask.encode(mask_uint8)
     counts = encoded.get("counts")
@@ -244,7 +244,7 @@ def _annotation_is_visible_by_modalities(
     payload: dict[str, Any],
     modality_visibility: dict[str, bool],
 ) -> bool:
-    modality = _annotation_primary_modality(payload)
+    modality = annotation_primary_modality(payload)
     if modality is None:
         return True
     return modality_visibility.get(modality, True)
@@ -269,7 +269,7 @@ def _build_annotation_render_entry(
             float(mask_pixel_anchor_local[0]) + float(mask_origin[0]),
             float(mask_pixel_anchor_local[1]) + float(mask_origin[1]),
         )
-    annotation_key = _annotation_visibility_key(annotation, index)
+    annotation_key = annotation_visibility_key(annotation, index)
     return {
         "annotation": annotation,
         "annotation_key": annotation_key,
@@ -289,16 +289,16 @@ def _build_annotation_render_entry(
     }
 
 
-def _rebuild_annotation_render_cache(app_state: AppState) -> list[dict[str, Any]]:
+def rebuild_annotation_render_cache(app_state: AppState) -> list[dict[str, Any]]:
     annotations = app_state.project.selected_image_annotations or []
-    entries, entry_by_key = _build_annotation_render_cache_from_annotations(annotations)
+    entries, entry_by_key = build_annotation_render_cache_from_annotations(annotations)
 
     app_state.project.annotation_render_entries = entries
     app_state.project.annotation_render_index_by_key = entry_by_key
     return entries
 
 
-def _build_annotation_render_cache_from_annotations(
+def build_annotation_render_cache_from_annotations(
     annotations: list[dict[str, Any]],
 ) -> tuple[list[dict[str, Any]], dict[str, int]]:
     entries: list[dict[str, Any]] = []
@@ -313,25 +313,25 @@ def _build_annotation_render_cache_from_annotations(
     return entries, entry_by_key
 
 
-def _ensure_annotation_render_cache(app_state: AppState, allow_rebuild: bool = True) -> list[dict[str, Any]]:
+def ensure_annotation_render_cache(app_state: AppState, allow_rebuild: bool = True) -> list[dict[str, Any]]:
     if app_state.project.annotation_render_entries is None or app_state.project.annotation_render_index_by_key is None:
         if not allow_rebuild:
             return []
-        return _rebuild_annotation_render_cache(app_state)
+        return rebuild_annotation_render_cache(app_state)
     return app_state.project.annotation_render_entries
 
 
-def _update_cached_annotation_entry(
+def update_cached_annotation_entry(
     app_state: AppState,
     annotation_key: str,
     annotation: dict[str, Any],
     index_1based: int,
 ) -> None:
-    entries = _ensure_annotation_render_cache(app_state)
+    entries = ensure_annotation_render_cache(app_state)
     index_map = app_state.project.annotation_render_index_by_key or {}
     cache_index = index_map.get(annotation_key)
     if cache_index is None or cache_index < 0 or cache_index >= len(entries):
-        _rebuild_annotation_render_cache(app_state)
+        rebuild_annotation_render_cache(app_state)
         return
 
     entries[cache_index] = _build_annotation_render_entry(annotation, index_1based)
@@ -355,7 +355,7 @@ def _annotation_keypoints_anchor(payload: dict[str, Any]) -> tuple[float, float]
     return None
 
 
-def _annotation_visibility_key(payload: dict[str, Any], fallback: int) -> str:
+def annotation_visibility_key(payload: dict[str, Any], fallback: int) -> str:
     raw_value = payload.get("id")
     if isinstance(raw_value, bool):
         return f"row:{fallback}"
@@ -372,7 +372,7 @@ def _default_category_color(category_id: int | None) -> QColor:
     return QColor.fromHsv(hue, 220, 255, 220)
 
 
-def _normalize_category_color(raw_value: Any, category_id: int) -> str:
+def normalize_category_color(raw_value: Any, category_id: int) -> str:
     if isinstance(raw_value, str) and raw_value.strip():
         parsed = QColor(raw_value.strip())
         if parsed.isValid():
@@ -386,7 +386,7 @@ def _normalize_category_color(raw_value: Any, category_id: int) -> str:
     return _default_category_color(category_id).name(QColor.NameFormat.HexRgb).upper()
 
 
-def _category_color_from_state(app_state: AppState, category_id: int | None) -> QColor:
+def category_color_from_state(app_state: AppState, category_id: int | None) -> QColor:
     if category_id is not None:
         color_map = app_state.project.category_colors or {}
         raw_color = color_map.get(category_id)
@@ -398,7 +398,7 @@ def _category_color_from_state(app_state: AppState, category_id: int | None) -> 
     return _default_category_color(category_id)
 
 
-def _next_annotation_id(annotations: list[dict[str, Any]]) -> int:
+def next_annotation_id(annotations: list[dict[str, Any]]) -> int:
     max_id = 0
     for annotation in annotations:
         if not isinstance(annotation, dict):

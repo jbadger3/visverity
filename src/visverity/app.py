@@ -119,7 +119,7 @@ def _wire_main_window_actions(
     sam_manager: SAMManager,
 ) -> None:
     services.clear_all_list_controllers()
-    project_controller_module._wire_actions(services, app)
+    project_controller_module.wire_actions(services, app)
     main_window_toolbar_module.wire(
         window,
         app_state,
@@ -136,7 +136,7 @@ def _wire_main_window_actions(
     ui_initialization_module.wire_sam_commit_shortcuts(window, annotation_workflow_controller)
     ui_initialization_module.wire_annotation_delete_shortcuts(window, annotation_workflow_controller)
     ui_initialization_module.wire_annotation_buttons(window, dispatcher, annotation_workflow_controller, services)
-    category_controller_module._wire_category_buttons(
+    category_controller_module.wire_category_buttons(
         window,
         app_state,
         add_category=lambda _window, _app_state: services.add_category(),
@@ -234,7 +234,7 @@ def _wire_application(
 ) -> None:
     services, dispatcher = _create_services(app, window, app_state, recent_projects)
     annotation_callbacks = _create_annotation_callbacks(window, app_state, services)
-    settings_module._restore_application_settings(window, app_state)
+    settings_module.restore_application_settings(window, app_state)
     _initialize_services(window, app_state, services, annotation_callbacks)
     toolbar_controller = ToolbarController()
 
@@ -261,7 +261,7 @@ def _wire_application(
         sam_manager,
     )
 
-    settings_module._wire_display_settings_bindings(
+    settings_module.wire_display_settings_bindings(
         window,
         app_state,
         toolbar_controller=toolbar_controller,
@@ -295,7 +295,7 @@ def main() -> int:
     recent_projects = RecentProjectsController()
 
     window = ui_initialization_module.create_main_window(AnnotationView)
-    main_window_toolbar_module._apply_toolbar_icons(window)
+    main_window_toolbar_module.apply_toolbar_icons(window)
 
     _wire_application(app, window, app_state, recent_projects)
     return app.exec()

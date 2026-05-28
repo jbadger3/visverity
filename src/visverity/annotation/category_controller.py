@@ -4,7 +4,7 @@ from typing import Any, Callable
 
 from PySide6.QtWidgets import QInputDialog, QMainWindow, QMessageBox, QPushButton, QTableView
 
-from visverity.annotation.annotation import _category_id_value, _normalize_category_color
+from visverity.annotation.annotation import category_id_value, normalize_category_color
 from visverity.app_state import AppState
 from visverity.undo_commands import AddCategoryCommand, RemoveCategoryCommand
 
@@ -21,7 +21,7 @@ def _apply_categories_and_refresh(
     refresh_annotation_visibility(window, app_state)
 
 
-def _set_categories_in_state(
+def set_categories_in_state(
     window: QMainWindow,
     app_state: AppState,
     categories: list[dict[str, Any]],
@@ -39,13 +39,13 @@ def _set_categories_in_state(
         if not isinstance(category, dict):
             continue
 
-        category_id = _category_id_value(category)
+        category_id = category_id_value(category)
         if category_id is None:
             continue
 
         normalized = dict(category)
         normalized["id"] = category_id
-        color_hex = _normalize_category_color(
+        color_hex = normalize_category_color(
             normalized.get("color", existing_colors.get(category_id)),
             category_id,
         )
@@ -74,14 +74,14 @@ def _set_categories_in_state(
 def _next_category_id(categories: list[dict[str, Any]]) -> int:
     max_id = 0
     for category in categories:
-        category_id = _category_id_value(category)
+        category_id = category_id_value(category)
         if category_id is None:
             continue
         max_id = max(max_id, category_id)
     return max_id + 1
 
 
-def _on_category_visibility_changed(
+def on_category_visibility_changed(
     window: QMainWindow,
     app_state: AppState,
     category_id: int,
@@ -93,7 +93,7 @@ def _on_category_visibility_changed(
     app_state.project.category_visibility = visibility
 
 
-def _on_category_color_changed(
+def on_category_color_changed(
     window: QMainWindow,
     app_state: AppState,
     category_id: int,
@@ -106,18 +106,18 @@ def _on_category_color_changed(
 
     categories = app_state.project.categories or []
     for category in categories:
-        if _category_id_value(category) == category_id:
+        if category_id_value(category) == category_id:
             category["color"] = color_hex
 
     project = app_state.project.current_project
     if project is not None:
         for category in project.categories:
-            if isinstance(category, dict) and _category_id_value(category) == category_id:
+            if isinstance(category, dict) and category_id_value(category) == category_id:
                 category["id"] = category_id
                 category["color"] = color_hex
         project.save_metadata()
 
-def _on_category_name_changed(
+def on_category_name_changed(
     window: QMainWindow,
     app_state: AppState,
     category_id: int,
@@ -126,18 +126,18 @@ def _on_category_name_changed(
     del window
     categories = app_state.project.categories or []
     for category in categories:
-        if _category_id_value(category) == category_id:
+        if category_id_value(category) == category_id:
             category["name"] = name
 
     project = app_state.project.current_project
     if project is not None:
         for category in project.categories:
-            if isinstance(category, dict) and _category_id_value(category) == category_id:
+            if isinstance(category, dict) and category_id_value(category) == category_id:
                 category["id"] = category_id
                 category["name"] = name
         project.save_metadata()
 
-def _add_category(
+def add_category(
     window: QMainWindow,
     app_state: AppState,
     *,
@@ -174,7 +174,7 @@ def _add_category(
     push_undo_command(command)
 
 
-def _remove_selected_category(
+def remove_selected_category(
     window: QMainWindow,
     app_state: AppState,
     *,
@@ -201,7 +201,7 @@ def _remove_selected_category(
     push_undo_command(command)
 
 
-def _update_remove_category_button_state(
+def update_remove_category_button_state(
     window: QMainWindow,
     app_state: AppState,
     *,
@@ -215,7 +215,7 @@ def _update_remove_category_button_state(
     remove_button.setEnabled(selected_id is not None)
 
 
-def _wire_category_buttons(
+def wire_category_buttons(
     window: QMainWindow,
     app_state: AppState,
     *,

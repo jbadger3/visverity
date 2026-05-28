@@ -81,7 +81,7 @@ def test_on_category_visibility_changed_calls_controller_and_refresh(monkeypatch
 
     monkeypatch.setattr(
         dispatcher_module.category_controller_module,
-        "_on_category_visibility_changed",
+        "on_category_visibility_changed",
         _fake_handler,
     )
 
@@ -108,7 +108,7 @@ def test_on_annotation_visibility_changed_calls_controller_and_refresh(monkeypat
 
     monkeypatch.setattr(
         dispatcher_module.annotation_controller_module,
-        "_on_annotation_visibility_changed",
+        "on_annotation_visibility_changed",
         _fake_handler,
     )
 
@@ -134,7 +134,7 @@ def test_on_annotation_selected_flushes_brush_session_and_prepares_new_session(m
 
     monkeypatch.setattr(
         dispatcher_module.annotation_controller_module,
-        "_on_annotation_selected",
+        "on_annotation_selected",
         _fake_handler,
     )
 
@@ -162,7 +162,7 @@ def test_on_annotation_selected_skips_flush_during_active_brush_drag(monkeypatch
 
     monkeypatch.setattr(
         dispatcher_module.annotation_controller_module,
-        "_on_annotation_selected",
+        "on_annotation_selected",
         _fake_handler,
     )
 

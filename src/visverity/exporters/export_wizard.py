@@ -18,7 +18,7 @@ from PySide6.QtWidgets import (
 )
 
 from visverity.exporters.coco import CocoExportWorker
-from visverity.exporters.export_controller import _run_export_worker
+from visverity.exporters.export_controller import run_export_worker
 from visverity.app_state import AppState
 
 
@@ -177,14 +177,14 @@ def _export_coco_dataset(window: QMainWindow, app_state: AppState) -> None:
         options_dialog.annotations_file_name,
         options_dialog.include_images,
     )
-    _run_export_worker(
+    run_export_worker(
         window,
         worker,
         lambda payload: _on_coco_export_finished(window, payload),
     )
 
 
-def _run_export_wizard(
+def run_export_wizard(
     window: QMainWindow,
     app_state: AppState,
 ) -> None:

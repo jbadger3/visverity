@@ -7,11 +7,11 @@ from pycocotools import mask as coco_mask
 from PySide6.QtWidgets import QInputDialog, QMainWindow, QMessageBox
 
 from visverity.annotation.annotation import (
-    _annotation_visibility_key,
-    _category_id_value,
-    _category_label,
-    _mask_array_to_coco_rle,
-    _next_annotation_id,
+    annotation_visibility_key,
+    category_id_value,
+    category_label,
+    mask_array_to_coco_rle,
+    next_annotation_id,
 )
 from visverity.app_state import AppState
 from visverity.sam.sam2.sam2_controller import SAM2Controller
@@ -76,10 +76,10 @@ class AnnotationWorkflowController:
         ]
         category_options: list[tuple[str, int]] = []
         for category in categories:
-            category_id = _category_id_value(category)
+            category_id = category_id_value(category)
             if category_id is None:
                 continue
-            category_name = _category_label(category, category_id)
+            category_name = category_label(category, category_id)
             category_options.append((f"{category_id}: {category_name}", int(category_id)))
 
         if not category_options:
@@ -104,7 +104,7 @@ class AnnotationWorkflowController:
             return
 
         selected_annotation = annotations[annotation_index]
-        current_category_id = _category_id_value(selected_annotation)
+        current_category_id = category_id_value(selected_annotation)
 
         labels = [option[0] for option in category_options]
         selected_index = 0
@@ -178,7 +178,7 @@ class AnnotationWorkflowController:
             for annotation in (self._app_state.project.selected_image_annotations or [])
             if isinstance(annotation, dict)
         ]
-        segmentation = _mask_array_to_coco_rle(preview_mask)
+        segmentation = mask_array_to_coco_rle(preview_mask)
         try:
             bbox = coco_mask.toBbox(segmentation)
         except Exception:
@@ -190,7 +190,7 @@ class AnnotationWorkflowController:
         if isinstance(area, np.ndarray):
             area = float(area.item()) if area.size else 0.0
 
-        new_id = _next_annotation_id(annotations)
+        new_id = next_annotation_id(annotations)
         sam_annotation: dict[str, Any] = {
             "id": new_id,
             "category_id": int(selected_category_id),
@@ -216,7 +216,7 @@ class AnnotationWorkflowController:
         old_annotations = [dict(annotation) for annotation in annotations]
         old_selected_key = self._app_state.selection.selected_annotation_key
         new_annotations = old_annotations + [sam_annotation]
-        new_selected_key = _annotation_visibility_key(sam_annotation, len(new_annotations))
+        new_selected_key = annotation_visibility_key(sam_annotation, len(new_annotations))
 
         controller = self._sam2_controller_getter()
         if isinstance(controller, SAM2Controller):
@@ -262,7 +262,7 @@ class AnnotationWorkflowController:
         removed_entries: list[tuple[int, dict[str, Any]]] = []
         removed_count = 0
         for index, annotation in enumerate(annotations, start=1):
-            annotation_key = _annotation_visibility_key(annotation, index)
+            annotation_key = annotation_visibility_key(annotation, index)
             if annotation_key in selected_key_set:
                 removed_count += 1
                 removed_entries.append((index - 1, dict(annotation)))

@@ -417,7 +417,7 @@ def _wire_sam_controls(
     )
     _sync_prompt_enabled_state()
 
-def _apply_toolbar_icons(window: QMainWindow) -> None:
+def apply_toolbar_icons(window: QMainWindow) -> None:
     style = window.style()
 
     _SP = QStyle.StandardPixmap

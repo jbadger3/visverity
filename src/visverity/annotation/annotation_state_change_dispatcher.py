@@ -7,7 +7,7 @@ from PySide6.QtWidgets import QMainWindow
 
 from visverity.annotation import annotation_controller as annotation_controller_module
 from visverity.annotation import category_controller as category_controller_module
-from visverity.annotation.annotation import _annotation_visibility_key
+from visverity.annotation.annotation import annotation_visibility_key
 from visverity.app_state import AppState
 from visverity.ui.annotation_view import AnnotationView
 
@@ -29,7 +29,7 @@ class AnnotationStateChangeDispatcher:
         self._services = services
 
     def on_category_visibility_changed(self, category_id: int, visible: bool) -> None:
-        category_controller_module._on_category_visibility_changed(
+        category_controller_module.on_category_visibility_changed(
             self._window,
             self._app_state,
             category_id,
@@ -38,7 +38,7 @@ class AnnotationStateChangeDispatcher:
         self._services.refresh_annotation_visibility()
 
     def on_category_color_changed(self, category_id: int, color_hex: str) -> None:
-        category_controller_module._on_category_color_changed(
+        category_controller_module.on_category_color_changed(
             self._window,
             self._app_state,
             category_id,
@@ -47,7 +47,7 @@ class AnnotationStateChangeDispatcher:
         self._services.refresh_annotation_visibility()
 
     def on_category_name_changed(self, category_id: int, name: str) -> None:
-        category_controller_module._on_category_name_changed(
+        category_controller_module.on_category_name_changed(
             self._window,
             self._app_state,
             category_id,
@@ -56,7 +56,7 @@ class AnnotationStateChangeDispatcher:
         self._services.refresh_annotation_visibility()
 
     def on_annotation_visibility_changed(self, annotation_key: str, visible: bool) -> None:
-        annotation_controller_module._on_annotation_visibility_changed(
+        annotation_controller_module.on_annotation_visibility_changed(
             self._window,
             self._app_state,
             annotation_key,
@@ -65,7 +65,7 @@ class AnnotationStateChangeDispatcher:
         self._services.refresh_annotation_visibility()
 
     def on_modality_visibility_changed(self, modality: str, visible: bool) -> None:
-        annotation_controller_module._on_modality_visibility_changed(
+        annotation_controller_module.on_modality_visibility_changed(
             self._window,
             self._app_state,
             modality,
@@ -87,7 +87,7 @@ class AnnotationStateChangeDispatcher:
                 self._services.debug_trace("_on_annotation_selected flushing brush session due to selection change")
                 annotation_view.flush_brush_session()
 
-        annotation_controller_module._on_annotation_selected(
+        annotation_controller_module.on_annotation_selected(
             self._window,
             self._app_state,
             annotation_key,
@@ -130,7 +130,7 @@ class AnnotationStateChangeDispatcher:
         ]
         annotation_visibility = self._app_state.project.annotation_visibility or {}
         for index, annotation in enumerate(annotations, start=1):
-            annotation_key = _annotation_visibility_key(annotation, index)
+            annotation_key = annotation_visibility_key(annotation, index)
             annotation_visibility[annotation_key] = visible
         self._app_state.project.annotation_visibility = annotation_visibility
         self._services.refresh_annotation_visibility()

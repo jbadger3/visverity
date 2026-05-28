@@ -85,7 +85,7 @@ class AnnotationSyncService:
             f"selected_annotation={self._app_state.selection.selected_annotation_key!s}"
         )
         try:
-            annotation_controller_module._refresh_annotation_visibility(
+            annotation_controller_module.refresh_annotation_visibility(
                 self._window,
                 self._app_state,
                 annotations_list_controller=lambda _window: self._annotations_list_controller_getter(),
@@ -136,7 +136,7 @@ class AnnotationSyncService:
             self._debug_trace(
                 "_apply_selected_image_update calling annotation_controller._update_selected_image"
             )
-            annotation_controller_module._update_selected_image(
+            annotation_controller_module.update_selected_image(
                 self._window,
                 self._app_state,
                 selected_path,

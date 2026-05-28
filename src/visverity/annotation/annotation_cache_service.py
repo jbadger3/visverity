@@ -6,7 +6,7 @@ from typing import Callable
 from PySide6.QtCore import QObject, Signal
 from PySide6.QtWidgets import QMainWindow
 
-from visverity.annotation.annotation import _build_annotation_render_cache_from_annotations
+from visverity.annotation.annotation import build_annotation_render_cache_from_annotations
 from visverity.app_state import AppState
 
 
@@ -57,7 +57,7 @@ def _apply_annotation_cache_result(
     refresh_annotation_visibility(window, app_state)
 
 
-def _queue_annotation_render_cache_rebuild(
+def queue_annotation_render_cache_rebuild(
     window: QMainWindow,
     app_state: AppState,
     refresh_annotation_visibility: Callable[[QMainWindow, AppState], None],
@@ -89,7 +89,7 @@ def _queue_annotation_render_cache_rebuild(
         runtime_cache.bridge_connected = True
 
     executor = _ensure_annotation_cache_executor(window)
-    runtime_cache.future = executor.submit(_build_annotation_render_cache_from_annotations, annotations)
+    runtime_cache.future = executor.submit(build_annotation_render_cache_from_annotations, annotations)
 
     def _emit_cache_ready(result_future, current_id: int = runtime_cache.request_id) -> None:
         try:

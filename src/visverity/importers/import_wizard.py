@@ -17,7 +17,7 @@ from PySide6.QtWidgets import (
 )
 
 from visverity.importers.coco import CocoImportWorker
-from visverity.importers.import_controller import _run_import_worker
+from visverity.importers.import_controller import run_import_worker
 from visverity.importers.raw import RawImportWorker
 from visverity.app_state import AppState
 
@@ -206,7 +206,7 @@ def _import_raw_images(
     source_root = Path(source_dir)
 
     worker = RawImportWorker(project.path, source_root, copy_images)
-    _run_import_worker(
+    run_import_worker(
         window,
         worker,
         lambda payload: _on_raw_import_finished(
@@ -259,7 +259,7 @@ def _import_coco_dataset(
     images_root = Path(selected_images_root)
 
     worker = CocoImportWorker(project.path, coco_json_path, images_root, copy_images)
-    _run_import_worker(
+    run_import_worker(
         window,
         worker,
         lambda payload: _on_coco_import_finished(
@@ -274,7 +274,7 @@ def _import_coco_dataset(
     )
 
 
-def _run_import_wizard(
+def run_import_wizard(
     window: QMainWindow,
     app_state: AppState,
     *,

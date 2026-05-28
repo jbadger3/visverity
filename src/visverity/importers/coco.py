@@ -8,7 +8,7 @@ from typing import Any
 
 from PySide6.QtCore import Slot
 
-from visverity.annotation.annotation import _get_annotation_modalities
+from visverity.annotation.annotation import get_annotation_modalities
 from visverity.importers.base import IMAGE_EXTENSIONS, ImportWorkerBase
 from visverity.projects.project import Project
 
@@ -204,7 +204,7 @@ class CocoImportWorker(ImportWorkerBase):
                         continue
                     annotations_by_image_id[image_id].append(annotation)
 
-                    modalities = _get_annotation_modalities(annotation)
+                    modalities = get_annotation_modalities(annotation)
                     all_modalities.update(modalities)
 
                 project.annotations_dir.mkdir(exist_ok=True)

@@ -20,7 +20,7 @@ def _untrack_import_runner(window: QMainWindow, runner: WorkerRunner) -> None:
         active.remove(runner)
 
 
-def _run_import_worker(
+def run_import_worker(
     window: QMainWindow,
     worker: ImportWorkerBase,
     on_finished: Callable[[dict[str, Any]], None],
