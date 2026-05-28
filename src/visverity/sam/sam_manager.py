@@ -35,7 +35,7 @@ from visverity.app_support.install_python_packages import (
 )
 from visverity.app_support.gpu_runtime import detect_linux_cuda_major_version
 from visverity.app_support.pyenv import ensure_path_visible_to_python
-from visverity.debug_trace import is_enabled as is_debug_trace_enabled
+from visverity.app_support.debug_trace import is_enabled as is_debug_trace_enabled
 from visverity.sam.sam2.sam2_controller import SAM2Controller
 from visverity.sam.sam2.sam2_models import SAM2_MODELS
 from visverity.ui.dialogs import LicenseAgreementDialog

@@ -24,7 +24,7 @@ from PySide6.QtWidgets import (
     QGraphicsView,
     QWidget,
 )
-from visverity.debug_trace import is_enabled as is_debug_trace_enabled
+from visverity.app_support.debug_trace import is_enabled as is_debug_trace_enabled
 from visverity.ui.annotation_interaction_coordinator import AnnotationInteractionCoordinator
 from visverity.ui.annotation_interaction_context import AnnotationInteractionContext
 from visverity.ui.annotation_overlay_renderer import AnnotationOverlayRenderer

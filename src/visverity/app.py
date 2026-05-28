@@ -29,7 +29,7 @@ from visverity.ui import ui_initialization as ui_initialization_module
 from visverity.projects.recent_projects_controller import RecentProjectsController
 import visverity.resources.resources_rc  # noqa: F401  registers bundled Qt resources
 from visverity.app_state import AppState
-from visverity.debug_trace import configure_from_argv, is_enabled as is_debug_trace_enabled
+from visverity.app_support.debug_trace import configure_from_argv, is_enabled as is_debug_trace_enabled
 from visverity.ui.category_hotkeys import refresh_category_hotkeys, wire_category_hotkeys
 
 

@@ -8,7 +8,7 @@ from typing import Any
 import numpy as np
 
 from visverity.app_support.paths import get_extra_packages_dir
-from visverity.debug_trace import is_enabled as is_debug_trace_enabled
+from visverity.app_support.debug_trace import is_enabled as is_debug_trace_enabled
 
 
 PointPrompt = tuple[float, float]

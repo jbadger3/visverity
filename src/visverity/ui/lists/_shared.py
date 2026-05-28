@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from PySide6.QtCore import QModelIndex, QSortFilterProxyModel, Qt
 
-from visverity.debug_trace import is_enabled as is_debug_trace_enabled
+from visverity.app_support.debug_trace import is_enabled as is_debug_trace_enabled
 
 IMAGE_LIST_PAGE_SIZE = 200
 IMAGE_PATH_ROLE = Qt.ItemDataRole.UserRole + 1
