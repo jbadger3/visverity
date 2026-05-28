@@ -1,0 +1,139 @@
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Callable
+
+from PySide6.QtCore import QModelIndex
+from PySide6.QtGui import QStandardItem, QStandardItemModel
+from PySide6.QtWidgets import QListView
+
+from visverity.projects.project import Project
+from visverity.ui.lists._shared import IMAGE_LIST_PAGE_SIZE, IMAGE_PATH_ROLE, _debug_trace
+
+
+class ImageListController:
+    """Provides paginated image loading into the left-panel list view."""
+
+    def __init__(
+        self,
+        list_view: QListView,
+        page_size: int = IMAGE_LIST_PAGE_SIZE,
+        on_selection_changed: Callable[[Path | None], None] | None = None,
+    ) -> None:
+        self._list_view = list_view
+        self._page_size = page_size
+        self._model = QStandardItemModel(self._list_view)
+        self._project: Project | None = None
+        self._on_selection_changed = on_selection_changed
+        self._offset = 0
+        self._is_loading = False
+        self._has_more = True
+
+        self._list_view.setModel(self._model)
+        scrollbar = self._list_view.verticalScrollBar()
+        scrollbar.valueChanged.connect(self._on_scroll)
+        self._list_view.selectionModel().currentChanged.connect(self._on_current_changed)
+
+    def clear(self) -> None:
+        self._project = None
+        self._offset = 0
+        self._is_loading = False
+        self._has_more = False
+        self._list_view.clearSelection()
+        self._list_view.setCurrentIndex(QModelIndex())
+        self._model.clear()
+        if self._on_selection_changed is not None:
+            self._on_selection_changed(None)
+
+    def set_project(self, project: Project | None) -> None:
+        if project is None:
+            self.clear()
+            return
+
+        self._project = project
+        self._offset = 0
+        self._is_loading = False
+        self._has_more = True
+        self._model.clear()
+        self.load_next_page()
+        if self._model.rowCount() <= 0:
+            return
+        first_index = self._model.index(0, 0)
+        if not first_index.isValid():
+            return
+        self._list_view.setCurrentIndex(first_index)
+
+    def load_next_page(self) -> None:
+        if self._project is None or not self._has_more or self._is_loading:
+            return
+
+        self._is_loading = True
+        index = self._project.get_index()
+        try:
+            assets = index.list_assets(limit=self._page_size, offset=self._offset)
+        finally:
+            index.close()
+
+        if not assets:
+            self._has_more = False
+            self._is_loading = False
+            return
+
+        for asset in assets:
+            resolved_path = self._resolve_asset_path(asset.rel_path, asset.source_path)
+            if resolved_path is not None:
+                label = resolved_path.name
+                tooltip = str(resolved_path)
+            else:
+                label = f"asset:{asset.id}"
+                tooltip = label
+
+            item = QStandardItem(label)
+            item.setEditable(False)
+            item.setToolTip(tooltip)
+            item.setData(str(resolved_path) if resolved_path is not None else None, IMAGE_PATH_ROLE)
+            self._model.appendRow(item)
+
+        loaded_count = len(assets)
+        self._offset += loaded_count
+        self._has_more = loaded_count == self._page_size
+        self._is_loading = False
+
+    def _on_scroll(self, value: int) -> None:
+        scrollbar = self._list_view.verticalScrollBar()
+        threshold = max(0, scrollbar.maximum() - 2)
+        if value >= threshold:
+            self.load_next_page()
+
+    def _on_current_changed(self, current, previous) -> None:
+        del previous
+        _debug_trace(
+            f"ImageListController._on_current_changed valid={current.isValid() if current is not None else False} row={current.row() if current is not None and current.isValid() else -1}"
+        )
+        if self._on_selection_changed is None:
+            return
+
+        if not current.isValid():
+            self._on_selection_changed(None)
+            return
+
+        path_value = self._model.data(current, IMAGE_PATH_ROLE)
+        _debug_trace(f"ImageListController._on_current_changed path_value={path_value!s}")
+        if path_value:
+            self._on_selection_changed(Path(path_value))
+            return
+
+        self._on_selection_changed(None)
+
+    def _resolve_asset_path(
+        self,
+        rel_path: str | None,
+        source_path: str | None,
+    ) -> Path | None:
+        if self._project is None:
+            return None
+        if rel_path:
+            return self._project.path / rel_path
+        if source_path:
+            return Path(source_path)
+        return None

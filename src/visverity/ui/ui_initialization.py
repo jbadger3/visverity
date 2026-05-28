@@ -11,11 +11,15 @@ from PySide6.QtWidgets import QListView, QMainWindow, QPushButton, QTableView
 from visverity.annotation.annotation_state_change_dispatcher import AnnotationStateChangeDispatcher
 from visverity.annotation.annotation_workflow_controller import AnnotationWorkflowController
 from visverity.app_state import AppState
-from visverity.ui.list_controllers import (
-    AnnotationListController,
-    CategoryListController,
-    ImageListController,
-    ModalityListController,
+from visverity.ui.lists.annotation_list_controller import AnnotationListController
+from visverity.ui.lists.category_list_controller import CategoryListController
+from visverity.ui.lists.image_list_controller import ImageListController
+from visverity.ui.lists.modality_list_controller import ModalityListController
+from visverity.ui.lists.wiring import (
+    create_annotations_list_controller,
+    create_categories_list_controller,
+    create_image_list_controller,
+    create_modalities_list_controller,
 )
 
 if TYPE_CHECKING:
@@ -27,68 +31,6 @@ def _ui_handles(window: QMainWindow) -> UIHandles:
     from visverity.app_services import require_app_services
 
     return require_app_services(window).ui_handles
-
-
-def create_image_list_controller(
-    window: QMainWindow,
-    on_selection_changed: Callable[[Path | None], None],
-) -> ImageListController:
-    list_view = window.findChild(QListView, "imagesListView")
-    if list_view is None:
-        raise RuntimeError("imagesListView not found in main window UI")
-
-    return ImageListController(
-        list_view,
-        on_selection_changed=on_selection_changed,
-    )
-
-
-def create_categories_list_controller(
-    window: QMainWindow,
-    on_visibility_changed: Callable[[int, bool], None],
-    on_name_changed: Callable[[int, str], None],
-    on_color_changed: Callable[[int, str], None],
-) -> CategoryListController:
-    table_view = window.findChild(QTableView, "categoriesTableView")
-    if table_view is None:
-        raise RuntimeError("categoriesTableView not found in main window UI")
-
-    return CategoryListController(
-        table_view,
-        on_visibility_changed=on_visibility_changed,
-        on_name_changed=on_name_changed,
-        on_color_changed=on_color_changed,
-    )
-
-
-def create_modalities_list_controller(
-    window: QMainWindow,
-    on_visibility_changed: Callable[[str, bool], None],
-) -> ModalityListController:
-    table_view = window.findChild(QTableView, "modalitiesTableView")
-    if table_view is None:
-        raise RuntimeError("modalitiesTableView not found in main window UI")
-
-    return ModalityListController(
-        table_view,
-        on_visibility_changed=on_visibility_changed,
-    )
-
-
-def create_annotations_list_controller(
-    window: QMainWindow,
-    on_visibility_changed: Callable[[str, bool], None] | None,
-    on_selection_changed: Callable[[str | None], None] | None,
-) -> AnnotationListController:
-    table_view = window.findChild(QTableView, "annotationsTableView")
-    if table_view is None:
-        raise RuntimeError("annotationsTableView not found in main window UI")
-
-    return AnnotationListController(
-        table_view,
-        on_visibility_changed=on_visibility_changed,
-        on_selection_changed=on_selection_changed,
-    )
 
 
 def create_main_window(annotation_view_type: type) -> QMainWindow:

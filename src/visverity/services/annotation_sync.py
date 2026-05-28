@@ -11,7 +11,7 @@ from visverity.annotation import annotation_controller as annotation_controller_
 from visverity.app_state import AppState
 from visverity.sam.sam_manager import SAMManager
 from visverity.ui.annotation_view import AnnotationView
-from visverity.ui.list_controllers import AnnotationListController
+from visverity.ui.lists.annotation_list_controller import AnnotationListController
 
 
 @dataclass(slots=True)

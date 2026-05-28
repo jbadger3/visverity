@@ -366,7 +366,7 @@ def annotation_visibility_key(payload: dict[str, Any], fallback: int) -> str:
     return f"row:{fallback}"
 
 
-def _default_category_color(category_id: int | None) -> QColor:
+def default_category_color(category_id: int | None) -> QColor:
     seed = int(category_id or 0)
     hue = (seed * 53) % 360
     return QColor.fromHsv(hue, 220, 255, 220)
@@ -383,7 +383,7 @@ def normalize_category_color(raw_value: Any, category_id: int) -> str:
         if len(rgb_values) == 3 and all(0 <= value <= 255 for value in rgb_values):
             return QColor(*rgb_values).name(QColor.NameFormat.HexRgb).upper()
 
-    return _default_category_color(category_id).name(QColor.NameFormat.HexRgb).upper()
+    return default_category_color(category_id).name(QColor.NameFormat.HexRgb).upper()
 
 
 def category_color_from_state(app_state: AppState, category_id: int | None) -> QColor:
@@ -395,7 +395,7 @@ def category_color_from_state(app_state: AppState, category_id: int | None) -> Q
             if parsed.isValid():
                 parsed.setAlpha(220)
                 return parsed
-    return _default_category_color(category_id)
+    return default_category_color(category_id)
 
 
 def next_annotation_id(annotations: list[dict[str, Any]]) -> int:

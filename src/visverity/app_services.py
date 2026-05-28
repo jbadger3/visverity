@@ -27,12 +27,10 @@ from visverity.services.runtime_jobs import (
 )
 from visverity.services.ui_handles import UIHandles
 from visverity.ui import ui_initialization as ui_initialization_module
-from visverity.ui.list_controllers import (
-    AnnotationListController,
-    CategoryListController,
-    ImageListController,
-    ModalityListController,
-)
+from visverity.ui.lists.annotation_list_controller import AnnotationListController
+from visverity.ui.lists.category_list_controller import CategoryListController
+from visverity.ui.lists.image_list_controller import ImageListController
+from visverity.ui.lists.modality_list_controller import ModalityListController
 from visverity.undo_manager import UndoManager
 
 
