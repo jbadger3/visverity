@@ -31,7 +31,7 @@ package-dir = {"" = "src"}
 where = ["src"]
 
 [tool.setuptools.package-data]
-visverity = ["ui/*.ui", "resources/*.qrc", "resources/icons/*.svg", "resources_rc.py"]
+visverity = ["ui/*.ui", "resources/*.qrc", "resources/icons/*.svg", "resources/resources_rc.py"]
 
 [tool.briefcase]
 project_name = "VisVerity"

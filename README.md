@@ -10,6 +10,18 @@ Install in editable mode so the CLI command is available:
 python -m pip install -e .
 ```
 
+## Regenerate Qt resources
+
+Rebuild the generated Qt resource module after changing `src/visverity/resources/resources.qrc`
+or any referenced icon files:
+
+```bash
+pyside6-rcc src/visverity/resources/resources.qrc -o src/visverity/resources/resources_rc.py
+```
+
+This compiles the `.qrc` manifest into Python so Qt can resolve bundled paths like
+`:/icons/undo.svg` at runtime.
+
 ## Run
 
 Start the desktop app:
