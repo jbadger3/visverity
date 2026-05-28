@@ -1,41 +1,32 @@
 from __future__ import annotations
 
-from typing import Any, Callable
+from typing import Callable
 
 from PySide6.QtCore import QSettings, QTimer
 from PySide6.QtWidgets import QCheckBox, QMainWindow, QSlider
 
 from visverity.app_services import require_app_services
 from visverity.app_state import AppState
+from visverity.ui.main_window.toolbar.toollbar_controller import ToolbarController
 
 
-TOOL_SIZE_MIN = 1
-TOOL_SIZE_MAX = 120
+TOOL_SIZE_MIN = ToolbarController.TOOL_SIZE_MIN
+TOOL_SIZE_MAX = ToolbarController.TOOL_SIZE_MAX
 
-SETTINGS_SHOW_CATEGORY_NAMES = "display/show_category_names"
-SETTINGS_SHOW_ANNOTATION_IDS = "display/show_annotation_ids"
-SETTINGS_MARKER_OPACITY = "display/marker_opacity"
-SETTINGS_WINDOW_WIDTH = "window/width"
-SETTINGS_WINDOW_HEIGHT = "window/height"
-SETTINGS_BRUSH_SIZE = "tools/brush_size"
-SETTINGS_ERASER_SIZE = "tools/eraser_size"
-SETTINGS_SAM_MODEL = "tools/sam_model"
-SETTINGS_SAM_INPUT_MODE = "tools/sam_input_mode"
-SETTINGS_SAM_POINT_LABEL = "tools/sam_point_label"
-SETTINGS_SAM_PROMPT = "tools/sam_prompt"
-SETTINGS_ACCEPTED_APP_LICENSE = "licenses/accepted_app"
-SETTINGS_ACCEPTED_SAM3_LICENSE = "licenses/accepted_sam3"
-
-
-def _save_setting(key: str, value: Any) -> None:
-    settings = QSettings()
-    settings.setValue(key, value)
-    settings.sync()
-
-
-def _save_window_settings(window: QMainWindow) -> None:
-    _save_setting(SETTINGS_WINDOW_WIDTH, window.width())
-    _save_setting(SETTINGS_WINDOW_HEIGHT, window.height())
+class SettingKeys:
+    show_category_names = "display/show_category_names"
+    show_annotation_ids = "display/show_annotation_ids"
+    marker_opacity = "display/marker_opacity"
+    window_width = "window/width"
+    window_height = "window/height"
+    brush_size = "tools/brush_size"
+    eraser_size = "tools/eraser_size"
+    sam_model = "tools/sam_model"
+    sam_input_mode = "tools/sam_input_mode"
+    sam_point_label = "tools/sam_point_label"
+    sam_prompt = "tools/sam_prompt"
+    accepted_app_license = "licenses/accepted_app"
+    accepted_sam3_license = "licenses/accepted_sam3"
 
 
 def _restore_application_settings(
@@ -44,15 +35,15 @@ def _restore_application_settings(
 ) -> None:
     settings = QSettings()
 
-    width = settings.value(SETTINGS_WINDOW_WIDTH, window.width(), type=int)
-    height = settings.value(SETTINGS_WINDOW_HEIGHT, window.height(), type=int)
+    width = settings.value(SettingKeys.window_width, window.width(), type=int)
+    height = settings.value(SettingKeys.window_height, window.height(), type=int)
     if width > 0 and height > 0:
         window.resize(width, height)
 
     show_names_cb = window.findChild(QCheckBox, "showCategoryNamesCheckBox")
     if show_names_cb is not None:
         saved_value = settings.value(
-            SETTINGS_SHOW_CATEGORY_NAMES,
+            SettingKeys.show_category_names,
             show_names_cb.isChecked(),
             type=bool,
         )
@@ -62,7 +53,7 @@ def _restore_application_settings(
     show_ids_cb = window.findChild(QCheckBox, "showAnnoIdsCheckBox")
     if show_ids_cb is not None:
         saved_value = settings.value(
-            SETTINGS_SHOW_ANNOTATION_IDS,
+            SettingKeys.show_annotation_ids,
             show_ids_cb.isChecked(),
             type=bool,
         )
@@ -72,7 +63,7 @@ def _restore_application_settings(
     opacity_slider = window.findChild(QSlider, "markerOpacitySlider")
     if opacity_slider is not None:
         opacity_value = settings.value(
-            SETTINGS_MARKER_OPACITY,
+            SettingKeys.marker_opacity,
             opacity_slider.value(),
             type=int,
         )
@@ -81,21 +72,21 @@ def _restore_application_settings(
         app_state.viewport.marker_opacity = opacity_value
 
     eraser_size = settings.value(
-        SETTINGS_ERASER_SIZE,
+        SettingKeys.eraser_size,
         app_state.tool.eraser_size_px,
         type=int,
     )
     app_state.tool.eraser_size_px = max(TOOL_SIZE_MIN, min(TOOL_SIZE_MAX, int(eraser_size)))
 
     brush_size = settings.value(
-        SETTINGS_BRUSH_SIZE,
+        SettingKeys.brush_size,
         app_state.tool.brush_size_px,
         type=int,
     )
     app_state.tool.brush_size_px = max(TOOL_SIZE_MIN, min(TOOL_SIZE_MAX, int(brush_size)))
 
     sam_model = settings.value(
-        SETTINGS_SAM_MODEL,
+        SettingKeys.sam_model,
         app_state.sam.sam_model,
         type=str,
     )
@@ -103,21 +94,21 @@ def _restore_application_settings(
     app_state.sam.sam_model = (sam_model or current_sam_model).strip() or current_sam_model
 
     sam_input_mode = settings.value(
-        SETTINGS_SAM_INPUT_MODE,
+        SettingKeys.sam_input_mode,
         app_state.sam.sam_input_mode,
         type=str,
     )
     app_state.sam.sam_input_mode = "box" if sam_input_mode == "box" else "point"
 
     sam_point_label = settings.value(
-        SETTINGS_SAM_POINT_LABEL,
+        SettingKeys.sam_point_label,
         app_state.sam.sam_point_label,
         type=str,
     )
     app_state.sam.sam_point_label = "neg" if sam_point_label == "neg" else "pos"
 
     sam_prompt = settings.value(
-        SETTINGS_SAM_PROMPT,
+        SettingKeys.sam_prompt,
         app_state.sam.sam_prompt,
         type=str,
     )
@@ -128,15 +119,37 @@ def _wire_display_settings_bindings(
     window: QMainWindow,
     app_state: AppState,
     *,
+    toolbar_controller: ToolbarController,
     refresh_annotation_visibility: Callable[[QMainWindow, AppState], None],
 ) -> None:
+    services = require_app_services(window)
+
+    toolbar_controller.samModelChanged.connect(
+        lambda model_name: services.settings_controller.save_setting(
+            SettingKeys.sam_model,
+            model_name,
+        )
+    )
+    toolbar_controller.samInputModeChanged.connect(
+        lambda mode_name: services.settings_controller.save_setting(
+            SettingKeys.sam_input_mode,
+            mode_name,
+        )
+    )
+    toolbar_controller.samPointLabelChanged.connect(
+        lambda label_name: services.settings_controller.save_setting(
+            SettingKeys.sam_point_label,
+            label_name,
+        )
+    )
+
     show_names_cb = window.findChild(QCheckBox, "showCategoryNamesCheckBox")
     if show_names_cb is not None:
-        # UI → state
+        # UI -> state
         show_names_cb.stateChanged.connect(
             lambda _: app_state.viewport.__setattr__("show_category_names", show_names_cb.isChecked())
         )
-        # State → UI + refresh + save
+        # State -> UI + refresh + save
         app_state.viewport.showCategoryNamesChanged.connect(
             lambda checked: show_names_cb.setChecked(checked)
         )
@@ -144,16 +157,19 @@ def _wire_display_settings_bindings(
             lambda _: refresh_annotation_visibility(window, app_state)
         )
         app_state.viewport.showCategoryNamesChanged.connect(
-            lambda checked: _save_setting(SETTINGS_SHOW_CATEGORY_NAMES, checked)
+            lambda checked: services.settings_controller.save_setting(
+                SettingKeys.show_category_names,
+                checked,
+            )
         )
 
     show_ids_cb = window.findChild(QCheckBox, "showAnnoIdsCheckBox")
     if show_ids_cb is not None:
-        # UI → state
+        # UI -> state
         show_ids_cb.stateChanged.connect(
             lambda _: app_state.viewport.__setattr__("show_annotation_ids", show_ids_cb.isChecked())
         )
-        # State → UI + refresh + save
+        # State -> UI + refresh + save
         app_state.viewport.showAnnotationIdsChanged.connect(
             lambda checked: show_ids_cb.setChecked(checked)
         )
@@ -161,7 +177,10 @@ def _wire_display_settings_bindings(
             lambda _: refresh_annotation_visibility(window, app_state)
         )
         app_state.viewport.showAnnotationIdsChanged.connect(
-            lambda checked: _save_setting(SETTINGS_SHOW_ANNOTATION_IDS, checked)
+            lambda checked: services.settings_controller.save_setting(
+                SettingKeys.show_annotation_ids,
+                checked,
+            )
         )
 
     opacity_slider = window.findChild(QSlider, "markerOpacitySlider")
@@ -173,14 +192,13 @@ def _wire_display_settings_bindings(
         refresh_annotation_visibility(window, app_state)
 
     overlay_refresh_timer.timeout.connect(_on_overlay_refresh_timeout)
-    services = require_app_services(window)
     services.ui_state.overlay_refresh_timer = overlay_refresh_timer
     if opacity_slider is not None:
-        # UI → state
+        # UI -> state
         opacity_slider.valueChanged.connect(
             lambda value: app_state.viewport.__setattr__("marker_opacity", int(value))
         )
-        # State → UI + save + trigger refresh
+        # State -> UI + save + trigger refresh
         app_state.viewport.markerOpacityChanged.connect(
             lambda opacity: opacity_slider.setValue(opacity)
         )
@@ -188,5 +206,8 @@ def _wire_display_settings_bindings(
             lambda _: overlay_refresh_timer.start()
         )
         app_state.viewport.markerOpacityChanged.connect(
-            lambda opacity: _save_setting(SETTINGS_MARKER_OPACITY, int(opacity))
+            lambda opacity: services.settings_controller.save_setting(
+                SettingKeys.marker_opacity,
+                int(opacity),
+            )
         )

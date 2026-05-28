@@ -64,11 +64,10 @@ class AnnotationSyncService:
                     self._app_state.selection.selected_annotation_key
                 )
 
-        if mode_name in {"sam", "pan_zoom"}:
-            return
+        if mode_name not in {"sam", "pan_zoom"}:
+            self._sam_manager_getter().reset_pending_preview()
 
-        if self._sam_manager_getter().reset_pending_preview():
-            self.refresh_annotation_visibility()
+        self.refresh_annotation_visibility()
 
     def refresh_annotation_visibility(self) -> None:
         if self._state.refresh_annotation_visibility_in_progress:

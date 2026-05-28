@@ -13,6 +13,8 @@ from typing import Any
 
 from visverity import app as app_module
 from visverity.app_state import AppState
+from visverity.ui.main_window.settings.settings_controller import SettingsController
+from visverity.ui.main_window import main_window_controller as main_window_controller_module
 
 
 class _FakeSignal:
@@ -117,6 +119,23 @@ class _FakeSAMManager:
     def ensure_selected_model_ready(self, *_args: Any) -> None:
         return None
 
+    def select_model(self, *_args: Any, **_kwargs: Any) -> bool:
+        return True
+
+    def add_point_prompt(self, *_args: Any, **_kwargs: Any) -> None:
+        return None
+
+    def add_box_prompt(self, *_args: Any, **_kwargs: Any) -> None:
+        return None
+
+    def shutdown(self) -> None:
+        self.shutdown_called = True
+
+
+class _FakeToolbarController:
+    def __init__(self) -> None:
+        return None
+
     def select_model(self, *_args: Any) -> None:
         return None
 
@@ -166,6 +185,7 @@ class _FakeAppServices:
         self.initialize_list_controllers_dispatcher: Any = None
         self.initialize_called = 0
         self.clear_all_list_controllers_called = 0
+        self.settings_controller = SettingsController()
         self.refresh_annotation_visibility = lambda *_args, **_kwargs: None
         self.refresh_category_hotkeys = lambda *_args, **_kwargs: None
         self.update_change_annotation_category_button_state = lambda: None
@@ -181,6 +201,7 @@ class _FakeAppServices:
         self.set_modalities_in_state = lambda *_args, **_kwargs: None
         self.undo_manager = SimpleNamespace(push_command=lambda *_args, **_kwargs: None, clear=lambda: None)
         self.runtime = SimpleNamespace(sam2_controller=None)
+        self.annotation_sync = SimpleNamespace(on_tool_mode_changed=lambda *_args, **_kwargs: None)
         self._sam_manager = _FakeSAMManager()
         self._annotation_workflow_controller: Any = None
         _FakeAppServices.latest = self
@@ -232,10 +253,6 @@ class _FakeAppServices:
     def cancel_tracked_runners(self) -> None:
         return None
 
-    def on_tool_mode_changed(self, *_args: Any, **_kwargs: Any) -> None:
-        return None
-
-
 def test_wire_application_initializes_services_and_bootstrap_wiring(monkeypatch) -> None:
     annotation_view = _FakeAnnotationView()
     window = _FakeWindow(annotation_view=annotation_view)
@@ -252,10 +269,7 @@ def test_wire_application_initializes_services_and_bootstrap_wiring(monkeypatch)
 
     calls: dict[str, list[tuple[Any, ...]]] = {
         "wire_actions": [],
-        "tool_mode": [],
-        "brush_size": [],
-        "eraser_size": [],
-        "sam_controls": [],
+        "toolbar_wire": [],
         "wire_sam_commit_shortcuts": [],
         "wire_annotation_delete_shortcuts": [],
         "wire_annotation_buttons": [],
@@ -263,16 +277,13 @@ def test_wire_application_initializes_services_and_bootstrap_wiring(monkeypatch)
         "wire_category_hotkeys": [],
         "wire_reactive_state_bindings": [],
         "wire_display_settings_bindings": [],
-        "apply_toolbar_icons": [],
         "restore_application_settings": [],
         "singleShot": [],
     }
 
     monkeypatch.setattr(app_module.project_controller_module, "_wire_actions", lambda *args: calls["wire_actions"].append(args))
-    monkeypatch.setattr(app_module.ui_toolbars_module, "_wire_tool_mode_actions", lambda *args, **kwargs: calls["tool_mode"].append(args))
-    monkeypatch.setattr(app_module.ui_toolbars_module, "_wire_brush_size_selector", lambda *args, **kwargs: calls["brush_size"].append(args))
-    monkeypatch.setattr(app_module.ui_toolbars_module, "_wire_eraser_size_selector", lambda *args, **kwargs: calls["eraser_size"].append(args))
-    monkeypatch.setattr(app_module.ui_toolbars_module, "_wire_sam_controls", lambda *args, **kwargs: calls["sam_controls"].append(args))
+    monkeypatch.setattr(app_module, "ToolbarController", _FakeToolbarController)
+    monkeypatch.setattr(app_module.main_window_toolbar_module, "wire", lambda *args, **kwargs: calls["toolbar_wire"].append(args))
     monkeypatch.setattr(app_module.ui_initialization_module, "wire_sam_commit_shortcuts", lambda *args: calls["wire_sam_commit_shortcuts"].append(args))
     monkeypatch.setattr(app_module.ui_initialization_module, "wire_annotation_delete_shortcuts", lambda *args: calls["wire_annotation_delete_shortcuts"].append(args))
     monkeypatch.setattr(app_module.ui_initialization_module, "wire_annotation_buttons", lambda *args: calls["wire_annotation_buttons"].append(args))
@@ -280,12 +291,13 @@ def test_wire_application_initializes_services_and_bootstrap_wiring(monkeypatch)
     monkeypatch.setattr(app_module, "wire_category_hotkeys", lambda *args: calls["wire_category_hotkeys"].append(args))
     monkeypatch.setattr(app_module.ui_initialization_module, "wire_reactive_state_bindings", lambda *args, **kwargs: calls["wire_reactive_state_bindings"].append(args))
     monkeypatch.setattr(app_module.settings_module, "_wire_display_settings_bindings", lambda *args, **kwargs: calls["wire_display_settings_bindings"].append(args))
-    monkeypatch.setattr(app_module.ui_toolbars_module, "_apply_toolbar_icons", lambda *args: calls["apply_toolbar_icons"].append(args))
     monkeypatch.setattr(app_module.settings_module, "_restore_application_settings", lambda *args: calls["restore_application_settings"].append(args))
-    monkeypatch.setattr(app_module.ui_initialization_module, "apply_default_splitter_sizes", lambda *_args, **_kwargs: None)
-    monkeypatch.setattr(app_module.settings_module, "_save_window_settings", lambda *_args, **_kwargs: None)
     monkeypatch.setattr(app_module, "_shutdown_annotation_cache_executor", lambda *_args, **_kwargs: None)
-    monkeypatch.setattr(app_module, "QTimer", SimpleNamespace(singleShot=lambda delay, callback: calls["singleShot"].append((delay, callback))))
+    monkeypatch.setattr(
+        main_window_controller_module,
+        "QTimer",
+        SimpleNamespace(singleShot=lambda delay, callback: calls["singleShot"].append((delay, callback))),
+    )
 
     app_module._wire_application(app, window, app_state, recent_projects)
 
@@ -316,7 +328,6 @@ def test_wire_application_initializes_services_and_bootstrap_wiring(monkeypatch)
     assert len(calls["wire_category_hotkeys"]) == 1
     assert len(calls["wire_reactive_state_bindings"]) == 1
     assert len(calls["wire_display_settings_bindings"]) == 1
-    assert len(calls["apply_toolbar_icons"]) == 1
     assert len(calls["restore_application_settings"]) == 1
     assert len(calls["singleShot"]) == 1
     assert calls["singleShot"][0][0] == 0

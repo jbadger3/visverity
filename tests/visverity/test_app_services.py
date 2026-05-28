@@ -16,6 +16,7 @@ from visverity import app_services as app_services_module
 from visverity.annotation.annotation_workflow_controller import AnnotationWorkflowController
 from visverity.app_services import AppServices
 from visverity.app_state import AppState
+from visverity.ui.main_window.settings.settings_controller import SettingsController
 from visverity.ui import ui_initialization as ui_initialization_module
 
 
@@ -128,6 +129,7 @@ def test_initialize_stores_core_services(monkeypatch) -> None:
     assert services.undo_manager.undo_limit == 33
     assert isinstance(services.sam_manager, _FakeSAMManager)
     assert services.sam_manager.parent is window
+    assert isinstance(services.settings_controller, SettingsController)
     assert services.annotation_workflow_controller is controller
 
 
@@ -235,7 +237,7 @@ def test_clear_all_list_controllers_calls_clear_on_cached_controllers() -> None:
     assert annotations_controller.clear_calls == 1
 
 
-def test_on_tool_mode_changed_flushes_and_refreshes_when_preview_reset(monkeypatch) -> None:
+def test_annotation_sync_observer_flushes_and_refreshes_when_preview_reset(monkeypatch) -> None:
     annotation_view = _FakeAnnotationView()
     window = _FakeWindow(annotation_view=annotation_view)
     app_state = AppState()
@@ -252,7 +254,7 @@ def test_on_tool_mode_changed_flushes_and_refreshes_when_preview_reset(monkeypat
         lambda: refresh_calls.append("refresh"),
     )
 
-    services.on_tool_mode_changed("bbox")
+    services.annotation_sync.on_tool_mode_changed("bbox")
 
     assert services.ui_state.last_tool_mode == "bbox"
     assert annotation_view.flush_calls == 1
@@ -260,7 +262,7 @@ def test_on_tool_mode_changed_flushes_and_refreshes_when_preview_reset(monkeypat
     assert refresh_calls == ["refresh"]
 
 
-def test_on_tool_mode_changed_prepares_brush_session_when_entering_brush() -> None:
+def test_annotation_sync_observer_prepares_brush_session_when_entering_brush() -> None:
     annotation_view = _FakeAnnotationView()
     window = _FakeWindow(annotation_view=annotation_view)
     app_state = AppState()
@@ -269,8 +271,12 @@ def test_on_tool_mode_changed_prepares_brush_session_when_entering_brush() -> No
     services._sam_manager = _FakeSAMManager(app_state, parent=window)
     services.ui_state.last_tool_mode = "pan_zoom"
 
-    services.on_tool_mode_changed("brush")
+    refresh_calls: list[str] = []
+    services._annotation_sync.refresh_annotation_visibility = lambda: refresh_calls.append("refresh")
+
+    services.annotation_sync.on_tool_mode_changed("brush")
 
     assert services.ui_state.last_tool_mode == "brush"
     assert annotation_view.flush_calls == 0
     assert annotation_view.prepare_calls == ["id:4"]
+    assert refresh_calls == ["refresh"]

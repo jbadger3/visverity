@@ -4,9 +4,6 @@ import faulthandler
 import sys
 from functools import partial
 
-from PySide6.QtCore import (
-    QTimer,
-)
 from PySide6.QtWidgets import (
     QApplication,
     QMainWindow,
@@ -24,9 +21,11 @@ from visverity.projects import project_controller as project_controller_module
 from visverity.sam import SAMManager, SAM_MODEL_OPTIONS
 from visverity.ui.annotation_view import AnnotationView
 from visverity.ui.dialogs import NewProjectDialog
+from visverity.ui.main_window.main_window_controller import MainWindowController
+from visverity.ui.main_window.settings import settings as settings_module
+from visverity.ui.main_window.toolbar.toollbar_controller import ToolbarController
+from visverity.ui.main_window.toolbar import toolbar as main_window_toolbar_module
 from visverity.ui import ui_initialization as ui_initialization_module
-from visverity.ui import settings as settings_module
-from visverity.ui import toolbars as ui_toolbars_module
 from visverity.projects.recent_projects_controller import RecentProjectsController
 import visverity.resources_rc  # noqa: F401  registers bundled Qt resources
 from visverity.app_state import AppState
@@ -113,6 +112,7 @@ def _wire_main_window_actions(
     app: QApplication,
     window: QMainWindow,
     app_state: AppState,
+    toolbar_controller: ToolbarController,
     services: AppServices,
     dispatcher: AnnotationStateChangeDispatcher,
     annotation_workflow_controller: AnnotationWorkflowController,
@@ -120,39 +120,18 @@ def _wire_main_window_actions(
 ) -> None:
     services.clear_all_list_controllers()
     project_controller_module._wire_actions(services, app)
-    ui_toolbars_module._wire_tool_mode_actions(
+    main_window_toolbar_module.wire(
         window,
         app_state,
-        annotation_view_type=AnnotationView,
-        refresh_annotation_visibility=services.refresh_annotation_visibility,
+        toolbar_controller=toolbar_controller,
+        annotation_sync=services.annotation_sync,
         on_sam_mode_selected=partial(sam_manager.ensure_selected_model_ready, window),
-        on_tool_mode_changed=services.on_tool_mode_changed,
-    )
-    ui_toolbars_module._wire_brush_size_selector(
-        window,
-        app_state,
-        annotation_view_type=AnnotationView,
-        save_setting=settings_module._save_setting,
-        settings_brush_size=settings_module.SETTINGS_BRUSH_SIZE,
-    )
-    ui_toolbars_module._wire_eraser_size_selector(
-        window,
-        app_state,
-        annotation_view_type=AnnotationView,
-        save_setting=settings_module._save_setting,
-        settings_eraser_size=settings_module.SETTINGS_ERASER_SIZE,
-    )
-    ui_toolbars_module._wire_sam_controls(
-        window,
-        app_state,
-        annotation_view_type=AnnotationView,
-        save_setting=settings_module._save_setting,
         apply_sam_model=partial(sam_manager.select_model, window),
         sam_model_options=SAM_MODEL_OPTIONS,
-        settings_sam_model=settings_module.SETTINGS_SAM_MODEL,
-        settings_sam_input_mode=settings_module.SETTINGS_SAM_INPUT_MODE,
-        settings_sam_point_label=settings_module.SETTINGS_SAM_POINT_LABEL,
-        settings_sam_prompt=settings_module.SETTINGS_SAM_PROMPT,
+    )
+    services.settings_controller.save_setting(
+        settings_module.SettingKeys.sam_model,
+        str(app_state.sam.sam_model),
     )
     ui_initialization_module.wire_sam_commit_shortcuts(window, annotation_workflow_controller)
     ui_initialization_module.wire_annotation_delete_shortcuts(window, annotation_workflow_controller)
@@ -221,22 +200,30 @@ def _wire_annotation_view(
 def _connect_application_shutdown(
     app: QApplication,
     window: QMainWindow,
+    app_state: AppState,
     services: AppServices,
     sam_manager: SAMManager,
 ) -> None:
-    save_window_settings = partial(settings_module._save_window_settings, window)
+    def _save_ui_settings() -> None:
+        services.settings_controller.save_window_settings(window)
+        services.settings_controller.save_setting(
+            settings_module.SettingKeys.brush_size,
+            int(app_state.tool.brush_size_px),
+        )
+        services.settings_controller.save_setting(
+            settings_module.SettingKeys.eraser_size,
+            int(app_state.tool.eraser_size_px),
+        )
+        services.settings_controller.save_setting(
+            settings_module.SettingKeys.sam_prompt,
+            str(app_state.sam.sam_prompt),
+        )
+
     shutdown_annotation_cache_executor = partial(_shutdown_annotation_cache_executor, window)
-    app.aboutToQuit.connect(save_window_settings)
+    app.aboutToQuit.connect(_save_ui_settings)
     app.aboutToQuit.connect(shutdown_annotation_cache_executor)
     app.aboutToQuit.connect(services.cancel_tracked_runners)
     app.aboutToQuit.connect(sam_manager.shutdown)
-
-
-def _show_main_window(window: QMainWindow) -> None:
-    apply_default_splitter_sizes = partial(ui_initialization_module.apply_default_splitter_sizes, window)
-    ui_toolbars_module._apply_toolbar_icons(window)
-    window.show()
-    QTimer.singleShot(0, apply_default_splitter_sizes)
 
 
 def _wire_application(
@@ -249,6 +236,7 @@ def _wire_application(
     annotation_callbacks = _create_annotation_callbacks(window, app_state, services)
     settings_module._restore_application_settings(window, app_state)
     _initialize_services(window, app_state, services, annotation_callbacks)
+    toolbar_controller = ToolbarController()
 
     sam_manager = services.sam_manager
     annotation_workflow_controller = services.annotation_workflow_controller
@@ -257,6 +245,7 @@ def _wire_application(
         app,
         window,
         app_state,
+        toolbar_controller,
         services,
         dispatcher,
         annotation_workflow_controller,
@@ -275,10 +264,15 @@ def _wire_application(
     settings_module._wire_display_settings_bindings(
         window,
         app_state,
+        toolbar_controller=toolbar_controller,
         refresh_annotation_visibility=services.refresh_annotation_visibility,
     )
-    _connect_application_shutdown(app, window, services, sam_manager)
-    _show_main_window(window)
+    _connect_application_shutdown(app, window, app_state, services, sam_manager)
+    main_window_controller = MainWindowController(
+        window,
+        app_state,
+    )
+    main_window_controller.show_main_window()
 
 
 def main() -> int:
@@ -301,6 +295,7 @@ def main() -> int:
     recent_projects = RecentProjectsController()
 
     window = ui_initialization_module.create_main_window(AnnotationView)
+    main_window_toolbar_module._apply_toolbar_icons(window)
 
     _wire_application(app, window, app_state, recent_projects)
     return app.exec()

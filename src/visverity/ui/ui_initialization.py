@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING, Callable
 from PySide6.QtCore import QFile, QIODevice, Qt
 from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtUiTools import QUiLoader
-from PySide6.QtWidgets import QListView, QMainWindow, QPushButton, QSplitter, QTableView
+from PySide6.QtWidgets import QListView, QMainWindow, QPushButton, QTableView
 
 from visverity.annotation.annotation_state_change_dispatcher import AnnotationStateChangeDispatcher
 from visverity.annotation.annotation_workflow_controller import AnnotationWorkflowController
@@ -92,7 +92,7 @@ def create_annotations_list_controller(
 
 
 def create_main_window(annotation_view_type: type) -> QMainWindow:
-    ui_path = Path(__file__).resolve().parent / "main_window.ui"
+    ui_path = Path(__file__).resolve().parent / "main_window" / "main_window.ui"
     loader = QUiLoader()
     loader.registerCustomWidget(annotation_view_type)
     ui_file = QFile(str(ui_path))
@@ -112,20 +112,6 @@ def create_main_window(annotation_view_type: type) -> QMainWindow:
         raise TypeError("Loaded UI root widget is not a QMainWindow")
 
     return window
-
-
-def apply_default_splitter_sizes(window: QMainWindow) -> None:
-    splitter = window.findChild(QSplitter, "splitter")
-    if splitter is None or splitter.count() < 3:
-        return
-
-    total = splitter.width()
-    if total <= 0:
-        return
-
-    quarter = max(1, total // 4)
-    half = max(1, total - (quarter * 2))
-    splitter.setSizes([quarter, half, quarter])
 
 
 def wire_annotation_buttons(

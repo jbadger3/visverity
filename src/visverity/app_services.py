@@ -16,6 +16,7 @@ from visverity.annotation.annotation_workflow_controller import AnnotationWorkfl
 from visverity.app_state import AppState
 from visverity.projects.recent_projects_controller import RecentProjectsController
 from visverity.sam import SAMManager
+from visverity.ui.main_window.settings.settings_controller import SettingsController
 from visverity.services.annotation_sync import AnnotationSyncService, UIRuntimeState
 from visverity.services.runtime_jobs import (
     AnnotationCacheRuntime,
@@ -83,6 +84,7 @@ class AppServices:
         repr=False,
     )
     _ui_handles: UIHandles = field(default_factory=UIHandles, init=False, repr=False)
+    _settings_controller: SettingsController = field(default_factory=SettingsController, init=False, repr=False)
     _annotation_sync: AnnotationSyncService = field(init=False, repr=False)
     _runtime_jobs: RuntimeJobsService = field(init=False, repr=False)
     _debug_trace_callback: Callable[[str], None] | None = field(default=None, init=False, repr=False)
@@ -124,9 +126,6 @@ class AppServices:
         callback = self._refresh_category_hotkeys_callback
         if callback is not None:
             callback()
-
-    def on_tool_mode_changed(self, mode_name: str) -> None:
-        self._annotation_sync.on_tool_mode_changed(mode_name)
 
     def initialize(
         self,
@@ -177,12 +176,20 @@ class AppServices:
         return self._annotation_sync.state
 
     @property
+    def annotation_sync(self) -> AnnotationSyncService:
+        return self._annotation_sync
+
+    @property
     def runtime(self) -> RuntimeDependencies:
         return self._runtime
 
     @property
     def ui_handles(self) -> UIHandles:
         return self._ui_handles
+
+    @property
+    def settings_controller(self) -> SettingsController:
+        return self._settings_controller
 
     @property
     def annotation_cache_runtime(self) -> AnnotationCacheRuntime:
