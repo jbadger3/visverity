@@ -22,7 +22,7 @@ import numpy as np
 from visverity.annotation import annotation_workflow_controller as workflow_module
 from visverity.annotation.annotation_workflow_controller import AnnotationWorkflowController
 from visverity.app_state import AppState
-from visverity.undo_commands import (
+from visverity.services.undo.undo_commands import (
     DeleteImageAnnotationsCommand,
     ReplaceImageAnnotationsCommand,
 )

@@ -24,7 +24,7 @@ from visverity.annotation.annotation import (
 from visverity.annotation.annotation_cache_service import queue_annotation_render_cache_rebuild
 from visverity.debug_trace import is_enabled as is_debug_trace_enabled
 from visverity.app_state import AppState
-from visverity.undo_commands import (
+from visverity.services.undo.undo_commands import (
     ReplaceImageAnnotationsCommand,
     UpdateAnnotationBBoxCommand,
     UpdateAnnotationMaskCommand,

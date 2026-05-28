@@ -15,7 +15,7 @@ from visverity.annotation.annotation import (
 )
 from visverity.app_state import AppState
 from visverity.sam.sam2.sam2_controller import SAM2Controller
-from visverity.undo_commands import (
+from visverity.services.undo.undo_commands import (
     DeleteImageAnnotationsCommand,
     ReplaceImageAnnotationsCommand,
 )

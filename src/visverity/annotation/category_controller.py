@@ -6,7 +6,7 @@ from PySide6.QtWidgets import QInputDialog, QMainWindow, QMessageBox, QPushButto
 
 from visverity.annotation.annotation import category_id_value, normalize_category_color
 from visverity.app_state import AppState
-from visverity.undo_commands import AddCategoryCommand, RemoveCategoryCommand
+from visverity.services.undo.undo_commands import AddCategoryCommand, RemoveCategoryCommand
 
 
 def _apply_categories_and_refresh(

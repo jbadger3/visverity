@@ -31,7 +31,7 @@ from visverity.ui.lists.annotation_list_controller import AnnotationListControll
 from visverity.ui.lists.category_list_controller import CategoryListController
 from visverity.ui.lists.image_list_controller import ImageListController
 from visverity.ui.lists.modality_list_controller import ModalityListController
-from visverity.undo_manager import UndoManager
+from visverity.services.undo.undo_manager import UndoManager
 
 
 def app_services_or_none(window: QMainWindow) -> AppServices | None:
