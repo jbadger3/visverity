@@ -5,7 +5,7 @@ from pathlib import Path
 from PySide6.QtGui import QAction
 from PySide6.QtWidgets import QApplication, QDialog, QFileDialog, QMainWindow, QMenu, QMessageBox
 
-from visverity.app_services import AppServices
+from visverity.services.app_services import AppServices
 from visverity.exporters.export_wizard import run_export_wizard
 from visverity.importers.import_wizard import run_import_wizard
 from visverity.projects.project import Project

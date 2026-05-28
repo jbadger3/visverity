@@ -5,7 +5,7 @@ from typing import Any, Callable
 from PySide6.QtCore import QObject, QThread, Slot, Qt
 from PySide6.QtWidgets import QMainWindow, QMessageBox, QProgressDialog
 
-from visverity.app_services import require_app_services
+from visverity.services.app_services import require_app_services
 from visverity.services.runtime_jobs import WorkerRunner
 from visverity.exporters.base import ExportWorkerBase
 

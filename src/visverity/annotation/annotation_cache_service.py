@@ -15,7 +15,7 @@ class _AnnotationCacheBridge(QObject):
 
 
 def _ensure_annotation_cache_bridge(window: QMainWindow) -> _AnnotationCacheBridge:
-    from visverity.app_services import app_runtime
+    from visverity.services.app_services import app_runtime
 
     runtime_cache = app_runtime(window).cache
     if isinstance(runtime_cache.bridge, _AnnotationCacheBridge):
@@ -26,7 +26,7 @@ def _ensure_annotation_cache_bridge(window: QMainWindow) -> _AnnotationCacheBrid
 
 
 def _ensure_annotation_cache_executor(window: QMainWindow) -> ThreadPoolExecutor:
-    from visverity.app_services import app_runtime
+    from visverity.services.app_services import app_runtime
 
     runtime_cache = app_runtime(window).cache
     if isinstance(runtime_cache.executor, ThreadPoolExecutor):
@@ -44,7 +44,7 @@ def _apply_annotation_cache_result(
     index_map: object,
     refresh_annotation_visibility: Callable[[QMainWindow, AppState], None],
 ) -> None:
-    from visverity.app_services import app_runtime
+    from visverity.services.app_services import app_runtime
 
     runtime_cache = app_runtime(window).cache
     if request_id != runtime_cache.request_id:
@@ -62,7 +62,7 @@ def queue_annotation_render_cache_rebuild(
     app_state: AppState,
     refresh_annotation_visibility: Callable[[QMainWindow, AppState], None],
 ) -> None:
-    from visverity.app_services import app_runtime
+    from visverity.services.app_services import app_runtime
 
     runtime_cache = app_runtime(window).cache
     runtime_cache.request_id += 1
@@ -102,7 +102,7 @@ def queue_annotation_render_cache_rebuild(
 
 
 def _shutdown_annotation_cache_executor(window: QMainWindow) -> None:
-    from visverity.app_services import app_runtime
+    from visverity.services.app_services import app_runtime
 
     runtime_cache = app_runtime(window).cache
     if isinstance(runtime_cache.executor, ThreadPoolExecutor):

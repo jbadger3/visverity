@@ -9,7 +9,7 @@ from PySide6.QtWidgets import (
     QMainWindow,
 )
 
-from visverity.app_services import AppServices
+from visverity.services.app_services import AppServices
 from visverity.annotation.annotation_cache_service import (
     _shutdown_annotation_cache_executor,
 )

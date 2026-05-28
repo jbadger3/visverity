@@ -12,9 +12,9 @@ from typing import Any
 
 import pytest
 
-from visverity import app_services as app_services_module
+from visverity.services import app_services as app_services_module
 from visverity.annotation.annotation_workflow_controller import AnnotationWorkflowController
-from visverity.app_services import AppServices
+from visverity.services.app_services import AppServices
 from visverity.app_state import AppState
 from visverity.ui.main_window.settings.settings_controller import SettingsController
 from visverity.ui import ui_initialization as ui_initialization_module

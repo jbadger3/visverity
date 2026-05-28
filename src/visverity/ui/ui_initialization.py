@@ -23,12 +23,12 @@ from visverity.ui.lists.wiring import (
 )
 
 if TYPE_CHECKING:
-    from visverity.app_services import AppServices
+    from visverity.services.app_services import AppServices
     from visverity.services.ui_handles import UIHandles
 
 
 def _ui_handles(window: QMainWindow) -> UIHandles:
-    from visverity.app_services import require_app_services
+    from visverity.services.app_services import require_app_services
 
     return require_app_services(window).ui_handles
 

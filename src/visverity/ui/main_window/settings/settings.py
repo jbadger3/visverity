@@ -5,7 +5,7 @@ from typing import Callable
 from PySide6.QtCore import QSettings, QTimer
 from PySide6.QtWidgets import QCheckBox, QMainWindow, QSlider
 
-from visverity.app_services import require_app_services
+from visverity.services.app_services import require_app_services
 from visverity.app_state import AppState
 from visverity.ui.main_window.toolbar.toollbar_controller import ToolbarController
 

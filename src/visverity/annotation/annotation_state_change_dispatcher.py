@@ -12,7 +12,7 @@ from visverity.app_state import AppState
 from visverity.ui.annotation_view import AnnotationView
 
 if TYPE_CHECKING:
-    from visverity.app_services import AppServices
+    from visverity.services.app_services import AppServices
 
 
 class AnnotationStateChangeDispatcher:
