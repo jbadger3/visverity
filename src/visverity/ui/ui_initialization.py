@@ -24,13 +24,6 @@ from visverity.ui.lists.wiring import (
 
 if TYPE_CHECKING:
     from visverity.services.app_services import AppServices
-    from visverity.services.ui_handles import UIHandles
-
-
-def _ui_handles(window: QMainWindow) -> UIHandles:
-    from visverity.services.app_services import require_app_services
-
-    return require_app_services(window).ui_handles
 
 
 def create_main_window(annotation_view_type: type) -> QMainWindow:
@@ -82,8 +75,6 @@ def wire_sam_commit_shortcuts(window: QMainWindow, workflow_controller: Annotati
     space_shortcut.setContext(Qt.ShortcutContext.WindowShortcut)
     space_shortcut.activated.connect(workflow_controller.commit_sam_preview_annotation)
 
-    _ui_handles(window).sam_commit_shortcut_space = space_shortcut
-
 
 def wire_annotation_delete_shortcuts(
     window: QMainWindow,
@@ -96,10 +87,6 @@ def wire_annotation_delete_shortcuts(
     backspace_shortcut = QShortcut(QKeySequence(Qt.Key.Key_Backspace), window)
     backspace_shortcut.setContext(Qt.ShortcutContext.ApplicationShortcut)
     backspace_shortcut.activated.connect(workflow_controller.delete_selected_annotations)
-
-    ui_handles = _ui_handles(window)
-    ui_handles.annotation_delete_shortcut_delete = delete_shortcut
-    ui_handles.annotation_delete_shortcut_backspace = backspace_shortcut
 
 
 def wire_reactive_state_bindings(

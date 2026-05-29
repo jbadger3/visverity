@@ -7,8 +7,6 @@ from typing import Any
 from PySide6.QtCore import QObject, QThread
 from PySide6.QtWidgets import QProgressDialog
 
-from visverity.services.ui_handles import UIHandles
-
 
 @dataclass(slots=True)
 class AnnotationCacheRuntime:
@@ -44,7 +42,6 @@ class RuntimeDependencies:
 
     sam2_controller: Any | None = None
     sam2_controller_loading: bool = False
-    ui: UIHandles = field(default_factory=UIHandles)
     cache: AnnotationCacheRuntime = field(default_factory=AnnotationCacheRuntime)
     jobs: JobRegistry = field(default_factory=JobRegistry)
 

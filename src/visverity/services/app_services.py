@@ -25,7 +25,6 @@ from visverity.services.runtime_jobs import (
     RuntimeJobsService,
     WorkerRunner,
 )
-from visverity.services.ui_handles import UIHandles
 from visverity.ui import ui_initialization as ui_initialization_module
 from visverity.ui.lists.annotation_list_controller import AnnotationListController
 from visverity.ui.lists.category_list_controller import CategoryListController
@@ -81,7 +80,10 @@ class AppServices:
         init=False,
         repr=False,
     )
-    _ui_handles: UIHandles = field(default_factory=UIHandles, init=False, repr=False)
+    _image_list_controller: ImageListController | None = field(default=None, init=False, repr=False)
+    _categories_list_controller: CategoryListController | None = field(default=None, init=False, repr=False)
+    _modalities_list_controller: ModalityListController | None = field(default=None, init=False, repr=False)
+    _annotations_list_controller: AnnotationListController | None = field(default=None, init=False, repr=False)
     _settings_controller: SettingsController = field(default_factory=SettingsController, init=False, repr=False)
     _annotation_sync: AnnotationSyncService = field(init=False, repr=False)
     _runtime_jobs: RuntimeJobsService = field(init=False, repr=False)
@@ -182,10 +184,6 @@ class AppServices:
         return self._runtime
 
     @property
-    def ui_handles(self) -> UIHandles:
-        return self._ui_handles
-
-    @property
     def settings_controller(self) -> SettingsController:
         return self._settings_controller
 
@@ -283,13 +281,13 @@ class AppServices:
         if dispatcher is None:
             raise RuntimeError("Dispatcher not set before initializing list controllers")
 
-        self._ui_handles.image_list_controller = (
+        self._image_list_controller = (
             ui_initialization_module.create_image_list_controller(
                 self.window,
                 on_selection_changed=self._on_image_selection_changed,
             )
         )
-        self._ui_handles.categories_list_controller = (
+        self._categories_list_controller = (
             ui_initialization_module.create_categories_list_controller(
                 self.window,
                 on_visibility_changed=dispatcher.on_category_visibility_changed,
@@ -297,13 +295,13 @@ class AppServices:
                 on_color_changed=dispatcher.on_category_color_changed,
             )
         )
-        self._ui_handles.modalities_list_controller = (
+        self._modalities_list_controller = (
             ui_initialization_module.create_modalities_list_controller(
                 self.window,
                 on_visibility_changed=dispatcher.on_modality_visibility_changed,
             )
         )
-        self._ui_handles.annotations_list_controller = (
+        self._annotations_list_controller = (
             ui_initialization_module.create_annotations_list_controller(
                 self.window,
                 on_visibility_changed=dispatcher.on_annotation_visibility_changed,
@@ -312,36 +310,36 @@ class AppServices:
         )
 
     def image_list_controller(self) -> ImageListController:
-        controller = self._ui_handles.image_list_controller
+        controller = self._image_list_controller
         if controller is None:
             raise RuntimeError("Image list controller is not initialized")
         return controller
 
     def categories_list_controller(self) -> CategoryListController:
-        controller = self._ui_handles.categories_list_controller
+        controller = self._categories_list_controller
         if controller is None:
             raise RuntimeError("Categories list controller is not initialized")
         return controller
 
     def modalities_list_controller(self) -> ModalityListController:
-        controller = self._ui_handles.modalities_list_controller
+        controller = self._modalities_list_controller
         if controller is None:
             raise RuntimeError("Modalities list controller is not initialized")
         return controller
 
     def annotations_list_controller(self) -> AnnotationListController:
-        controller = self._ui_handles.annotations_list_controller
+        controller = self._annotations_list_controller
         if controller is None:
             raise RuntimeError("Annotations list controller is not initialized")
         return controller
 
     def clear_all_list_controllers(self) -> None:
-        if self._ui_handles.image_list_controller is not None:
-            self._ui_handles.image_list_controller.clear()
-        if self._ui_handles.categories_list_controller is not None:
-            self._ui_handles.categories_list_controller.clear()
-        if self._ui_handles.modalities_list_controller is not None:
-            self._ui_handles.modalities_list_controller.clear()
-        if self._ui_handles.annotations_list_controller is not None:
-            self._ui_handles.annotations_list_controller.clear()
+        if self._image_list_controller is not None:
+            self._image_list_controller.clear()
+        if self._categories_list_controller is not None:
+            self._categories_list_controller.clear()
+        if self._modalities_list_controller is not None:
+            self._modalities_list_controller.clear()
+        if self._annotations_list_controller is not None:
+            self._annotations_list_controller.clear()
 

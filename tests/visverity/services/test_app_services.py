@@ -224,10 +224,10 @@ def test_clear_all_list_controllers_calls_clear_on_cached_controllers() -> None:
     categories_controller = _Clearable("categories")
     modalities_controller = _Clearable("modalities")
     annotations_controller = _Clearable("annotations")
-    services.ui_handles.image_list_controller = image_controller
-    services.ui_handles.categories_list_controller = categories_controller
-    services.ui_handles.modalities_list_controller = modalities_controller
-    services.ui_handles.annotations_list_controller = annotations_controller
+    services._image_list_controller = image_controller
+    services._categories_list_controller = categories_controller
+    services._modalities_list_controller = modalities_controller
+    services._annotations_list_controller = annotations_controller
 
     services.clear_all_list_controllers()
 
