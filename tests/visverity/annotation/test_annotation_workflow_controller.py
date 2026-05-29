@@ -15,6 +15,7 @@ annotation workflow behavior.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 import numpy as np
@@ -29,7 +30,64 @@ from visverity.services.undo.undo_commands import (
 
 
 class _FakeWindow:
-    pass
+    def __init__(self, annotation_view: Any | None = None) -> None:
+        self._annotation_view = annotation_view
+        self.status_messages: list[tuple[str, int]] = []
+
+    def findChild(self, _child_type: Any, object_name: str) -> Any | None:
+        if object_name == "annotationView":
+            return self._annotation_view
+        return None
+
+    def statusBar(self) -> "_FakeWindow":
+        return self
+
+    def showMessage(self, message: str, timeout: int) -> None:
+        self.status_messages.append((message, timeout))
+
+
+class _FakeAnnotationView:
+    def __init__(self) -> None:
+        self.cleared = 0
+        self.images: list[Any] = []
+
+    def clear_image(self) -> None:
+        self.cleared += 1
+
+    def set_image(self, pixmap: Any) -> None:
+        self.images.append(pixmap)
+
+
+@dataclass
+class _FakeAnnotationIOController:
+    result: Any
+    image_paths: list[Path | None] = field(default_factory=list)
+
+    def load_image(self, image_path: Path | None) -> Any:
+        self.image_paths.append(image_path)
+        return self.result
+
+
+@dataclass
+class _FakeSelectedImageIOController:
+    image_result: Any
+    annotation_result: Any
+    image_info_result: Any
+    image_calls: list[Path | None] = field(default_factory=list)
+    annotation_calls: list[tuple[Any, Path]] = field(default_factory=list)
+    image_info_calls: list[tuple[Any, Path]] = field(default_factory=list)
+
+    def load_image(self, image_path: Path | None) -> Any:
+        self.image_calls.append(image_path)
+        return self.image_result
+
+    def load_annotations_for_image(self, project: Any, image_path: Path) -> Any:
+        self.annotation_calls.append((project, image_path))
+        return self.annotation_result
+
+    def load_image_info_for_image(self, project: Any, image_path: Path) -> Any:
+        self.image_info_calls.append((project, image_path))
+        return self.image_info_result
 
 
 @dataclass
@@ -73,6 +131,8 @@ def _build_controller(
     categories_selected_id: int | None = 1,
     selected_keys: list[Any] | None = None,
     find_index: int | None = 0,
+    window: _FakeWindow | None = None,
+    annotation_io_controller: Any | None = None,
 ) -> tuple[
     AnnotationWorkflowController,
     dict[str, int],
@@ -127,8 +187,10 @@ def _build_controller(
         runtime=_FakeRuntime(sam2_controller=None),
     )
 
+    target_window = window or _FakeWindow()
+
     controller = AnnotationWorkflowController(
-        _FakeWindow(),
+        target_window,
         app_state,
         categories_list_controller=_categories_list_controller,
         annotations_list_controller=_annotations_list_controller,
@@ -139,6 +201,7 @@ def _build_controller(
         update_change_annotation_category_button_state=_update_change_annotation_category_button_state,
         push_undo_command=services.undo_manager.push_command,
         sam2_controller_getter=lambda: services.runtime.sam2_controller,
+        annotation_io_controller=annotation_io_controller,
     )
     return controller, counters, callbacks_seen, services
 
@@ -267,6 +330,286 @@ def test_change_category_pushes_replace_command_on_valid_selection(monkeypatch) 
     assert command.new_selected_key == "id:1"
     assert command.old_annotations[0]["category_id"] == 1
     assert command.new_annotations[0]["category_id"] == 2
+
+
+def test_render_selected_image_sets_loaded_pixmap() -> None:
+    app_state = AppState()
+    annotation_view = _FakeAnnotationView()
+    window = _FakeWindow(annotation_view=annotation_view)
+    fake_io = _FakeAnnotationIOController(
+        result=type("ImageLoadResult", (), {"pixmap": "pixmap-1", "error": None})()
+    )
+    controller, _, _, _ = _build_controller(
+        app_state,
+        window=window,
+        annotation_io_controller=fake_io,
+    )
+
+    image_path = Path("/tmp/example.png")
+    controller.render_selected_image(image_path)
+
+    assert fake_io.image_paths == [image_path]
+    assert annotation_view.images == ["pixmap-1"]
+    assert annotation_view.cleared == 0
+    assert window.status_messages == []
+
+
+def test_render_selected_image_clears_view_and_shows_load_error() -> None:
+    app_state = AppState()
+    annotation_view = _FakeAnnotationView()
+    window = _FakeWindow(annotation_view=annotation_view)
+    fake_io = _FakeAnnotationIOController(
+        result=type(
+            "ImageLoadResult",
+            (),
+            {"pixmap": None, "error": "Unable to load image: /tmp/broken.png"},
+        )()
+    )
+    controller, _, _, _ = _build_controller(
+        app_state,
+        window=window,
+        annotation_io_controller=fake_io,
+    )
+
+    controller.render_selected_image(Path("/tmp/broken.png"))
+
+    assert annotation_view.images == []
+    assert annotation_view.cleared == 1
+    assert window.status_messages == [("Unable to load image: /tmp/broken.png", 5000)]
+
+
+def test_render_selected_image_clears_view_for_none_selection() -> None:
+    app_state = AppState()
+    annotation_view = _FakeAnnotationView()
+    window = _FakeWindow(annotation_view=annotation_view)
+    fake_io = _FakeAnnotationIOController(
+        result=type("ImageLoadResult", (), {"pixmap": None, "error": None})()
+    )
+    controller, _, _, _ = _build_controller(
+        app_state,
+        window=window,
+        annotation_io_controller=fake_io,
+    )
+
+    controller.render_selected_image(None)
+
+    assert fake_io.image_paths == [None]
+    assert annotation_view.images == []
+    assert annotation_view.cleared == 1
+    assert window.status_messages == []
+
+
+def test_load_selected_image_data_populates_state_from_io_results() -> None:
+    app_state = AppState()
+    app_state.project.current_project = object()
+    fake_io = _FakeSelectedImageIOController(
+        image_result=type("ImageLoadResult", (), {"pixmap": "pixmap-1", "error": None})(),
+        annotation_result=type(
+            "AnnotationLoadResult",
+            (),
+            {
+                "annotation_path": Path("/tmp/frame.png.json"),
+                "annotations": [{"id": 1}, {"id": 2}],
+                "error": None,
+            },
+        )(),
+        image_info_result=type(
+            "ImageInfoResult",
+            (),
+            {
+                "payload": {"asset_id": 42, "source_path": "/tmp/frame.png"},
+                "error": None,
+            },
+        )(),
+    )
+    window = _FakeWindow()
+    controller, _, _, _ = _build_controller(
+        app_state,
+        window=window,
+        annotation_io_controller=fake_io,
+    )
+
+    image_path = Path("/tmp/frame.png")
+    controller.load_selected_image_data(image_path)
+
+    assert fake_io.annotation_calls == [(app_state.project.current_project, image_path)]
+    assert fake_io.image_info_calls == [(app_state.project.current_project, image_path)]
+    assert app_state.project.selected_annotation_path == Path("/tmp/frame.png.json")
+    assert app_state.project.selected_image_annotations == [{"id": 1}, {"id": 2}]
+    assert app_state.project.selected_image_info == {"asset_id": 42, "source_path": "/tmp/frame.png"}
+    assert window.status_messages == []
+
+
+def test_load_selected_image_data_reports_errors_but_keeps_payloads() -> None:
+    app_state = AppState()
+    app_state.project.current_project = object()
+    fake_io = _FakeSelectedImageIOController(
+        image_result=type("ImageLoadResult", (), {"pixmap": None, "error": None})(),
+        annotation_result=type(
+            "AnnotationLoadResult",
+            (),
+            {
+                "annotation_path": Path("/tmp/broken.png.json"),
+                "annotations": [{"id": 7}],
+                "error": "Unable to load annotations: /tmp/broken.png.json (bad json)",
+            },
+        )(),
+        image_info_result=type(
+            "ImageInfoResult",
+            (),
+            {
+                "payload": {"asset_id": None, "source_path": "/tmp/broken.png"},
+                "error": "Unable to resolve image info for /tmp/broken.png (index error)",
+            },
+        )(),
+    )
+    window = _FakeWindow()
+    controller, _, _, _ = _build_controller(
+        app_state,
+        window=window,
+        annotation_io_controller=fake_io,
+    )
+
+    controller.load_selected_image_data(Path("/tmp/broken.png"))
+
+    assert app_state.project.selected_annotation_path == Path("/tmp/broken.png.json")
+    assert app_state.project.selected_image_annotations == [{"id": 7}]
+    assert app_state.project.selected_image_info == {"asset_id": None, "source_path": "/tmp/broken.png"}
+    assert window.status_messages == [
+        ("Unable to load annotations: /tmp/broken.png.json (bad json)", 5000),
+        ("Unable to resolve image info for /tmp/broken.png (index error)", 5000),
+    ]
+
+
+def test_load_selected_image_data_returns_early_without_selection_or_project() -> None:
+    app_state = AppState()
+    app_state.project.selected_annotation_path = Path("/tmp/old.json")
+    app_state.project.selected_image_info = {"asset_id": 9}
+    app_state.project.selected_image_annotations = [{"id": 9}]
+    fake_io = _FakeSelectedImageIOController(
+        image_result=type("ImageLoadResult", (), {"pixmap": None, "error": None})(),
+        annotation_result=object(),
+        image_info_result=object(),
+    )
+    controller, _, _, _ = _build_controller(
+        app_state,
+        annotation_io_controller=fake_io,
+    )
+
+    controller.load_selected_image_data(None)
+
+    assert fake_io.annotation_calls == []
+    assert fake_io.image_info_calls == []
+    assert app_state.project.selected_annotation_path is None
+    assert app_state.project.selected_image_info is None
+    assert app_state.project.selected_image_annotations == []
+
+
+def test_update_selected_image_resets_state_and_calls_render_refresh_load_and_queue() -> None:
+    app_state = AppState()
+    app_state.project.current_project = object()
+    app_state.selection.selected_annotation_key = "id:old"
+    app_state.project.selected_annotation_path = Path("/tmp/old.json")
+    app_state.project.selected_image_info = {"asset_id": 99}
+    app_state.project.selected_image_annotations = [{"id": 9}]
+    app_state.project.annotation_visibility = {"id:9": True}
+    app_state.project.annotation_render_entries = [{"annotation_key": "id:9"}]
+    app_state.project.annotation_render_index_by_key = {"id:9": 0}
+    app_state.sam.sam_point_prompts = [(1.0, 2.0, "pos")]
+    app_state.sam.sam_box_prompt = (0.0, 0.0, 1.0, 1.0)
+    app_state.sam.sam_current_mask = np.array([[1]], dtype=np.uint8)
+    app_state.sam.sam_current_score = 0.5
+
+    image_path = Path("/tmp/frame.png")
+    annotation_view = _FakeAnnotationView()
+    window = _FakeWindow(annotation_view=annotation_view)
+    fake_io = _FakeSelectedImageIOController(
+        image_result=type("ImageLoadResult", (), {"pixmap": "pixmap-1", "error": None})(),
+        annotation_result=type(
+            "AnnotationLoadResult",
+            (),
+            {
+                "annotation_path": Path("/tmp/frame.png.json"),
+                "annotations": [{"id": 1}],
+                "error": None,
+            },
+        )(),
+        image_info_result=type(
+            "ImageInfoResult",
+            (),
+            {
+                "payload": {"asset_id": 42},
+                "error": None,
+            },
+        )(),
+    )
+    refresh_calls: list[str] = []
+    queue_calls: list[str] = []
+
+    controller, _, _, _ = _build_controller(
+        app_state,
+        window=window,
+        annotation_io_controller=fake_io,
+    )
+
+    controller.update_selected_image(
+        image_path,
+        refresh_annotation_visibility=lambda: refresh_calls.append("refresh"),
+        queue_render_cache_rebuild=lambda: queue_calls.append("queue"),
+    )
+
+    assert app_state.selection.selected_image_path == image_path
+    assert app_state.selection.selected_annotation_key is None
+    assert app_state.project.selected_annotation_path == Path("/tmp/frame.png.json")
+    assert app_state.project.selected_image_info == {"asset_id": 42}
+    assert app_state.project.selected_image_annotations == [{"id": 1}]
+    assert app_state.project.annotation_visibility == {}
+    assert app_state.project.annotation_render_entries is None
+    assert app_state.project.annotation_render_index_by_key is None
+    assert app_state.sam.sam_point_prompts == []
+    assert app_state.sam.sam_box_prompt is None
+    assert app_state.sam.sam_current_mask is None
+    assert app_state.sam.sam_current_score is None
+    assert annotation_view.images == ["pixmap-1"]
+    assert fake_io.image_calls == [image_path]
+    assert refresh_calls == ["refresh"]
+    assert queue_calls == ["queue"]
+
+
+def test_update_selected_image_clears_view_for_none_path_and_still_runs_callbacks() -> None:
+    app_state = AppState()
+    annotation_view = _FakeAnnotationView()
+    window = _FakeWindow(annotation_view=annotation_view)
+    fake_io = _FakeSelectedImageIOController(
+        image_result=type("ImageLoadResult", (), {"pixmap": None, "error": None})(),
+        annotation_result=type(
+            "AnnotationLoadResult",
+            (),
+            {"annotation_path": Path("/tmp/unused.json"), "annotations": [], "error": None},
+        )(),
+        image_info_result=type("ImageInfoResult", (), {"payload": None, "error": None})(),
+    )
+    refresh_calls: list[str] = []
+    queue_calls: list[str] = []
+
+    controller, _, _, _ = _build_controller(
+        app_state,
+        window=window,
+        annotation_io_controller=fake_io,
+    )
+
+    controller.update_selected_image(
+        None,
+        refresh_annotation_visibility=lambda: refresh_calls.append("refresh"),
+        queue_render_cache_rebuild=lambda: queue_calls.append("queue"),
+    )
+
+    assert annotation_view.cleared == 1
+    assert fake_io.image_calls == [None]
+    assert fake_io.annotation_calls == []
+    assert fake_io.image_info_calls == []
+    assert refresh_calls == ["refresh"]
+    assert queue_calls == ["queue"]
 
 
 # -----------------------------------------------------------------------------

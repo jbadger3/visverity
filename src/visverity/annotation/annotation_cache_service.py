@@ -1,13 +1,57 @@
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
-from typing import Callable
+from typing import Any, Callable
 
 from PySide6.QtCore import QObject, Signal
 from PySide6.QtWidgets import QMainWindow
 
-from visverity.annotation.annotation import build_annotation_render_cache_from_annotations
+from visverity.annotation.shared.transform_utils import (
+    build_annotation_render_cache_from_annotations,
+    build_annotation_render_entry,
+)
 from visverity.app_state import AppState
+
+
+def rebuild_annotation_render_cache(app_state: AppState) -> list[dict[str, Any]]:
+    annotations = app_state.project.selected_image_annotations or []
+    entries, entry_by_key = build_annotation_render_cache_from_annotations(annotations)
+
+    app_state.project.annotation_render_entries = entries
+    app_state.project.annotation_render_index_by_key = entry_by_key
+    return entries
+
+
+def ensure_annotation_render_cache(
+    app_state: AppState,
+    allow_rebuild: bool = True,
+) -> list[dict[str, Any]]:
+    if app_state.project.annotation_render_entries is None or app_state.project.annotation_render_index_by_key is None:
+        if not allow_rebuild:
+            return []
+        return rebuild_annotation_render_cache(app_state)
+    return app_state.project.annotation_render_entries
+
+
+def update_cached_annotation_entry(
+    app_state: AppState,
+    annotation_key: str,
+    annotation: dict[str, Any],
+    index_1based: int,
+) -> None:
+    entries = ensure_annotation_render_cache(app_state)
+    index_map = app_state.project.annotation_render_index_by_key or {}
+    cache_index = index_map.get(annotation_key)
+    if cache_index is None or cache_index < 0 or cache_index >= len(entries):
+        rebuild_annotation_render_cache(app_state)
+        return
+
+    entries[cache_index] = build_annotation_render_entry(annotation, index_1based)
+    # Key can change if annotation id changed; keep lookup map in sync.
+    app_state.project.annotation_render_index_by_key = {
+        entry["annotation_key"]: idx
+        for idx, entry in enumerate(entries)
+    }
 
 
 class _AnnotationCacheBridge(QObject):

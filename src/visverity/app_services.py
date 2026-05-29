@@ -95,6 +95,7 @@ class AppServices:
             window=self.window,
             app_state=self.app_state,
             annotations_list_controller_getter=self.annotations_list_controller,
+            annotation_workflow_controller_getter=lambda: self._annotation_workflow_controller,
             runtime_sam2_controller_getter=lambda: self.runtime.sam2_controller,
             sam_manager_getter=lambda: self.sam_manager,
             debug_trace=self.debug_trace,
@@ -216,7 +217,10 @@ class AppServices:
         self._annotation_sync.refresh_annotation_visibility()
 
     def render_selected_image(self, image_path: Path | None) -> None:
-        annotation_controller_module.render_selected_image(self.window, image_path)
+        controller = self._annotation_workflow_controller
+        if controller is None:
+            raise RuntimeError("Annotation workflow controller is not initialized")
+        controller.render_selected_image(image_path)
 
     def update_selected_image(self, image_path: Path | None) -> None:
         self._annotation_sync.update_selected_image(image_path)

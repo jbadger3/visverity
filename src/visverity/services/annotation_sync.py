@@ -7,7 +7,7 @@ from typing import Any, Callable
 from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QMainWindow
 
-from visverity.annotation import annotation_controller as annotation_controller_module
+from visverity.annotation.annotation_cache_service import queue_annotation_render_cache_rebuild
 from visverity.app_state import AppState
 from visverity.sam.sam_manager import SAMManager
 from visverity.ui.main_window.annotation_view.annotation_view import AnnotationView
@@ -34,6 +34,7 @@ class AnnotationSyncService:
         window: QMainWindow,
         app_state: AppState,
         annotations_list_controller_getter: Callable[[], AnnotationListController],
+        annotation_workflow_controller_getter: Callable[[], Any | None],
         runtime_sam2_controller_getter: Callable[[], Any | None],
         sam_manager_getter: Callable[[], SAMManager],
         debug_trace: Callable[[str], None],
@@ -41,6 +42,7 @@ class AnnotationSyncService:
         self._window = window
         self._app_state = app_state
         self._annotations_list_controller_getter = annotations_list_controller_getter
+        self._annotation_workflow_controller_getter = annotation_workflow_controller_getter
         self._runtime_sam2_controller_getter = runtime_sam2_controller_getter
         self._sam_manager_getter = sam_manager_getter
         self._debug_trace = debug_trace
@@ -85,11 +87,10 @@ class AnnotationSyncService:
             f"selected_annotation={self._app_state.selection.selected_annotation_key!s}"
         )
         try:
-            annotation_controller_module.refresh_annotation_visibility(
-                self._window,
-                self._app_state,
-                annotations_list_controller=lambda _window: self._annotations_list_controller_getter(),
-            )
+            workflow_controller = self._annotation_workflow_controller_getter()
+            if workflow_controller is None:
+                raise RuntimeError("Annotation workflow controller must be initialized before refreshing visibility")
+            workflow_controller.refresh_annotation_visibility()
         finally:
             self._state.refresh_annotation_visibility_in_progress = False
             self._debug_trace("_refresh_annotation_visibility end")
@@ -133,17 +134,24 @@ class AnnotationSyncService:
                 )
                 annotation_view.flush_brush_session()
 
+            workflow_controller = self._annotation_workflow_controller_getter()
+            if workflow_controller is None:
+                raise RuntimeError("Annotation workflow controller must be initialized before image updates")
+
             self._debug_trace(
-                "_apply_selected_image_update calling annotation_controller._update_selected_image"
+                "_apply_selected_image_update calling workflow controller update_selected_image"
             )
-            annotation_controller_module.update_selected_image(
-                self._window,
-                self._app_state,
+            workflow_controller.update_selected_image(
                 selected_path,
-                refresh_annotation_visibility=lambda *_args: self.refresh_annotation_visibility(),
+                refresh_annotation_visibility=self.refresh_annotation_visibility,
+                queue_render_cache_rebuild=lambda: queue_annotation_render_cache_rebuild(
+                    self._window,
+                    self._app_state,
+                    lambda _window, _state: self.refresh_annotation_visibility(),
+                ),
             )
             self._debug_trace(
-                "_apply_selected_image_update finished annotation_controller._update_selected_image"
+                "_apply_selected_image_update finished workflow controller update_selected_image"
             )
 
             controller = self._runtime_sam2_controller_getter()

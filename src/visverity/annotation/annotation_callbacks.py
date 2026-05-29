@@ -8,6 +8,7 @@ from PySide6.QtWidgets import QMainWindow, QMessageBox
 
 from visverity.annotation.annotation import annotation_visibility_key, next_annotation_id
 from visverity.annotation import annotation_controller as annotation_controller_module
+from visverity.annotation.shared.transform_utils import polygon_area, polygon_bbox
 from visverity.app_state import AppState
 from visverity.services.undo.undo_commands import ReplaceImageAnnotationsCommand
 
@@ -268,7 +269,7 @@ class AnnotationCallbacks:
         if selected_category_id is None:
             return
 
-        bbox = annotation_controller_module.polygon_bbox([points])
+        bbox = polygon_bbox([points])
         if bbox is None:
             return
 
@@ -286,7 +287,7 @@ class AnnotationCallbacks:
             "category_id": int(selected_category_id),
             "segmentation": segmentation,
             "bbox": [bbox[0], bbox[1], bbox[2], bbox[3]],
-            "area": float(annotation_controller_module.polygon_area(points)),
+            "area": float(polygon_area(points)),
             "iscrowd": 0,
         }
 
