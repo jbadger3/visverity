@@ -11,11 +11,11 @@ from PySide6.QtWidgets import QListView, QMainWindow, QPushButton, QTableView
 from visverity.annotation.annotation_state_change_dispatcher import AnnotationStateChangeDispatcher
 from visverity.annotation.annotation_workflow_controller import AnnotationWorkflowController
 from visverity.app_state import AppState
-from visverity.ui.lists.annotation_list_controller import AnnotationListController
-from visverity.ui.lists.category_list_controller import CategoryListController
-from visverity.ui.lists.image_list_controller import ImageListController
-from visverity.ui.lists.modality_list_controller import ModalityListController
-from visverity.ui.lists.wiring import (
+from visverity.ui.main_window.lists.annotation_list_controller import AnnotationListController
+from visverity.ui.main_window.lists.category_list_controller import CategoryListController
+from visverity.ui.main_window.lists.image_list_controller import ImageListController
+from visverity.ui.main_window.lists.modality_list_controller import ModalityListController
+from visverity.ui.main_window.lists.lists_wiring import (
     create_annotations_list_controller,
     create_categories_list_controller,
     create_image_list_controller,
@@ -27,7 +27,7 @@ if TYPE_CHECKING:
 
 
 def create_main_window(annotation_view_type: type) -> QMainWindow:
-    ui_path = Path(__file__).resolve().parent / "main_window" / "main_window.ui"
+    ui_path = Path(__file__).resolve().parent / "main_window.ui"
     loader = QUiLoader()
     loader.registerCustomWidget(annotation_view_type)
     ui_file = QFile(str(ui_path))

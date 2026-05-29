@@ -25,10 +25,10 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 from visverity.app_support.debug_trace import is_enabled as is_debug_trace_enabled
-from visverity.ui.annotation_interaction_coordinator import AnnotationInteractionCoordinator
-from visverity.ui.annotation_interaction_context import AnnotationInteractionContext
-from visverity.ui.annotation_overlay_renderer import AnnotationOverlayRenderer
-from visverity.ui.annotation_view_modes import (
+from visverity.ui.main_window.annotation_view.annotation_interaction_coordinator import AnnotationInteractionCoordinator
+from visverity.ui.main_window.annotation_view.annotation_interaction_context import AnnotationInteractionContext
+from visverity.ui.main_window.annotation_view.annotation_overlay_renderer import AnnotationOverlayRenderer
+from visverity.ui.main_window.annotation_view.annotation_view_modes import (
     BBoxModeHandler,
     BrushModeHandler,
     EraserModeHandler,
@@ -36,7 +36,12 @@ from visverity.ui.annotation_view_modes import (
     SamModeHandler,
     SelectModeHandler,
 )
-from visverity.ui.annotation_view_overlays import EditableBBoxItem, MaskRasterBridge, SelectableMaskItem, SelectablePolygonItem
+from visverity.ui.main_window.annotation_view.annotation_view_overlays import (
+    EditableBBoxItem,
+    MaskRasterBridge,
+    SelectableMaskItem,
+    SelectablePolygonItem,
+)
 
 
 _DEBUG_TRACE_COUNTER = 0

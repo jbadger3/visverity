@@ -19,18 +19,21 @@ from visverity.annotation.annotation_workflow_controller import AnnotationWorkfl
 from visverity.annotation import category_controller as category_controller_module
 from visverity.projects import project_controller as project_controller_module
 from visverity.sam import SAMManager, SAM_MODEL_OPTIONS
-from visverity.ui.annotation_view import AnnotationView
+from visverity.ui.main_window.annotation_view.annotation_view import AnnotationView
 from visverity.ui.dialogs import NewProjectDialog
 from visverity.ui.main_window.main_window_controller import MainWindowController
-from visverity.ui.main_window.settings import settings as settings_module
+from visverity.ui.main_window.settings import settings_wiring as settings_module
 from visverity.ui.main_window.toolbar.toollbar_controller import ToolbarController
-from visverity.ui.main_window.toolbar import toolbar as main_window_toolbar_module
-from visverity.ui import ui_initialization as ui_initialization_module
+from visverity.ui.main_window.toolbar import toolbar_wiring as main_window_toolbar_module
+from visverity.ui.main_window import main_window_wiring as main_window_wiring_module
 from visverity.projects.recent_projects_controller import RecentProjectsController
 import visverity.resources.resources_rc  # noqa: F401  registers bundled Qt resources
 from visverity.app_state import AppState
 from visverity.app_support.debug_trace import configure_from_argv, is_enabled as is_debug_trace_enabled
-from visverity.ui.category_hotkeys import refresh_category_hotkeys, wire_category_hotkeys
+from visverity.ui.main_window.category_hotkeys.category_hotkeys_wiring import (
+    refresh_category_hotkeys,
+    wire_category_hotkeys,
+)
 
 
 IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".bmp", ".tif", ".tiff", ".webp"}
@@ -133,9 +136,9 @@ def _wire_main_window_actions(
         settings_module.SettingKeys.sam_model,
         str(app_state.sam.sam_model),
     )
-    ui_initialization_module.wire_sam_commit_shortcuts(window, annotation_workflow_controller)
-    ui_initialization_module.wire_annotation_delete_shortcuts(window, annotation_workflow_controller)
-    ui_initialization_module.wire_annotation_buttons(window, dispatcher, annotation_workflow_controller, services)
+    main_window_wiring_module.wire_sam_commit_shortcuts(window, annotation_workflow_controller)
+    main_window_wiring_module.wire_annotation_delete_shortcuts(window, annotation_workflow_controller)
+    main_window_wiring_module.wire_annotation_buttons(window, dispatcher, annotation_workflow_controller, services)
     category_controller_module.wire_category_buttons(
         window,
         app_state,
@@ -174,7 +177,7 @@ def _wire_annotation_view(
     annotation_view.set_eraser_size(app_state.tool.eraser_size_px)
     annotation_view.set_sam_input_mode(app_state.sam.sam_input_mode)
     annotation_view.set_sam_point_label(app_state.sam.sam_point_label)
-    ui_initialization_module.wire_reactive_state_bindings(
+    main_window_wiring_module.wire_reactive_state_bindings(
         window,
         app_state,
         annotation_view_type=AnnotationView,
@@ -294,7 +297,7 @@ def main() -> int:
     app.setProperty("app_state", app_state)
     recent_projects = RecentProjectsController()
 
-    window = ui_initialization_module.create_main_window(AnnotationView)
+    window = main_window_wiring_module.create_main_window(AnnotationView)
     main_window_toolbar_module.apply_toolbar_icons(window)
 
     _wire_application(app, window, app_state, recent_projects)

@@ -7,7 +7,7 @@ from PySide6.QtGui import QColor, QStandardItem, QStandardItemModel
 from PySide6.QtWidgets import QAbstractItemView, QColorDialog, QHeaderView, QTableView
 
 from visverity.annotation.annotation import category_id_value, category_label, default_category_color, normalize_category_color
-from visverity.ui.lists._shared import CATEGORY_COLOR_ROLE, CATEGORY_ID_ROLE, _CategorySortProxyModel
+from visverity.ui.main_window.lists._shared import CATEGORY_COLOR_ROLE, CATEGORY_ID_ROLE, _CategorySortProxyModel
 
 
 class CategoryListController:

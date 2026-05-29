@@ -6,7 +6,7 @@ from typing import Any, Protocol
 import numpy as np
 from PySide6.QtCore import Qt
 
-from visverity.ui.annotation_interaction_context import AnnotationInteractionContext
+from visverity.ui.main_window.annotation_view.annotation_interaction_context import AnnotationInteractionContext
 
 
 class _AnnotationViewModeHost(Protocol):

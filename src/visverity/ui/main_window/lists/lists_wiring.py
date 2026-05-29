@@ -7,10 +7,10 @@ from PySide6.QtWidgets import QListView, QMainWindow, QTableView
 
 from visverity.annotation.annotation_state_change_dispatcher import AnnotationStateChangeDispatcher
 from visverity.annotation.annotation_workflow_controller import AnnotationWorkflowController
-from visverity.ui.lists.annotation_list_controller import AnnotationListController
-from visverity.ui.lists.category_list_controller import CategoryListController
-from visverity.ui.lists.image_list_controller import ImageListController
-from visverity.ui.lists.modality_list_controller import ModalityListController
+from visverity.ui.main_window.lists.annotation_list_controller import AnnotationListController
+from visverity.ui.main_window.lists.category_list_controller import CategoryListController
+from visverity.ui.main_window.lists.image_list_controller import ImageListController
+from visverity.ui.main_window.lists.modality_list_controller import ModalityListController
 
 
 def create_image_list_controller(

@@ -9,7 +9,7 @@ from PySide6.QtCore import QPointF, Qt
 from PySide6.QtGui import QBrush, QColor, QFont, QImage, QPen, QPixmap, QPolygonF
 from PySide6.QtWidgets import QGraphicsScene
 
-from visverity.ui.annotation_view_overlays import (
+from visverity.ui.main_window.annotation_view.annotation_view_overlays import (
     EditableBBoxItem,
     MaskRasterBridge,
     SelectableMaskItem,

@@ -10,8 +10,8 @@ from PySide6.QtWidgets import QMainWindow
 from visverity.annotation import annotation_controller as annotation_controller_module
 from visverity.app_state import AppState
 from visverity.sam.sam_manager import SAMManager
-from visverity.ui.annotation_view import AnnotationView
-from visverity.ui.lists.annotation_list_controller import AnnotationListController
+from visverity.ui.main_window.annotation_view.annotation_view import AnnotationView
+from visverity.ui.main_window.lists.annotation_list_controller import AnnotationListController
 
 
 @dataclass(slots=True)

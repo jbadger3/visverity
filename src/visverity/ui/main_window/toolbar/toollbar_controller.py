@@ -5,7 +5,7 @@ from typing import TYPE_CHECKING, Any, Callable, ClassVar
 from PySide6.QtCore import QObject, Signal
 from PySide6.QtGui import QAction, QActionGroup
 
-from visverity.ui.annotation_view import AnnotationView
+from visverity.ui.main_window.annotation_view.annotation_view import AnnotationView
 
 if TYPE_CHECKING:
     from PySide6.QtWidgets import QMainWindow

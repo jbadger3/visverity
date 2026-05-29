@@ -25,11 +25,11 @@ from visverity.services.runtime_jobs import (
     RuntimeJobsService,
     WorkerRunner,
 )
-from visverity.ui import ui_initialization as ui_initialization_module
-from visverity.ui.lists.annotation_list_controller import AnnotationListController
-from visverity.ui.lists.category_list_controller import CategoryListController
-from visverity.ui.lists.image_list_controller import ImageListController
-from visverity.ui.lists.modality_list_controller import ModalityListController
+from visverity.ui.main_window import main_window_wiring as main_window_wiring_module
+from visverity.ui.main_window.lists.annotation_list_controller import AnnotationListController
+from visverity.ui.main_window.lists.category_list_controller import CategoryListController
+from visverity.ui.main_window.lists.image_list_controller import ImageListController
+from visverity.ui.main_window.lists.modality_list_controller import ModalityListController
 from visverity.services.undo.undo_manager import UndoManager
 
 
@@ -282,13 +282,13 @@ class AppServices:
             raise RuntimeError("Dispatcher not set before initializing list controllers")
 
         self._image_list_controller = (
-            ui_initialization_module.create_image_list_controller(
+            main_window_wiring_module.create_image_list_controller(
                 self.window,
                 on_selection_changed=self._on_image_selection_changed,
             )
         )
         self._categories_list_controller = (
-            ui_initialization_module.create_categories_list_controller(
+            main_window_wiring_module.create_categories_list_controller(
                 self.window,
                 on_visibility_changed=dispatcher.on_category_visibility_changed,
                 on_name_changed=dispatcher.on_category_name_changed,
@@ -296,13 +296,13 @@ class AppServices:
             )
         )
         self._modalities_list_controller = (
-            ui_initialization_module.create_modalities_list_controller(
+            main_window_wiring_module.create_modalities_list_controller(
                 self.window,
                 on_visibility_changed=dispatcher.on_modality_visibility_changed,
             )
         )
         self._annotations_list_controller = (
-            ui_initialization_module.create_annotations_list_controller(
+            main_window_wiring_module.create_annotations_list_controller(
                 self.window,
                 on_visibility_changed=dispatcher.on_annotation_visibility_changed,
                 on_selection_changed=dispatcher.on_annotation_selected,

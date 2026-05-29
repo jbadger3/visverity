@@ -9,7 +9,7 @@ from visverity.annotation import annotation_controller as annotation_controller_
 from visverity.annotation import category_controller as category_controller_module
 from visverity.annotation.annotation import annotation_visibility_key
 from visverity.app_state import AppState
-from visverity.ui.annotation_view import AnnotationView
+from visverity.ui.main_window.annotation_view.annotation_view import AnnotationView
 
 if TYPE_CHECKING:
     from visverity.services.app_services import AppServices
