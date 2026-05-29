@@ -17,7 +17,7 @@ from visverity.annotation.annotation_workflow_controller import AnnotationWorkfl
 from visverity.services.app_services import AppServices
 from visverity.app_state import AppState
 from visverity.ui.main_window.settings.settings_controller import SettingsController
-from visverity.ui import ui_initialization as ui_initialization_module
+from visverity.ui.main_window import main_window_wiring as main_window_wiring_module
 
 
 class _FakeWindow:
@@ -171,7 +171,7 @@ def test_initialize_list_controllers_creates_and_stores_all_controllers(monkeypa
     created: dict[str, Any] = {}
 
     monkeypatch.setattr(
-        ui_initialization_module,
+        main_window_wiring_module,
         "create_image_list_controller",
         lambda window, on_selection_changed: (
             created.setdefault("image", (window, on_selection_changed)),
@@ -179,7 +179,7 @@ def test_initialize_list_controllers_creates_and_stores_all_controllers(monkeypa
         )[1],
     )
     monkeypatch.setattr(
-        ui_initialization_module,
+        main_window_wiring_module,
         "create_categories_list_controller",
         lambda window, **kwargs: (
             created.setdefault("categories", (window, kwargs)),
@@ -187,7 +187,7 @@ def test_initialize_list_controllers_creates_and_stores_all_controllers(monkeypa
         )[1],
     )
     monkeypatch.setattr(
-        ui_initialization_module,
+        main_window_wiring_module,
         "create_modalities_list_controller",
         lambda window, **kwargs: (
             created.setdefault("modalities", (window, kwargs)),
@@ -195,7 +195,7 @@ def test_initialize_list_controllers_creates_and_stores_all_controllers(monkeypa
         )[1],
     )
     monkeypatch.setattr(
-        ui_initialization_module,
+        main_window_wiring_module,
         "create_annotations_list_controller",
         lambda window, **kwargs: (
             created.setdefault("annotations", (window, kwargs)),

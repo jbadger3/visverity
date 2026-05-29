@@ -7,12 +7,12 @@ from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import QListView, QMainWindow, QTableView, QWidget
 
-import visverity.ui.lists.category_list_controller as category_controller_module
-import visverity.ui.lists.wiring as wiring_module
-from visverity.ui.lists.annotation_list_controller import AnnotationListController
-from visverity.ui.lists.category_list_controller import CategoryListController
-from visverity.ui.lists.image_list_controller import ImageListController
-from visverity.ui.lists.modality_list_controller import ModalityListController
+import visverity.ui.main_window.lists.category_list_controller as category_controller_module
+import visverity.ui.main_window.lists.lists_wiring as wiring_module
+from visverity.ui.main_window.lists.annotation_list_controller import AnnotationListController
+from visverity.ui.main_window.lists.category_list_controller import CategoryListController
+from visverity.ui.main_window.lists.image_list_controller import ImageListController
+from visverity.ui.main_window.lists.modality_list_controller import ModalityListController
 
 
 def _ensure_app() -> None:

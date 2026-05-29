@@ -70,7 +70,7 @@ def test_window_private_state_usage_is_contained() -> None:
                 rel_path = path.relative_to(REPO_ROOT)
                 occurrences.append(f"{rel_path}:{line_no}")
 
-    assert occurrences == ["src/visverity/ui/category_hotkeys.py:181"], (
+    assert occurrences == ["src/visverity/ui/main_window/category_hotkeys/category_hotkeys_wiring.py:30"], (
         "window private-state usage changed; expected single known occurrence in "
-        f"src/visverity/ui/category_hotkeys.py:181, got: {occurrences}"
+        f"src/visverity/ui/main_window/category_hotkeys/category_hotkeys_wiring.py:30, got: {occurrences}"
     )

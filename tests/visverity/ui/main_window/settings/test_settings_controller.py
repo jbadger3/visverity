@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
-import visverity.ui.main_window.settings.settings as settings_module
+import visverity.ui.main_window.settings.settings_wiring as settings_module
 import visverity.ui.main_window.settings.settings_controller as settings_controller_module
 from visverity.ui.main_window.toolbar.toollbar_controller import ToolbarController
 from visverity.ui.main_window.settings.settings_controller import SettingsController

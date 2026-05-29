@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from PySide6.QtWidgets import QApplication, QComboBox, QMainWindow, QToolBar
 
-import visverity.ui.main_window.toolbar.toolbar as toolbar_module
+import visverity.ui.main_window.toolbar.toolbar_wiring as toolbar_module
 from visverity.app_state import AppState
 from visverity.ui.main_window.toolbar.toollbar_controller import ToolbarController
 
