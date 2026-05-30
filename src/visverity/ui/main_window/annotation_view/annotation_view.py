@@ -27,7 +27,15 @@ from PySide6.QtWidgets import (
 from visverity.app_support.debug_trace import is_enabled as is_debug_trace_enabled
 from visverity.ui.main_window.annotation_view.annotation_interaction_coordinator import AnnotationInteractionCoordinator
 from visverity.ui.main_window.annotation_view.annotation_interaction_context import AnnotationInteractionContext
-from visverity.ui.main_window.annotation_view.annotation_overlay_renderer import AnnotationOverlayRenderer
+from visverity.ui.main_window.annotation_view.annotation_overlay_renderer import (
+    AnnotationOverlayRenderer,
+    MaskRasterBridge,
+)
+from visverity.ui.main_window.annotation_view.label_primitives import (
+    BBoxQGraphicItem,
+    MaskQGraphicItem,
+    PolygonQGraphicItem,
+)
 from visverity.ui.main_window.annotation_view.annotation_view_modes import (
     BBoxModeHandler,
     BrushModeHandler,
@@ -35,12 +43,6 @@ from visverity.ui.main_window.annotation_view.annotation_view_modes import (
     PolygonModeHandler,
     SamModeHandler,
     SelectModeHandler,
-)
-from visverity.ui.main_window.annotation_view.annotation_view_overlays import (
-    EditableBBoxItem,
-    MaskRasterBridge,
-    SelectableMaskItem,
-    SelectablePolygonItem,
 )
 
 
@@ -583,9 +585,9 @@ class AnnotationView(QGraphicsView):
             if isinstance(
                 current,
                 (
-                    EditableBBoxItem,
-                    SelectablePolygonItem,
-                    SelectableMaskItem,
+                    BBoxQGraphicItem,
+                    PolygonQGraphicItem,
+                    MaskQGraphicItem,
                 ),
             ):
                 return True
@@ -598,9 +600,9 @@ class AnnotationView(QGraphicsView):
             if isinstance(
                 current,
                 (
-                    EditableBBoxItem,
-                    SelectablePolygonItem,
-                    SelectableMaskItem,
+                    BBoxQGraphicItem,
+                    PolygonQGraphicItem,
+                    MaskQGraphicItem,
                 ),
             ):
                 return current.annotation_key

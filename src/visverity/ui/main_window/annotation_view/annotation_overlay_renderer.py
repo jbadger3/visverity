@@ -5,18 +5,38 @@ from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 import numpy as np
-from PySide6.QtCore import QPointF, Qt
+from PySide6.QtCore import QObject, QPointF, Qt, Signal
 from PySide6.QtGui import QBrush, QColor, QFont, QImage, QPen, QPixmap, QPolygonF
 from PySide6.QtWidgets import QGraphicsScene
 
-from visverity.ui.main_window.annotation_view.annotation_view_overlays import (
-    EditableBBoxItem,
-    MaskRasterBridge,
-    SelectableMaskItem,
-    SelectablePolygonItem,
-    build_mask_rgba,
-    create_label_badge,
+from visverity.ui.main_window.annotation_view.label_primitives import (
+    BBoxQGraphicItem,
+    MaskQGraphicItem,
+    PolygonQGraphicItem,
 )
+from visverity.ui.main_window.annotation_view.label_primitives.item_utils import create_label_badge
+
+
+class MaskRasterBridge(QObject):
+    raster_ready = Signal(str, int, object)
+
+
+def build_mask_rgba(mask_array: np.ndarray, rgba_color: tuple[int, int, int, int]) -> np.ndarray:
+    mask_2d = mask_array
+    if mask_2d.ndim == 3:
+        mask_2d = mask_2d[:, :, 0]
+    if mask_2d.ndim != 2:
+        return np.zeros((1, 1, 4), dtype=np.uint8)
+
+    height, width = mask_2d.shape
+    rgba = np.zeros((height, width, 4), dtype=np.uint8)
+    rgba[mask_2d.astype(bool)] = [
+        int(rgba_color[0]),
+        int(rgba_color[1]),
+        int(rgba_color[2]),
+        int(rgba_color[3]),
+    ]
+    return rgba
 
 
 class AnnotationOverlayRenderer:
@@ -31,7 +51,7 @@ class AnnotationOverlayRenderer:
         self._mask_raster_bridge = mask_raster_bridge
 
         self._overlay_items: list[Any] = []
-        self._bbox_overlay_items: dict[str, EditableBBoxItem] = {}
+        self._bbox_overlay_items: dict[str, BBoxQGraphicItem] = {}
         self._bbox_overlay_state: dict[str, tuple[Any, ...]] = {}
         self._polygon_overlay_items: dict[str, list[Any]] = {}
         self._polygon_overlay_state: dict[str, tuple[Any, ...]] = {}
@@ -182,7 +202,7 @@ class AnnotationOverlayRenderer:
                 self._remove_scene_item(previous)
                 self._untrack_overlay_item(previous)
 
-            rect_item = EditableBBoxItem(
+            rect_item = BBoxQGraphicItem(
                 annotation_key=key,
                 bbox=(float(x), float(y), float(w), float(h)),
                 color=color,
@@ -299,7 +319,7 @@ class AnnotationOverlayRenderer:
                     after_all[target_index] = list(after)
                     on_polygon_changed(annotation_key, before_all, after_all)
 
-                polygon_item = SelectablePolygonItem(
+                polygon_item = PolygonQGraphicItem(
                     annotation_key=key,
                     interactive=is_select_mode,
                     on_selected=on_bbox_selected,
@@ -389,7 +409,7 @@ class AnnotationOverlayRenderer:
 
             mask_entry = self._mask_overlay_items.get(key)
             if mask_entry is None:
-                pixmap_item = SelectableMaskItem(
+                pixmap_item = MaskQGraphicItem(
                     annotation_key=key,
                     interactive=is_select_mode,
                     on_selected=on_bbox_selected,
@@ -410,7 +430,7 @@ class AnnotationOverlayRenderer:
             mask_entry["suppress_async_overwrite"] = False
 
             pixmap_item = mask_entry.get("pixmap_item")
-            if isinstance(pixmap_item, SelectableMaskItem):
+            if isinstance(pixmap_item, MaskQGraphicItem):
                 pixmap_item.set_interactive(is_select_mode)
                 if is_select_mode:
                     pixmap_item.setSelected(bool(is_selected))
