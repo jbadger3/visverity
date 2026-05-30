@@ -8,13 +8,19 @@ from pycocotools import mask as coco_mask
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import QInputDialog, QMainWindow, QMessageBox
 
-from visverity.annotation.annotation import (
-    annotation_primary_modality,
+from visverity.annotation.annotation_cache_service import ensure_annotation_render_cache
+from visverity.annotation.shared.annotation_identity import (
     annotation_visibility_key,
-    category_color_from_state,
-    ensure_annotation_render_cache,
-    mask_array_to_coco_rle,
     next_annotation_id,
+)
+from visverity.annotation.shared.annotation_modalities import (
+    annotation_primary_modality,
+)
+from visverity.annotation.shared.category_colors import (
+    category_color_from_state,
+)
+from visverity.annotation.shared.transform_utils import (
+    mask_array_to_coco_rle,
 )
 from visverity.annotation.shared.category_helpers import category_id_value, category_label
 from visverity.annotation.annotation_io_controller import AnnotationIOController

@@ -7,7 +7,7 @@ from PySide6.QtWidgets import QMainWindow
 
 from visverity.annotation import annotation_controller as annotation_controller_module
 from visverity.annotation import category_controller as category_controller_module
-from visverity.annotation.annotation import annotation_visibility_key
+from visverity.annotation.shared.annotation_identity import annotation_visibility_key
 from visverity.app_state import AppState
 from visverity.ui.main_window.annotation_view.annotation_view import AnnotationView
 
@@ -56,13 +56,7 @@ class AnnotationStateChangeDispatcher:
         self._services.refresh_annotation_visibility()
 
     def on_annotation_visibility_changed(self, annotation_key: str, visible: bool) -> None:
-        annotation_controller_module.on_annotation_visibility_changed(
-            self._window,
-            self._app_state,
-            annotation_key,
-            visible,
-        )
-        self._services.refresh_annotation_visibility()
+        self._services.annotation_sync.set_annotation_visibility(annotation_key, visible)
 
     def on_modality_visibility_changed(self, modality: str, visible: bool) -> None:
         annotation_controller_module.on_modality_visibility_changed(

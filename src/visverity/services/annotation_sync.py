@@ -71,6 +71,12 @@ class AnnotationSyncService:
 
         self.refresh_annotation_visibility()
 
+    def set_annotation_visibility(self, annotation_key: str, visible: bool) -> None:
+        annotation_visibility = self._app_state.project.annotation_visibility or {}
+        annotation_visibility[annotation_key] = visible
+        self._app_state.project.annotation_visibility = annotation_visibility
+        self.refresh_annotation_visibility()
+
     def refresh_annotation_visibility(self) -> None:
         if self._state.refresh_annotation_visibility_in_progress:
             self._debug_trace(

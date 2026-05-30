@@ -49,6 +49,14 @@ class _FakeAnnotationsListController:
 
 
 @dataclass
+class _FakeAnnotationSync:
+    visibility_calls: list[tuple[str, bool]] = field(default_factory=list)
+
+    def set_annotation_visibility(self, annotation_key: str, visible: bool) -> None:
+        self.visibility_calls.append((annotation_key, visible))
+
+
+@dataclass
 class _FakeServices:
     refresh_calls: int = 0
     update_button_calls: int = 0
@@ -56,6 +64,7 @@ class _FakeServices:
     list_controller: _FakeAnnotationsListController = field(
         default_factory=_FakeAnnotationsListController
     )
+    annotation_sync: _FakeAnnotationSync = field(default_factory=_FakeAnnotationSync)
 
     def refresh_annotation_visibility(self) -> None:
         self.refresh_calls += 1
@@ -91,31 +100,16 @@ def test_on_category_visibility_changed_calls_controller_and_refresh(monkeypatch
     assert services.refresh_calls == 1
 
 
-def test_on_annotation_visibility_changed_calls_controller_and_refresh(monkeypatch) -> None:
+def test_on_annotation_visibility_changed_routes_through_annotation_sync() -> None:
     app_state = AppState()
     services = _FakeServices()
     window = _FakeWindow()
     dispatcher = AnnotationStateChangeDispatcher(window, app_state, services)
-    calls: list[tuple[Any, AppState, str, bool]] = []
-
-    def _fake_handler(
-        target_window: Any,
-        target_app_state: AppState,
-        annotation_key: str,
-        visible: bool,
-    ) -> None:
-        calls.append((target_window, target_app_state, annotation_key, visible))
-
-    monkeypatch.setattr(
-        dispatcher_module.annotation_controller_module,
-        "on_annotation_visibility_changed",
-        _fake_handler,
-    )
 
     dispatcher.on_annotation_visibility_changed("id:42", True)
 
-    assert calls == [(window, app_state, "id:42", True)]
-    assert services.refresh_calls == 1
+    assert services.annotation_sync.visibility_calls == [("id:42", True)]
+    assert services.refresh_calls == 0
 
 
 def test_on_annotation_selected_flushes_brush_session_and_prepares_new_session(monkeypatch) -> None:

@@ -8,15 +8,22 @@ from pycocotools import mask as coco_mask
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import QMainWindow, QMessageBox
 
-from visverity.annotation.annotation import (
-    annotation_primary_modality,
-    annotation_visibility_key,
-    mask_array_to_coco_rle,
-    next_annotation_id,
+from visverity.annotation.annotation_cache_service import (
     rebuild_annotation_render_cache,
     update_cached_annotation_entry,
 )
-from visverity.annotation.shared.transform_utils import polygon_area, polygon_bbox
+from visverity.annotation.shared.annotation_identity import (
+    annotation_visibility_key,
+    next_annotation_id,
+)
+from visverity.annotation.shared.annotation_modalities import (
+    annotation_primary_modality,
+)
+from visverity.annotation.shared.transform_utils import (
+    mask_array_to_coco_rle,
+    polygon_area,
+    polygon_bbox,
+)
 from visverity.app_support.debug_trace import is_enabled as is_debug_trace_enabled
 from visverity.app_state import AppState
 from visverity.services.undo.undo_commands import (
@@ -36,18 +43,6 @@ def _debug_trace(message: str) -> None:
     global _DEBUG_TRACE_COUNTER
     _DEBUG_TRACE_COUNTER += 1
     print(f"[TRACE annoctl {_DEBUG_TRACE_COUNTER:05d}] {message}", flush=True)
-
-
-def on_annotation_visibility_changed(
-    window: QMainWindow,
-    app_state: AppState,
-    annotation_key: str,
-    visible: bool,
-) -> None:
-    del window
-    annotation_visibility = app_state.project.annotation_visibility or {}
-    annotation_visibility[annotation_key] = visible
-    app_state.project.annotation_visibility = annotation_visibility
 
 
 def set_modalities_in_state(

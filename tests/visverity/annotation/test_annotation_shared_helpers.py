@@ -1,9 +1,9 @@
 from __future__ import annotations
 
-from visverity.annotation import annotation as annotation_facade
 from visverity.annotation.shared import annotation_identity
 from visverity.annotation.shared import annotation_modalities
 from visverity.annotation.shared import category_colors
+from visverity.annotation.shared import category_helpers
 from visverity.app_state import AppState
 
 
@@ -15,20 +15,13 @@ def test_identity_helpers_match_facade_behavior() -> None:
     assert annotation_identity.annotation_visibility_key(payload_numeric, 7) == "id:42"
     assert annotation_identity.annotation_visibility_key(payload_string, 7) == "id:xyz"
     assert annotation_identity.annotation_visibility_key(payload_bool, 7) == "row:7"
-    assert annotation_identity.annotation_visibility_key(payload_numeric, 7) == (
-        annotation_facade.annotation_visibility_key(payload_numeric, 7)
-    )
 
     assert annotation_identity._annotation_id_value(payload_numeric, 7) == "42"
     assert annotation_identity._annotation_id_value(payload_string, 7) == "xyz"
     assert annotation_identity._annotation_id_value(payload_bool, 7) == "7"
-    assert annotation_identity._annotation_id_value(payload_numeric, 7) == (
-        annotation_facade._annotation_id_value(payload_numeric, 7)
-    )
 
     annotations = [{"id": "3"}, {"id": 9}, {"id": True}, {"id": "bad"}, "ignore"]
     assert annotation_identity.next_annotation_id(annotations) == 10
-    assert annotation_identity.next_annotation_id(annotations) == annotation_facade.next_annotation_id(annotations)
 
 
 def test_modality_helpers_match_facade_behavior() -> None:
@@ -48,9 +41,6 @@ def test_modality_helpers_match_facade_behavior() -> None:
 
     assert annotation_modalities.get_annotation_modalities(mask_annotation) == ["Segmentation (mask)"]
     assert annotation_modalities.get_annotation_modalities({}) == []
-    assert annotation_modalities.get_annotation_modalities(mask_annotation) == (
-        annotation_facade.get_annotation_modalities(mask_annotation)
-    )
 
     assert annotation_modalities._annotation_type(poly_annotation) == "segmentation (poly)"
     assert annotation_modalities._annotation_display_modality(bbox_annotation) == "Bounding Box"
@@ -58,18 +48,6 @@ def test_modality_helpers_match_facade_behavior() -> None:
         bbox_annotation,
         {"Bounding Box": False},
     ) is False
-
-    assert annotation_modalities._annotation_type(poly_annotation) == annotation_facade._annotation_type(poly_annotation)
-    assert annotation_modalities._annotation_display_modality(bbox_annotation) == (
-        annotation_facade._annotation_display_modality(bbox_annotation)
-    )
-    assert annotation_modalities._annotation_is_visible_by_modalities(
-        bbox_annotation,
-        {"Bounding Box": False},
-    ) == annotation_facade._annotation_is_visible_by_modalities(
-        bbox_annotation,
-        {"Bounding Box": False},
-    )
 
 
 def test_category_color_helpers_match_facade_behavior() -> None:
@@ -85,12 +63,10 @@ def test_category_color_helpers_match_facade_behavior() -> None:
     assert parsed_state_color.name().upper() == "#12AB34"
     assert parsed_state_color.alpha() == 220
 
-    assert category_colors.default_category_color(3).name().upper() == (
-        annotation_facade.default_category_color(3).name().upper()
-    )
-    assert category_colors.normalize_category_color("  #00ff00 ", 3) == (
-        annotation_facade.normalize_category_color("  #00ff00 ", 3)
-    )
-    assert category_colors.category_color_from_state(app_state, 3).name().upper() == (
-        annotation_facade.category_color_from_state(app_state, 3).name().upper()
-    )
+
+def test_category_helpers_behave_as_expected() -> None:
+    assert category_helpers.category_id_value({"id": 5}) == 5
+    assert category_helpers.category_id_value({"id": " 12 "}) == 12
+    assert category_helpers.category_id_value({"id": True}) is None
+    assert category_helpers.category_label({"name": " Person "}, 9) == "Person"
+    assert category_helpers.category_label({}, 9) == "Category 9"

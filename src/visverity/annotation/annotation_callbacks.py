@@ -6,8 +6,8 @@ from typing import Any
 import numpy as np
 from PySide6.QtWidgets import QMainWindow, QMessageBox
 
-from visverity.annotation.annotation import annotation_visibility_key, next_annotation_id
 from visverity.annotation import annotation_controller as annotation_controller_module
+from visverity.annotation.shared.annotation_identity import annotation_visibility_key, next_annotation_id
 from visverity.annotation.shared.transform_utils import polygon_area, polygon_bbox
 from visverity.app_state import AppState
 from visverity.services.undo.undo_commands import ReplaceImageAnnotationsCommand
