@@ -24,9 +24,16 @@ from PySide6.QtWidgets import (
     QGraphicsView,
     QWidget,
 )
+from visverity.annotation.bbox import BBoxModeHandler
+from visverity.annotation.brush import BrushModeHandler
+from visverity.annotation.eraser import EraserModeHandler
+from visverity.annotation.polygon import PolygonModeHandler
+from visverity.annotation.sam import SamModeHandler
+from visverity.annotation.shared import AnnotationInteractionContext
+from visverity.annotation.shared import AnnotationInteractionCoordinator
+from visverity.annotation.shared import PanZoomModeHandler
+from visverity.annotation.shared import SelectModeHandler
 from visverity.app_support.debug_trace import is_enabled as is_debug_trace_enabled
-from visverity.ui.main_window.annotation_view.annotation_interaction_coordinator import AnnotationInteractionCoordinator
-from visverity.ui.main_window.annotation_view.annotation_interaction_context import AnnotationInteractionContext
 from visverity.ui.main_window.annotation_view.annotation_overlay_renderer import (
     AnnotationOverlayRenderer,
     MaskRasterBridge,
@@ -35,14 +42,6 @@ from visverity.ui.main_window.annotation_view.label_primitives import (
     BBoxQGraphicItem,
     MaskQGraphicItem,
     PolygonQGraphicItem,
-)
-from visverity.ui.main_window.annotation_view.annotation_view_modes import (
-    BBoxModeHandler,
-    BrushModeHandler,
-    EraserModeHandler,
-    PolygonModeHandler,
-    SamModeHandler,
-    SelectModeHandler,
 )
 
 
@@ -100,6 +99,7 @@ class AnnotationView(QGraphicsView):
         self._interaction_coordinator = AnnotationInteractionCoordinator(self)
         self._mask_raster_bridge.raster_ready.connect(self._overlay_renderer.on_mask_raster_ready)
         self._mode_handlers = {
+            "pan_zoom": PanZoomModeHandler(),
             "select": SelectModeHandler(debug_trace=_debug_trace),
             "bbox": BBoxModeHandler(),
             "polygon": PolygonModeHandler(),
