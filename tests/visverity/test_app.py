@@ -44,6 +44,7 @@ class _FakeAnnotationView:
         self.sam_input_mode: str | None = None
         self.sam_point_label: str | None = None
         self.annotation_callbacks: dict[str, Any] | None = None
+        self.view_controller: Any = None
 
     def set_brush_size(self, value: int) -> None:
         self.brush_size = value
@@ -59,6 +60,9 @@ class _FakeAnnotationView:
 
     def set_annotation_callbacks(self, **callbacks: Any) -> None:
         self.annotation_callbacks = callbacks
+
+    def set_view_controller(self, controller: Any) -> None:
+        self.view_controller = controller
 
 
 class _FakeWindow:
@@ -99,6 +103,27 @@ class _FakeDispatcher:
 
 
 class _FakeWorkflowController:
+    def configure_interaction_adapters(self, **_kwargs: Any) -> None:
+        return None
+
+    def on_bbox_prompt(self, *_args: Any, **_kwargs: Any) -> None:
+        return None
+
+    def on_polygon_draw_start(self) -> bool:
+        return True
+
+    def on_polygon_prompt(self, *_args: Any, **_kwargs: Any) -> None:
+        return None
+
+    def on_sam_point_prompt(self, *_args: Any, **_kwargs: Any) -> None:
+        return None
+
+    def on_sam_box_prompt(self, *_args: Any, **_kwargs: Any) -> None:
+        return None
+
+    def on_sam_reset_requested(self) -> None:
+        return None
+
     def change_selected_annotation_category(self) -> None:
         return None
 
@@ -204,6 +229,7 @@ class _FakeAppServices:
         self.annotation_sync = SimpleNamespace(on_tool_mode_changed=lambda *_args, **_kwargs: None)
         self._sam_manager = _FakeSAMManager()
         self._annotation_workflow_controller: Any = None
+        self._view_controller: Any = None
         _FakeAppServices.latest = self
 
     def _increment_clear_all_calls(self) -> None:
@@ -236,6 +262,12 @@ class _FakeAppServices:
     def initialize_list_controllers(self, *, dispatcher: Any) -> None:
         self.initialize_list_controllers_dispatcher = dispatcher
         self.initialize_list_controllers_called += 1
+
+    def create_annotation_view_controller(self, annotation_view: Any) -> Any:
+        self._view_controller = SimpleNamespace(
+            annotation_view=annotation_view,
+        )
+        return self._view_controller
 
     def initialize(self, *, workflow_controller_factory: Any, undo_limit: int = 100) -> None:
         del undo_limit

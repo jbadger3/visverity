@@ -2,8 +2,10 @@ from __future__ import annotations
 
 from typing import Any
 
+from visverity.annotation.shared.tool_mode_handler import ToolModeHandler
 
-class PanZoomModeHandler:
+
+class PanZoomModeHandler(ToolModeHandler):
     def on_mouse_press(self, view: Any, event: Any) -> bool:
         del view, event
         return False
@@ -19,3 +21,6 @@ class PanZoomModeHandler:
     def on_key_press(self, view: Any, event: Any) -> bool:
         del view, event
         return False
+
+    def cleanup(self, view: Any) -> None:
+        del view

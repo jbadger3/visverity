@@ -5,8 +5,10 @@ from typing import Any
 
 from PySide6.QtCore import Qt
 
+from visverity.annotation.shared.tool_mode_handler import ToolModeHandler
 
-class SelectModeHandler:
+
+class SelectModeHandler(ToolModeHandler):
     def __init__(self, *, debug_trace: Callable[[str], None]) -> None:
         self._debug_trace = debug_trace
 
@@ -14,8 +16,7 @@ class SelectModeHandler:
         if event.button() != Qt.MouseButton.LeftButton:
             return False
 
-        context = view._interaction
-        context.suppress_select_release_once = False
+        view._suppress_select_release_once = False
         modifiers = event.modifiers()
         has_multi = bool(modifiers & (Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.ShiftModifier))
         if has_multi:
@@ -29,13 +30,13 @@ class SelectModeHandler:
         if clicked_key is None:
             self._debug_trace("mousePressEvent(select) -> clear selection")
             view._schedule_annotation_selected(None, modifiers)
-            context.suppress_select_release_once = True
+            view._suppress_select_release_once = True
             event.accept()
             return True
         if not view._is_selectable_annotation_item(clicked_item):
             self._debug_trace("mousePressEvent(select) non-selectable child -> select owning annotation")
             view._schedule_annotation_selected(clicked_key, modifiers)
-            context.suppress_select_release_once = True
+            view._suppress_select_release_once = True
             event.accept()
             return True
 
@@ -45,11 +46,21 @@ class SelectModeHandler:
         if event.button() != Qt.MouseButton.LeftButton:
             return False
 
-        context = view._interaction
-        if not context.suppress_select_release_once:
+        if not view._suppress_select_release_once:
             return False
 
         self._debug_trace("mouseReleaseEvent(select) suppressed due to pre-handled click")
-        context.suppress_select_release_once = False
+        view._suppress_select_release_once = False
         event.accept()
         return True
+
+    def on_mouse_move(self, view: Any, event: Any) -> bool:
+        del view, event
+        return False
+
+    def on_key_press(self, view: Any, event: Any) -> bool:
+        del view, event
+        return False
+
+    def cleanup(self, view: Any) -> None:
+        del view

@@ -167,6 +167,9 @@ def _wire_annotation_view(
     if annotation_view is None:
         return
 
+    view_controller = services.create_annotation_view_controller(annotation_view)
+    annotation_view.set_view_controller(view_controller)
+
     can_edit_mask = partial(annotation_callbacks.allow_mask_tool_action, show_popup=True)
 
     def _reset_sam_preview_and_refresh() -> None:
@@ -183,6 +186,16 @@ def _wire_annotation_view(
         annotation_view_type=AnnotationView,
         refresh_annotation_visibility=services.refresh_annotation_visibility,
     )
+
+    annotation_workflow_controller.configure_interaction_adapters(
+        on_bbox_prompt=annotation_callbacks.on_bbox_prompt,
+        on_polygon_draw_start=annotation_callbacks.on_polygon_draw_start,
+        on_polygon_prompt=annotation_callbacks.on_polygon_prompt,
+        on_sam_point_prompt=sam_manager.add_point_prompt,
+        on_sam_box_prompt=sam_manager.add_box_prompt,
+        on_sam_reset_requested=_reset_sam_preview_and_refresh,
+    )
+
     annotation_view.set_annotation_callbacks(
         on_bbox_selected=dispatcher.on_overlay_annotation_clicked,
         on_bbox_changed=annotation_callbacks.on_bbox_geometry_changed,
@@ -190,13 +203,13 @@ def _wire_annotation_view(
         can_edit_mask=can_edit_mask,
         on_mask_brushed=annotation_callbacks.on_mask_brushed,
         on_mask_erased=annotation_callbacks.on_mask_erased,
-        on_bbox_prompt=annotation_callbacks.on_bbox_prompt,
-        on_polygon_draw_start=annotation_callbacks.on_polygon_draw_start,
-        on_polygon_prompt=annotation_callbacks.on_polygon_prompt,
-        on_sam_point_prompt=sam_manager.add_point_prompt,
-        on_sam_box_prompt=sam_manager.add_box_prompt,
+        on_bbox_prompt=annotation_workflow_controller.on_bbox_prompt,
+        on_polygon_draw_start=annotation_workflow_controller.on_polygon_draw_start,
+        on_polygon_prompt=annotation_workflow_controller.on_polygon_prompt,
+        on_sam_point_prompt=annotation_workflow_controller.on_sam_point_prompt,
+        on_sam_box_prompt=annotation_workflow_controller.on_sam_box_prompt,
         on_sam_commit_requested=annotation_workflow_controller.commit_sam_preview_annotation,
-        on_sam_reset_requested=_reset_sam_preview_and_refresh,
+        on_sam_reset_requested=annotation_workflow_controller.on_sam_reset_requested,
     )
 
 

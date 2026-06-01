@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (
 from visverity.annotation import annotation_controller as annotation_controller_module
 from visverity.annotation import category_controller as category_controller_module
 from visverity.annotation.annotation_workflow_controller import AnnotationWorkflowController
+from visverity.annotation.shared import AnnotationViewController
 from visverity.app_state import AppState
 from visverity.projects.recent_projects_controller import RecentProjectsController
 from visverity.sam import SAMManager
@@ -87,6 +88,7 @@ class AppServices:
     _settings_controller: SettingsController = field(default_factory=SettingsController, init=False, repr=False)
     _annotation_sync: AnnotationSyncService = field(init=False, repr=False)
     _runtime_jobs: RuntimeJobsService = field(init=False, repr=False)
+    _view_controller: AnnotationViewController | None = field(default=None, init=False, repr=False)
     _debug_trace_callback: Callable[[str], None] | None = field(default=None, init=False, repr=False)
     _refresh_category_hotkeys_callback: Callable[[], None] | None = field(default=None, init=False, repr=False)
 
@@ -179,6 +181,18 @@ class AppServices:
     @property
     def annotation_sync(self) -> AnnotationSyncService:
         return self._annotation_sync
+
+    @property
+    def view_controller(self) -> AnnotationViewController:
+        controller = self._view_controller
+        if controller is None:
+            raise RuntimeError("Annotation view controller is not initialized")
+        return controller
+
+    def create_annotation_view_controller(self, annotation_view: Any) -> AnnotationViewController:
+        controller = AnnotationViewController(annotation_view)
+        self._view_controller = controller
+        return controller
 
     @property
     def runtime(self) -> RuntimeDependencies:

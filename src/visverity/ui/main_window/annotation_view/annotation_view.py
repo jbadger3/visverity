@@ -19,20 +19,11 @@ from PySide6.QtWidgets import (
     QApplication,
     QGraphicsItem,
     QGraphicsPathItem,
-    QGraphicsRectItem,
     QGraphicsScene,
     QGraphicsView,
     QWidget,
 )
-from visverity.annotation.bbox import BBoxModeHandler
-from visverity.annotation.brush import BrushModeHandler
-from visverity.annotation.eraser import EraserModeHandler
-from visverity.annotation.polygon import PolygonModeHandler
-from visverity.annotation.sam import SamModeHandler
-from visverity.annotation.shared import AnnotationInteractionContext
-from visverity.annotation.shared import AnnotationInteractionCoordinator
-from visverity.annotation.shared import PanZoomModeHandler
-from visverity.annotation.shared import SelectModeHandler
+from visverity.annotation.shared import AnnotationViewController
 from visverity.app_support.debug_trace import is_enabled as is_debug_trace_enabled
 from visverity.ui.main_window.annotation_view.annotation_overlay_renderer import (
     AnnotationOverlayRenderer,
@@ -64,13 +55,10 @@ class AnnotationView(QGraphicsView):
         self._scene = QGraphicsScene(self)
         self._pixmap_item = None
         self._manual_zoom = False
-        self._interaction = AnnotationInteractionContext()
-        self._tool_mode = self._interaction.mode
+        self._default_tool_mode = "pan_zoom"
+        self._suppress_select_release_once = False
         self._brush_size_px = 24
         self._eraser_size_px = 24
-        self._sam_input_mode = "point"
-        self._sam_point_label = "pos"
-        self._box_preview_item: QGraphicsRectItem | None = None
         self._polygon_preview_item: QGraphicsPathItem | None = None
         self._on_bbox_selected: Callable[[str | None, Qt.KeyboardModifier], None] | None = None
         self._on_bbox_changed: Callable[
@@ -96,17 +84,9 @@ class AnnotationView(QGraphicsView):
             self._mask_raster_executor,
             self._mask_raster_bridge,
         )
-        self._interaction_coordinator = AnnotationInteractionCoordinator(self)
+        self._scene_items: dict[str, QGraphicsItem] = {}
+        self._view_controller: AnnotationViewController | None = None
         self._mask_raster_bridge.raster_ready.connect(self._overlay_renderer.on_mask_raster_ready)
-        self._mode_handlers = {
-            "pan_zoom": PanZoomModeHandler(),
-            "select": SelectModeHandler(debug_trace=_debug_trace),
-            "bbox": BBoxModeHandler(),
-            "polygon": PolygonModeHandler(),
-            "sam": SamModeHandler(),
-            "brush": BrushModeHandler(),
-            "eraser": EraserModeHandler(),
-        }
 
         self.setScene(self._scene)
         self.setRenderHint(QPainter.RenderHint.Antialiasing)
@@ -114,127 +94,26 @@ class AnnotationView(QGraphicsView):
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.setTransformationAnchor(QGraphicsView.ViewportAnchor.AnchorUnderMouse)
         self.setResizeAnchor(QGraphicsView.ViewportAnchor.AnchorViewCenter)
-        self.set_tool_mode(self._tool_mode)
+        self.set_tool_mode(self._default_tool_mode)
 
-    @property
-    def _box_drag_active(self) -> bool:
-        return bool(self._interaction.box_drag_active)
+    def set_view_controller(self, controller: AnnotationViewController) -> None:
+        self._view_controller = controller
+        controller.set_tool_mode(self._default_tool_mode)
 
-    @_box_drag_active.setter
-    def _box_drag_active(self, value: bool) -> None:
-        self._interaction.box_drag_active = bool(value)
+    def _current_tool_mode(self) -> str:
+        controller = self._view_controller
+        if controller is None:
+            return self._default_tool_mode
+        return controller.tool_mode
 
-    @property
-    def _box_drag_start(self):
-        return self._interaction.box_drag_start
+    def _require_view_controller(self) -> AnnotationViewController:
+        controller = self._view_controller
+        if controller is None:
+            raise RuntimeError("Annotation view controller is not configured")
+        return controller
 
-    @_box_drag_start.setter
-    def _box_drag_start(self, value) -> None:
-        self._interaction.box_drag_start = value
-
-    @property
-    def _box_drag_current(self):
-        return self._interaction.box_drag_current
-
-    @_box_drag_current.setter
-    def _box_drag_current(self, value) -> None:
-        self._interaction.box_drag_current = value
-
-    @property
-    def _polygon_draw_points(self) -> list[QPointF]:
-        return self._interaction.polygon_draw_points
-
-    @_polygon_draw_points.setter
-    def _polygon_draw_points(self, value: list[QPointF]) -> None:
-        self._interaction.polygon_draw_points = list(value)
-
-    @property
-    def _polygon_hover_point(self):
-        return self._interaction.polygon_hover_point
-
-    @_polygon_hover_point.setter
-    def _polygon_hover_point(self, value) -> None:
-        self._interaction.polygon_hover_point = value
-
-    @property
-    def _brush_drag_active(self) -> bool:
-        return bool(self._interaction.brush_drag_active)
-
-    @_brush_drag_active.setter
-    def _brush_drag_active(self, value: bool) -> None:
-        self._interaction.brush_drag_active = bool(value)
-
-    @property
-    def _brush_session_key(self) -> str | None:
-        return self._interaction.brush_session_key
-
-    @_brush_session_key.setter
-    def _brush_session_key(self, value: str | None) -> None:
-        self._interaction.brush_session_key = value
-
-    @property
-    def _brush_session_before_mask(self) -> np.ndarray | None:
-        return self._interaction.brush_session_before_mask
-
-    @_brush_session_before_mask.setter
-    def _brush_session_before_mask(self, value: np.ndarray | None) -> None:
-        self._interaction.brush_session_before_mask = value
-
-    @property
-    def _brush_session_mask(self) -> np.ndarray | None:
-        return self._interaction.brush_session_mask
-
-    @_brush_session_mask.setter
-    def _brush_session_mask(self, value: np.ndarray | None) -> None:
-        self._interaction.brush_session_mask = value
-
-    @property
-    def _brush_session_dirty(self) -> bool:
-        return bool(self._interaction.brush_session_dirty)
-
-    @_brush_session_dirty.setter
-    def _brush_session_dirty(self, value: bool) -> None:
-        self._interaction.brush_session_dirty = bool(value)
-
-    @property
-    def _eraser_drag_active(self) -> bool:
-        return bool(self._interaction.eraser_drag_active)
-
-    @_eraser_drag_active.setter
-    def _eraser_drag_active(self, value: bool) -> None:
-        self._interaction.eraser_drag_active = bool(value)
-
-    @property
-    def _eraser_drag_key(self) -> str | None:
-        return self._interaction.eraser_drag_key
-
-    @_eraser_drag_key.setter
-    def _eraser_drag_key(self, value: str | None) -> None:
-        self._interaction.eraser_drag_key = value
-
-    @property
-    def _eraser_last_scene_pos(self):
-        return self._interaction.eraser_last_scene_pos
-
-    @_eraser_last_scene_pos.setter
-    def _eraser_last_scene_pos(self, value) -> None:
-        self._interaction.eraser_last_scene_pos = value
-
-    @property
-    def _eraser_before_mask(self) -> np.ndarray | None:
-        return self._interaction.eraser_before_mask
-
-    @_eraser_before_mask.setter
-    def _eraser_before_mask(self, value: np.ndarray | None) -> None:
-        self._interaction.eraser_before_mask = value
-
-    @property
-    def _eraser_work_mask(self) -> np.ndarray | None:
-        return self._interaction.eraser_work_mask
-
-    @_eraser_work_mask.setter
-    def _eraser_work_mask(self, value: np.ndarray | None) -> None:
-        self._interaction.eraser_work_mask = value
+    def _reset_runtime_state(self) -> None:
+        self._suppress_select_release_once = False
 
     def _build_circle_cursor(self, diameter: int, fill_alpha: int) -> QCursor:
         diameter = max(1, int(diameter))
@@ -315,7 +194,9 @@ class AnnotationView(QGraphicsView):
             float(diameter),
         )
 
-        is_negative = self._sam_point_label == "neg"
+        controller = self._view_controller
+        point_label = controller.sam_point_label() if controller is not None else "pos"
+        is_negative = point_label == "neg"
         fill_color = QColor(215, 53, 63, 220) if is_negative else QColor(26, 166, 76, 220)
         symbol = "-" if is_negative else "+"
 
@@ -363,7 +244,7 @@ class AnnotationView(QGraphicsView):
         return QCursor(pixmap, hot, hot)
 
     def _refresh_cursor_for_mode(self) -> None:
-        mode = self._tool_mode
+        mode = self._current_tool_mode()
         if mode == "pan_zoom":
             self.setDragMode(QGraphicsView.DragMode.ScrollHandDrag)
             self.setCursor(Qt.CursorShape.OpenHandCursor)
@@ -380,55 +261,67 @@ class AnnotationView(QGraphicsView):
             self.setCursor(self._build_sam_box_cursor())
         elif mode == "polygon":
             self.setCursor(self._build_sam_box_cursor())
-        elif mode == "sam" and self._sam_input_mode == "point":
+        elif mode == "sam" and (
+            self._view_controller.sam_input_mode() if self._view_controller is not None else "point"
+        ) == "point":
             self.setCursor(self._build_sam_point_cursor())
-        elif mode == "sam" and self._sam_input_mode == "box":
+        elif mode == "sam" and (
+            self._view_controller.sam_input_mode() if self._view_controller is not None else "point"
+        ) == "box":
             self.setCursor(self._build_sam_box_cursor())
         else:
             self.unsetCursor()
 
     def set_brush_size(self, size_px: int) -> None:
         self._brush_size_px = max(4, int(size_px))
-        if self._tool_mode == "brush":
+        if self._current_tool_mode() == "brush":
             self.setCursor(self._build_brush_cursor())
 
     def set_eraser_size(self, size_px: int) -> None:
         self._eraser_size_px = max(4, int(size_px))
-        if self._tool_mode == "eraser":
+        if self._current_tool_mode() == "eraser":
             self.setCursor(self._build_eraser_cursor())
 
     def set_sam_input_mode(self, mode: str) -> None:
-        self._sam_input_mode = "box" if mode == "box" else "point"
+        controller = self._view_controller
+        if controller is not None:
+            controller.set_sam_input_mode(mode)
         self._refresh_cursor_for_mode()
 
     def set_sam_point_label(self, label: str) -> None:
-        self._sam_point_label = "neg" if label == "neg" else "pos"
+        controller = self._view_controller
+        if controller is not None:
+            controller.set_sam_point_label(label)
         self._refresh_cursor_for_mode()
 
     def _scene_mask_shape(self) -> tuple[int, int] | None:
-        return self._interaction_coordinator.scene_mask_shape()
+        return self._require_view_controller().scene_mask_shape()
 
     def _mask_to_canvas(self, mask_array: np.ndarray) -> np.ndarray:
-        return self._interaction_coordinator.mask_to_canvas(mask_array)
+        return self._require_view_controller().mask_to_canvas(mask_array)
 
     def _mask_with_origin_to_canvas(
         self,
         mask_array: np.ndarray,
         origin: tuple[float, float] | None,
     ) -> np.ndarray:
-        return self._interaction_coordinator.mask_with_origin_to_canvas(mask_array, origin)
-
-    def _ensure_brush_session(self, annotation_key: str | None) -> bool:
-        return self._interaction_coordinator.ensure_brush_session(annotation_key)
+        return self._require_view_controller().mask_with_origin_to_canvas(mask_array, origin)
 
     def flush_brush_session(self) -> None:
-        self._interaction_coordinator.flush_brush_session()
+        controller = self._view_controller
+        if controller is not None:
+            controller.flush_brush_session()
 
     def prepare_brush_session(self, annotation_key: str | None) -> None:
-        self._interaction_coordinator.prepare_brush_session(annotation_key)
+        controller = self._view_controller
+        if controller is not None:
+            controller.prepare_brush_session(annotation_key)
 
     def is_brush_drag_active(self) -> bool:
-        return self._interaction_coordinator.is_brush_drag_active()
+        controller = self._view_controller
+        if controller is None:
+            return False
+        return controller.is_brush_drag_active()
 
     def _schedule_annotation_selected(
         self,
@@ -444,13 +337,19 @@ class AnnotationView(QGraphicsView):
         )
         callback(annotation_key, modifiers)
 
+    def _cleanup_mode_handlers(self) -> None:
+        controller = self._view_controller
+        if controller is None:
+            return
+        controller.cleanup_mode_handlers()
+
     def clear_image(self) -> None:
         _debug_trace("clear_image start")
+        self._cleanup_mode_handlers()
         self._replace_scene()
         self._pixmap_item = None
         self._overlay_renderer.reset_state()
-        self._interaction.reset_runtime_state()
-        self._box_preview_item = None
+        self._reset_runtime_state()
         self._polygon_preview_item = None
         self._manual_zoom = False
         self.resetTransform()
@@ -460,11 +359,11 @@ class AnnotationView(QGraphicsView):
         _debug_trace(
             f"set_image start width={pixmap.width()} height={pixmap.height()}"
         )
+        self._cleanup_mode_handlers()
         self._replace_scene()
         self._pixmap_item = self._scene.addPixmap(pixmap)
         self._overlay_renderer.reset_state()
-        self._interaction.reset_runtime_state()
-        self._box_preview_item = None
+        self._reset_runtime_state()
         self._polygon_preview_item = None
         self._scene.setSceneRect(0, 0, pixmap.width(), pixmap.height())
         self._manual_zoom = False
@@ -474,9 +373,9 @@ class AnnotationView(QGraphicsView):
 
     def clear_overlays(self) -> None:
         _debug_trace("clear_overlays start")
+        self._cleanup_mode_handlers()
         self._overlay_renderer.clear_overlays()
-        self._interaction.reset_runtime_state()
-        self._clear_box_preview()
+        self._reset_runtime_state()
         self._clear_polygon_preview()
         _debug_trace("clear_overlays end")
 
@@ -486,7 +385,39 @@ class AnnotationView(QGraphicsView):
         except Exception:
             pass
 
+    def set_scene_item(self, key: str, item: QGraphicsItem) -> QGraphicsItem:
+        existing = self._scene_items.get(key)
+        if existing is not None and existing is not item:
+            self._remove_scene_item(existing)
+
+        owner_scene = item.scene() if hasattr(item, "scene") else None
+        if owner_scene is not None and owner_scene is not self._scene:
+            owner_scene.removeItem(item)
+        if item.scene() is not self._scene:
+            self._scene.addItem(item)
+
+        self._scene_items[key] = item
+        return item
+
+    def update_scene_item(self, key: str, updater: Callable[[QGraphicsItem], None]) -> QGraphicsItem | None:
+        item = self._scene_items.get(key)
+        if item is None:
+            return None
+        updater(item)
+        item.update()
+        return item
+
+    def delete_scene_item(self, key: str) -> bool:
+        item = self._scene_items.pop(key, None)
+        if item is None:
+            return False
+        self._remove_scene_item(item)
+        return True
+
     def _remove_scene_item(self, item: Any) -> None:
+        keys_to_remove = [key for key, mapped_item in self._scene_items.items() if mapped_item is item]
+        for key in keys_to_remove:
+            self._scene_items.pop(key, None)
         try:
             owner_scene = item.scene() if hasattr(item, "scene") else None
             if owner_scene is not None:
@@ -500,48 +431,20 @@ class AnnotationView(QGraphicsView):
         old_scene = self._scene
         new_scene = QGraphicsScene(self)
         self._scene = new_scene
+        self._scene_items = {}
         self.setScene(new_scene)
         self._overlay_renderer.rebind_scene(new_scene)
         if old_scene is not None and old_scene is not new_scene:
             old_scene.deleteLater()
 
     def set_tool_mode(self, mode: str) -> None:
-        self._interaction.mode = mode
-        self._tool_mode = mode
+        self._default_tool_mode = mode
+        controller = self._view_controller
+        if controller is not None:
+            controller.set_tool_mode(mode)
         if mode != "select":
-            self._interaction.suppress_select_release_once = False
+            self._suppress_select_release_once = False
         self._refresh_cursor_for_mode()
-
-    def _mode_handler(self):
-        return self._mode_handlers.get(self._tool_mode)
-
-    def _dispatch_mode_mouse_press(self, event) -> bool:
-        handler = self._mode_handler()
-        callback = getattr(handler, "on_mouse_press", None)
-        if callback is None:
-            return False
-        return bool(callback(self, event))
-
-    def _dispatch_mode_mouse_move(self, event) -> bool:
-        handler = self._mode_handler()
-        callback = getattr(handler, "on_mouse_move", None)
-        if callback is None:
-            return False
-        return bool(callback(self, event))
-
-    def _dispatch_mode_mouse_release(self, event) -> bool:
-        handler = self._mode_handler()
-        callback = getattr(handler, "on_mouse_release", None)
-        if callback is None:
-            return False
-        return bool(callback(self, event))
-
-    def _dispatch_mode_key_press(self, event) -> bool:
-        handler = self._mode_handler()
-        callback = getattr(handler, "on_key_press", None)
-        if callback is None:
-            return False
-        return bool(callback(self, event))
 
     def set_annotation_callbacks(
         self,
@@ -621,80 +524,21 @@ class AnnotationView(QGraphicsView):
     def _scene_rect_contains(self, scene_pos: QPointF) -> bool:
         return bool(self._scene.sceneRect().contains(scene_pos))
 
-    def _update_box_preview(self) -> None:
-        start = self._box_drag_start
-        current = self._box_drag_current
-        if not isinstance(start, QPointF) or not isinstance(current, QPointF):
-            return
-
-        x0 = min(float(start.x()), float(current.x()))
-        y0 = min(float(start.y()), float(current.y()))
-        x1 = max(float(start.x()), float(current.x()))
-        y1 = max(float(start.y()), float(current.y()))
-        width = max(0.0, x1 - x0)
-        height = max(0.0, y1 - y0)
-
-        if self._box_preview_item is None:
-            item = QGraphicsRectItem()
-            pen = QPen(QColor(0, 255, 0, 245))
-            pen.setWidth(2)
-            item.setPen(pen)
-            fill = QBrush(QColor(0, 255, 0, 40))
-            item.setBrush(fill)
-            item.setZValue(5.0)
-            self._scene.addItem(item)
-            self._box_preview_item = item
-
-        self._box_preview_item.setRect(x0, y0, width, height)
-
-    def _clear_box_preview(self) -> None:
-        if self._box_preview_item is not None:
-            self._remove_scene_item(self._box_preview_item)
-            self._box_preview_item = None
-
-    def _start_box_drag(self, scene_pos: QPointF) -> None:
-        self._box_drag_active = True
-        self._box_drag_start = scene_pos
-        self._box_drag_current = scene_pos
-        self._update_box_preview()
-
-    def _update_box_drag(self, scene_pos: QPointF) -> None:
-        self._box_drag_current = scene_pos
-        self._update_box_preview()
-
-    def _finish_box_drag(self) -> tuple[float, float, float, float] | None:
-        start = self._box_drag_start
-        end = self._box_drag_current
-        self._box_drag_active = False
-        self._box_drag_start = None
-        self._box_drag_current = None
-        self._clear_box_preview()
-
-        if not isinstance(start, QPointF) or not isinstance(end, QPointF):
-            return None
-        x0 = min(float(start.x()), float(end.x()))
-        y0 = min(float(start.y()), float(end.y()))
-        x1 = max(float(start.x()), float(end.x()))
-        y1 = max(float(start.y()), float(end.y()))
-        if (x1 - x0) < 1.0 or (y1 - y0) < 1.0:
-            return None
-        return (x0, y0, x1, y1)
-
-    def _update_polygon_preview(self) -> None:
-        if not self._polygon_draw_points:
+    def _update_polygon_preview(self, draw_points: list[QPointF], hover_point: QPointF | None) -> None:
+        if not draw_points:
             self._clear_polygon_preview()
             return
 
         path = QPainterPath()
-        path.moveTo(self._polygon_draw_points[0])
-        for point in self._polygon_draw_points[1:]:
+        path.moveTo(draw_points[0])
+        for point in draw_points[1:]:
             path.lineTo(point)
 
-        if isinstance(self._polygon_hover_point, QPointF):
-            path.lineTo(self._polygon_hover_point)
+        if isinstance(hover_point, QPointF):
+            path.lineTo(hover_point)
 
-        if len(self._polygon_draw_points) >= 2:
-            path.lineTo(self._polygon_draw_points[0])
+        if len(draw_points) >= 2:
+            path.lineTo(draw_points[0])
 
         if self._polygon_preview_item is None:
             item = QGraphicsPathItem()
@@ -713,41 +557,6 @@ class AnnotationView(QGraphicsView):
             self._remove_scene_item(self._polygon_preview_item)
             self._polygon_preview_item = None
 
-    def _cancel_polygon_draw(self) -> None:
-        self._polygon_draw_points = []
-        self._polygon_hover_point = None
-        self._clear_polygon_preview()
-
-    def _add_polygon_point(self, scene_pos: QPointF) -> tuple[bool, list[tuple[float, float]] | None]:
-        if not self._polygon_draw_points:
-            self._polygon_draw_points = [scene_pos]
-            self._polygon_hover_point = scene_pos
-            self._update_polygon_preview()
-            return (False, None)
-
-        first = self._polygon_draw_points[0]
-        if len(self._polygon_draw_points) >= 3:
-            close_threshold = 8.0
-            dx = float(scene_pos.x() - first.x())
-            dy = float(scene_pos.y() - first.y())
-            if (dx * dx + dy * dy) <= (close_threshold * close_threshold):
-                points = [(float(point.x()), float(point.y())) for point in self._polygon_draw_points]
-                self._cancel_polygon_draw()
-                return (True, points)
-
-        self._polygon_draw_points.append(scene_pos)
-        self._polygon_hover_point = scene_pos
-        self._update_polygon_preview()
-        return (False, None)
-
-    def _finish_polygon_draw(self) -> list[tuple[float, float]] | None:
-        if len(self._polygon_draw_points) < 3:
-            self._cancel_polygon_draw()
-            return None
-        points = [(float(point.x()), float(point.y())) for point in self._polygon_draw_points]
-        self._cancel_polygon_draw()
-        return points
-
     def set_bbox_overlays(
         self,
         overlays: list[tuple[tuple[float, float, float, float], str, QColor, str, bool, str]],
@@ -757,7 +566,7 @@ class AnnotationView(QGraphicsView):
             return
         self._overlay_renderer.set_bbox_overlays(
             overlays,
-            is_select_mode=self._tool_mode == "select",
+            is_select_mode=self._current_tool_mode() == "select",
             on_bbox_selected=self._on_bbox_selected,
             on_bbox_changed=self._on_bbox_changed,
             id_font_size=id_font_size,
@@ -788,7 +597,7 @@ class AnnotationView(QGraphicsView):
         self._overlay_renderer.set_segmentation_overlays(
             polygon_overlays,
             mask_overlays,
-            is_select_mode=self._tool_mode == "select",
+            is_select_mode=self._current_tool_mode() == "select",
             on_bbox_selected=self._on_bbox_selected,
             on_polygon_changed=self._on_polygon_changed,
             id_font_size=id_font_size,
@@ -809,35 +618,20 @@ class AnnotationView(QGraphicsView):
             suppress_async_overwrite=suppress_async_overwrite,
         )
 
-    def _erase_mask_at(self, annotation_key: str, scene_pos: QPointF, *, render: bool = True) -> bool:
-        return self._interaction_coordinator.erase_mask_at(annotation_key, scene_pos, render=render)
-
-    def _erase_mask_stroke(self, annotation_key: str, start_pos: QPointF, end_pos: QPointF) -> bool:
-        return self._interaction_coordinator.erase_mask_stroke(annotation_key, start_pos, end_pos)
-
-    def _paint_mask_at(self, annotation_key: str | None, scene_pos: QPointF) -> bool:
-        return self._interaction_coordinator.paint_mask_at(annotation_key, scene_pos)
-
-    def _render_brush_session_preview(self) -> None:
-        self._interaction_coordinator.render_brush_session_preview()
-
-    def _materialize_brush_annotation_if_needed(self) -> None:
-        self._interaction_coordinator.materialize_brush_annotation_if_needed()
-
     def mousePressEvent(self, event) -> None:
-        if self._dispatch_mode_mouse_press(event):
+        if self._require_view_controller().dispatch_mouse_press(event):
             return
         super().mousePressEvent(event)
 
     def mouseMoveEvent(self, event) -> None:
-        if self._dispatch_mode_mouse_move(event):
+        if self._require_view_controller().dispatch_mouse_move(event):
             return
         super().mouseMoveEvent(event)
 
     def mouseReleaseEvent(self, event) -> None:
-        if self._dispatch_mode_mouse_release(event):
+        if self._require_view_controller().dispatch_mouse_release(event):
             return
-        if self._tool_mode == "select" and event.button() == Qt.MouseButton.LeftButton:
+        if self._current_tool_mode() == "select" and event.button() == Qt.MouseButton.LeftButton:
             _debug_trace("mouseReleaseEvent(select) forwarding to super")
         super().mouseReleaseEvent(event)
 
@@ -864,6 +658,8 @@ class AnnotationView(QGraphicsView):
             self._fit_scene()
 
     def wheelEvent(self, event: QWheelEvent) -> None:
+        if self._require_view_controller().dispatch_wheel(event):
+            return
         if self._pixmap_item is None:
             super().wheelEvent(event)
             return
@@ -878,7 +674,7 @@ class AnnotationView(QGraphicsView):
         self._refresh_cursor_for_mode()
 
     def keyPressEvent(self, event) -> None:
-        if self._dispatch_mode_key_press(event):
+        if self._require_view_controller().dispatch_key_press(event):
             return
         if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
             if self._on_sam_commit_requested is not None:

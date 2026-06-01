@@ -76,6 +76,59 @@ class AnnotationWorkflowController:
         self._push_undo_command = push_undo_command
         self._sam2_controller_getter = sam2_controller_getter
         self._annotation_io_controller = annotation_io_controller or AnnotationIOController()
+        self._on_bbox_prompt_adapter: Callable[[float, float, float, float], None] | None = None
+        self._on_polygon_draw_start_adapter: Callable[[], bool] | None = None
+        self._on_polygon_prompt_adapter: Callable[[list[tuple[float, float]]], None] | None = None
+        self._on_sam_point_prompt_adapter: Callable[[float, float, str], None] | None = None
+        self._on_sam_box_prompt_adapter: Callable[[float, float, float, float], None] | None = None
+        self._on_sam_reset_requested_adapter: Callable[[], None] | None = None
+
+    def configure_interaction_adapters(
+        self,
+        *,
+        on_bbox_prompt: Callable[[float, float, float, float], None] | None = None,
+        on_polygon_draw_start: Callable[[], bool] | None = None,
+        on_polygon_prompt: Callable[[list[tuple[float, float]]], None] | None = None,
+        on_sam_point_prompt: Callable[[float, float, str], None] | None = None,
+        on_sam_box_prompt: Callable[[float, float, float, float], None] | None = None,
+        on_sam_reset_requested: Callable[[], None] | None = None,
+    ) -> None:
+        self._on_bbox_prompt_adapter = on_bbox_prompt
+        self._on_polygon_draw_start_adapter = on_polygon_draw_start
+        self._on_polygon_prompt_adapter = on_polygon_prompt
+        self._on_sam_point_prompt_adapter = on_sam_point_prompt
+        self._on_sam_box_prompt_adapter = on_sam_box_prompt
+        self._on_sam_reset_requested_adapter = on_sam_reset_requested
+
+    def on_bbox_prompt(self, x0: float, y0: float, x1: float, y1: float) -> None:
+        if self._on_bbox_prompt_adapter is None:
+            return
+        self._on_bbox_prompt_adapter(x0, y0, x1, y1)
+
+    def on_polygon_draw_start(self) -> bool:
+        if self._on_polygon_draw_start_adapter is None:
+            return False
+        return bool(self._on_polygon_draw_start_adapter())
+
+    def on_polygon_prompt(self, points: list[tuple[float, float]]) -> None:
+        if self._on_polygon_prompt_adapter is None:
+            return
+        self._on_polygon_prompt_adapter(points)
+
+    def on_sam_point_prompt(self, x: float, y: float, label: str) -> None:
+        if self._on_sam_point_prompt_adapter is None:
+            return
+        self._on_sam_point_prompt_adapter(x, y, label)
+
+    def on_sam_box_prompt(self, x0: float, y0: float, x1: float, y1: float) -> None:
+        if self._on_sam_box_prompt_adapter is None:
+            return
+        self._on_sam_box_prompt_adapter(x0, y0, x1, y1)
+
+    def on_sam_reset_requested(self) -> None:
+        if self._on_sam_reset_requested_adapter is None:
+            return
+        self._on_sam_reset_requested_adapter()
 
     def render_selected_image(self, image_path: Path | None) -> None:
         annotation_view = self._window.findChild(AnnotationView, "annotationView")
