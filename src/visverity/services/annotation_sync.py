@@ -33,6 +33,7 @@ class AnnotationSyncService:
         window: QMainWindow,
         app_state: AppState,
         debug_trace: Callable[[str], None],
+        update_change_annotation_category_button_state: Callable[[], None] | None = None,
     ) -> None:
         self._window = window
         self._app_state = app_state
@@ -40,27 +41,22 @@ class AnnotationSyncService:
         self._view_controller: Any | None = None
         self._runtime_sam2_controller: Any | None = None
         self._sam_manager: SAMManager | None = None
-        self._update_change_annotation_category_button_state: Callable[[], None] | None = None
+        self._update_change_annotation_category_button_state = update_change_annotation_category_button_state
         self._debug_trace = debug_trace
         self._state = UIRuntimeState()
 
-    def bind_annotation_workflow_controller(self, controller: Any | None) -> None:
-        self._annotation_workflow_controller = controller
-
-    def bind_view_controller(self, controller: Any | None) -> None:
-        self._view_controller = controller
-
-    def bind_runtime_sam2_controller(self, controller: Any | None) -> None:
-        self._runtime_sam2_controller = controller
-
-    def bind_sam_manager(self, sam_manager: SAMManager | None) -> None:
-        self._sam_manager = sam_manager
-
-    def bind_update_change_annotation_category_button_state(
+    def wire_runtime(
         self,
-        callback: Callable[[], None] | None,
+        *,
+        workflow_controller: Any | None,
+        sam_manager: SAMManager | None,
+        view_controller: Any | None = None,
+        runtime_sam2_controller: Any | None = None,
     ) -> None:
-        self._update_change_annotation_category_button_state = callback
+        self._annotation_workflow_controller = workflow_controller
+        self._sam_manager = sam_manager
+        self._view_controller = view_controller
+        self._runtime_sam2_controller = runtime_sam2_controller
 
     @property
     def state(self) -> UIRuntimeState:

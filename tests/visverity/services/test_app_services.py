@@ -343,8 +343,8 @@ def test_annotation_sync_observer_flushes_and_refreshes_when_preview_reset(monke
     services = _new_services(window, app_state)
     services._sam_manager = _FakeSAMManager(app_state, parent=window)
     services._sam_manager.reset_return = True
-    services.annotation_sync.bind_sam_manager(services._sam_manager)
-    services.annotation_sync.bind_view_controller(annotation_view)
+    services._view_controller = annotation_view
+    services._wire_annotation_sync()
     services.ui_state.last_tool_mode = "brush"
 
     refresh_calls: list[str] = []
@@ -369,8 +369,8 @@ def test_annotation_sync_observer_prepares_brush_session_when_entering_brush() -
     app_state.selection.selected_annotation_key = "id:4"
     services = _new_services(window, app_state)
     services._sam_manager = _FakeSAMManager(app_state, parent=window)
-    services.annotation_sync.bind_sam_manager(services._sam_manager)
-    services.annotation_sync.bind_view_controller(annotation_view)
+    services._view_controller = annotation_view
+    services._wire_annotation_sync()
     services.ui_state.last_tool_mode = "pan_zoom"
 
     refresh_calls: list[str] = []

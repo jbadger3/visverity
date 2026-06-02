@@ -148,7 +148,7 @@ class BrushModeHandler(ToolModeHandler):
         self._reset_runtime_state()
 
     def prepare_session(self, view: Any, annotation_key: str | None) -> None:
-        if view._tool_mode != "brush":
+        if self._owner.tool_mode != "brush":
             return
         if self._session_key == annotation_key and isinstance(self._session_mask, np.ndarray):
             return

@@ -47,16 +47,20 @@ def _build_service(
     annotation_view: _FakeAnnotationView | None = None,
 ) -> tuple[AnnotationSyncService, _FakeWorkflowController, dict[str, int], list[str]]:
     traces: list[str] = []
+    counters = {"button_updates": 0}
     service = AnnotationSyncService(
         window=_FakeWindow(annotation_view=annotation_view),
         app_state=app_state,
         debug_trace=traces.append,
+        update_change_annotation_category_button_state=lambda: counters.__setitem__(
+            "button_updates", counters["button_updates"] + 1
+        ),
     )
     workflow = _FakeWorkflowController()
-    service.bind_annotation_workflow_controller(workflow)
-    counters = {"button_updates": 0}
-    service.bind_update_change_annotation_category_button_state(
-        lambda: counters.__setitem__("button_updates", counters["button_updates"] + 1)
+    service.wire_runtime(
+        workflow_controller=workflow,
+        sam_manager=None,
+        view_controller=annotation_view,
     )
     return service, workflow, counters, traces
 

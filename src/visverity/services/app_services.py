@@ -98,8 +98,17 @@ class AppServices:
             window=self.window,
             app_state=self.app_state,
             debug_trace=self.debug_trace,
+            update_change_annotation_category_button_state=self.update_change_annotation_category_button_state,
         )
         self._runtime_jobs = RuntimeJobsService(self._runtime.jobs)
+
+    def _wire_annotation_sync(self) -> None:
+        self._annotation_sync.wire_runtime(
+            workflow_controller=self._annotation_workflow_controller,
+            sam_manager=self._sam_manager,
+            view_controller=self._view_controller,
+            runtime_sam2_controller=self.runtime.sam2_controller,
+        )
 
     def set_on_image_selection_changed(
         self, callback: Callable[[Path | None], None]
@@ -152,11 +161,7 @@ class AppServices:
         self._undo_manager = undo_manager
         self._sam_manager = sam_manager
         self._annotation_workflow_controller = annotation_workflow_controller
-        self._annotation_sync.bind_sam_manager(sam_manager)
-        self._annotation_sync.bind_annotation_workflow_controller(annotation_workflow_controller)
-        self._annotation_sync.bind_update_change_annotation_category_button_state(
-            self.update_change_annotation_category_button_state
-        )
+        self._wire_annotation_sync()
 
     @property
     def undo_manager(self) -> UndoManager:
@@ -208,7 +213,7 @@ class AppServices:
         self._annotation_view = annotation_view
         controller = AnnotationViewController(annotation_view)
         self._view_controller = controller
-        self._annotation_sync.bind_view_controller(controller)
+        self._wire_annotation_sync()
         annotation_view.set_view_controller(controller)
         return controller
 
@@ -239,7 +244,7 @@ class AppServices:
     ) -> None:
         self.runtime.sam2_controller = controller
         self.runtime.sam2_controller_loading = bool(loading)
-        self._annotation_sync.bind_runtime_sam2_controller(controller)
+        self._wire_annotation_sync()
 
     def cancel_tracked_runners(self) -> None:
         self._runtime_jobs.cancel_tracked_runners()
