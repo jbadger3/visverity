@@ -15,7 +15,7 @@ class _CategoryNumpadHotkeyFilter(QObject):
         self,
         window: QMainWindow,
         app_state: AppState,
-        categories_list_controller: Callable[[QMainWindow, AppState], object],
+        categories_list_controller: Callable[[], object],
     ) -> None:
         super().__init__(window)
         self._window = window
@@ -115,7 +115,7 @@ class _CategoryNumpadHotkeyFilter(QObject):
         if category_id is None:
             return False
 
-        controller = self._categories_list_controller(self._window, self._app_state)
+        controller = self._categories_list_controller()
         return controller.select_category_id(category_id)
 
     @staticmethod

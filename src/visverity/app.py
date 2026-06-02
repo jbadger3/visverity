@@ -13,9 +13,8 @@ from visverity.services.app_services import AppServices
 from visverity.annotation.annotation_cache_service import (
     _shutdown_annotation_cache_executor,
 )
-from visverity.annotation.annotation_callbacks import AnnotationCallbacks
-from visverity.annotation.annotation_state_change_dispatcher import AnnotationStateChangeDispatcher
 from visverity.annotation.annotation_workflow_controller import AnnotationWorkflowController
+from visverity.annotation.annotation_io_controller import AnnotationIOController
 from visverity.annotation import category_controller as category_controller_module
 from visverity.projects import project_controller as project_controller_module
 from visverity.sam import SAMManager, SAM_MODEL_OPTIONS
@@ -54,7 +53,7 @@ def _create_services(
     window: QMainWindow,
     app_state: AppState,
     recent_projects: RecentProjectsController,
-) -> tuple[AppServices, AnnotationStateChangeDispatcher]:
+) -> AppServices:
     
     services = AppServices(
         window,
@@ -62,51 +61,36 @@ def _create_services(
         recent_projects=recent_projects,
         new_project_dialog_factory=NewProjectDialog,
     )
-    dispatcher = AnnotationStateChangeDispatcher(window, app_state, services)
     services.set_on_image_selection_changed(services.update_selected_image)
     services.set_utility_functions(
         debug_trace=_debug_trace,
         refresh_category_hotkeys=partial(refresh_category_hotkeys, window),
     )
     app.setProperty("app_services", services)
-    services.initialize_list_controllers(dispatcher=dispatcher)
-    return services, dispatcher
-
-
-def _create_annotation_callbacks(
-    window: QMainWindow,
-    app_state: AppState,
-    services: AppServices,
-) -> AnnotationCallbacks:
-    return AnnotationCallbacks(
-        window,
-        app_state,
-        annotations_list_controller=lambda _window: services.annotations_list_controller(),
-        categories_list_controller=lambda _window, _app_state: services.categories_list_controller(),
-        refresh_annotation_visibility=services.refresh_annotation_visibility,
-        push_undo_command=lambda command: services.undo_manager.push_command(command),
-    )
+    services.initialize_list_controllers()
+    return services
 
 
 def _initialize_services(
     window: QMainWindow,
     app_state: AppState,
     services: AppServices,
-    annotation_callbacks: AnnotationCallbacks,
 ) -> None:
+    annotation_io_controller = AnnotationIOController()
+
     services.initialize(
         workflow_controller_factory=lambda: AnnotationWorkflowController(
             window,
             app_state,
-            categories_list_controller=lambda _window, _app_state: services.categories_list_controller(),
-            annotations_list_controller=lambda _window: services.annotations_list_controller(),
-            find_selected_annotation_index=annotation_callbacks.find_selected_annotation_index,
-            apply_annotations_snapshot=annotation_callbacks.apply_annotations_snapshot,
-            apply_deleted_annotations=annotation_callbacks.apply_deleted_annotations,
+            categories_list_controller=services.categories_list_controller,
+            annotations_list_controller=services.annotations_list_controller,
             coerce_sam_score=SAMManager._coerce_sam_score,
             update_change_annotation_category_button_state=services.update_change_annotation_category_button_state,
             push_undo_command=lambda command: services.undo_manager.push_command(command),
             sam2_controller_getter=lambda: services.runtime.sam2_controller,
+            view_controller_getter=services.view_controller_or_none,
+            on_tool_mode_changed=services.annotation_sync.on_tool_mode_changed,
+            annotation_io_controller=annotation_io_controller,
         )
     )
 
@@ -117,7 +101,6 @@ def _wire_main_window_actions(
     app_state: AppState,
     toolbar_controller: ToolbarController,
     services: AppServices,
-    dispatcher: AnnotationStateChangeDispatcher,
     annotation_workflow_controller: AnnotationWorkflowController,
     sam_manager: SAMManager,
 ) -> None:
@@ -127,7 +110,6 @@ def _wire_main_window_actions(
         window,
         app_state,
         toolbar_controller=toolbar_controller,
-        annotation_sync=services.annotation_sync,
         on_sam_mode_selected=partial(sam_manager.ensure_selected_model_ready, window),
         apply_sam_model=partial(sam_manager.select_model, window),
         sam_model_options=SAM_MODEL_OPTIONS,
@@ -138,19 +120,18 @@ def _wire_main_window_actions(
     )
     main_window_wiring_module.wire_sam_commit_shortcuts(window, annotation_workflow_controller)
     main_window_wiring_module.wire_annotation_delete_shortcuts(window, annotation_workflow_controller)
-    main_window_wiring_module.wire_annotation_buttons(window, dispatcher, annotation_workflow_controller, services)
+    main_window_wiring_module.wire_annotation_buttons(window, services, annotation_workflow_controller)
     category_controller_module.wire_category_buttons(
         window,
-        app_state,
-        add_category=lambda _window, _app_state: services.add_category(),
-        remove_selected_category=lambda _window, _app_state: services.remove_selected_category(),
-        update_remove_category_button_state=lambda _window, _app_state: services.update_remove_category_button_state(),
+        add_category=services.add_category,
+        remove_selected_category=services.remove_selected_category,
+        update_remove_category_button_state=services.update_remove_category_button_state,
     )
     wire_category_hotkeys(
         app,
         window,
         app_state,
-        lambda _window, _app_state: services.categories_list_controller(),
+        services.categories_list_controller,
     )
 
 
@@ -158,8 +139,6 @@ def _wire_annotation_view(
     window: QMainWindow,
     app_state: AppState,
     services: AppServices,
-    dispatcher: AnnotationStateChangeDispatcher,
-    annotation_callbacks: AnnotationCallbacks,
     annotation_workflow_controller: AnnotationWorkflowController,
     sam_manager: SAMManager,
 ) -> None:
@@ -167,10 +146,9 @@ def _wire_annotation_view(
     if annotation_view is None:
         return
 
-    view_controller = services.create_annotation_view_controller(annotation_view)
-    annotation_view.set_view_controller(view_controller)
+    view_controller = services.bind_annotation_view(annotation_view)
 
-    can_edit_mask = partial(annotation_callbacks.allow_mask_tool_action, show_popup=True)
+    can_edit_mask = partial(annotation_workflow_controller.allow_mask_tool_action, show_popup=True)
 
     def _reset_sam_preview_and_refresh() -> None:
         if sam_manager.reset_pending_preview():
@@ -187,29 +165,29 @@ def _wire_annotation_view(
         refresh_annotation_visibility=services.refresh_annotation_visibility,
     )
 
-    annotation_workflow_controller.configure_interaction_adapters(
-        on_bbox_prompt=annotation_callbacks.on_bbox_prompt,
-        on_polygon_draw_start=annotation_callbacks.on_polygon_draw_start,
-        on_polygon_prompt=annotation_callbacks.on_polygon_prompt,
-        on_sam_point_prompt=sam_manager.add_point_prompt,
-        on_sam_box_prompt=sam_manager.add_box_prompt,
-        on_sam_reset_requested=_reset_sam_preview_and_refresh,
+    annotation_workflow_controller.configure_request_handlers(
+        on_request_add_sam_point=sam_manager.add_point_prompt,
+        on_request_add_sam_box=sam_manager.add_box_prompt,
+        on_request_reset_sam_preview=_reset_sam_preview_and_refresh,
     )
-
-    annotation_view.set_annotation_callbacks(
-        on_bbox_selected=dispatcher.on_overlay_annotation_clicked,
-        on_bbox_changed=annotation_callbacks.on_bbox_geometry_changed,
-        on_polygon_changed=annotation_callbacks.on_polygon_geometry_changed,
+    view_controller.request_add_bbox.connect(annotation_workflow_controller.on_request_add_bbox)
+    view_controller.request_add_polygon.connect(annotation_workflow_controller.on_request_add_polygon)
+    view_controller.request_overlay_selected.connect(services.on_overlay_annotation_clicked)
+    view_controller.request_update_bbox_geometry.connect(annotation_workflow_controller.on_request_update_bbox_geometry)
+    view_controller.request_update_polygon_geometry.connect(annotation_workflow_controller.on_request_update_polygon_geometry)
+    view_controller.request_add_sam_point.connect(annotation_workflow_controller.on_request_add_sam_point)
+    view_controller.request_add_sam_box.connect(annotation_workflow_controller.on_request_add_sam_box)
+    view_controller.request_reset_sam_preview.connect(
+        annotation_workflow_controller.on_request_reset_sam_preview
+    )
+    view_controller.set_polygon_draw_start_guard(
+        annotation_workflow_controller.on_request_start_polygon_draw
+    )
+    view_controller.set_mask_edit_handlers(
         can_edit_mask=can_edit_mask,
-        on_mask_brushed=annotation_callbacks.on_mask_brushed,
-        on_mask_erased=annotation_callbacks.on_mask_erased,
-        on_bbox_prompt=annotation_workflow_controller.on_bbox_prompt,
-        on_polygon_draw_start=annotation_workflow_controller.on_polygon_draw_start,
-        on_polygon_prompt=annotation_workflow_controller.on_polygon_prompt,
-        on_sam_point_prompt=annotation_workflow_controller.on_sam_point_prompt,
-        on_sam_box_prompt=annotation_workflow_controller.on_sam_box_prompt,
-        on_sam_commit_requested=annotation_workflow_controller.commit_sam_preview_annotation,
-        on_sam_reset_requested=annotation_workflow_controller.on_sam_reset_requested,
+        on_request_apply_mask_brush=annotation_workflow_controller.on_request_apply_mask_brush,
+        on_request_apply_mask_erase=annotation_workflow_controller.on_request_apply_mask_erase,
+        on_request_commit_sam=annotation_workflow_controller.commit_sam_preview_annotation,
     )
 
 
@@ -248,14 +226,14 @@ def _wire_application(
     app_state: AppState,
     recent_projects: RecentProjectsController,
 ) -> None:
-    services, dispatcher = _create_services(app, window, app_state, recent_projects)
-    annotation_callbacks = _create_annotation_callbacks(window, app_state, services)
+    services = _create_services(app, window, app_state, recent_projects)
     settings_module.restore_application_settings(window, app_state)
-    _initialize_services(window, app_state, services, annotation_callbacks)
+    _initialize_services(window, app_state, services)
     toolbar_controller = ToolbarController()
 
     sam_manager = services.sam_manager
     annotation_workflow_controller = services.annotation_workflow_controller
+    app_state.tool.currentToolModeChanged.connect(annotation_workflow_controller.on_tool_mode_state_changed)
 
     _wire_main_window_actions(
         app,
@@ -263,7 +241,6 @@ def _wire_application(
         app_state,
         toolbar_controller,
         services,
-        dispatcher,
         annotation_workflow_controller,
         sam_manager,
     )
@@ -271,11 +248,10 @@ def _wire_application(
         window,
         app_state,
         services,
-        dispatcher,
-        annotation_callbacks,
         annotation_workflow_controller,
         sam_manager,
     )
+    annotation_workflow_controller.on_tool_mode_state_changed(app_state.tool.current_tool_mode)
 
     settings_module.wire_display_settings_bindings(
         window,

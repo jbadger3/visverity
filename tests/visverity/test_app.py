@@ -43,7 +43,6 @@ class _FakeAnnotationView:
         self.eraser_size: int | None = None
         self.sam_input_mode: str | None = None
         self.sam_point_label: str | None = None
-        self.annotation_callbacks: dict[str, Any] | None = None
         self.view_controller: Any = None
 
     def set_brush_size(self, value: int) -> None:
@@ -57,9 +56,6 @@ class _FakeAnnotationView:
 
     def set_sam_point_label(self, value: str) -> None:
         self.sam_point_label = value
-
-    def set_annotation_callbacks(self, **callbacks: Any) -> None:
-        self.annotation_callbacks = callbacks
 
     def set_view_controller(self, controller: Any) -> None:
         self.view_controller = controller
@@ -103,25 +99,44 @@ class _FakeDispatcher:
 
 
 class _FakeWorkflowController:
-    def configure_interaction_adapters(self, **_kwargs: Any) -> None:
+    def configure_request_handlers(self, **_kwargs: Any) -> None:
         return None
 
-    def on_bbox_prompt(self, *_args: Any, **_kwargs: Any) -> None:
+    def on_request_add_bbox(self, *_args: Any, **_kwargs: Any) -> None:
         return None
 
-    def on_polygon_draw_start(self) -> bool:
+    def on_tool_mode_state_changed(self, *_args: Any, **_kwargs: Any) -> None:
+        return None
+
+    def on_request_start_polygon_draw(self) -> bool:
         return True
 
-    def on_polygon_prompt(self, *_args: Any, **_kwargs: Any) -> None:
+    def on_request_add_polygon(self, *_args: Any, **_kwargs: Any) -> None:
         return None
 
-    def on_sam_point_prompt(self, *_args: Any, **_kwargs: Any) -> None:
+    def on_request_update_bbox_geometry(self, *_args: Any, **_kwargs: Any) -> None:
         return None
 
-    def on_sam_box_prompt(self, *_args: Any, **_kwargs: Any) -> None:
+    def on_request_update_polygon_geometry(self, *_args: Any, **_kwargs: Any) -> None:
         return None
 
-    def on_sam_reset_requested(self) -> None:
+    def on_request_add_sam_point(self, *_args: Any, **_kwargs: Any) -> None:
+        return None
+
+    def on_request_add_sam_box(self, *_args: Any, **_kwargs: Any) -> None:
+        return None
+
+    def on_request_reset_sam_preview(self) -> None:
+        return None
+
+    def allow_mask_tool_action(self, show_popup: bool = True) -> bool:
+        del show_popup
+        return True
+
+    def on_request_apply_mask_brush(self, *_args: Any, **_kwargs: Any) -> None:
+        return None
+
+    def on_request_apply_mask_erase(self, *_args: Any, **_kwargs: Any) -> None:
         return None
 
     def change_selected_annotation_category(self) -> None:
@@ -174,21 +189,6 @@ class _FakeToolbarController:
         self.shutdown_called = True
 
 
-class _FakeAnnotationCallbacks:
-    def __init__(self, *_args: Any, **_kwargs: Any) -> None:
-        self.on_bbox_geometry_changed = lambda *_a, **_k: None
-        self.allow_mask_tool_action = lambda *args, **kwargs: True
-        self.on_mask_brushed = lambda *_a, **_k: None
-        self.on_mask_erased = lambda *_a, **_k: None
-        self.on_polygon_geometry_changed = lambda *_a, **_k: None
-        self.on_bbox_prompt = lambda *_a, **_k: None
-        self.on_polygon_draw_start = lambda *_a, **_k: None
-        self.on_polygon_prompt = lambda *_a, **_k: None
-        self.find_selected_annotation_index = lambda *_a, **_k: 0
-        self.apply_annotations_snapshot = lambda *_a, **_k: True
-        self.apply_deleted_annotations = lambda *_a, **_k: True
-
-
 class _FakeAppServices:
     latest: "_FakeAppServices | None" = None
 
@@ -207,7 +207,6 @@ class _FakeAppServices:
         self.image_selection_callback: Any = None
         self.utility_functions: dict[str, Any] = {}
         self.initialize_list_controllers_called = 0
-        self.initialize_list_controllers_dispatcher: Any = None
         self.initialize_called = 0
         self.clear_all_list_controllers_called = 0
         self.settings_controller = SettingsController()
@@ -217,6 +216,9 @@ class _FakeAppServices:
         self.add_category = lambda *_args, **_kwargs: None
         self.remove_selected_category = lambda *_args, **_kwargs: None
         self.update_remove_category_button_state = lambda *_args, **_kwargs: None
+        self.show_all_annotations = lambda *_args, **_kwargs: None
+        self.hide_all_annotations = lambda *_args, **_kwargs: None
+        self.on_overlay_annotation_clicked = lambda *_args, **_kwargs: None
         self.render_selected_image = lambda *_args, **_kwargs: None
         self._image_list_controller = SimpleNamespace(clear=lambda: None)
         self._categories_list_controller = SimpleNamespace(selected_category_id=lambda: 1, clear=lambda: None)
@@ -230,6 +232,7 @@ class _FakeAppServices:
         self._sam_manager = _FakeSAMManager()
         self._annotation_workflow_controller: Any = None
         self._view_controller: Any = None
+        self._annotation_view: Any = None
         _FakeAppServices.latest = self
 
     def _increment_clear_all_calls(self) -> None:
@@ -259,15 +262,43 @@ class _FakeAppServices:
     def update_selected_image(self, *_args: Any, **_kwargs: Any) -> None:
         return None
 
-    def initialize_list_controllers(self, *, dispatcher: Any) -> None:
-        self.initialize_list_controllers_dispatcher = dispatcher
+    def initialize_list_controllers(self) -> None:
         self.initialize_list_controllers_called += 1
 
-    def create_annotation_view_controller(self, annotation_view: Any) -> Any:
+    def bind_annotation_view(self, annotation_view: Any) -> Any:
+        self._annotation_view = annotation_view
+        bbox_signal = _FakeSignal()
+        polygon_signal = _FakeSignal()
+        overlay_selected_signal = _FakeSignal()
+        bbox_geometry_signal = _FakeSignal()
+        polygon_geometry_signal = _FakeSignal()
+        sam_point_signal = _FakeSignal()
+        sam_box_signal = _FakeSignal()
+        sam_reset_signal = _FakeSignal()
         self._view_controller = SimpleNamespace(
             annotation_view=annotation_view,
+            request_add_bbox=bbox_signal,
+            request_add_polygon=polygon_signal,
+            request_overlay_selected=overlay_selected_signal,
+            request_update_bbox_geometry=bbox_geometry_signal,
+            request_update_polygon_geometry=polygon_geometry_signal,
+            request_add_sam_point=sam_point_signal,
+            request_add_sam_box=sam_box_signal,
+            request_reset_sam_preview=sam_reset_signal,
+            set_polygon_draw_start_guard=lambda _guard: None,
+            set_mask_edit_handlers=lambda **_kwargs: None,
         )
+        annotation_view.set_view_controller(self._view_controller)
         return self._view_controller
+
+    def create_annotation_view_controller(self, annotation_view: Any) -> Any:
+        return self.bind_annotation_view(annotation_view)
+
+    def view_controller_or_none(self) -> Any:
+        return self._view_controller
+
+    def annotation_view_or_none(self) -> Any:
+        return self._annotation_view
 
     def initialize(self, *, workflow_controller_factory: Any, undo_limit: int = 100) -> None:
         del undo_limit
@@ -293,8 +324,6 @@ def test_wire_application_initializes_services_and_bootstrap_wiring(monkeypatch)
     recent_projects = object()
 
     monkeypatch.setattr(app_module, "AppServices", _FakeAppServices)
-    monkeypatch.setattr(app_module, "AnnotationStateChangeDispatcher", lambda *_args: _FakeDispatcher())
-    monkeypatch.setattr(app_module, "AnnotationCallbacks", _FakeAnnotationCallbacks)
     monkeypatch.setattr(app_module, "AnnotationWorkflowController", lambda *_args, **_kwargs: _FakeWorkflowController())
     monkeypatch.setattr(app_module, "NewProjectDialog", object())
     monkeypatch.setattr(app_module.SAMManager, "_coerce_sam_score", staticmethod(lambda value: value))
@@ -337,7 +366,6 @@ def test_wire_application_initializes_services_and_bootstrap_wiring(monkeypatch)
     assert services is not None
     assert app.property("app_services") is services
     assert services.initialize_list_controllers_called == 1
-    assert isinstance(services.initialize_list_controllers_dispatcher, _FakeDispatcher)
     assert services.initialize_called == 1
     assert services.clear_all_list_controllers_called == 1
     assert isinstance(services.annotation_workflow_controller, _FakeWorkflowController)
@@ -347,8 +375,6 @@ def test_wire_application_initializes_services_and_bootstrap_wiring(monkeypatch)
     assert annotation_view.eraser_size == app_state.tool.eraser_size_px
     assert annotation_view.sam_input_mode == app_state.sam.sam_input_mode
     assert annotation_view.sam_point_label == app_state.sam.sam_point_label
-    assert annotation_view.annotation_callbacks is not None
-    assert annotation_view.annotation_callbacks["on_sam_commit_requested"] == services.annotation_workflow_controller.commit_sam_preview_annotation
 
     assert len(calls["wire_actions"]) == 1
     assert calls["wire_actions"][0][0] is services

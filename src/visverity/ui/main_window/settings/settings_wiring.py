@@ -120,7 +120,7 @@ def wire_display_settings_bindings(
     app_state: AppState,
     *,
     toolbar_controller: ToolbarController,
-    refresh_annotation_visibility: Callable[[QMainWindow, AppState], None],
+    refresh_annotation_visibility: Callable[[], None],
 ) -> None:
     services = require_app_services(window)
 
@@ -154,7 +154,7 @@ def wire_display_settings_bindings(
             lambda checked: show_names_cb.setChecked(checked)
         )
         app_state.viewport.showCategoryNamesChanged.connect(
-            lambda _: refresh_annotation_visibility(window, app_state)
+            lambda _: refresh_annotation_visibility()
         )
         app_state.viewport.showCategoryNamesChanged.connect(
             lambda checked: services.settings_controller.save_setting(
@@ -174,7 +174,7 @@ def wire_display_settings_bindings(
             lambda checked: show_ids_cb.setChecked(checked)
         )
         app_state.viewport.showAnnotationIdsChanged.connect(
-            lambda _: refresh_annotation_visibility(window, app_state)
+            lambda _: refresh_annotation_visibility()
         )
         app_state.viewport.showAnnotationIdsChanged.connect(
             lambda checked: services.settings_controller.save_setting(
@@ -189,7 +189,7 @@ def wire_display_settings_bindings(
     overlay_refresh_timer.setInterval(20)
 
     def _on_overlay_refresh_timeout() -> None:
-        refresh_annotation_visibility(window, app_state)
+        refresh_annotation_visibility()
 
     overlay_refresh_timer.timeout.connect(_on_overlay_refresh_timeout)
     services.ui_state.overlay_refresh_timer = overlay_refresh_timer

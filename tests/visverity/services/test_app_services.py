@@ -11,6 +11,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from PySide6.QtCore import Qt
 
 from visverity.services import app_services as app_services_module
 from visverity.annotation.annotation_workflow_controller import AnnotationWorkflowController
@@ -23,31 +24,17 @@ from visverity.ui.main_window import main_window_wiring as main_window_wiring_mo
 class _FakeWindow:
     def __init__(self, annotation_view: Any = None) -> None:
         self._annotation_view = annotation_view
+        self._change_category_button = SimpleNamespace(enabled=None, setEnabled=self._set_button_enabled)
 
     def findChild(self, _child_type: Any, object_name: str) -> Any:
         if object_name == "annotationView":
             return self._annotation_view
+        if object_name == "changeAnnotationCategoryButton":
+            return self._change_category_button
         return None
 
-
-class _FakeDispatcher:
-    def on_category_visibility_changed(self, *_args: Any) -> None:
-        return None
-
-    def on_category_name_changed(self, *_args: Any) -> None:
-        return None
-
-    def on_category_color_changed(self, *_args: Any) -> None:
-        return None
-
-    def on_modality_visibility_changed(self, *_args: Any) -> None:
-        return None
-
-    def on_annotation_visibility_changed(self, *_args: Any) -> None:
-        return None
-
-    def on_annotation_selected(self, *_args: Any) -> None:
-        return None
+    def _set_button_enabled(self, value: bool) -> None:
+        self._change_category_button.enabled = value
 
 
 class _FakeUndoManager:
@@ -87,6 +74,19 @@ class _Clearable:
         self.clear_calls += 1
 
 
+class _FakeAnnotationsListController(_Clearable):
+    def __init__(self) -> None:
+        super().__init__("annotations")
+        self.apply_click_selection_calls: list[tuple[str | None, Qt.KeyboardModifier]] = []
+
+    def apply_click_selection(
+        self,
+        annotation_key: str | None,
+        modifiers: Qt.KeyboardModifier,
+    ) -> None:
+        self.apply_click_selection_calls.append((annotation_key, modifiers))
+
+
 def _new_services(window: Any | None = None, app_state: AppState | None = None) -> AppServices:
     return AppServices(
         window or _FakeWindow(),
@@ -101,11 +101,8 @@ def _build_workflow_controller(window: Any, app_state: AppState) -> AnnotationWo
     return AnnotationWorkflowController(
         window,
         app_state,
-        categories_list_controller=lambda *_args: SimpleNamespace(selected_category_id=lambda: 1),
-        annotations_list_controller=lambda *_args: SimpleNamespace(selected_annotation_keys=lambda: []),
-        find_selected_annotation_index=lambda *_args: 0,
-        apply_annotations_snapshot=lambda *_args: True,
-        apply_deleted_annotations=lambda *_args: True,
+        categories_list_controller=lambda: SimpleNamespace(selected_category_id=lambda: 1),
+        annotations_list_controller=lambda: SimpleNamespace(selected_annotation_keys=lambda: []),
         coerce_sam_score=lambda value: value,
         update_change_annotation_category_button_state=lambda: None,
         push_undo_command=lambda command: pushed_commands.append(command),
@@ -147,27 +144,18 @@ def test_initialize_list_controllers_requires_image_selection_callback() -> None
     services = _new_services()
 
     with pytest.raises(RuntimeError, match="on_image_selection_changed callback not set"):
-        services.initialize_list_controllers(dispatcher=_FakeDispatcher())
-
-
-def test_initialize_list_controllers_requires_dispatcher() -> None:
-    services = _new_services()
-    services.set_on_image_selection_changed(lambda *_args: None)
-
-    with pytest.raises(RuntimeError, match="Dispatcher not set"):
-        services.initialize_list_controllers(dispatcher=None)
+        services.initialize_list_controllers()
 
 
 def test_initialize_list_controllers_creates_and_stores_all_controllers(monkeypatch) -> None:
     services = _new_services()
-    dispatcher = _FakeDispatcher()
     selection_callback = lambda *_args: None
     services.set_on_image_selection_changed(selection_callback)
 
     image_controller = _Clearable("image")
     categories_controller = _Clearable("categories")
     modalities_controller = _Clearable("modalities")
-    annotations_controller = _Clearable("annotations")
+    annotations_controller = _FakeAnnotationsListController()
     created: dict[str, Any] = {}
 
     monkeypatch.setattr(
@@ -203,19 +191,129 @@ def test_initialize_list_controllers_creates_and_stores_all_controllers(monkeypa
         )[1],
     )
 
-    services.initialize_list_controllers(dispatcher=dispatcher)
+    services.initialize_list_controllers()
 
     assert services.image_list_controller() is image_controller
     assert services.categories_list_controller() is categories_controller
     assert services.modalities_list_controller() is modalities_controller
     assert services.annotations_list_controller() is annotations_controller
     assert created["image"][1] is selection_callback
-    assert created["categories"][1]["on_visibility_changed"] == dispatcher.on_category_visibility_changed
-    assert created["categories"][1]["on_name_changed"] == dispatcher.on_category_name_changed
-    assert created["categories"][1]["on_color_changed"] == dispatcher.on_category_color_changed
-    assert created["modalities"][1]["on_visibility_changed"] == dispatcher.on_modality_visibility_changed
-    assert created["annotations"][1]["on_visibility_changed"] == dispatcher.on_annotation_visibility_changed
-    assert created["annotations"][1]["on_selection_changed"] == dispatcher.on_annotation_selected
+    assert created["categories"][1]["on_visibility_changed"] == services.on_category_visibility_changed
+    assert created["categories"][1]["on_name_changed"] == services.on_category_name_changed
+    assert created["categories"][1]["on_color_changed"] == services.on_category_color_changed
+    assert created["modalities"][1]["on_visibility_changed"] == services.on_modality_visibility_changed
+    assert created["annotations"][1]["on_visibility_changed"] == services.on_annotation_visibility_changed
+    assert created["annotations"][1]["on_selection_changed"] == services.on_annotation_selected
+
+
+def test_category_callbacks_update_state_through_category_controller_and_refresh(monkeypatch) -> None:
+    services = _new_services()
+    refresh_calls: list[str] = []
+    calls: list[tuple[str, tuple[Any, ...]]] = []
+    monkeypatch.setattr(
+        app_services_module.AppServices,
+        "refresh_annotation_visibility",
+        lambda self, window=None, app_state=None: refresh_calls.append("refresh"),
+    )
+    monkeypatch.setattr(
+        app_services_module.category_controller_module,
+        "on_category_visibility_changed",
+        lambda *args: calls.append(("visibility", args)),
+    )
+    monkeypatch.setattr(
+        app_services_module.category_controller_module,
+        "on_category_name_changed",
+        lambda *args: calls.append(("name", args)),
+    )
+    monkeypatch.setattr(
+        app_services_module.category_controller_module,
+        "on_category_color_changed",
+        lambda *args: calls.append(("color", args)),
+    )
+
+    services.on_category_visibility_changed(3, False)
+    services.on_category_name_changed(3, "Vehicle")
+    services.on_category_color_changed(3, "#abcdef")
+
+    assert calls == [
+        ("visibility", (services.window, services.app_state, 3, False)),
+        ("name", (services.window, services.app_state, 3, "Vehicle")),
+        ("color", (services.window, services.app_state, 3, "#abcdef")),
+    ]
+    assert refresh_calls == ["refresh", "refresh", "refresh"]
+
+
+def test_overlay_click_selection_routes_to_annotations_list_controller() -> None:
+    services = _new_services()
+    controller = _FakeAnnotationsListController()
+    services._annotations_list_controller = controller
+    traces: list[str] = []
+    services.set_utility_functions(debug_trace=traces.append)
+
+    services.on_overlay_annotation_clicked("id:9", Qt.KeyboardModifier.ControlModifier)
+
+    assert controller.apply_click_selection_calls == [
+        ("id:9", Qt.KeyboardModifier.ControlModifier)
+    ]
+    assert traces == [
+        "_on_overlay_annotation_clicked key=id:9 modifiers=KeyboardModifier.ControlModifier",
+        "_on_overlay_annotation_clicked apply_click_selection done",
+    ]
+
+
+def test_category_actions_pass_direct_service_methods_to_category_controller(monkeypatch) -> None:
+    services = _new_services()
+    categories_controller = _Clearable("categories")
+    categories_controller.selected_category_id = lambda: 7
+    services._categories_list_controller = categories_controller
+    push_calls: list[Any] = []
+    services._undo_manager = SimpleNamespace(push_command=lambda command: push_calls.append(command))
+    captured: dict[str, Any] = {}
+
+    monkeypatch.setattr(
+        app_services_module.category_controller_module,
+        "add_category",
+        lambda window, app_state, **kwargs: captured.setdefault(
+            "add",
+            (window, app_state, kwargs),
+        ),
+    )
+    monkeypatch.setattr(
+        app_services_module.category_controller_module,
+        "remove_selected_category",
+        lambda window, app_state, **kwargs: captured.setdefault(
+            "remove",
+            (window, app_state, kwargs),
+        ),
+    )
+    monkeypatch.setattr(
+        app_services_module.category_controller_module,
+        "update_remove_category_button_state",
+        lambda window, app_state, **kwargs: captured.setdefault(
+            "update",
+            (window, app_state, kwargs),
+        ),
+    )
+
+    services.add_category()
+    services.remove_selected_category()
+    services.update_remove_category_button_state()
+
+    add_window, add_state, add_kwargs = captured["add"]
+    remove_window, remove_state, remove_kwargs = captured["remove"]
+    update_window, update_state, update_kwargs = captured["update"]
+    assert add_window is services.window
+    assert add_state is services.app_state
+    assert add_kwargs["apply_categories_and_refresh"] == services.apply_categories_and_refresh
+    assert add_kwargs["push_undo_command"] is services.undo_manager.push_command
+    assert remove_window is services.window
+    assert remove_state is services.app_state
+    assert remove_kwargs["categories_list_controller"] == services.categories_list_controller
+    assert remove_kwargs["apply_categories_and_refresh"] == services.apply_categories_and_refresh
+    assert remove_kwargs["push_undo_command"] is services.undo_manager.push_command
+    assert update_window is services.window
+    assert update_state is services.app_state
+    assert update_kwargs["categories_list_controller"] == services.categories_list_controller
 
 
 def test_clear_all_list_controllers_calls_clear_on_cached_controllers() -> None:
@@ -245,6 +343,8 @@ def test_annotation_sync_observer_flushes_and_refreshes_when_preview_reset(monke
     services = _new_services(window, app_state)
     services._sam_manager = _FakeSAMManager(app_state, parent=window)
     services._sam_manager.reset_return = True
+    services.annotation_sync.bind_sam_manager(services._sam_manager)
+    services.annotation_sync.bind_view_controller(annotation_view)
     services.ui_state.last_tool_mode = "brush"
 
     refresh_calls: list[str] = []
@@ -269,6 +369,8 @@ def test_annotation_sync_observer_prepares_brush_session_when_entering_brush() -
     app_state.selection.selected_annotation_key = "id:4"
     services = _new_services(window, app_state)
     services._sam_manager = _FakeSAMManager(app_state, parent=window)
+    services.annotation_sync.bind_sam_manager(services._sam_manager)
+    services.annotation_sync.bind_view_controller(annotation_view)
     services.ui_state.last_tool_mode = "pan_zoom"
 
     refresh_calls: list[str] = []

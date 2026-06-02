@@ -8,7 +8,11 @@ from pycocotools import mask as coco_mask
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import QInputDialog, QMainWindow, QMessageBox
 
-from visverity.annotation.annotation_cache_service import ensure_annotation_render_cache
+from visverity.annotation.annotation_cache_service import (
+    ensure_annotation_render_cache,
+    rebuild_annotation_render_cache,
+    update_cached_annotation_entry,
+)
 from visverity.annotation.shared.annotation_identity import (
     annotation_visibility_key,
     next_annotation_id,
@@ -21,12 +25,17 @@ from visverity.annotation.shared.category_colors import (
 )
 from visverity.annotation.shared.transform_utils import (
     mask_array_to_coco_rle,
+    polygon_area,
+    polygon_bbox,
 )
 from visverity.annotation.shared.category_helpers import category_id_value, category_label
 from visverity.annotation.annotation_io_controller import AnnotationIOController
 from visverity.app_state import AppState
 from visverity.sam.sam2.sam2_controller import SAM2Controller
 from visverity.services.undo.undo_commands import (
+    UpdateAnnotationBBoxCommand,
+    UpdateAnnotationMaskCommand,
+    UpdateAnnotationPolygonCommand,
     DeleteImageAnnotationsCommand,
     ReplaceImageAnnotationsCommand,
 )
@@ -47,88 +56,597 @@ class AnnotationWorkflowController:
         window: QMainWindow,
         app_state: AppState,
         *,
-        categories_list_controller: Callable[[QMainWindow, AppState], Any],
-        annotations_list_controller: Callable[[QMainWindow], Any],
-        find_selected_annotation_index: Callable[[AppState, str], int | None],
-        apply_annotations_snapshot: Callable[
-            [list[dict[str, Any]], str | None],
-            bool,
-        ],
-        apply_deleted_annotations: Callable[
-            [list[tuple[int, dict[str, Any]]], str | None, bool],
-            bool,
-        ],
+        categories_list_controller: Callable[[], Any],
+        annotations_list_controller: Callable[[], Any],
         coerce_sam_score: Callable[[Any], float | None],
         update_change_annotation_category_button_state: Callable[[], None],
         push_undo_command: Callable[[Any], None],
         sam2_controller_getter: Callable[[], Any],
+        view_controller_getter: Callable[[], Any | None] | None = None,
+        on_tool_mode_changed: Callable[[str], None] | None = None,
         annotation_io_controller: AnnotationIOController | None = None,
     ) -> None:
         self._window = window
         self._app_state = app_state
         self._categories_list_controller = categories_list_controller
         self._annotations_list_controller = annotations_list_controller
-        self._find_selected_annotation_index = find_selected_annotation_index
-        self._apply_annotations_snapshot = apply_annotations_snapshot
-        self._apply_deleted_annotations = apply_deleted_annotations
         self._coerce_sam_score = coerce_sam_score
         self._update_change_annotation_category_button_state = update_change_annotation_category_button_state
         self._push_undo_command = push_undo_command
         self._sam2_controller_getter = sam2_controller_getter
+        self._view_controller_getter = view_controller_getter
+        self._on_tool_mode_changed = on_tool_mode_changed
         self._annotation_io_controller = annotation_io_controller or AnnotationIOController()
-        self._on_bbox_prompt_adapter: Callable[[float, float, float, float], None] | None = None
-        self._on_polygon_draw_start_adapter: Callable[[], bool] | None = None
-        self._on_polygon_prompt_adapter: Callable[[list[tuple[float, float]]], None] | None = None
-        self._on_sam_point_prompt_adapter: Callable[[float, float, str], None] | None = None
-        self._on_sam_box_prompt_adapter: Callable[[float, float, float, float], None] | None = None
-        self._on_sam_reset_requested_adapter: Callable[[], None] | None = None
+        self._request_add_sam_point_handler: Callable[[float, float, str], None] | None = None
+        self._request_add_sam_box_handler: Callable[[float, float, float, float], None] | None = None
+        self._request_reset_sam_preview_handler: Callable[[], None] | None = None
 
-    def configure_interaction_adapters(
+    def on_tool_mode_state_changed(self, mode_name: str) -> None:
+        getter = self._view_controller_getter
+        if getter is not None:
+            view_controller = getter()
+            if view_controller is not None:
+                view_controller.set_tool_mode(mode_name)
+
+        handler = self._on_tool_mode_changed
+        if handler is not None:
+            handler(mode_name)
+
+    def configure_request_handlers(
         self,
         *,
-        on_bbox_prompt: Callable[[float, float, float, float], None] | None = None,
-        on_polygon_draw_start: Callable[[], bool] | None = None,
-        on_polygon_prompt: Callable[[list[tuple[float, float]]], None] | None = None,
-        on_sam_point_prompt: Callable[[float, float, str], None] | None = None,
-        on_sam_box_prompt: Callable[[float, float, float, float], None] | None = None,
-        on_sam_reset_requested: Callable[[], None] | None = None,
+        on_request_add_sam_point: Callable[[float, float, str], None] | None = None,
+        on_request_add_sam_box: Callable[[float, float, float, float], None] | None = None,
+        on_request_reset_sam_preview: Callable[[], None] | None = None,
     ) -> None:
-        self._on_bbox_prompt_adapter = on_bbox_prompt
-        self._on_polygon_draw_start_adapter = on_polygon_draw_start
-        self._on_polygon_prompt_adapter = on_polygon_prompt
-        self._on_sam_point_prompt_adapter = on_sam_point_prompt
-        self._on_sam_box_prompt_adapter = on_sam_box_prompt
-        self._on_sam_reset_requested_adapter = on_sam_reset_requested
+        self._request_add_sam_point_handler = on_request_add_sam_point
+        self._request_add_sam_box_handler = on_request_add_sam_box
+        self._request_reset_sam_preview_handler = on_request_reset_sam_preview
 
-    def on_bbox_prompt(self, x0: float, y0: float, x1: float, y1: float) -> None:
-        if self._on_bbox_prompt_adapter is None:
+    def on_request_add_bbox(self, x0: float, y0: float, x1: float, y1: float) -> None:
+        if self._app_state.selection.selected_image_path is None:
             return
-        self._on_bbox_prompt_adapter(x0, y0, x1, y1)
 
-    def on_polygon_draw_start(self) -> bool:
-        if self._on_polygon_draw_start_adapter is None:
+        selected_category_id = self._categories_list_controller().selected_category_id()
+        if selected_category_id is None:
+            QMessageBox.information(
+                self._window,
+                "Bounding Box",
+                "Please select a category for this annotation.",
+            )
+            return
+
+        width = max(0.0, float(x1) - float(x0))
+        height = max(0.0, float(y1) - float(y0))
+        if width < 1.0 or height < 1.0:
+            return
+
+        annotations = [
+            annotation
+            for annotation in (self._app_state.project.selected_image_annotations or [])
+            if isinstance(annotation, dict)
+        ]
+        new_id = next_annotation_id(annotations)
+
+        bbox_annotation: dict[str, Any] = {
+            "id": new_id,
+            "category_id": int(selected_category_id),
+            "bbox": [float(x0), float(y0), float(width), float(height)],
+            "area": float(width * height),
+            "iscrowd": 0,
+        }
+
+        selected_image_info = self._app_state.project.selected_image_info or {}
+        image_id = selected_image_info.get("asset_id")
+        if isinstance(image_id, int):
+            bbox_annotation["image_id"] = image_id
+
+        old_annotations = [dict(annotation) for annotation in annotations]
+        old_selected_key = self._app_state.selection.selected_annotation_key
+        new_annotations = old_annotations + [bbox_annotation]
+        new_selected_key = annotation_visibility_key(bbox_annotation, len(new_annotations))
+
+        command = ReplaceImageAnnotationsCommand(
+            self._window,
+            self._app_state,
+            old_annotations,
+            new_annotations,
+            old_selected_key,
+            new_selected_key,
+            self._apply_annotations_snapshot,
+            description="Add Bounding Box",
+        )
+        self._push_undo_command(command)
+
+    def on_request_start_polygon_draw(self) -> bool:
+        if self._app_state.selection.selected_image_path is None:
             return False
-        return bool(self._on_polygon_draw_start_adapter())
 
-    def on_polygon_prompt(self, points: list[tuple[float, float]]) -> None:
-        if self._on_polygon_prompt_adapter is None:
-            return
-        self._on_polygon_prompt_adapter(points)
+        selected_category_id = self._categories_list_controller().selected_category_id()
+        if selected_category_id is None:
+            QMessageBox.information(
+                self._window,
+                "Polygon",
+                "Please select a category for this annotation.",
+            )
+            return False
 
-    def on_sam_point_prompt(self, x: float, y: float, label: str) -> None:
-        if self._on_sam_point_prompt_adapter is None:
-            return
-        self._on_sam_point_prompt_adapter(x, y, label)
+        return True
 
-    def on_sam_box_prompt(self, x0: float, y0: float, x1: float, y1: float) -> None:
-        if self._on_sam_box_prompt_adapter is None:
+    def on_request_add_polygon(self, points: list[tuple[float, float]]) -> None:
+        if self._app_state.selection.selected_image_path is None:
             return
-        self._on_sam_box_prompt_adapter(x0, y0, x1, y1)
 
-    def on_sam_reset_requested(self) -> None:
-        if self._on_sam_reset_requested_adapter is None:
+        if len(points) < 3:
             return
-        self._on_sam_reset_requested_adapter()
+
+        selected_category_id = self._categories_list_controller().selected_category_id()
+        if selected_category_id is None:
+            return
+
+        bbox = polygon_bbox([points])
+        if bbox is None:
+            return
+
+        annotations = [
+            annotation
+            for annotation in (self._app_state.project.selected_image_annotations or [])
+            if isinstance(annotation, dict)
+        ]
+        new_id = next_annotation_id(annotations)
+
+        segmentation = [[coord for point in points for coord in (float(point[0]), float(point[1]))]]
+
+        polygon_annotation: dict[str, Any] = {
+            "id": new_id,
+            "category_id": int(selected_category_id),
+            "segmentation": segmentation,
+            "bbox": [bbox[0], bbox[1], bbox[2], bbox[3]],
+            "area": float(polygon_area(points)),
+            "iscrowd": 0,
+        }
+
+        selected_image_info = self._app_state.project.selected_image_info or {}
+        image_id = selected_image_info.get("asset_id")
+        if isinstance(image_id, int):
+            polygon_annotation["image_id"] = image_id
+
+        old_annotations = [dict(annotation) for annotation in annotations]
+        old_selected_key = self._app_state.selection.selected_annotation_key
+        new_annotations = old_annotations + [polygon_annotation]
+        new_selected_key = annotation_visibility_key(polygon_annotation, len(new_annotations))
+
+        command = ReplaceImageAnnotationsCommand(
+            self._window,
+            self._app_state,
+            old_annotations,
+            new_annotations,
+            old_selected_key,
+            new_selected_key,
+            self._apply_annotations_snapshot,
+            description="Add Polygon",
+        )
+        self._push_undo_command(command)
+
+    def allow_mask_tool_action(self, show_popup: bool = True) -> bool:
+        controller = self._annotations_list_controller()
+        selected_keys = controller.selected_annotation_keys()
+        if len(selected_keys) <= 1:
+            return True
+
+        if show_popup:
+            QMessageBox.information(
+                self._window,
+                "Mask Tools",
+                "There are multiple annotations selected. Select a single annotation or none to use brush/eraser.",
+            )
+        return False
+
+    def _save_selected_image_annotations(self) -> bool:
+        annotation_path = self._app_state.project.selected_annotation_path
+        annotations = self._app_state.project.selected_image_annotations
+        if annotation_path is None or annotations is None:
+            return False
+        return self._annotation_io_controller.save_annotations(annotation_path, annotations).ok
+
+    def _apply_annotations_snapshot(
+        self,
+        annotations: list[dict[str, Any]],
+        selected_annotation_key: str | None,
+    ) -> bool:
+        self._app_state.project.selected_image_annotations = [
+            annotation for annotation in annotations if isinstance(annotation, dict)
+        ]
+        self._app_state.selection.selected_annotation_key = selected_annotation_key
+        rebuild_annotation_render_cache(self._app_state)
+        self._app_state.project.is_dirty = True
+
+        saved = self._save_selected_image_annotations()
+        self.refresh_annotation_visibility()
+        if not saved:
+            self._window.statusBar().showMessage("Unable to save annotation changes.", 5000)
+        return saved
+
+    def _apply_deleted_annotations(
+        self,
+        removed_entries: list[tuple[int, dict[str, Any]]],
+        selected_annotation_key: str | None,
+        restore: bool,
+    ) -> bool:
+        annotations = [
+            annotation
+            for annotation in (self._app_state.project.selected_image_annotations or [])
+            if isinstance(annotation, dict)
+        ]
+
+        if restore:
+            for index, annotation in sorted(removed_entries, key=lambda item: item[0]):
+                insert_index = max(0, min(int(index), len(annotations)))
+                annotations.insert(insert_index, dict(annotation))
+        else:
+            for index, _annotation in sorted(removed_entries, key=lambda item: item[0], reverse=True):
+                remove_index = int(index)
+                if 0 <= remove_index < len(annotations):
+                    del annotations[remove_index]
+
+        self._app_state.project.selected_image_annotations = annotations
+        self._app_state.selection.selected_annotation_key = selected_annotation_key
+        rebuild_annotation_render_cache(self._app_state)
+        self._app_state.project.is_dirty = True
+
+        saved = self._save_selected_image_annotations()
+        self.refresh_annotation_visibility()
+        if not saved:
+            self._window.statusBar().showMessage("Unable to save annotation changes.", 5000)
+        return saved
+
+    def _find_selected_annotation_index(self, annotation_key: str) -> int | None:
+        annotations = self._app_state.project.selected_image_annotations or []
+        for index, annotation in enumerate(annotations, start=1):
+            if not isinstance(annotation, dict):
+                continue
+            if annotation_visibility_key(annotation, index) == annotation_key:
+                return index - 1
+        return None
+
+    def apply_annotation_bbox_change(
+        self,
+        annotation_key: str,
+        bbox: tuple[float, float, float, float],
+    ) -> bool:
+        annotation_index = self._find_selected_annotation_index(annotation_key)
+        if annotation_index is None:
+            return False
+
+        annotations = self._app_state.project.selected_image_annotations
+        if annotations is None:
+            return False
+
+        target = annotations[annotation_index]
+        if not isinstance(target, dict):
+            return False
+
+        x, y, w, h = (float(value) for value in bbox)
+        target["bbox"] = [x, y, w, h]
+        update_cached_annotation_entry(self._app_state, annotation_key, target, annotation_index + 1)
+        self._app_state.project.is_dirty = True
+
+        saved = self._save_selected_image_annotations()
+        self.refresh_annotation_visibility()
+        if not saved:
+            self._window.statusBar().showMessage("Unable to save annotation changes.", 5000)
+        return saved
+
+    def apply_annotation_mask_change(
+        self,
+        annotation_key: str,
+        segmentation_rle: dict[str, Any],
+    ) -> bool:
+        annotation_index = self._find_selected_annotation_index(annotation_key)
+        if annotation_index is None:
+            return False
+
+        annotations = self._app_state.project.selected_image_annotations
+        if annotations is None:
+            return False
+
+        target = annotations[annotation_index]
+        if not isinstance(target, dict):
+            return False
+        if annotation_primary_modality(target) != "Segmentation (mask)":
+            return False
+
+        target["segmentation"] = dict(segmentation_rle)
+        try:
+            new_bbox = coco_mask.toBbox(target["segmentation"])
+            if new_bbox is not None and len(new_bbox) == 4:
+                target["bbox"] = [
+                    float(new_bbox[0]),
+                    float(new_bbox[1]),
+                    float(new_bbox[2]),
+                    float(new_bbox[3]),
+                ]
+        except Exception:
+            pass
+
+        try:
+            new_area = coco_mask.area(target["segmentation"])
+            if isinstance(new_area, np.ndarray):
+                new_area = float(new_area.item()) if new_area.size else 0.0
+            target["area"] = float(new_area)
+        except Exception:
+            pass
+
+        update_cached_annotation_entry(self._app_state, annotation_key, target, annotation_index + 1)
+        self._app_state.project.is_dirty = True
+
+        saved = self._save_selected_image_annotations()
+        self.refresh_annotation_visibility()
+        if not saved:
+            self._window.statusBar().showMessage("Unable to save annotation changes.", 5000)
+        return saved
+
+    def apply_annotation_polygon_change(
+        self,
+        annotation_key: str,
+        polygons: list[list[tuple[float, float]]],
+    ) -> bool:
+        annotation_index = self._find_selected_annotation_index(annotation_key)
+        if annotation_index is None:
+            return False
+
+        annotations = self._app_state.project.selected_image_annotations
+        if annotations is None:
+            return False
+
+        target = annotations[annotation_index]
+        if not isinstance(target, dict):
+            return False
+        if annotation_primary_modality(target) != "Segmentation (polygon)":
+            return False
+
+        normalized_polygons: list[list[float]] = []
+        for polygon in polygons:
+            if not isinstance(polygon, list) or len(polygon) < 3:
+                continue
+            flattened: list[float] = []
+            for point in polygon:
+                if not isinstance(point, tuple) or len(point) != 2:
+                    continue
+                x, y = point
+                flattened.extend((float(x), float(y)))
+            if len(flattened) >= 6:
+                normalized_polygons.append(flattened)
+
+        if not normalized_polygons:
+            return False
+
+        target["segmentation"] = normalized_polygons
+
+        bbox = polygon_bbox([
+            [
+                (float(polygon[i]), float(polygon[i + 1]))
+                for i in range(0, len(polygon) - 1, 2)
+            ]
+            for polygon in normalized_polygons
+        ])
+        if bbox is not None:
+            target["bbox"] = [bbox[0], bbox[1], bbox[2], bbox[3]]
+
+        area = 0.0
+        for polygon in normalized_polygons:
+            points = [
+                (float(polygon[i]), float(polygon[i + 1]))
+                for i in range(0, len(polygon) - 1, 2)
+            ]
+            area += polygon_area(points)
+        target["area"] = float(area)
+
+        update_cached_annotation_entry(self._app_state, annotation_key, target, annotation_index + 1)
+        self._app_state.project.is_dirty = True
+
+        saved = self._save_selected_image_annotations()
+        self.refresh_annotation_visibility()
+        if not saved:
+            self._window.statusBar().showMessage("Unable to save annotation changes.", 5000)
+        return saved
+
+    def commit_mask_edit(
+        self,
+        annotation_key: str,
+        after_mask: np.ndarray,
+    ) -> None:
+        annotation_index = self._find_selected_annotation_index(annotation_key)
+        if annotation_index is None:
+            return
+        annotations = self._app_state.project.selected_image_annotations
+        if annotations is None:
+            return
+        target = annotations[annotation_index]
+        if not isinstance(target, dict):
+            return
+        if annotation_primary_modality(target) != "Segmentation (mask)":
+            return
+
+        old_segmentation = target.get("segmentation")
+        if not isinstance(old_segmentation, dict):
+            return
+
+        new_segmentation = mask_array_to_coco_rle(after_mask)
+        if dict(old_segmentation) == dict(new_segmentation):
+            return
+
+        command = UpdateAnnotationMaskCommand(
+            self._window,
+            self._app_state,
+            annotation_key,
+            dict(old_segmentation),
+            new_segmentation,
+            self.apply_annotation_mask_change,
+        )
+        self._push_undo_command(command)
+
+    def on_request_update_bbox_geometry(
+        self,
+        annotation_key: str,
+        old_bbox: tuple[float, float, float, float],
+        new_bbox: tuple[float, float, float, float],
+    ) -> None:
+        if old_bbox == new_bbox:
+            return
+
+        command = UpdateAnnotationBBoxCommand(
+            self._window,
+            self._app_state,
+            annotation_key,
+            old_bbox,
+            new_bbox,
+            self.apply_annotation_bbox_change,
+        )
+        self._push_undo_command(command)
+
+    def on_request_update_polygon_geometry(
+        self,
+        annotation_key: str,
+        old_polygons: list[list[tuple[float, float]]],
+        new_polygons: list[list[tuple[float, float]]],
+    ) -> None:
+        if old_polygons == new_polygons:
+            return
+
+        command = UpdateAnnotationPolygonCommand(
+            self._window,
+            self._app_state,
+            annotation_key,
+            old_polygons,
+            new_polygons,
+            self.apply_annotation_polygon_change,
+        )
+        self._push_undo_command(command)
+
+    def on_request_apply_mask_erase(
+        self,
+        annotation_key: str,
+        before_mask: np.ndarray,
+        after_mask: np.ndarray,
+    ) -> None:
+        if not self.allow_mask_tool_action(False):
+            return
+
+        selected_key = self._app_state.selection.selected_annotation_key
+        if not isinstance(selected_key, str) or selected_key != annotation_key:
+            return
+
+        if not isinstance(before_mask, np.ndarray) or before_mask.ndim != 2:
+            return
+        if not isinstance(after_mask, np.ndarray) or after_mask.ndim != 2:
+            return
+        if np.array_equal(before_mask, after_mask):
+            return
+
+        self.commit_mask_edit(annotation_key, after_mask)
+
+    def on_request_apply_mask_brush(
+        self,
+        annotation_key: str | None,
+        before_mask: np.ndarray | None,
+        after_mask: np.ndarray,
+    ) -> str | None:
+        if not self.allow_mask_tool_action(False):
+            return None
+
+        if not isinstance(after_mask, np.ndarray) or after_mask.ndim != 2:
+            return None
+
+        if isinstance(annotation_key, str):
+            if isinstance(before_mask, np.ndarray) and np.array_equal(before_mask, after_mask):
+                return annotation_key
+            self.commit_mask_edit(annotation_key, after_mask)
+            return annotation_key
+
+        if self._app_state.selection.selected_annotation_key is not None:
+            return None
+
+        if not np.any(after_mask > 0):
+            return None
+
+        selected_category_id = self._categories_list_controller().selected_category_id()
+        if selected_category_id is None:
+            return None
+
+        annotations = [
+            annotation
+            for annotation in (self._app_state.project.selected_image_annotations or [])
+            if isinstance(annotation, dict)
+        ]
+
+        segmentation = mask_array_to_coco_rle(after_mask)
+        try:
+            bbox = coco_mask.toBbox(segmentation)
+        except Exception:
+            bbox = None
+        try:
+            area = coco_mask.area(segmentation)
+        except Exception:
+            area = 0.0
+
+        if isinstance(area, np.ndarray):
+            area = float(area.item()) if area.size else 0.0
+
+        new_id = next_annotation_id(annotations)
+        new_annotation: dict[str, Any] = {
+            "id": new_id,
+            "category_id": int(selected_category_id),
+            "segmentation": segmentation,
+            "iscrowd": 1,
+            "area": float(area),
+        }
+
+        if bbox is not None and len(bbox) == 4:
+            new_annotation["bbox"] = [
+                float(bbox[0]),
+                float(bbox[1]),
+                float(bbox[2]),
+                float(bbox[3]),
+            ]
+
+        selected_image_info = self._app_state.project.selected_image_info or {}
+        image_id = selected_image_info.get("asset_id")
+        if isinstance(image_id, int):
+            new_annotation["image_id"] = image_id
+
+        old_annotations = [dict(annotation) for annotation in annotations]
+        old_selected_key = self._app_state.selection.selected_annotation_key
+        new_annotations = old_annotations + [new_annotation]
+        new_selected_key = annotation_visibility_key(new_annotation, len(new_annotations))
+
+        command = ReplaceImageAnnotationsCommand(
+            self._window,
+            self._app_state,
+            old_annotations,
+            new_annotations,
+            old_selected_key,
+            new_selected_key,
+            self._apply_annotations_snapshot,
+            description="Add Mask Annotation",
+        )
+        self._push_undo_command(command)
+        return new_selected_key
+
+    def on_request_add_sam_point(self, x: float, y: float, label: str) -> None:
+        if self._request_add_sam_point_handler is None:
+            return
+        self._request_add_sam_point_handler(x, y, label)
+
+    def on_request_add_sam_box(self, x0: float, y0: float, x1: float, y1: float) -> None:
+        if self._request_add_sam_box_handler is None:
+            return
+        self._request_add_sam_box_handler(x0, y0, x1, y1)
+
+    def on_request_reset_sam_preview(self) -> None:
+        if self._request_reset_sam_preview_handler is None:
+            return
+        self._request_reset_sam_preview_handler()
 
     def render_selected_image(self, image_path: Path | None) -> None:
         annotation_view = self._window.findChild(AnnotationView, "annotationView")
@@ -180,7 +698,7 @@ class AnnotationWorkflowController:
         return visible_annotations
 
     def refresh_annotation_visibility(self) -> None:
-        annotations_controller = self._annotations_list_controller(self._window)
+        annotations_controller = self._annotations_list_controller()
         if self._app_state.selection.selected_image_path is None:
             annotations_controller.clear()
             annotation_view = self._window.findChild(AnnotationView, "annotationView")
@@ -483,7 +1001,7 @@ class AnnotationWorkflowController:
             )
             return
 
-        annotation_index = self._find_selected_annotation_index(self._app_state, selected_key)
+        annotation_index = self._find_selected_annotation_index(selected_key)
         if annotation_index is None:
             self._update_change_annotation_category_button_state()
             return
@@ -554,10 +1072,7 @@ class AnnotationWorkflowController:
         ):
             return
 
-        selected_category_id = self._categories_list_controller(
-            self._window,
-            self._app_state,
-        ).selected_category_id()
+        selected_category_id = self._categories_list_controller().selected_category_id()
         if selected_category_id is None:
             QMessageBox.information(
                 self._window,
@@ -632,7 +1147,7 @@ class AnnotationWorkflowController:
         self._push_undo_command(command)
 
     def delete_selected_annotations(self) -> None:
-        controller = self._annotations_list_controller(self._window)
+        controller = self._annotations_list_controller()
         selected_keys = [
             key
             for key in controller.selected_annotation_keys()

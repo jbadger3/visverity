@@ -10,25 +10,13 @@ from visverity.app_state import AppState
 from visverity.services.undo.undo_commands import AddCategoryCommand, RemoveCategoryCommand
 
 
-def _apply_categories_and_refresh(
-    window: QMainWindow,
-    app_state: AppState,
-    categories: list[dict[str, Any]],
-    *,
-    set_categories_in_state: Callable[[QMainWindow, AppState, list[dict[str, Any]]], None],
-    refresh_annotation_visibility: Callable[[QMainWindow, AppState], None],
-) -> None:
-    set_categories_in_state(window, app_state, categories)
-    refresh_annotation_visibility(window, app_state)
-
-
 def set_categories_in_state(
     window: QMainWindow,
     app_state: AppState,
     categories: list[dict[str, Any]],
     *,
-    categories_list_controller: Callable[[QMainWindow, AppState], Any],
-    update_remove_category_button_state: Callable[[QMainWindow, AppState], None],
+    categories_list_controller: Callable[[], Any],
+    update_remove_category_button_state: Callable[[], None],
 ) -> None:
     existing_visibility = app_state.project.category_visibility or {}
     existing_colors = app_state.project.category_colors or {}
@@ -64,12 +52,12 @@ def set_categories_in_state(
         project.categories = [dict(category) for category in normalized_categories]
         project.save_metadata()
 
-    categories_list_controller(window, app_state).set_categories(
+    categories_list_controller().set_categories(
         normalized_categories,
         visibility,
         colors,
     )
-    update_remove_category_button_state(window, app_state)
+    update_remove_category_button_state()
 
 
 def _next_category_id(categories: list[dict[str, Any]]) -> int:
@@ -142,7 +130,7 @@ def add_category(
     window: QMainWindow,
     app_state: AppState,
     *,
-    apply_categories_and_refresh: Callable[[QMainWindow, AppState, list[dict[str, Any]]], None],
+    apply_categories_and_refresh: Callable[[list[dict[str, Any]]], None],
     push_undo_command: Callable[[Any], None],
 ) -> None:
     project = app_state.project.current_project
@@ -179,8 +167,8 @@ def remove_selected_category(
     window: QMainWindow,
     app_state: AppState,
     *,
-    categories_list_controller: Callable[[QMainWindow, AppState], Any],
-    apply_categories_and_refresh: Callable[[QMainWindow, AppState, list[dict[str, Any]]], None],
+    categories_list_controller: Callable[[], Any],
+    apply_categories_and_refresh: Callable[[list[dict[str, Any]]], None],
     push_undo_command: Callable[[Any], None],
 ) -> None:
     project = app_state.project.current_project
@@ -188,7 +176,7 @@ def remove_selected_category(
         QMessageBox.information(window, "Categories", "Open or create a project first.")
         return
 
-    selected_id = categories_list_controller(window, app_state).selected_category_id()
+    selected_id = categories_list_controller().selected_category_id()
     if selected_id is None:
         QMessageBox.information(window, "Categories", "Select a category to remove.")
         return
@@ -206,32 +194,31 @@ def update_remove_category_button_state(
     window: QMainWindow,
     app_state: AppState,
     *,
-    categories_list_controller: Callable[[QMainWindow, AppState], Any],
+    categories_list_controller: Callable[[], Any],
 ) -> None:
     remove_button = window.findChild(QPushButton, "removeCategoryButton")
     if remove_button is None:
         return
 
-    selected_id = categories_list_controller(window, app_state).selected_category_id()
+    selected_id = categories_list_controller().selected_category_id()
     remove_button.setEnabled(selected_id is not None)
 
 
 def wire_category_buttons(
     window: QMainWindow,
-    app_state: AppState,
     *,
-    add_category: Callable[[QMainWindow, AppState], None],
-    remove_selected_category: Callable[[QMainWindow, AppState], None],
-    update_remove_category_button_state: Callable[[QMainWindow, AppState], None],
+    add_category: Callable[[], None],
+    remove_selected_category: Callable[[], None],
+    update_remove_category_button_state: Callable[[], None],
 ) -> None:
     def _on_add_category_clicked() -> None:
-        add_category(window, app_state)
+        add_category()
 
     def _on_remove_category_clicked() -> None:
-        remove_selected_category(window, app_state)
+        remove_selected_category()
 
     def _on_category_selection_changed(_selected: Any, _deselected: Any) -> None:
-        update_remove_category_button_state(window, app_state)
+        update_remove_category_button_state()
 
     add_button = window.findChild(QPushButton, "addCategoryButton")
     if add_button is not None:
@@ -247,4 +234,4 @@ def wire_category_buttons(
         if selection_model is not None:
             selection_model.selectionChanged.connect(_on_category_selection_changed)
 
-    update_remove_category_button_state(window, app_state)
+    update_remove_category_button_state()

@@ -86,7 +86,7 @@ def _apply_annotation_cache_result(
     request_id: int,
     entries: object,
     index_map: object,
-    refresh_annotation_visibility: Callable[[QMainWindow, AppState], None],
+    refresh_annotation_visibility: Callable[[], None],
 ) -> None:
     from visverity.services.app_services import app_runtime
 
@@ -98,13 +98,13 @@ def _apply_annotation_cache_result(
 
     app_state.project.annotation_render_entries = entries
     app_state.project.annotation_render_index_by_key = index_map
-    refresh_annotation_visibility(window, app_state)
+    refresh_annotation_visibility()
 
 
 def queue_annotation_render_cache_rebuild(
     window: QMainWindow,
     app_state: AppState,
-    refresh_annotation_visibility: Callable[[QMainWindow, AppState], None],
+    refresh_annotation_visibility: Callable[[], None],
 ) -> None:
     from visverity.services.app_services import app_runtime
 
@@ -115,7 +115,7 @@ def queue_annotation_render_cache_rebuild(
     if not annotations:
         app_state.project.annotation_render_entries = []
         app_state.project.annotation_render_index_by_key = {}
-        refresh_annotation_visibility(window, app_state)
+        refresh_annotation_visibility()
         return
 
     bridge = _ensure_annotation_cache_bridge(window)

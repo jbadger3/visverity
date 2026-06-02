@@ -285,7 +285,7 @@ class AddCategoryCommand(CategoryCommand):
         window: QMainWindow,
         app_state: AppState,
         category: dict[str, Any],
-        on_apply: Callable[[QMainWindow, AppState, list[dict[str, Any]]], None],
+        on_apply: Callable[[list[dict[str, Any]]], None],
     ):
         """Initialize add category command.
         
@@ -307,11 +307,11 @@ class AddCategoryCommand(CategoryCommand):
         """Add the category."""
         new_categories = [dict(c) for c in self.old_categories]
         new_categories.append(dict(self.category))
-        self.on_apply(self.window, self.app_state, new_categories)
+        self.on_apply(new_categories)
 
     def undo(self) -> None:
         """Remove the category."""
-        self.on_apply(self.window, self.app_state, self.old_categories)
+        self.on_apply(self.old_categories)
 
 
 class RemoveCategoryCommand(CategoryCommand):
@@ -322,7 +322,7 @@ class RemoveCategoryCommand(CategoryCommand):
         window: QMainWindow,
         app_state: AppState,
         category_id: int,
-        on_apply: Callable[[QMainWindow, AppState, list[dict[str, Any]]], None],
+        on_apply: Callable[[list[dict[str, Any]]], None],
     ):
         """Initialize remove category command.
         
@@ -353,11 +353,11 @@ class RemoveCategoryCommand(CategoryCommand):
             dict(c) for c in self.old_categories
             if c.get("id") != self.category_id
         ]
-        self.on_apply(self.window, self.app_state, new_categories)
+        self.on_apply(new_categories)
 
     def undo(self) -> None:
         """Restore the category."""
-        self.on_apply(self.window, self.app_state, self.old_categories)
+        self.on_apply(self.old_categories)
 
 
 class ReplaceImageAnnotationsCommand(AnnotationCommand):

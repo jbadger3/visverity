@@ -18,7 +18,7 @@ def wire_category_hotkeys(
     app: QApplication,
     window: QMainWindow,
     app_state: AppState,
-    categories_list_controller: Callable[[QMainWindow, AppState], object],
+    categories_list_controller: Callable[[], object],
 ) -> None:
     hotkey_filter = _CategoryNumpadHotkeyFilter(
         window,

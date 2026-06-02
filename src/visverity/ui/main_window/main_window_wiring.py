@@ -8,7 +8,6 @@ from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtUiTools import QUiLoader
 from PySide6.QtWidgets import QListView, QMainWindow, QPushButton, QTableView
 
-from visverity.annotation.annotation_state_change_dispatcher import AnnotationStateChangeDispatcher
 from visverity.annotation.annotation_workflow_controller import AnnotationWorkflowController
 from visverity.app_state import AppState
 from visverity.ui.main_window.lists.annotation_list_controller import AnnotationListController
@@ -51,17 +50,16 @@ def create_main_window(annotation_view_type: type) -> QMainWindow:
 
 def wire_annotation_buttons(
     window: QMainWindow,
-    dispatcher: AnnotationStateChangeDispatcher,
-    workflow_controller: AnnotationWorkflowController,
     services: AppServices,
+    workflow_controller: AnnotationWorkflowController,
 ) -> None:
     show_all_button = window.findChild(QPushButton, "showAllAnnotationsButton")
     if show_all_button is not None:
-        show_all_button.clicked.connect(dispatcher.show_all_annotations)
+        show_all_button.clicked.connect(services.show_all_annotations)
 
     hide_all_button = window.findChild(QPushButton, "hideAllAnnotationsButton")
     if hide_all_button is not None:
-        hide_all_button.clicked.connect(dispatcher.hide_all_annotations)
+        hide_all_button.clicked.connect(services.hide_all_annotations)
 
     change_category_button = window.findChild(QPushButton, "changeAnnotationCategoryButton")
     if change_category_button is not None:

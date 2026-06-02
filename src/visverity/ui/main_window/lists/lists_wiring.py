@@ -5,7 +5,6 @@ from typing import Callable
 
 from PySide6.QtWidgets import QListView, QMainWindow, QTableView
 
-from visverity.annotation.annotation_state_change_dispatcher import AnnotationStateChangeDispatcher
 from visverity.annotation.annotation_workflow_controller import AnnotationWorkflowController
 from visverity.ui.main_window.lists.annotation_list_controller import AnnotationListController
 from visverity.ui.main_window.lists.category_list_controller import CategoryListController

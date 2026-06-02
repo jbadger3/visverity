@@ -4,13 +4,13 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable
 
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QApplication,
     QMainWindow,
     QPushButton,
 )
 
-from visverity.annotation import annotation_controller as annotation_controller_module
 from visverity.annotation import category_controller as category_controller_module
 from visverity.annotation.annotation_workflow_controller import AnnotationWorkflowController
 from visverity.annotation.shared import AnnotationViewController
@@ -89,6 +89,7 @@ class AppServices:
     _annotation_sync: AnnotationSyncService = field(init=False, repr=False)
     _runtime_jobs: RuntimeJobsService = field(init=False, repr=False)
     _view_controller: AnnotationViewController | None = field(default=None, init=False, repr=False)
+    _annotation_view: Any | None = field(default=None, init=False, repr=False)
     _debug_trace_callback: Callable[[str], None] | None = field(default=None, init=False, repr=False)
     _refresh_category_hotkeys_callback: Callable[[], None] | None = field(default=None, init=False, repr=False)
 
@@ -96,10 +97,6 @@ class AppServices:
         self._annotation_sync = AnnotationSyncService(
             window=self.window,
             app_state=self.app_state,
-            annotations_list_controller_getter=self.annotations_list_controller,
-            annotation_workflow_controller_getter=lambda: self._annotation_workflow_controller,
-            runtime_sam2_controller_getter=lambda: self.runtime.sam2_controller,
-            sam_manager_getter=lambda: self.sam_manager,
             debug_trace=self.debug_trace,
         )
         self._runtime_jobs = RuntimeJobsService(self._runtime.jobs)
@@ -155,6 +152,11 @@ class AppServices:
         self._undo_manager = undo_manager
         self._sam_manager = sam_manager
         self._annotation_workflow_controller = annotation_workflow_controller
+        self._annotation_sync.bind_sam_manager(sam_manager)
+        self._annotation_sync.bind_annotation_workflow_controller(annotation_workflow_controller)
+        self._annotation_sync.bind_update_change_annotation_category_button_state(
+            self.update_change_annotation_category_button_state
+        )
 
     @property
     def undo_manager(self) -> UndoManager:
@@ -189,10 +191,29 @@ class AppServices:
             raise RuntimeError("Annotation view controller is not initialized")
         return controller
 
-    def create_annotation_view_controller(self, annotation_view: Any) -> AnnotationViewController:
+    def view_controller_or_none(self) -> AnnotationViewController | None:
+        return self._view_controller
+
+    @property
+    def annotation_view(self) -> Any:
+        view = self._annotation_view
+        if view is None:
+            raise RuntimeError("Annotation view is not initialized")
+        return view
+
+    def annotation_view_or_none(self) -> Any | None:
+        return self._annotation_view
+
+    def bind_annotation_view(self, annotation_view: Any) -> AnnotationViewController:
+        self._annotation_view = annotation_view
         controller = AnnotationViewController(annotation_view)
         self._view_controller = controller
+        self._annotation_sync.bind_view_controller(controller)
+        annotation_view.set_view_controller(controller)
         return controller
+
+    def create_annotation_view_controller(self, annotation_view: Any) -> AnnotationViewController:
+        return self.bind_annotation_view(annotation_view)
 
     @property
     def runtime(self) -> RuntimeDependencies:
@@ -218,6 +239,7 @@ class AppServices:
     ) -> None:
         self.runtime.sam2_controller = controller
         self.runtime.sam2_controller_loading = bool(loading)
+        self._annotation_sync.bind_runtime_sam2_controller(controller)
 
     def cancel_tracked_runners(self) -> None:
         self._runtime_jobs.cancel_tracked_runners()
@@ -244,8 +266,8 @@ class AppServices:
             self.window,
             self.app_state,
             categories,
-            categories_list_controller=lambda _window, _app_state: self.categories_list_controller(),
-            update_remove_category_button_state=lambda _window, _app_state: self.update_remove_category_button_state(),
+            categories_list_controller=self.categories_list_controller,
+            update_remove_category_button_state=self.update_remove_category_button_state,
         )
         self.refresh_category_hotkeys()
 
@@ -254,18 +276,27 @@ class AppServices:
         self.refresh_annotation_visibility()
 
     def set_modalities_in_state(self, modalities: list[str]) -> None:
-        annotation_controller_module.set_modalities_in_state(
-            self.window,
-            self.app_state,
-            modalities,
-            modalities_list_controller=lambda _window, _app_state: self.modalities_list_controller(),
+        normalized_modalities = [
+            modality.strip()
+            for modality in modalities
+            if isinstance(modality, str) and modality.strip()
+        ]
+        existing_visibility = self.app_state.project.modality_visibility or {}
+        modality_visibility = {
+            modality: existing_visibility.get(modality, True)
+            for modality in normalized_modalities
+        }
+        self.app_state.project.modality_visibility = modality_visibility
+        self.modalities_list_controller().set_modalities(
+            normalized_modalities,
+            modality_visibility,
         )
 
     def add_category(self) -> None:
         category_controller_module.add_category(
             self.window,
             self.app_state,
-            apply_categories_and_refresh=lambda _window, _app_state, categories: self.apply_categories_and_refresh(categories),
+            apply_categories_and_refresh=self.apply_categories_and_refresh,
             push_undo_command=self.undo_manager.push_command,
         )
 
@@ -273,8 +304,8 @@ class AppServices:
         category_controller_module.remove_selected_category(
             self.window,
             self.app_state,
-            categories_list_controller=lambda _window, _app_state: self.categories_list_controller(),
-            apply_categories_and_refresh=lambda _window, _app_state, categories: self.apply_categories_and_refresh(categories),
+            categories_list_controller=self.categories_list_controller,
+            apply_categories_and_refresh=self.apply_categories_and_refresh,
             push_undo_command=self.undo_manager.push_command,
         )
 
@@ -282,7 +313,7 @@ class AppServices:
         category_controller_module.update_remove_category_button_state(
             self.window,
             self.app_state,
-            categories_list_controller=lambda _window, _app_state: self.categories_list_controller(),
+            categories_list_controller=self.categories_list_controller,
         )
 
     def update_change_annotation_category_button_state(self) -> None:
@@ -291,13 +322,65 @@ class AppServices:
             return
         button.setEnabled(isinstance(self.app_state.selection.selected_annotation_key, str))
 
-    def initialize_list_controllers(self, *, dispatcher: Any | None) -> None:
+    def on_category_visibility_changed(self, category_id: int, visible: bool) -> None:
+        category_controller_module.on_category_visibility_changed(
+            self.window,
+            self.app_state,
+            category_id,
+            visible,
+        )
+        self.refresh_annotation_visibility()
+
+    def on_category_color_changed(self, category_id: int, color_hex: str) -> None:
+        category_controller_module.on_category_color_changed(
+            self.window,
+            self.app_state,
+            category_id,
+            color_hex,
+        )
+        self.refresh_annotation_visibility()
+
+    def on_category_name_changed(self, category_id: int, name: str) -> None:
+        category_controller_module.on_category_name_changed(
+            self.window,
+            self.app_state,
+            category_id,
+            name,
+        )
+        self.refresh_annotation_visibility()
+
+    def on_annotation_visibility_changed(self, annotation_key: str, visible: bool) -> None:
+        self._annotation_sync.set_annotation_visibility(annotation_key, visible)
+
+    def on_modality_visibility_changed(self, modality: str, visible: bool) -> None:
+        self._annotation_sync.set_modality_visibility(modality, visible)
+
+    def on_annotation_selected(self, annotation_key: str | None) -> None:
+        self._annotation_sync.handle_annotation_selected(annotation_key)
+
+    def show_all_annotations(self) -> None:
+        self._annotation_sync.set_all_annotations_visibility(True)
+
+    def hide_all_annotations(self) -> None:
+        self._annotation_sync.set_all_annotations_visibility(False)
+
+    def on_overlay_annotation_clicked(
+        self,
+        annotation_key: str | None,
+        modifiers: Qt.KeyboardModifier,
+    ) -> None:
+        self.debug_trace(
+            f"_on_overlay_annotation_clicked key={annotation_key!s} modifiers={modifiers!s}"
+        )
+        controller = self.annotations_list_controller()
+        controller.apply_click_selection(annotation_key, modifiers)
+        self.debug_trace("_on_overlay_annotation_clicked apply_click_selection done")
+
+    def initialize_list_controllers(self) -> None:
         if self._on_image_selection_changed is None:
             raise RuntimeError(
                 "on_image_selection_changed callback not set before initializing list controllers"
             )
-        if dispatcher is None:
-            raise RuntimeError("Dispatcher not set before initializing list controllers")
 
         self._image_list_controller = (
             main_window_wiring_module.create_image_list_controller(
@@ -308,22 +391,22 @@ class AppServices:
         self._categories_list_controller = (
             main_window_wiring_module.create_categories_list_controller(
                 self.window,
-                on_visibility_changed=dispatcher.on_category_visibility_changed,
-                on_name_changed=dispatcher.on_category_name_changed,
-                on_color_changed=dispatcher.on_category_color_changed,
+                on_visibility_changed=self.on_category_visibility_changed,
+                on_name_changed=self.on_category_name_changed,
+                on_color_changed=self.on_category_color_changed,
             )
         )
         self._modalities_list_controller = (
             main_window_wiring_module.create_modalities_list_controller(
                 self.window,
-                on_visibility_changed=dispatcher.on_modality_visibility_changed,
+                on_visibility_changed=self.on_modality_visibility_changed,
             )
         )
         self._annotations_list_controller = (
             main_window_wiring_module.create_annotations_list_controller(
                 self.window,
-                on_visibility_changed=dispatcher.on_annotation_visibility_changed,
-                on_selection_changed=dispatcher.on_annotation_selected,
+                on_visibility_changed=self.on_annotation_visibility_changed,
+                on_selection_changed=self.on_annotation_selected,
             )
         )
 

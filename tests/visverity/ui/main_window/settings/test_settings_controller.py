@@ -108,7 +108,7 @@ def test_wire_display_settings_bindings_persists_sam_selection_signals(monkeypat
         window,
         app_state,
         toolbar_controller=toolbar_controller,
-        refresh_annotation_visibility=lambda _window, _app_state: None,
+        refresh_annotation_visibility=lambda: None,
     )
 
     toolbar_controller.brushSizeChanged.emit(11)
