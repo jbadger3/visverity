@@ -6,10 +6,10 @@ from PySide6.QtCore import QItemSelectionModel, QModelIndex, Qt
 from PySide6.QtGui import QStandardItem, QStandardItemModel
 from PySide6.QtWidgets import QHeaderView, QTableView, QAbstractItemView, QApplication
 
-from visverity.ui.main_window.lists._shared import ANNOTATION_KEY_ROLE, _AnnotationSortProxyModel, _debug_trace
+from visverity.ui.main_window.tableviews._shared import ANNOTATION_KEY_ROLE, _AnnotationSortProxyModel, _debug_trace
 
 
-class AnnotationListController:
+class AnnotationTableViewController:
     def __init__(
         self,
         table_view: QTableView,
@@ -154,7 +154,7 @@ class AnnotationListController:
 
     def _on_selection_changed_internal(self, *_: Any) -> None:
         _debug_trace(
-            f"AnnotationListController._on_selection_changed_internal suppress={self._suppress_selection_changes}"
+            f"AnnotationTableViewController._on_selection_changed_internal suppress={self._suppress_selection_changes}"
         )
         if self._suppress_selection_changes:
             return
@@ -164,7 +164,7 @@ class AnnotationListController:
 
         selected_key = self._selected_annotation_key()
         _debug_trace(
-            f"AnnotationListController._on_selection_changed_internal selected_key={selected_key!s}"
+            f"AnnotationTableViewController._on_selection_changed_internal selected_key={selected_key!s}"
         )
         self._on_selection_changed(selected_key)
 
@@ -197,7 +197,7 @@ class AnnotationListController:
         self._pressed_modifiers = QApplication.keyboardModifiers()
         self._pressed_clicked_key = None
         _debug_trace(
-            f"AnnotationListController._on_table_pressed selected_keys={self._pressed_selected_keys!r} modifiers={self._pressed_modifiers!s}"
+            f"AnnotationTableViewController._on_table_pressed selected_keys={self._pressed_selected_keys!r} modifiers={self._pressed_modifiers!s}"
         )
         if not index.isValid():
             return
@@ -209,12 +209,12 @@ class AnnotationListController:
         if isinstance(key_value, str):
             self._pressed_clicked_key = key_value
         _debug_trace(
-            f"AnnotationListController._on_table_pressed clicked_key={self._pressed_clicked_key!s}"
+            f"AnnotationTableViewController._on_table_pressed clicked_key={self._pressed_clicked_key!s}"
         )
 
     def _on_table_clicked(self, _index: QModelIndex) -> None:
         clicked_key = self._pressed_clicked_key
-        _debug_trace(f"AnnotationListController._on_table_clicked clicked_key={clicked_key!s}")
+        _debug_trace(f"AnnotationTableViewController._on_table_clicked clicked_key={clicked_key!s}")
         if not isinstance(clicked_key, str):
             return
         self.apply_click_selection(clicked_key, self._pressed_modifiers)
@@ -235,36 +235,36 @@ class AnnotationListController:
 
     def apply_click_selection(self, annotation_key: str | None, modifiers: Qt.KeyboardModifier) -> None:
         _debug_trace(
-            f"AnnotationListController.apply_click_selection start key={annotation_key!s} modifiers={modifiers!s}"
+            f"AnnotationTableViewController.apply_click_selection start key={annotation_key!s} modifiers={modifiers!s}"
         )
         selection_model = self._table_view.selectionModel()
         if selection_model is None:
-            _debug_trace("AnnotationListController.apply_click_selection selection_model missing")
+            _debug_trace("AnnotationTableViewController.apply_click_selection selection_model missing")
             return
 
         if annotation_key is None:
-            _debug_trace("AnnotationListController.apply_click_selection clear selection")
+            _debug_trace("AnnotationTableViewController.apply_click_selection clear selection")
             self._clear_selection_model_state()
             return
 
         proxy_index = self._proxy_index_for_annotation_key(annotation_key)
         if not proxy_index.isValid():
-            _debug_trace("AnnotationListController.apply_click_selection invalid proxy index")
+            _debug_trace("AnnotationTableViewController.apply_click_selection invalid proxy index")
             return
 
         selected_keys = self.selected_annotation_keys()
         has_ctrl = bool(modifiers & Qt.KeyboardModifier.ControlModifier)
         has_shift = bool(modifiers & Qt.KeyboardModifier.ShiftModifier)
         _debug_trace(
-            f"AnnotationListController.apply_click_selection selected_keys_before={selected_keys!r} has_ctrl={has_ctrl} has_shift={has_shift}"
+            f"AnnotationTableViewController.apply_click_selection selected_keys_before={selected_keys!r} has_ctrl={has_ctrl} has_shift={has_shift}"
         )
 
         if not has_ctrl and not has_shift:
             if len(selected_keys) == 1 and selected_keys[0] == annotation_key:
-                _debug_trace("AnnotationListController.apply_click_selection toggling off single-selected row")
+                _debug_trace("AnnotationTableViewController.apply_click_selection toggling off single-selected row")
                 self._clear_selection_model_state()
                 return
-            _debug_trace("AnnotationListController.apply_click_selection replacing selection")
+            _debug_trace("AnnotationTableViewController.apply_click_selection replacing selection")
             self._clear_selection_model_state()
             selection_model.select(
                 proxy_index,
@@ -273,14 +273,14 @@ class AnnotationListController:
             return
 
         if has_ctrl and annotation_key in selected_keys:
-            _debug_trace("AnnotationListController.apply_click_selection ctrl-deselect")
+            _debug_trace("AnnotationTableViewController.apply_click_selection ctrl-deselect")
             selection_model.select(
                 proxy_index,
                 QItemSelectionModel.SelectionFlag.Deselect | QItemSelectionModel.SelectionFlag.Rows,
             )
             return
 
-        _debug_trace("AnnotationListController.apply_click_selection additive select")
+        _debug_trace("AnnotationTableViewController.apply_click_selection additive select")
         selection_model.select(
             proxy_index,
             QItemSelectionModel.SelectionFlag.Select | QItemSelectionModel.SelectionFlag.Rows,

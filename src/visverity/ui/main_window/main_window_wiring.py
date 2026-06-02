@@ -10,15 +10,15 @@ from PySide6.QtWidgets import QListView, QMainWindow, QPushButton, QTableView
 
 from visverity.annotation.annotation_workflow_controller import AnnotationWorkflowController
 from visverity.app_state import AppState
-from visverity.ui.main_window.lists.annotation_list_controller import AnnotationListController
-from visverity.ui.main_window.lists.category_list_controller import CategoryListController
-from visverity.ui.main_window.lists.image_list_controller import ImageListController
-from visverity.ui.main_window.lists.modality_list_controller import ModalityListController
-from visverity.ui.main_window.lists.lists_wiring import (
-    create_annotations_list_controller,
-    create_categories_list_controller,
-    create_image_list_controller,
-    create_modalities_list_controller,
+from visverity.ui.main_window.tableviews.annotation_tableview_controller import AnnotationTableViewController
+from visverity.ui.main_window.tableviews.category_tableview_controller import CategoryTableViewController
+from visverity.ui.main_window.tableviews.image_tableview_controller import ImageTableViewController
+from visverity.ui.main_window.tableviews.modality_tableview_controller import ModalityTableViewController
+from visverity.ui.main_window.tableviews.tableviews_wiring import (
+    create_annotations_tableview_controller,
+    create_categories_tableview_controller,
+    create_image_tableview_controller,
+    create_modalities_tableview_controller,
 )
 
 if TYPE_CHECKING:

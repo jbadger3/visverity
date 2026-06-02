@@ -27,10 +27,10 @@ from visverity.services.runtime_jobs import (
     WorkerRunner,
 )
 from visverity.ui.main_window import main_window_wiring as main_window_wiring_module
-from visverity.ui.main_window.lists.annotation_list_controller import AnnotationListController
-from visverity.ui.main_window.lists.category_list_controller import CategoryListController
-from visverity.ui.main_window.lists.image_list_controller import ImageListController
-from visverity.ui.main_window.lists.modality_list_controller import ModalityListController
+from visverity.ui.main_window.tableviews.annotation_tableview_controller import AnnotationTableViewController
+from visverity.ui.main_window.tableviews.category_tableview_controller import CategoryTableViewController
+from visverity.ui.main_window.tableviews.image_tableview_controller import ImageTableViewController
+from visverity.ui.main_window.tableviews.modality_tableview_controller import ModalityTableViewController
 from visverity.services.undo.undo_manager import UndoManager
 
 
@@ -81,10 +81,10 @@ class AppServices:
         init=False,
         repr=False,
     )
-    _image_list_controller: ImageListController | None = field(default=None, init=False, repr=False)
-    _categories_list_controller: CategoryListController | None = field(default=None, init=False, repr=False)
-    _modalities_list_controller: ModalityListController | None = field(default=None, init=False, repr=False)
-    _annotations_list_controller: AnnotationListController | None = field(default=None, init=False, repr=False)
+    _image_tableview_controller: ImageTableViewController | None = field(default=None, init=False, repr=False)
+    _categories_tableview_controller: CategoryTableViewController | None = field(default=None, init=False, repr=False)
+    _modalities_tableview_controller: ModalityTableViewController | None = field(default=None, init=False, repr=False)
+    _annotations_tableview_controller: AnnotationTableViewController | None = field(default=None, init=False, repr=False)
     _settings_controller: SettingsController = field(default_factory=SettingsController, init=False, repr=False)
     _annotation_sync: AnnotationSyncService = field(init=False, repr=False)
     _runtime_jobs: RuntimeJobsService = field(init=False, repr=False)
@@ -271,7 +271,7 @@ class AppServices:
             self.window,
             self.app_state,
             categories,
-            categories_list_controller=self.categories_list_controller,
+            categories_tableview_controller=self.categories_tableview_controller,
             update_remove_category_button_state=self.update_remove_category_button_state,
         )
         self.refresh_category_hotkeys()
@@ -292,7 +292,7 @@ class AppServices:
             for modality in normalized_modalities
         }
         self.app_state.project.modality_visibility = modality_visibility
-        self.modalities_list_controller().set_modalities(
+        self.modalities_tableview_controller().set_modalities(
             normalized_modalities,
             modality_visibility,
         )
@@ -309,7 +309,7 @@ class AppServices:
         category_controller_module.remove_selected_category(
             self.window,
             self.app_state,
-            categories_list_controller=self.categories_list_controller,
+            categories_tableview_controller=self.categories_tableview_controller,
             apply_categories_and_refresh=self.apply_categories_and_refresh,
             push_undo_command=self.undo_manager.push_command,
         )
@@ -318,7 +318,7 @@ class AppServices:
         category_controller_module.update_remove_category_button_state(
             self.window,
             self.app_state,
-            categories_list_controller=self.categories_list_controller,
+            categories_tableview_controller=self.categories_tableview_controller,
         )
 
     def update_change_annotation_category_button_state(self) -> None:
@@ -354,14 +354,8 @@ class AppServices:
         )
         self.refresh_annotation_visibility()
 
-    def on_annotation_visibility_changed(self, annotation_key: str, visible: bool) -> None:
-        self._annotation_sync.set_annotation_visibility(annotation_key, visible)
-
     def on_modality_visibility_changed(self, modality: str, visible: bool) -> None:
         self._annotation_sync.set_modality_visibility(modality, visible)
-
-    def on_annotation_selected(self, annotation_key: str | None) -> None:
-        self._annotation_sync.handle_annotation_selected(annotation_key)
 
     def show_all_annotations(self) -> None:
         self._annotation_sync.set_all_annotations_visibility(True)
@@ -377,75 +371,75 @@ class AppServices:
         self.debug_trace(
             f"_on_overlay_annotation_clicked key={annotation_key!s} modifiers={modifiers!s}"
         )
-        controller = self.annotations_list_controller()
+        controller = self.annotations_tableview_controller()
         controller.apply_click_selection(annotation_key, modifiers)
         self.debug_trace("_on_overlay_annotation_clicked apply_click_selection done")
 
-    def initialize_list_controllers(self) -> None:
+    def initialize_tableview_controllers(self) -> None:
         if self._on_image_selection_changed is None:
             raise RuntimeError(
-                "on_image_selection_changed callback not set before initializing list controllers"
+                "on_image_selection_changed callback not set before initializing tableview controllers"
             )
 
-        self._image_list_controller = (
-            main_window_wiring_module.create_image_list_controller(
+        self._image_tableview_controller = (
+            main_window_wiring_module.create_image_tableview_controller(
                 self.window,
                 on_selection_changed=self._on_image_selection_changed,
             )
         )
-        self._categories_list_controller = (
-            main_window_wiring_module.create_categories_list_controller(
+        self._categories_tableview_controller = (
+            main_window_wiring_module.create_categories_tableview_controller(
                 self.window,
                 on_visibility_changed=self.on_category_visibility_changed,
                 on_name_changed=self.on_category_name_changed,
                 on_color_changed=self.on_category_color_changed,
             )
         )
-        self._modalities_list_controller = (
-            main_window_wiring_module.create_modalities_list_controller(
+        self._modalities_tableview_controller = (
+            main_window_wiring_module.create_modalities_tableview_controller(
                 self.window,
                 on_visibility_changed=self.on_modality_visibility_changed,
             )
         )
-        self._annotations_list_controller = (
-            main_window_wiring_module.create_annotations_list_controller(
+        self._annotations_tableview_controller = (
+            main_window_wiring_module.create_annotations_tableview_controller(
                 self.window,
-                on_visibility_changed=self.on_annotation_visibility_changed,
-                on_selection_changed=self.on_annotation_selected,
+                on_visibility_changed=self._annotation_sync.set_annotation_visibility,
+                on_selection_changed=self._annotation_sync.handle_annotation_selected,
             )
         )
 
-    def image_list_controller(self) -> ImageListController:
-        controller = self._image_list_controller
+    def image_tableview_controller(self) -> ImageTableViewController:
+        controller = self._image_tableview_controller
         if controller is None:
-            raise RuntimeError("Image list controller is not initialized")
+            raise RuntimeError("Image tableview controller is not initialized")
         return controller
 
-    def categories_list_controller(self) -> CategoryListController:
-        controller = self._categories_list_controller
+    def categories_tableview_controller(self) -> CategoryTableViewController:
+        controller = self._categories_tableview_controller
         if controller is None:
-            raise RuntimeError("Categories list controller is not initialized")
+            raise RuntimeError("Categories tableview controller is not initialized")
         return controller
 
-    def modalities_list_controller(self) -> ModalityListController:
-        controller = self._modalities_list_controller
+    def modalities_tableview_controller(self) -> ModalityTableViewController:
+        controller = self._modalities_tableview_controller
         if controller is None:
-            raise RuntimeError("Modalities list controller is not initialized")
+            raise RuntimeError("Modalities tableview controller is not initialized")
         return controller
 
-    def annotations_list_controller(self) -> AnnotationListController:
-        controller = self._annotations_list_controller
+    def annotations_tableview_controller(self) -> AnnotationTableViewController:
+        controller = self._annotations_tableview_controller
         if controller is None:
-            raise RuntimeError("Annotations list controller is not initialized")
+            raise RuntimeError("Annotations tableview controller is not initialized")
         return controller
 
-    def clear_all_list_controllers(self) -> None:
-        if self._image_list_controller is not None:
-            self._image_list_controller.clear()
-        if self._categories_list_controller is not None:
-            self._categories_list_controller.clear()
-        if self._modalities_list_controller is not None:
-            self._modalities_list_controller.clear()
-        if self._annotations_list_controller is not None:
-            self._annotations_list_controller.clear()
+    def clear_all_tableview_controllers(self) -> None:
+        if self._image_tableview_controller is not None:
+            self._image_tableview_controller.clear()
+        if self._categories_tableview_controller is not None:
+            self._categories_tableview_controller.clear()
+        if self._modalities_tableview_controller is not None:
+            self._modalities_tableview_controller.clear()
+        if self._annotations_tableview_controller is not None:
+            self._annotations_tableview_controller.clear()
 

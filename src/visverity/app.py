@@ -67,7 +67,7 @@ def _create_services(
         refresh_category_hotkeys=partial(refresh_category_hotkeys, window),
     )
     app.setProperty("app_services", services)
-    services.initialize_list_controllers()
+    services.initialize_tableview_controllers()
     return services
 
 
@@ -82,8 +82,8 @@ def _initialize_services(
         workflow_controller_factory=lambda: AnnotationWorkflowController(
             window,
             app_state,
-            categories_list_controller=services.categories_list_controller,
-            annotations_list_controller=services.annotations_list_controller,
+            categories_tableview_controller=services.categories_tableview_controller,
+            annotations_tableview_controller=services.annotations_tableview_controller,
             coerce_sam_score=SAMManager._coerce_sam_score,
             update_change_annotation_category_button_state=services.update_change_annotation_category_button_state,
             push_undo_command=lambda command: services.undo_manager.push_command(command),
@@ -104,7 +104,7 @@ def _wire_main_window_actions(
     annotation_workflow_controller: AnnotationWorkflowController,
     sam_manager: SAMManager,
 ) -> None:
-    services.clear_all_list_controllers()
+    services.clear_all_tableview_controllers()
     project_controller_module.wire_actions(services, app)
     main_window_toolbar_module.wire(
         window,

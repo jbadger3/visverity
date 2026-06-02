@@ -15,7 +15,7 @@ def set_categories_in_state(
     app_state: AppState,
     categories: list[dict[str, Any]],
     *,
-    categories_list_controller: Callable[[], Any],
+    categories_tableview_controller: Callable[[], Any],
     update_remove_category_button_state: Callable[[], None],
 ) -> None:
     existing_visibility = app_state.project.category_visibility or {}
@@ -52,7 +52,7 @@ def set_categories_in_state(
         project.categories = [dict(category) for category in normalized_categories]
         project.save_metadata()
 
-    categories_list_controller().set_categories(
+    categories_tableview_controller().set_categories(
         normalized_categories,
         visibility,
         colors,
@@ -167,7 +167,7 @@ def remove_selected_category(
     window: QMainWindow,
     app_state: AppState,
     *,
-    categories_list_controller: Callable[[], Any],
+    categories_tableview_controller: Callable[[], Any],
     apply_categories_and_refresh: Callable[[list[dict[str, Any]]], None],
     push_undo_command: Callable[[Any], None],
 ) -> None:
@@ -176,7 +176,7 @@ def remove_selected_category(
         QMessageBox.information(window, "Categories", "Open or create a project first.")
         return
 
-    selected_id = categories_list_controller().selected_category_id()
+    selected_id = categories_tableview_controller().selected_category_id()
     if selected_id is None:
         QMessageBox.information(window, "Categories", "Select a category to remove.")
         return
@@ -194,13 +194,13 @@ def update_remove_category_button_state(
     window: QMainWindow,
     app_state: AppState,
     *,
-    categories_list_controller: Callable[[], Any],
+    categories_tableview_controller: Callable[[], Any],
 ) -> None:
     remove_button = window.findChild(QPushButton, "removeCategoryButton")
     if remove_button is None:
         return
 
-    selected_id = categories_list_controller().selected_category_id()
+    selected_id = categories_tableview_controller().selected_category_id()
     remove_button.setEnabled(selected_id is not None)
 
 

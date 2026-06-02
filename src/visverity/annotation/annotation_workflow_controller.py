@@ -56,8 +56,8 @@ class AnnotationWorkflowController:
         window: QMainWindow,
         app_state: AppState,
         *,
-        categories_list_controller: Callable[[], Any],
-        annotations_list_controller: Callable[[], Any],
+        categories_tableview_controller: Callable[[], Any],
+        annotations_tableview_controller: Callable[[], Any],
         coerce_sam_score: Callable[[Any], float | None],
         update_change_annotation_category_button_state: Callable[[], None],
         push_undo_command: Callable[[Any], None],
@@ -68,8 +68,8 @@ class AnnotationWorkflowController:
     ) -> None:
         self._window = window
         self._app_state = app_state
-        self._categories_list_controller = categories_list_controller
-        self._annotations_list_controller = annotations_list_controller
+        self._categories_tableview_controller = categories_tableview_controller
+        self._annotations_tableview_controller = annotations_tableview_controller
         self._coerce_sam_score = coerce_sam_score
         self._update_change_annotation_category_button_state = update_change_annotation_category_button_state
         self._push_undo_command = push_undo_command
@@ -107,7 +107,7 @@ class AnnotationWorkflowController:
         if self._app_state.selection.selected_image_path is None:
             return
 
-        selected_category_id = self._categories_list_controller().selected_category_id()
+        selected_category_id = self._categories_tableview_controller().selected_category_id()
         if selected_category_id is None:
             QMessageBox.information(
                 self._window,
@@ -162,7 +162,7 @@ class AnnotationWorkflowController:
         if self._app_state.selection.selected_image_path is None:
             return False
 
-        selected_category_id = self._categories_list_controller().selected_category_id()
+        selected_category_id = self._categories_tableview_controller().selected_category_id()
         if selected_category_id is None:
             QMessageBox.information(
                 self._window,
@@ -180,7 +180,7 @@ class AnnotationWorkflowController:
         if len(points) < 3:
             return
 
-        selected_category_id = self._categories_list_controller().selected_category_id()
+        selected_category_id = self._categories_tableview_controller().selected_category_id()
         if selected_category_id is None:
             return
 

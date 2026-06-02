@@ -7,12 +7,12 @@ from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import QListView, QMainWindow, QTableView, QWidget
 
-import visverity.ui.main_window.lists.category_list_controller as category_controller_module
-import visverity.ui.main_window.lists.lists_wiring as wiring_module
-from visverity.ui.main_window.lists.annotation_list_controller import AnnotationListController
-from visverity.ui.main_window.lists.category_list_controller import CategoryListController
-from visverity.ui.main_window.lists.image_list_controller import ImageListController
-from visverity.ui.main_window.lists.modality_list_controller import ModalityListController
+import visverity.ui.main_window.tableviews.category_tableview_controller as category_controller_module
+import visverity.ui.main_window.tableviews.tableviews_wiring as wiring_module
+from visverity.ui.main_window.tableviews.annotation_tableview_controller import AnnotationTableViewController
+from visverity.ui.main_window.tableviews.category_tableview_controller import CategoryTableViewController
+from visverity.ui.main_window.tableviews.image_tableview_controller import ImageTableViewController
+from visverity.ui.main_window.tableviews.modality_tableview_controller import ModalityTableViewController
 
 
 def _ensure_app() -> None:
@@ -23,7 +23,7 @@ def _ensure_app() -> None:
         QApplication([])
 
 
-def test_image_list_controller_sets_project_and_notifies_selection() -> None:
+def test_image_tableview_controller_sets_project_and_notifies_selection() -> None:
     _ensure_app()
 
     class _FakeIndex:
@@ -50,7 +50,7 @@ def test_image_list_controller_sets_project_and_notifies_selection() -> None:
 
     list_view = QListView()
     selections: list[Path | None] = []
-    controller = ImageListController(list_view, on_selection_changed=selections.append)
+    controller = ImageTableViewController(list_view, on_selection_changed=selections.append)
 
     controller.set_project(_FakeProject())
 
@@ -62,14 +62,14 @@ def test_image_list_controller_sets_project_and_notifies_selection() -> None:
     assert selections[-1] is None
 
 
-def test_category_list_controller_sets_rows_and_updates_callbacks(monkeypatch) -> None:
+def test_category_tableview_controller_sets_rows_and_updates_callbacks(monkeypatch) -> None:
     _ensure_app()
 
     table_view = QTableView()
     visibility_events: list[tuple[int, bool]] = []
     name_events: list[tuple[int, str]] = []
     color_events: list[tuple[int, str]] = []
-    controller = CategoryListController(
+    controller = CategoryTableViewController(
         table_view,
         on_visibility_changed=lambda category_id, visible: visibility_events.append((category_id, visible)),
         on_name_changed=lambda category_id, name: name_events.append((category_id, name)),
@@ -100,12 +100,12 @@ def test_category_list_controller_sets_rows_and_updates_callbacks(monkeypatch) -
     assert color_events == [(1, "#123456")]
 
 
-def test_modality_list_controller_updates_visibility_callbacks() -> None:
+def test_modality_tableview_controller_updates_visibility_callbacks() -> None:
     _ensure_app()
 
     table_view = QTableView()
     events: list[tuple[str, bool]] = []
-    controller = ModalityListController(
+    controller = ModalityTableViewController(
         table_view,
         on_visibility_changed=lambda modality, visible: events.append((modality, visible)),
     )
@@ -119,13 +119,13 @@ def test_modality_list_controller_updates_visibility_callbacks() -> None:
     assert events == [("Segmentation (mask)", True)]
 
 
-def test_annotation_list_controller_updates_visibility_and_selection() -> None:
+def test_annotation_tableview_controller_updates_visibility_and_selection() -> None:
     _ensure_app()
 
     table_view = QTableView()
     visibility_events: list[tuple[str, bool]] = []
     selection_events: list[str | None] = []
-    controller = AnnotationListController(
+    controller = AnnotationTableViewController(
         table_view,
         on_visibility_changed=lambda annotation_key, visible: visibility_events.append((annotation_key, visible)),
         on_selection_changed=selection_events.append,
@@ -163,18 +163,18 @@ def test_list_wiring_creates_controllers_from_window() -> None:
     annotations.setObjectName("annotationsTableView")
 
     assert isinstance(
-        wiring_module.create_image_list_controller(window, lambda _path: None),
-        ImageListController,
+        wiring_module.create_image_tableview_controller(window, lambda _path: None),
+        ImageTableViewController,
     )
     assert isinstance(
-        wiring_module.create_categories_list_controller(window, lambda *_args: None, lambda *_args: None, lambda *_args: None),
-        CategoryListController,
+        wiring_module.create_categories_tableview_controller(window, lambda *_args: None, lambda *_args: None, lambda *_args: None),
+        CategoryTableViewController,
     )
     assert isinstance(
-        wiring_module.create_modalities_list_controller(window, lambda *_args: None),
-        ModalityListController,
+        wiring_module.create_modalities_tableview_controller(window, lambda *_args: None),
+        ModalityTableViewController,
     )
     assert isinstance(
-        wiring_module.create_annotations_list_controller(window, lambda *_args: None, lambda *_args: None),
-        AnnotationListController,
+        wiring_module.create_annotations_tableview_controller(window, lambda *_args: None, lambda *_args: None),
+        AnnotationTableViewController,
     )

@@ -8,10 +8,10 @@ from PySide6.QtGui import QStandardItem, QStandardItemModel
 from PySide6.QtWidgets import QListView
 
 from visverity.projects.project import Project
-from visverity.ui.main_window.lists._shared import IMAGE_LIST_PAGE_SIZE, IMAGE_PATH_ROLE, _debug_trace
+from visverity.ui.main_window.tableviews._shared import IMAGE_LIST_PAGE_SIZE, IMAGE_PATH_ROLE, _debug_trace
 
 
-class ImageListController:
+class ImageTableViewController:
     """Provides paginated image loading into the left-panel list view."""
 
     def __init__(
@@ -108,7 +108,7 @@ class ImageListController:
     def _on_current_changed(self, current, previous) -> None:
         del previous
         _debug_trace(
-            f"ImageListController._on_current_changed valid={current.isValid() if current is not None else False} row={current.row() if current is not None and current.isValid() else -1}"
+            f"ImageTableViewController._on_current_changed valid={current.isValid() if current is not None else False} row={current.row() if current is not None and current.isValid() else -1}"
         )
         if self._on_selection_changed is None:
             return
@@ -118,7 +118,7 @@ class ImageListController:
             return
 
         path_value = self._model.data(current, IMAGE_PATH_ROLE)
-        _debug_trace(f"ImageListController._on_current_changed path_value={path_value!s}")
+        _debug_trace(f"ImageTableViewController._on_current_changed path_value={path_value!s}")
         if path_value:
             self._on_selection_changed(Path(path_value))
             return

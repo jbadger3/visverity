@@ -7,7 +7,7 @@ from PySide6.QtGui import QStandardItem, QStandardItemModel
 from PySide6.QtWidgets import QAbstractItemView, QHeaderView, QTableView
 
 
-class ModalityListController:
+class ModalityTableViewController:
     """Renders project modalities as a visibility table."""
 
     def __init__(

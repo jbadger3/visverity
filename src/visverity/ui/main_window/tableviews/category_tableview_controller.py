@@ -8,10 +8,10 @@ from PySide6.QtWidgets import QAbstractItemView, QColorDialog, QHeaderView, QTab
 
 from visverity.annotation.shared.category_colors import default_category_color, normalize_category_color
 from visverity.annotation.shared.category_helpers import category_id_value, category_label
-from visverity.ui.main_window.lists._shared import CATEGORY_COLOR_ROLE, CATEGORY_ID_ROLE, _CategorySortProxyModel
+from visverity.ui.main_window.tableviews._shared import CATEGORY_COLOR_ROLE, CATEGORY_ID_ROLE, _CategorySortProxyModel
 
 
-class CategoryListController:
+class CategoryTableViewController:
     """Renders categories as a table and emits visibility/color changes."""
 
     def __init__(

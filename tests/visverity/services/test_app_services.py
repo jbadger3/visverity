@@ -140,14 +140,14 @@ def test_initialize_rejects_invalid_workflow_controller(monkeypatch) -> None:
         services.initialize(workflow_controller_factory=lambda: object())
 
 
-def test_initialize_list_controllers_requires_image_selection_callback() -> None:
+def test_initialize_tableview_controllers_requires_image_selection_callback() -> None:
     services = _new_services()
 
     with pytest.raises(RuntimeError, match="on_image_selection_changed callback not set"):
-        services.initialize_list_controllers()
+    services.initialize_tableview_controllers()
 
 
-def test_initialize_list_controllers_creates_and_stores_all_controllers(monkeypatch) -> None:
+def test_initialize_tableview_controllers_creates_and_stores_all_controllers(monkeypatch) -> None:
     services = _new_services()
     selection_callback = lambda *_args: None
     services.set_on_image_selection_changed(selection_callback)
@@ -160,7 +160,7 @@ def test_initialize_list_controllers_creates_and_stores_all_controllers(monkeypa
 
     monkeypatch.setattr(
         main_window_wiring_module,
-        "create_image_list_controller",
+        "create_image_tableview_controller",
         lambda window, on_selection_changed: (
             created.setdefault("image", (window, on_selection_changed)),
             image_controller,
@@ -168,7 +168,7 @@ def test_initialize_list_controllers_creates_and_stores_all_controllers(monkeypa
     )
     monkeypatch.setattr(
         main_window_wiring_module,
-        "create_categories_list_controller",
+        "create_categories_tableview_controller",
         lambda window, **kwargs: (
             created.setdefault("categories", (window, kwargs)),
             categories_controller,
@@ -176,7 +176,7 @@ def test_initialize_list_controllers_creates_and_stores_all_controllers(monkeypa
     )
     monkeypatch.setattr(
         main_window_wiring_module,
-        "create_modalities_list_controller",
+        "create_modalities_tableview_controller",
         lambda window, **kwargs: (
             created.setdefault("modalities", (window, kwargs)),
             modalities_controller,
@@ -184,26 +184,26 @@ def test_initialize_list_controllers_creates_and_stores_all_controllers(monkeypa
     )
     monkeypatch.setattr(
         main_window_wiring_module,
-        "create_annotations_list_controller",
+        "create_annotations_tableview_controller",
         lambda window, **kwargs: (
             created.setdefault("annotations", (window, kwargs)),
             annotations_controller,
         )[1],
     )
 
-    services.initialize_list_controllers()
+    services.initialize_tableview_controllers()
 
-    assert services.image_list_controller() is image_controller
-    assert services.categories_list_controller() is categories_controller
-    assert services.modalities_list_controller() is modalities_controller
-    assert services.annotations_list_controller() is annotations_controller
+    assert services.image_tableview_controller() is image_controller
+    assert services.categories_tableview_controller() is categories_controller
+    assert services.modalities_tableview_controller() is modalities_controller
+    assert services.annotations_tableview_controller() is annotations_controller
     assert created["image"][1] is selection_callback
     assert created["categories"][1]["on_visibility_changed"] == services.on_category_visibility_changed
     assert created["categories"][1]["on_name_changed"] == services.on_category_name_changed
     assert created["categories"][1]["on_color_changed"] == services.on_category_color_changed
     assert created["modalities"][1]["on_visibility_changed"] == services.on_modality_visibility_changed
-    assert created["annotations"][1]["on_visibility_changed"] == services.on_annotation_visibility_changed
-    assert created["annotations"][1]["on_selection_changed"] == services.on_annotation_selected
+    assert created["annotations"][1]["on_visibility_changed"] == services.annotation_sync.set_annotation_visibility
+    assert created["annotations"][1]["on_selection_changed"] == services.annotation_sync.handle_annotation_selected
 
 
 def test_category_callbacks_update_state_through_category_controller_and_refresh(monkeypatch) -> None:
