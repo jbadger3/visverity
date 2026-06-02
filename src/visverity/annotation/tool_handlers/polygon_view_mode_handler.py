@@ -1,15 +1,20 @@
 from __future__ import annotations
 
 from typing import Any
+from typing import TYPE_CHECKING
 
 from PySide6.QtCore import QPointF
 from PySide6.QtCore import Qt
 
 from visverity.annotation.shared.tool_mode_handler import ToolModeHandler
 
+if TYPE_CHECKING:
+    from visverity.annotation.shared.annotation_view_controller import AnnotationViewController
+
 
 class PolygonModeHandler(ToolModeHandler):
-    def __init__(self) -> None:
+    def __init__(self, owner: AnnotationViewController) -> None:
+        self._owner = owner
         self._draw_points: list[QPointF] = []
         self._hover_point: QPointF | None = None
 
@@ -54,20 +59,19 @@ class PolygonModeHandler(ToolModeHandler):
                 event.accept()
                 return True
             scene_pos = view._clamp_scene_position(view.mapToScene(event.position().toPoint()))
-            if not self._draw_points and view._on_polygon_draw_start is not None:
-                if not view._on_polygon_draw_start():
+            if not self._draw_points and not self._owner.can_start_polygon_draw():
                     event.accept()
                     return True
             finished, points = self._add_point(view, scene_pos)
-            if finished and points is not None and view._on_polygon_prompt is not None:
-                view._on_polygon_prompt(points)
+            if finished and points is not None:
+                self._owner.request_add_polygon_annotation(points)
             event.accept()
             return True
 
         if event.button() == Qt.MouseButton.RightButton:
             points = self._finish_draw(view)
-            if points is not None and view._on_polygon_prompt is not None:
-                view._on_polygon_prompt(points)
+            if points is not None:
+                self._owner.request_add_polygon_annotation(points)
             event.accept()
             return True
 
@@ -97,8 +101,8 @@ class PolygonModeHandler(ToolModeHandler):
             return True
         if event.key() in {Qt.Key.Key_Return, Qt.Key.Key_Enter}:
             points = self._finish_draw(view)
-            if points is not None and view._on_polygon_prompt is not None:
-                view._on_polygon_prompt(points)
+            if points is not None:
+                self._owner.request_add_polygon_annotation(points)
             event.accept()
             return True
         return False

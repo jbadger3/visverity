@@ -23,7 +23,6 @@ from PySide6.QtWidgets import (
 )
 
 from visverity.app_state import AppState
-from visverity.services.annotation_sync import AnnotationSyncService
 from visverity.ui.main_window.toolbar.toollbar_controller import ToolbarController
 
 
@@ -32,7 +31,6 @@ def wire(
     app_state: AppState,
     *,
     toolbar_controller: ToolbarController,
-    annotation_sync: AnnotationSyncService,
     on_sam_mode_selected: Callable[[], bool] | None,
     apply_sam_model: Callable[[str], bool],
     sam_model_options: tuple[str, ...],
@@ -41,7 +39,6 @@ def wire(
         window,
         app_state,
         toolbar_controller=toolbar_controller,
-        annotation_sync=annotation_sync,
         on_sam_mode_selected=on_sam_mode_selected,
     )
     _wire_brush_size_selector(
@@ -68,19 +65,13 @@ def _wire_tool_mode_actions(
     app_state: AppState,
     *,
     toolbar_controller: ToolbarController,
-    annotation_sync: AnnotationSyncService,
     on_sam_mode_selected: Callable[[], bool] | None = None,
 ) -> None:
     action_group = QActionGroup(window)
     action_group.setExclusive(True)
 
     toolbar_controller.toolModeChanged.connect(
-        lambda mode_name: toolbar_controller.apply_tool_mode(
-            window=window,
-            app_state=app_state,
-            annotation_sync=annotation_sync,
-            mode_name=mode_name,
-        )
+        lambda mode_name: setattr(app_state.tool, "current_tool_mode", mode_name)
     )
 
     for action_name, mode_name in toolbar_controller.mode_actions:

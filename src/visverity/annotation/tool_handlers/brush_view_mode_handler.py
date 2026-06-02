@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from typing import Any
+from typing import TYPE_CHECKING
 
 import numpy as np
 from PySide6.QtCore import QPointF
@@ -8,9 +9,13 @@ from PySide6.QtCore import Qt
 
 from visverity.annotation.shared.tool_mode_handler import ToolModeHandler
 
+if TYPE_CHECKING:
+    from visverity.annotation.shared.annotation_view_controller import AnnotationViewController
+
 
 class BrushModeHandler(ToolModeHandler):
-    def __init__(self) -> None:
+    def __init__(self, owner: AnnotationViewController) -> None:
+        self._owner = owner
         self._drag_active = False
         self._session_key: str | None = None
         self._session_before_mask: np.ndarray | None = None
@@ -102,8 +107,6 @@ class BrushModeHandler(ToolModeHandler):
     def _materialize_annotation_if_needed(self, view: Any) -> None:
         if isinstance(self._session_key, str):
             return
-        if view._on_mask_brushed is None:
-            return
         before = self._session_before_mask
         after = self._session_mask
         if not isinstance(before, np.ndarray) or not isinstance(after, np.ndarray):
@@ -111,7 +114,7 @@ class BrushModeHandler(ToolModeHandler):
         if after.ndim != 2 or not np.any(after > 0):
             return
 
-        created_key = view._on_mask_brushed(None, before, after)
+        created_key = self._owner.request_apply_mask_brush(None, before, after)
         if not isinstance(created_key, str):
             return
 
@@ -131,8 +134,8 @@ class BrushModeHandler(ToolModeHandler):
             and not np.array_equal(before, after)
         )
 
-        if dirty and view._on_mask_brushed is not None:
-            _ = view._on_mask_brushed(key if isinstance(key, str) else None, before, after)
+        if dirty:
+            _ = self._owner.request_apply_mask_brush(key if isinstance(key, str) else None, before, after)
         elif isinstance(key, str):
             cropped = view._overlay_renderer.mask_overlay_array(key)
             if isinstance(cropped, np.ndarray):
@@ -158,7 +161,7 @@ class BrushModeHandler(ToolModeHandler):
         if event.button() != Qt.MouseButton.LeftButton:
             return False
 
-        if view._can_edit_mask is not None and not view._can_edit_mask():
+        if not self._owner.can_edit_mask():
             event.accept()
             return True
 

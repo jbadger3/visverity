@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from typing import Any
+from typing import TYPE_CHECKING
 
 from PySide6.QtCore import QPointF, Qt
 from PySide6.QtGui import QBrush, QColor, QPen
@@ -8,12 +9,16 @@ from PySide6.QtWidgets import QGraphicsItem, QGraphicsRectItem
 
 from visverity.annotation.shared.tool_mode_handler import ToolModeHandler
 
+if TYPE_CHECKING:
+    from visverity.annotation.shared.annotation_view_controller import AnnotationViewController
+
 
 _SAM_BOX_PREVIEW_SCENE_KEY = "sam.box.preview"
 
 
 class SamModeHandler(ToolModeHandler):
-    def __init__(self) -> None:
+    def __init__(self, owner: AnnotationViewController) -> None:
+        self._owner = owner
         self._input_mode = "point"
         self._point_label = "pos"
         self._box_drag_active = False
@@ -47,12 +52,11 @@ class SamModeHandler(ToolModeHandler):
             if not view._scene_rect_contains(scene_pos):
                 event.accept()
                 return True
-            if view._on_sam_point_prompt is not None:
-                view._on_sam_point_prompt(
-                    float(scene_pos.x()),
-                    float(scene_pos.y()),
-                    self._point_label,
-                )
+            self._owner.request_add_sam_point_prompt(
+                float(scene_pos.x()),
+                float(scene_pos.y()),
+                self._point_label,
+            )
             event.accept()
             return True
 
@@ -78,8 +82,8 @@ class SamModeHandler(ToolModeHandler):
         if self._input_mode != "box" or event.button() != Qt.MouseButton.LeftButton:
             return False
         box = self._finish_box_drag(view)
-        if box is not None and view._on_sam_box_prompt is not None:
-            view._on_sam_box_prompt(*box)
+        if box is not None:
+            self._owner.request_add_sam_box_prompt(*box)
         event.accept()
         return True
 
@@ -90,8 +94,7 @@ class SamModeHandler(ToolModeHandler):
         self._box_drag_start = None
         self._box_drag_current = None
         self._clear_box_preview(view)
-        if view._on_sam_reset_requested is not None:
-            view._on_sam_reset_requested()
+        self._owner.request_reset_sam_preview_state()
         event.accept()
         return True
 

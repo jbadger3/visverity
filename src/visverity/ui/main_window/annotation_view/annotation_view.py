@@ -23,7 +23,6 @@ from PySide6.QtWidgets import (
     QGraphicsView,
     QWidget,
 )
-from visverity.annotation.shared import AnnotationViewController
 from visverity.app_support.debug_trace import is_enabled as is_debug_trace_enabled
 from visverity.ui.main_window.annotation_view.annotation_overlay_renderer import (
     AnnotationOverlayRenderer,
@@ -50,7 +49,11 @@ def _debug_trace(message: str) -> None:
 class AnnotationView(QGraphicsView):
     """Graphics view with fit-to-window behavior and wheel zoom."""
 
-    def __init__(self, parent: QWidget | None = None) -> None:
+    def __init__(
+        self,
+        parent: QWidget | None = None,
+        annotation_view_controller: Any | None = None,
+    ) -> None:
         super().__init__(parent)
         self._scene = QGraphicsScene(self)
         self._pixmap_item = None
@@ -60,23 +63,6 @@ class AnnotationView(QGraphicsView):
         self._brush_size_px = 24
         self._eraser_size_px = 24
         self._polygon_preview_item: QGraphicsPathItem | None = None
-        self._on_bbox_selected: Callable[[str | None, Qt.KeyboardModifier], None] | None = None
-        self._on_bbox_changed: Callable[
-            [str, tuple[float, float, float, float], tuple[float, float, float, float]], None
-        ] | None = None
-        self._on_polygon_changed: Callable[
-            [str, list[list[tuple[float, float]]], list[list[tuple[float, float]]]], None
-        ] | None = None
-        self._on_polygon_draw_start: Callable[[], bool] | None = None
-        self._can_edit_mask: Callable[[], bool] | None = None
-        self._on_mask_brushed: Callable[[str | None, np.ndarray | None, np.ndarray], str | None] | None = None
-        self._on_mask_erased: Callable[[str, np.ndarray, np.ndarray], None] | None = None
-        self._on_bbox_prompt: Callable[[float, float, float, float], None] | None = None
-        self._on_polygon_prompt: Callable[[list[tuple[float, float]]], None] | None = None
-        self._on_sam_point_prompt: Callable[[float, float, str], None] | None = None
-        self._on_sam_box_prompt: Callable[[float, float, float, float], None] | None = None
-        self._on_sam_commit_requested: Callable[[], None] | None = None
-        self._on_sam_reset_requested: Callable[[], None] | None = None
         self._mask_raster_executor = ThreadPoolExecutor(max_workers=2)
         self._mask_raster_bridge = MaskRasterBridge(self)
         self._overlay_renderer = AnnotationOverlayRenderer(
@@ -85,7 +71,7 @@ class AnnotationView(QGraphicsView):
             self._mask_raster_bridge,
         )
         self._scene_items: dict[str, QGraphicsItem] = {}
-        self._view_controller: AnnotationViewController | None = None
+        self._view_controller: Any | None = None
         self._mask_raster_bridge.raster_ready.connect(self._overlay_renderer.on_mask_raster_ready)
 
         self.setScene(self._scene)
@@ -94,11 +80,24 @@ class AnnotationView(QGraphicsView):
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.setTransformationAnchor(QGraphicsView.ViewportAnchor.AnchorUnderMouse)
         self.setResizeAnchor(QGraphicsView.ViewportAnchor.AnchorViewCenter)
-        self.set_tool_mode(self._default_tool_mode)
+        if annotation_view_controller is not None:
+            self.set_view_controller(annotation_view_controller)
+        else:
+            self._apply_tool_mode(self._default_tool_mode)
 
-    def set_view_controller(self, controller: AnnotationViewController) -> None:
+    def set_view_controller(self, controller: Any) -> None:
         self._view_controller = controller
-        controller.set_tool_mode(self._default_tool_mode)
+        tool_mode_changed = getattr(controller, "tool_mode_changed", None)
+        if tool_mode_changed is not None and hasattr(tool_mode_changed, "connect"):
+            tool_mode_changed.connect(self._on_controller_tool_mode_changed)
+        tool_mode = getattr(controller, "tool_mode", self._default_tool_mode)
+        self._apply_tool_mode(str(tool_mode))
+
+    def view_controller(self) -> Any | None:
+        return self._view_controller
+
+    def _on_controller_tool_mode_changed(self, mode: str) -> None:
+        self._apply_tool_mode(mode)
 
     def _current_tool_mode(self) -> str:
         controller = self._view_controller
@@ -106,7 +105,7 @@ class AnnotationView(QGraphicsView):
             return self._default_tool_mode
         return controller.tool_mode
 
-    def _require_view_controller(self) -> AnnotationViewController:
+    def _require_view_controller(self) -> Any:
         controller = self._view_controller
         if controller is None:
             raise RuntimeError("Annotation view controller is not configured")
@@ -328,14 +327,14 @@ class AnnotationView(QGraphicsView):
         annotation_key: str | None,
         modifiers: Qt.KeyboardModifier,
     ) -> None:
-        callback = self._on_bbox_selected
-        if callback is None:
+        controller = self._view_controller
+        if controller is None:
             _debug_trace("_schedule_annotation_selected skipped (no callback)")
             return
         _debug_trace(
             f"_schedule_annotation_selected key={annotation_key!s} modifiers={modifiers!s}"
         )
-        callback(annotation_key, modifiers)
+        controller.request_overlay_selection(annotation_key, modifiers)
 
     def _cleanup_mode_handlers(self) -> None:
         controller = self._view_controller
@@ -437,50 +436,15 @@ class AnnotationView(QGraphicsView):
         if old_scene is not None and old_scene is not new_scene:
             old_scene.deleteLater()
 
-    def set_tool_mode(self, mode: str) -> None:
+    def _apply_tool_mode(self, mode: str) -> None:
         self._default_tool_mode = mode
-        controller = self._view_controller
-        if controller is not None:
-            controller.set_tool_mode(mode)
         if mode != "select":
             self._suppress_select_release_once = False
         self._refresh_cursor_for_mode()
 
-    def set_annotation_callbacks(
-        self,
-        on_bbox_selected: Callable[[str | None, Qt.KeyboardModifier], None] | None,
-        on_bbox_changed: Callable[
-            [str, tuple[float, float, float, float], tuple[float, float, float, float]], None
-        ]
-        | None,
-        on_polygon_changed: Callable[
-            [str, list[list[tuple[float, float]]], list[list[tuple[float, float]]]], None
-        ]
-        | None,
-        can_edit_mask: Callable[[], bool] | None,
-        on_mask_brushed: Callable[[str | None, np.ndarray | None, np.ndarray], str | None] | None,
-        on_mask_erased: Callable[[str, np.ndarray, np.ndarray], None] | None,
-        on_bbox_prompt: Callable[[float, float, float, float], None] | None,
-        on_polygon_draw_start: Callable[[], bool] | None,
-        on_polygon_prompt: Callable[[list[tuple[float, float]]], None] | None,
-        on_sam_point_prompt: Callable[[float, float, str], None] | None,
-        on_sam_box_prompt: Callable[[float, float, float, float], None] | None,
-        on_sam_commit_requested: Callable[[], None] | None,
-        on_sam_reset_requested: Callable[[], None] | None,
-    ) -> None:
-        self._on_bbox_selected = on_bbox_selected
-        self._on_bbox_changed = on_bbox_changed
-        self._on_polygon_changed = on_polygon_changed
-        self._can_edit_mask = can_edit_mask
-        self._on_mask_brushed = on_mask_brushed
-        self._on_mask_erased = on_mask_erased
-        self._on_bbox_prompt = on_bbox_prompt
-        self._on_polygon_draw_start = on_polygon_draw_start
-        self._on_polygon_prompt = on_polygon_prompt
-        self._on_sam_point_prompt = on_sam_point_prompt
-        self._on_sam_box_prompt = on_sam_box_prompt
-        self._on_sam_commit_requested = on_sam_commit_requested
-        self._on_sam_reset_requested = on_sam_reset_requested
+    def set_tool_mode(self, mode: str) -> None:
+        """Compatibility sink for callers that still set tool mode through the view."""
+        self._apply_tool_mode(mode)
 
     def _is_selectable_annotation_item(self, item: Any) -> bool:
         current = item
@@ -564,11 +528,14 @@ class AnnotationView(QGraphicsView):
     ) -> None:
         if self._pixmap_item is None:
             return
+        controller = self._view_controller
+        on_overlay_selected = controller.request_overlay_selection if controller is not None else None
+        on_bbox_geometry_changed = controller.request_bbox_geometry_update if controller is not None else None
         self._overlay_renderer.set_bbox_overlays(
             overlays,
             is_select_mode=self._current_tool_mode() == "select",
-            on_bbox_selected=self._on_bbox_selected,
-            on_bbox_changed=self._on_bbox_changed,
+            on_overlay_selected=on_overlay_selected,
+            on_bbox_geometry_changed=on_bbox_geometry_changed,
             id_font_size=id_font_size,
         )
 
@@ -594,12 +561,17 @@ class AnnotationView(QGraphicsView):
     ) -> None:
         if self._pixmap_item is None:
             return
+        controller = self._view_controller
+        on_overlay_selected = controller.request_overlay_selection if controller is not None else None
+        on_polygon_geometry_changed = (
+            controller.request_polygon_geometry_update if controller is not None else None
+        )
         self._overlay_renderer.set_segmentation_overlays(
             polygon_overlays,
             mask_overlays,
             is_select_mode=self._current_tool_mode() == "select",
-            on_bbox_selected=self._on_bbox_selected,
-            on_polygon_changed=self._on_polygon_changed,
+            on_overlay_selected=on_overlay_selected,
+            on_polygon_geometry_changed=on_polygon_geometry_changed,
             id_font_size=id_font_size,
         )
 
@@ -677,10 +649,9 @@ class AnnotationView(QGraphicsView):
         if self._require_view_controller().dispatch_key_press(event):
             return
         if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
-            if self._on_sam_commit_requested is not None:
-                self._on_sam_commit_requested()
-                event.accept()
-                return
+            self._require_view_controller().request_commit_sam_preview()
+            event.accept()
+            return
         super().keyPressEvent(event)
 
     def _fit_scene(self) -> None:

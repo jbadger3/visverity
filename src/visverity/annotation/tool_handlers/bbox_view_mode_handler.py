@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from typing import Any
+from typing import TYPE_CHECKING
 
 from PySide6.QtCore import QPointF, Qt
 from PySide6.QtGui import QBrush, QColor, QPen
@@ -8,12 +9,16 @@ from PySide6.QtWidgets import QGraphicsItem, QGraphicsRectItem
 
 from visverity.annotation.shared.tool_mode_handler import ToolModeHandler
 
+if TYPE_CHECKING:
+    from visverity.annotation.shared.annotation_view_controller import AnnotationViewController
+
 
 _BBOX_PREVIEW_SCENE_KEY = "bbox.preview"
 
 
 class BBoxModeHandler(ToolModeHandler):
-    def __init__(self) -> None:
+    def __init__(self, owner: AnnotationViewController) -> None:
+        self._owner = owner
         self._drag_active = False
         self._drag_start: QPointF | None = None
         self._drag_current: QPointF | None = None
@@ -41,8 +46,8 @@ class BBoxModeHandler(ToolModeHandler):
         if event.button() != Qt.MouseButton.LeftButton:
             return False
         box = self._finish_box_drag(view)
-        if box is not None and view._on_bbox_prompt is not None:
-            view._on_bbox_prompt(*box)
+        if box is not None:
+            self._owner.request_add_bbox_annotation(*box)
         event.accept()
         return True
 

@@ -11,7 +11,6 @@ if TYPE_CHECKING:
     from PySide6.QtWidgets import QMainWindow
 
     from visverity.app_state import AppState
-    from visverity.services.annotation_sync import AnnotationSyncService
 
 
 class ToolbarController(QObject):
@@ -60,20 +59,6 @@ class ToolbarController(QObject):
             return
         self._selected_tool = tool_name
         self.toolModeChanged.emit(tool_name)
-
-    def apply_tool_mode(
-        self,
-        *,
-        window: QMainWindow,
-        app_state: AppState,
-        annotation_sync: AnnotationSyncService,
-        mode_name: str,
-    ) -> None:
-        app_state.tool.current_tool_mode = mode_name
-        annotation_view = window.findChild(AnnotationView, "annotationView")
-        if annotation_view is not None:
-            annotation_view.set_tool_mode(mode_name)
-        annotation_sync.on_tool_mode_changed(mode_name)
 
     def apply_eraser_size(
         self,

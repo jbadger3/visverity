@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from typing import Any
+from typing import TYPE_CHECKING
 
 import numpy as np
 from PySide6.QtCore import QPointF
@@ -8,9 +9,13 @@ from PySide6.QtCore import Qt
 
 from visverity.annotation.shared.tool_mode_handler import ToolModeHandler
 
+if TYPE_CHECKING:
+    from visverity.annotation.shared.annotation_view_controller import AnnotationViewController
+
 
 class EraserModeHandler(ToolModeHandler):
-    def __init__(self) -> None:
+    def __init__(self, owner: AnnotationViewController) -> None:
+        self._owner = owner
         self._drag_active = False
         self._drag_key: str | None = None
         self._last_scene_pos: QPointF | None = None
@@ -97,7 +102,7 @@ class EraserModeHandler(ToolModeHandler):
         if event.button() != Qt.MouseButton.LeftButton:
             return False
 
-        if view._can_edit_mask is not None and not view._can_edit_mask():
+        if not self._owner.can_edit_mask():
             event.accept()
             return True
 
@@ -153,8 +158,7 @@ class EraserModeHandler(ToolModeHandler):
             and isinstance(after, np.ndarray)
             and not np.array_equal(before, after)
         ):
-            if view._on_mask_erased is not None:
-                view._on_mask_erased(key, before, after)
+            self._owner.request_apply_mask_erase(key, before, after)
         event.accept()
         return True
 

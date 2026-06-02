@@ -167,8 +167,8 @@ class AnnotationOverlayRenderer:
         overlays: list[tuple[tuple[float, float, float, float], str, QColor, str, bool, str]],
         *,
         is_select_mode: bool,
-        on_bbox_selected: Callable[[str | None, Qt.KeyboardModifier], None] | None,
-        on_bbox_changed: Callable[[str, tuple[float, float, float, float], tuple[float, float, float, float]], None]
+        on_overlay_selected: Callable[[str | None, Qt.KeyboardModifier], None] | None,
+        on_bbox_geometry_changed: Callable[[str, tuple[float, float, float, float], tuple[float, float, float, float]], None]
         | None,
         id_font_size: int = 9,
     ) -> None:
@@ -212,8 +212,8 @@ class AnnotationOverlayRenderer:
                 selected=is_selected,
                 interactive=is_select_mode,
                 scene_bounds=scene_bounds,
-                on_selected=on_bbox_selected,
-                on_changed=on_bbox_changed,
+                on_selected=on_overlay_selected,
+                on_changed=on_bbox_geometry_changed,
             )
             self._scene.addItem(rect_item)
             self._track_overlay_item(rect_item)
@@ -248,8 +248,8 @@ class AnnotationOverlayRenderer:
         ],
         *,
         is_select_mode: bool,
-        on_bbox_selected: Callable[[str | None, Qt.KeyboardModifier], None] | None,
-        on_polygon_changed: Callable[
+        on_overlay_selected: Callable[[str | None, Qt.KeyboardModifier], None] | None,
+        on_polygon_geometry_changed: Callable[
             [str, list[list[tuple[float, float]]], list[list[tuple[float, float]]]], None
         ]
         | None,
@@ -309,7 +309,7 @@ class AnnotationOverlayRenderer:
                     target_index: int = polygon_index,
                     original_polygons: list[list[tuple[float, float]]] = polygons,
                 ) -> None:
-                    if on_polygon_changed is None:
+                    if on_polygon_geometry_changed is None:
                         return
                     if target_index < 0 or target_index >= len(original_polygons):
                         return
@@ -317,12 +317,12 @@ class AnnotationOverlayRenderer:
                     after_all = [list(points) for points in original_polygons]
                     before_all[target_index] = list(before)
                     after_all[target_index] = list(after)
-                    on_polygon_changed(annotation_key, before_all, after_all)
+                    on_polygon_geometry_changed(annotation_key, before_all, after_all)
 
                 polygon_item = PolygonQGraphicItem(
                     annotation_key=key,
                     interactive=is_select_mode,
-                    on_selected=on_bbox_selected,
+                    on_selected=on_overlay_selected,
                     on_changed=_on_polygon_item_changed,
                     scene_bounds=self._scene.sceneRect(),
                 )
@@ -412,7 +412,7 @@ class AnnotationOverlayRenderer:
                 pixmap_item = MaskQGraphicItem(
                     annotation_key=key,
                     interactive=is_select_mode,
-                    on_selected=on_bbox_selected,
+                    on_selected=on_overlay_selected,
                 )
                 self._scene.addItem(pixmap_item)
                 mask_entry = {
