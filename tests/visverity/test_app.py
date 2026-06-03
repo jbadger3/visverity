@@ -57,7 +57,7 @@ class _FakeAnnotationView:
     def set_sam_point_label(self, value: str) -> None:
         self.sam_point_label = value
 
-    def set_view_controller(self, controller: Any) -> None:
+    def bind_view_controller(self, controller: Any) -> None:
         self.view_controller = controller
 
 
@@ -174,7 +174,10 @@ class _FakeSAMManager:
 
 class _FakeToolbarController:
     def __init__(self) -> None:
-        return None
+        self.brushSizeChanged = _FakeSignal()
+        self.eraserSizeChanged = _FakeSignal()
+        self.samInputModeChanged = _FakeSignal()
+        self.samPointLabelChanged = _FakeSignal()
 
     def select_model(self, *_args: Any) -> None:
         return None
@@ -206,9 +209,9 @@ class _FakeAppServices:
         self.dispatcher_instance: Any = None
         self.image_selection_callback: Any = None
         self.utility_functions: dict[str, Any] = {}
-        self.initialize_list_controllers_called = 0
+        self.initialize_tableview_controllers_called = 0
         self.initialize_called = 0
-        self.clear_all_list_controllers_called = 0
+        self.clear_all_tableview_controllers_called = 0
         self.settings_controller = SettingsController()
         self.refresh_annotation_visibility = lambda *_args, **_kwargs: None
         self.refresh_category_hotkeys = lambda *_args, **_kwargs: None
@@ -236,9 +239,9 @@ class _FakeAppServices:
         _FakeAppServices.latest = self
 
     def _increment_clear_all_calls(self) -> None:
-        self.clear_all_list_controllers_called += 1
+        self.clear_all_tableview_controllers_called += 1
 
-    def clear_all_list_controllers(self) -> None:
+    def clear_all_tableview_controllers(self) -> None:
         self._increment_clear_all_calls()
 
     def image_list_controller(self) -> Any:
@@ -247,10 +250,16 @@ class _FakeAppServices:
     def categories_list_controller(self) -> Any:
         return self._categories_list_controller
 
+    def categories_tableview_controller(self) -> Any:
+        return self._categories_list_controller
+
     def modalities_list_controller(self) -> Any:
         return self._modalities_list_controller
 
     def annotations_list_controller(self) -> Any:
+        return self._annotations_list_controller
+
+    def annotations_tableview_controller(self) -> Any:
         return self._annotations_list_controller
 
     def set_on_image_selection_changed(self, callback: Any) -> None:
@@ -262,8 +271,8 @@ class _FakeAppServices:
     def update_selected_image(self, *_args: Any, **_kwargs: Any) -> None:
         return None
 
-    def initialize_list_controllers(self) -> None:
-        self.initialize_list_controllers_called += 1
+    def initialize_tableview_controllers(self) -> None:
+        self.initialize_tableview_controllers_called += 1
 
     def bind_annotation_view(self, annotation_view: Any) -> Any:
         self._annotation_view = annotation_view
@@ -285,10 +294,14 @@ class _FakeAppServices:
             request_add_sam_point=sam_point_signal,
             request_add_sam_box=sam_box_signal,
             request_reset_sam_preview=sam_reset_signal,
+            set_brush_size=lambda value: setattr(annotation_view, "brush_size", value),
+            set_eraser_size=lambda value: setattr(annotation_view, "eraser_size", value),
+            set_sam_input_mode=lambda value: setattr(annotation_view, "sam_input_mode", value),
+            set_sam_point_label=lambda value: setattr(annotation_view, "sam_point_label", value),
             set_polygon_draw_start_guard=lambda _guard: None,
             set_mask_edit_handlers=lambda **_kwargs: None,
         )
-        annotation_view.set_view_controller(self._view_controller)
+        annotation_view.bind_view_controller(self._view_controller)
         return self._view_controller
 
     def create_annotation_view_controller(self, annotation_view: Any) -> Any:
@@ -365,9 +378,9 @@ def test_wire_application_initializes_services_and_bootstrap_wiring(monkeypatch)
     services = _FakeAppServices.latest
     assert services is not None
     assert app.property("app_services") is services
-    assert services.initialize_list_controllers_called == 1
+    assert services.initialize_tableview_controllers_called == 1
     assert services.initialize_called == 1
-    assert services.clear_all_list_controllers_called == 1
+    assert services.clear_all_tableview_controllers_called == 1
     assert isinstance(services.annotation_workflow_controller, _FakeWorkflowController)
     assert window.shown is True
 

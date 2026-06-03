@@ -15,6 +15,7 @@ from visverity.annotation.annotation_cache_service import (
 )
 from visverity.annotation.annotation_workflow_controller import AnnotationWorkflowController
 from visverity.annotation.annotation_io_controller import AnnotationIOController
+from visverity.annotation.shared.annotation_view_controller import AnnotationViewController
 from visverity.annotation import category_controller as category_controller_module
 from visverity.projects import project_controller as project_controller_module
 from visverity.sam import SAMManager, SAM_MODEL_OPTIONS
@@ -75,6 +76,7 @@ def _initialize_services(
     window: QMainWindow,
     app_state: AppState,
     services: AppServices,
+    annotation_view_controller: AnnotationViewController,
 ) -> None:
     annotation_io_controller = AnnotationIOController()
 
@@ -88,7 +90,7 @@ def _initialize_services(
             update_change_annotation_category_button_state=services.update_change_annotation_category_button_state,
             push_undo_command=lambda command: services.undo_manager.push_command(command),
             sam2_controller_getter=lambda: services.runtime.sam2_controller,
-            view_controller_getter=services.view_controller_or_none,
+            annotation_view_controller=annotation_view_controller,
             on_tool_mode_changed=services.annotation_sync.on_tool_mode_changed,
             annotation_io_controller=annotation_io_controller,
         )
@@ -131,37 +133,37 @@ def _wire_main_window_actions(
         app,
         window,
         app_state,
-        services.categories_list_controller,
+        services.categories_tableview_controller,
     )
 
 
 def _wire_annotation_view(
-    window: QMainWindow,
     app_state: AppState,
     services: AppServices,
+    view_controller: AnnotationViewController,
+    toolbar_controller: ToolbarController,
     annotation_workflow_controller: AnnotationWorkflowController,
     sam_manager: SAMManager,
 ) -> None:
-    annotation_view = window.findChild(AnnotationView, "annotationView")
-    if annotation_view is None:
-        return
-
-    view_controller = services.bind_annotation_view(annotation_view)
-
     can_edit_mask = partial(annotation_workflow_controller.allow_mask_tool_action, show_popup=True)
 
     def _reset_sam_preview_and_refresh() -> None:
         if sam_manager.reset_pending_preview():
             services.refresh_annotation_visibility()
 
-    annotation_view.set_brush_size(app_state.tool.brush_size_px)
-    annotation_view.set_eraser_size(app_state.tool.eraser_size_px)
-    annotation_view.set_sam_input_mode(app_state.sam.sam_input_mode)
-    annotation_view.set_sam_point_label(app_state.sam.sam_point_label)
+    view_controller.set_brush_size(app_state.tool.brush_size_px)
+    view_controller.set_eraser_size(app_state.tool.eraser_size_px)
+    view_controller.set_sam_input_mode(app_state.sam.sam_input_mode)
+    view_controller.set_sam_point_label(app_state.sam.sam_point_label)
+
+    toolbar_controller.brushSizeChanged.connect(view_controller.set_brush_size)
+    toolbar_controller.eraserSizeChanged.connect(view_controller.set_eraser_size)
+    toolbar_controller.samInputModeChanged.connect(view_controller.set_sam_input_mode)
+    toolbar_controller.samPointLabelChanged.connect(view_controller.set_sam_point_label)
+
     main_window_wiring_module.wire_reactive_state_bindings(
-        window,
+        view_controller,
         app_state,
-        annotation_view_type=AnnotationView,
         refresh_annotation_visibility=services.refresh_annotation_visibility,
     )
 
@@ -227,8 +229,12 @@ def _wire_application(
     recent_projects: RecentProjectsController,
 ) -> None:
     services = _create_services(app, window, app_state, recent_projects)
+    annotation_view = window.findChild(AnnotationView, "annotationView")
+    if annotation_view is None:
+        raise RuntimeError("Annotation view is not available")
+    annotation_view_controller = services.bind_annotation_view(annotation_view)
     settings_module.restore_application_settings(window, app_state)
-    _initialize_services(window, app_state, services)
+    _initialize_services(window, app_state, services, annotation_view_controller)
     toolbar_controller = ToolbarController()
 
     sam_manager = services.sam_manager
@@ -245,9 +251,10 @@ def _wire_application(
         sam_manager,
     )
     _wire_annotation_view(
-        window,
         app_state,
         services,
+        annotation_view_controller,
+        toolbar_controller,
         annotation_workflow_controller,
         sam_manager,
     )

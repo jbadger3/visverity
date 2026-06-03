@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable
+from typing import TYPE_CHECKING, Any, Callable
 
 from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QMainWindow
@@ -11,6 +11,9 @@ from visverity.annotation.annotation_cache_service import queue_annotation_rende
 from visverity.annotation.shared.annotation_identity import annotation_visibility_key
 from visverity.app_state import AppState
 from visverity.sam.sam_manager import SAMManager
+
+if TYPE_CHECKING:
+    from visverity.annotation.shared.annotation_view_controller import AnnotationViewController
 
 
 @dataclass(slots=True)
@@ -38,7 +41,7 @@ class AnnotationSyncService:
         self._window = window
         self._app_state = app_state
         self._annotation_workflow_controller: Any | None = None
-        self._view_controller: Any | None = None
+        self._annotation_view_controller: AnnotationViewController | None = None
         self._runtime_sam2_controller: Any | None = None
         self._sam_manager: SAMManager | None = None
         self._update_change_annotation_category_button_state = update_change_annotation_category_button_state
@@ -50,12 +53,12 @@ class AnnotationSyncService:
         *,
         workflow_controller: Any | None,
         sam_manager: SAMManager | None,
-        view_controller: Any | None = None,
+        view_controller: AnnotationViewController | None = None,
         runtime_sam2_controller: Any | None = None,
     ) -> None:
         self._annotation_workflow_controller = workflow_controller
         self._sam_manager = sam_manager
-        self._view_controller = view_controller
+        self._annotation_view_controller = view_controller
         self._runtime_sam2_controller = runtime_sam2_controller
 
     @property
@@ -67,7 +70,7 @@ class AnnotationSyncService:
         previous_mode = self._state.last_tool_mode
         self._state.last_tool_mode = mode_name
 
-        view_controller = self._view_controller
+        view_controller = self._annotation_view_controller
         if view_controller is not None:
             if previous_mode == "brush" and mode_name not in {"brush", "pan_zoom"}:
                 view_controller.flush_brush_session()
@@ -114,17 +117,16 @@ class AnnotationSyncService:
             f"previous={self._app_state.selection.selected_annotation_key!s} incoming={annotation_key!s}"
         )
         previous_key = self._app_state.selection.selected_annotation_key
-        annotation_view = self._window.findChild(object, "annotationView")
-        if annotation_view is not None and previous_key != annotation_key:
+        annotation_view_controller = self._annotation_view_controller
+        if annotation_view_controller is not None and previous_key != annotation_key:
             if (
                 self._app_state.tool.current_tool_mode == "brush"
-                and callable(getattr(annotation_view, "is_brush_drag_active", None))
-                and annotation_view.is_brush_drag_active()
+                and annotation_view_controller.is_brush_drag_active()
             ):
                 self._debug_trace("_on_annotation_selected skipping brush flush during active brush drag")
-            elif callable(getattr(annotation_view, "flush_brush_session", None)):
+            else:
                 self._debug_trace("_on_annotation_selected flushing brush session due to selection change")
-                annotation_view.flush_brush_session()
+                annotation_view_controller.flush_brush_session()
 
         self._app_state.selection.selected_annotation_key = annotation_key
         self.refresh_annotation_visibility()
@@ -134,12 +136,11 @@ class AnnotationSyncService:
         )
 
         if (
-            annotation_view is not None
+            annotation_view_controller is not None
             and self._app_state.tool.current_tool_mode == "brush"
-            and callable(getattr(annotation_view, "prepare_brush_session", None))
         ):
             self._debug_trace("_on_annotation_selected preparing brush session")
-            annotation_view.prepare_brush_session(annotation_key)
+            annotation_view_controller.prepare_brush_session(annotation_key)
 
         callback = self._update_change_annotation_category_button_state
         if callback is not None:
@@ -202,7 +203,7 @@ class AnnotationSyncService:
                 "_apply_selected_image_update start "
                 f"generation={expected_generation} selected_path={selected_path!s}"
             )
-            view_controller = self._view_controller
+            view_controller = self._annotation_view_controller
             if view_controller is not None:
                 self._debug_trace(
                     "_apply_selected_image_update flushing brush session"

@@ -214,7 +214,10 @@ class AppServices:
         controller = AnnotationViewController(annotation_view)
         self._view_controller = controller
         self._wire_annotation_sync()
-        annotation_view.set_view_controller(controller)
+        set_presented_tool_mode = getattr(annotation_view, "set_presented_tool_mode", None)
+        if callable(set_presented_tool_mode):
+            controller.tool_mode_changed.connect(set_presented_tool_mode)
+            set_presented_tool_mode(str(controller.tool_mode))
         return controller
 
     def create_annotation_view_controller(self, annotation_view: Any) -> AnnotationViewController:

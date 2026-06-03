@@ -59,24 +59,10 @@ def test_apply_eraser_size_updates_state_and_ui() -> None:
     emitted: list[int] = []
     controller.eraserSizeChanged.connect(emitted.append)
 
-    class _FakeAnnotationView:
-        def __init__(self) -> None:
-            self.eraser_size: int | None = None
-
-        def set_eraser_size(self, value: int) -> None:
-            self.eraser_size = value
-
     class _FakeWindow:
-        def __init__(self, annotation_view: _FakeAnnotationView) -> None:
-            self.annotation_view = annotation_view
+        pass
 
-        def findChild(self, _child_type, object_name: str):
-            if object_name == "annotationView":
-                return self.annotation_view
-            return None
-
-    annotation_view = _FakeAnnotationView()
-    window = _FakeWindow(annotation_view)
+    window = _FakeWindow()
     eraser_action = SimpleNamespace()
     eraser_action.setToolTip = lambda value: setattr(eraser_action, "tooltip", value)
     eraser_action.setStatusTip = lambda value: setattr(eraser_action, "status_tip", value)
@@ -95,7 +81,6 @@ def test_apply_eraser_size_updates_state_and_ui() -> None:
     assert value_label.text == "Diameter: 12px"
     assert eraser_action.tooltip == "Eraser (E) - Diameter: 12px"
     assert eraser_action.status_tip == "Eraser (E) - Diameter: 12px"
-    assert annotation_view.eraser_size == 12
     assert emitted == [12]
 
 
@@ -105,24 +90,10 @@ def test_apply_brush_size_updates_state_and_ui() -> None:
     emitted: list[int] = []
     controller.brushSizeChanged.connect(emitted.append)
 
-    class _FakeAnnotationView:
-        def __init__(self) -> None:
-            self.brush_size: int | None = None
-
-        def set_brush_size(self, value: int) -> None:
-            self.brush_size = value
-
     class _FakeWindow:
-        def __init__(self, annotation_view: _FakeAnnotationView) -> None:
-            self.annotation_view = annotation_view
+        pass
 
-        def findChild(self, _child_type, object_name: str):
-            if object_name == "annotationView":
-                return self.annotation_view
-            return None
-
-    annotation_view = _FakeAnnotationView()
-    window = _FakeWindow(annotation_view)
+    window = _FakeWindow()
     brush_action = SimpleNamespace()
     brush_action.setToolTip = lambda value: setattr(brush_action, "tooltip", value)
     brush_action.setStatusTip = lambda value: setattr(brush_action, "status_tip", value)
@@ -141,7 +112,6 @@ def test_apply_brush_size_updates_state_and_ui() -> None:
     assert value_label.text == "Diameter: 10px"
     assert brush_action.tooltip == "Brush (B) - Diameter: 10px"
     assert brush_action.status_tip == "Brush (B) - Diameter: 10px"
-    assert annotation_view.brush_size == 10
     assert emitted == [10]
 
 
@@ -189,24 +159,10 @@ def test_apply_sam_input_mode_updates_state_view_and_emits() -> None:
     emitted: list[str] = []
     controller.samInputModeChanged.connect(emitted.append)
 
-    class _FakeAnnotationView:
-        def __init__(self) -> None:
-            self.sam_input_mode: str | None = None
-
-        def set_sam_input_mode(self, value: str) -> None:
-            self.sam_input_mode = value
-
     class _FakeWindow:
-        def __init__(self, annotation_view: _FakeAnnotationView) -> None:
-            self.annotation_view = annotation_view
+        pass
 
-        def findChild(self, _child_type, object_name: str):
-            if object_name == "annotationView":
-                return self.annotation_view
-            return None
-
-    annotation_view = _FakeAnnotationView()
-    window = _FakeWindow(annotation_view)
+    window = _FakeWindow()
 
     controller.apply_sam_input_mode(
         window=window,
@@ -215,7 +171,6 @@ def test_apply_sam_input_mode_updates_state_view_and_emits() -> None:
     )
 
     assert app_state.sam.sam_input_mode == "box"
-    assert annotation_view.sam_input_mode == "box"
     assert emitted == ["box"]
 
 
@@ -225,24 +180,10 @@ def test_apply_sam_point_label_updates_state_view_and_emits() -> None:
     emitted: list[str] = []
     controller.samPointLabelChanged.connect(emitted.append)
 
-    class _FakeAnnotationView:
-        def __init__(self) -> None:
-            self.sam_point_label: str | None = None
-
-        def set_sam_point_label(self, value: str) -> None:
-            self.sam_point_label = value
-
     class _FakeWindow:
-        def __init__(self, annotation_view: _FakeAnnotationView) -> None:
-            self.annotation_view = annotation_view
+        pass
 
-        def findChild(self, _child_type, object_name: str):
-            if object_name == "annotationView":
-                return self.annotation_view
-            return None
-
-    annotation_view = _FakeAnnotationView()
-    window = _FakeWindow(annotation_view)
+    window = _FakeWindow()
 
     controller.apply_sam_point_label(
         window=window,
@@ -251,7 +192,6 @@ def test_apply_sam_point_label_updates_state_view_and_emits() -> None:
     )
 
     assert app_state.sam.sam_point_label == "neg"
-    assert annotation_view.sam_point_label == "neg"
     assert emitted == ["neg"]
 
 

@@ -34,7 +34,6 @@ from visverity.ui.main_window.annotation_view.label_primitives import (
     PolygonQGraphicItem,
 )
 
-
 _DEBUG_TRACE_COUNTER = 0
 
 
@@ -52,27 +51,32 @@ class AnnotationView(QGraphicsView):
     def __init__(
         self,
         parent: QWidget | None = None,
-        annotation_view_controller: Any | None = None,
     ) -> None:
         super().__init__(parent)
         self._scene = QGraphicsScene(self)
         self._pixmap_item = None
         self._manual_zoom = False
-        self._default_tool_mode = "pan_zoom"
+        self._presented_tool_mode = "pan_zoom"
+        self._current_sam_input_mode = "point"
+        self._current_sam_point_label = "pos"
         self._suppress_select_release_once = False
         self._brush_size_px = 24
         self._eraser_size_px = 24
         self._polygon_preview_item: QGraphicsPathItem | None = None
         self._mask_raster_executor = ThreadPoolExecutor(max_workers=2)
         self._mask_raster_bridge = MaskRasterBridge(self)
-        self._overlay_renderer = AnnotationOverlayRenderer(
+        self.overlay_renderer = AnnotationOverlayRenderer(
             self._scene,
             self._mask_raster_executor,
             self._mask_raster_bridge,
         )
         self._scene_items: dict[str, QGraphicsItem] = {}
-        self._view_controller: Any | None = None
-        self._mask_raster_bridge.raster_ready.connect(self._overlay_renderer.on_mask_raster_ready)
+        self._on_mouse_press_event: Callable[[Any], bool] | None = None
+        self._on_mouse_move_event: Callable[[Any], bool] | None = None
+        self._on_mouse_release_event: Callable[[Any], bool] | None = None
+        self._on_wheel_event: Callable[[Any], bool] | None = None
+        self._on_key_press_event: Callable[[Any], bool] | None = None
+        self._mask_raster_bridge.raster_ready.connect(self.overlay_renderer.on_mask_raster_ready)
 
         self.setScene(self._scene)
         self.setRenderHint(QPainter.RenderHint.Antialiasing)
@@ -80,36 +84,28 @@ class AnnotationView(QGraphicsView):
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.setTransformationAnchor(QGraphicsView.ViewportAnchor.AnchorUnderMouse)
         self.setResizeAnchor(QGraphicsView.ViewportAnchor.AnchorViewCenter)
-        if annotation_view_controller is not None:
-            self.set_view_controller(annotation_view_controller)
-        else:
-            self._apply_tool_mode(self._default_tool_mode)
+        self._apply_presented_tool_mode(self._presented_tool_mode)
 
-    def set_view_controller(self, controller: Any) -> None:
-        self._view_controller = controller
-        tool_mode_changed = getattr(controller, "tool_mode_changed", None)
-        if tool_mode_changed is not None and hasattr(tool_mode_changed, "connect"):
-            tool_mode_changed.connect(self._on_controller_tool_mode_changed)
-        tool_mode = getattr(controller, "tool_mode", self._default_tool_mode)
-        self._apply_tool_mode(str(tool_mode))
+    def set_input_event_handlers(
+        self,
+        *,
+        on_mouse_press: Callable[[Any], bool] | None = None,
+        on_mouse_move: Callable[[Any], bool] | None = None,
+        on_mouse_release: Callable[[Any], bool] | None = None,
+        on_wheel: Callable[[Any], bool] | None = None,
+        on_key_press: Callable[[Any], bool] | None = None,
+    ) -> None:
+        self._on_mouse_press_event = on_mouse_press
+        self._on_mouse_move_event = on_mouse_move
+        self._on_mouse_release_event = on_mouse_release
+        self._on_wheel_event = on_wheel
+        self._on_key_press_event = on_key_press
 
-    def view_controller(self) -> Any | None:
-        return self._view_controller
-
-    def _on_controller_tool_mode_changed(self, mode: str) -> None:
-        self._apply_tool_mode(mode)
+    def set_presented_tool_mode(self, mode: str) -> None:
+        self._apply_presented_tool_mode(mode)
 
     def _current_tool_mode(self) -> str:
-        controller = self._view_controller
-        if controller is None:
-            return self._default_tool_mode
-        return controller.tool_mode
-
-    def _require_view_controller(self) -> Any:
-        controller = self._view_controller
-        if controller is None:
-            raise RuntimeError("Annotation view controller is not configured")
-        return controller
+        return self._presented_tool_mode
 
     def _reset_runtime_state(self) -> None:
         self._suppress_select_release_once = False
@@ -193,9 +189,7 @@ class AnnotationView(QGraphicsView):
             float(diameter),
         )
 
-        controller = self._view_controller
-        point_label = controller.sam_point_label() if controller is not None else "pos"
-        is_negative = point_label == "neg"
+        is_negative = self._current_sam_point_label == "neg"
         fill_color = QColor(215, 53, 63, 220) if is_negative else QColor(26, 166, 76, 220)
         symbol = "-" if is_negative else "+"
 
@@ -260,94 +254,101 @@ class AnnotationView(QGraphicsView):
             self.setCursor(self._build_sam_box_cursor())
         elif mode == "polygon":
             self.setCursor(self._build_sam_box_cursor())
-        elif mode == "sam" and (
-            self._view_controller.sam_input_mode() if self._view_controller is not None else "point"
-        ) == "point":
+        elif mode == "sam" and self._current_sam_input_mode == "point":
             self.setCursor(self._build_sam_point_cursor())
-        elif mode == "sam" and (
-            self._view_controller.sam_input_mode() if self._view_controller is not None else "point"
-        ) == "box":
+        elif mode == "sam" and self._current_sam_input_mode == "box":
             self.setCursor(self._build_sam_box_cursor())
         else:
             self.unsetCursor()
 
-    def set_brush_size(self, size_px: int) -> None:
+    def apply_brush_size(self, size_px: int) -> None:
         self._brush_size_px = max(4, int(size_px))
         if self._current_tool_mode() == "brush":
             self.setCursor(self._build_brush_cursor())
 
-    def set_eraser_size(self, size_px: int) -> None:
+    def apply_eraser_size(self, size_px: int) -> None:
         self._eraser_size_px = max(4, int(size_px))
         if self._current_tool_mode() == "eraser":
             self.setCursor(self._build_eraser_cursor())
 
-    def set_sam_input_mode(self, mode: str) -> None:
-        controller = self._view_controller
-        if controller is not None:
-            controller.set_sam_input_mode(mode)
+    def apply_sam_input_mode(self, mode: str) -> None:
+        self._current_sam_input_mode = "box" if mode == "box" else "point"
         self._refresh_cursor_for_mode()
 
-    def set_sam_point_label(self, label: str) -> None:
-        controller = self._view_controller
-        if controller is not None:
-            controller.set_sam_point_label(label)
+    def apply_sam_point_label(self, label: str) -> None:
+        self._current_sam_point_label = "neg" if label == "neg" else "pos"
         self._refresh_cursor_for_mode()
 
     def _scene_mask_shape(self) -> tuple[int, int] | None:
-        return self._require_view_controller().scene_mask_shape()
+        if self._pixmap_item is None:
+            return None
+        rect = self._scene.sceneRect()
+        height = max(0, int(round(float(rect.height()))))
+        width = max(0, int(round(float(rect.width()))))
+        if height <= 0 or width <= 0:
+            return None
+        return (height, width)
 
     def _mask_to_canvas(self, mask_array: np.ndarray) -> np.ndarray:
-        return self._require_view_controller().mask_to_canvas(mask_array)
+        shape = self._scene_mask_shape()
+        if shape is None:
+            return np.array(mask_array, dtype=np.uint8, copy=True)
+        canvas_h, canvas_w = shape
+        source = np.array(mask_array, dtype=np.uint8, copy=False)
+        if source.ndim == 3:
+            source = source[:, :, 0]
+        if source.ndim != 2:
+            return np.zeros((canvas_h, canvas_w), dtype=np.uint8)
+        if source.shape == (canvas_h, canvas_w):
+            return np.array(source, dtype=np.uint8, copy=True)
+
+        canvas = np.zeros((canvas_h, canvas_w), dtype=np.uint8)
+        copy_h = min(canvas_h, source.shape[0])
+        copy_w = min(canvas_w, source.shape[1])
+        if copy_h > 0 and copy_w > 0:
+            canvas[:copy_h, :copy_w] = source[:copy_h, :copy_w]
+        return canvas
 
     def _mask_with_origin_to_canvas(
         self,
         mask_array: np.ndarray,
         origin: tuple[float, float] | None,
     ) -> np.ndarray:
-        return self._require_view_controller().mask_with_origin_to_canvas(mask_array, origin)
+        shape = self._scene_mask_shape()
+        if shape is None:
+            return np.array(mask_array, dtype=np.uint8, copy=True)
+        canvas_h, canvas_w = shape
 
-    def flush_brush_session(self) -> None:
-        controller = self._view_controller
-        if controller is not None:
-            controller.flush_brush_session()
+        source = np.array(mask_array, dtype=np.uint8, copy=False)
+        if source.ndim == 3:
+            source = source[:, :, 0]
+        if source.ndim != 2:
+            return np.zeros((canvas_h, canvas_w), dtype=np.uint8)
 
-    def prepare_brush_session(self, annotation_key: str | None) -> None:
-        controller = self._view_controller
-        if controller is not None:
-            controller.prepare_brush_session(annotation_key)
+        ox = int(round(float(origin[0]))) if isinstance(origin, tuple) and len(origin) == 2 else 0
+        oy = int(round(float(origin[1]))) if isinstance(origin, tuple) and len(origin) == 2 else 0
 
-    def is_brush_drag_active(self) -> bool:
-        controller = self._view_controller
-        if controller is None:
-            return False
-        return controller.is_brush_drag_active()
+        x0 = max(0, ox)
+        y0 = max(0, oy)
+        x1 = min(canvas_w, ox + source.shape[1])
+        y1 = min(canvas_h, oy + source.shape[0])
+        if x0 >= x1 or y0 >= y1:
+            return np.zeros((canvas_h, canvas_w), dtype=np.uint8)
 
-    def _schedule_annotation_selected(
-        self,
-        annotation_key: str | None,
-        modifiers: Qt.KeyboardModifier,
-    ) -> None:
-        controller = self._view_controller
-        if controller is None:
-            _debug_trace("_schedule_annotation_selected skipped (no callback)")
-            return
-        _debug_trace(
-            f"_schedule_annotation_selected key={annotation_key!s} modifiers={modifiers!s}"
-        )
-        controller.request_overlay_selection(annotation_key, modifiers)
+        src_x0 = max(0, -ox)
+        src_y0 = max(0, -oy)
+        src_x1 = src_x0 + (x1 - x0)
+        src_y1 = src_y0 + (y1 - y0)
 
-    def _cleanup_mode_handlers(self) -> None:
-        controller = self._view_controller
-        if controller is None:
-            return
-        controller.cleanup_mode_handlers()
+        canvas = np.zeros((canvas_h, canvas_w), dtype=np.uint8)
+        canvas[y0:y1, x0:x1] = source[src_y0:src_y1, src_x0:src_x1]
+        return canvas
 
     def clear_image(self) -> None:
         _debug_trace("clear_image start")
-        self._cleanup_mode_handlers()
         self._replace_scene()
         self._pixmap_item = None
-        self._overlay_renderer.reset_state()
+        self.overlay_renderer.reset_state()
         self._reset_runtime_state()
         self._polygon_preview_item = None
         self._manual_zoom = False
@@ -358,10 +359,9 @@ class AnnotationView(QGraphicsView):
         _debug_trace(
             f"set_image start width={pixmap.width()} height={pixmap.height()}"
         )
-        self._cleanup_mode_handlers()
         self._replace_scene()
         self._pixmap_item = self._scene.addPixmap(pixmap)
-        self._overlay_renderer.reset_state()
+        self.overlay_renderer.reset_state()
         self._reset_runtime_state()
         self._polygon_preview_item = None
         self._scene.setSceneRect(0, 0, pixmap.width(), pixmap.height())
@@ -372,8 +372,7 @@ class AnnotationView(QGraphicsView):
 
     def clear_overlays(self) -> None:
         _debug_trace("clear_overlays start")
-        self._cleanup_mode_handlers()
-        self._overlay_renderer.clear_overlays()
+        self.overlay_renderer.clear_overlays()
         self._reset_runtime_state()
         self._clear_polygon_preview()
         _debug_trace("clear_overlays end")
@@ -432,19 +431,15 @@ class AnnotationView(QGraphicsView):
         self._scene = new_scene
         self._scene_items = {}
         self.setScene(new_scene)
-        self._overlay_renderer.rebind_scene(new_scene)
+        self.overlay_renderer.rebind_scene(new_scene)
         if old_scene is not None and old_scene is not new_scene:
             old_scene.deleteLater()
 
-    def _apply_tool_mode(self, mode: str) -> None:
-        self._default_tool_mode = mode
+    def _apply_presented_tool_mode(self, mode: str) -> None:
+        self._presented_tool_mode = mode
         if mode != "select":
             self._suppress_select_release_once = False
         self._refresh_cursor_for_mode()
-
-    def set_tool_mode(self, mode: str) -> None:
-        """Compatibility sink for callers that still set tool mode through the view."""
-        self._apply_tool_mode(mode)
 
     def _is_selectable_annotation_item(self, item: Any) -> bool:
         current = item
@@ -461,7 +456,7 @@ class AnnotationView(QGraphicsView):
             current = current.parentItem() if hasattr(current, "parentItem") else None
         return False
 
-    def _annotation_key_for_item(self, item: Any) -> str | None:
+    def annotation_key_for_item(self, item: Any) -> str | None:
         current = item
         while current is not None:
             if isinstance(
@@ -521,59 +516,7 @@ class AnnotationView(QGraphicsView):
             self._remove_scene_item(self._polygon_preview_item)
             self._polygon_preview_item = None
 
-    def set_bbox_overlays(
-        self,
-        overlays: list[tuple[tuple[float, float, float, float], str, QColor, str, bool, str]],
-        id_font_size: int = 9,
-    ) -> None:
-        if self._pixmap_item is None:
-            return
-        controller = self._view_controller
-        on_overlay_selected = controller.request_overlay_selection if controller is not None else None
-        on_bbox_geometry_changed = controller.request_bbox_geometry_update if controller is not None else None
-        self._overlay_renderer.set_bbox_overlays(
-            overlays,
-            is_select_mode=self._current_tool_mode() == "select",
-            on_overlay_selected=on_overlay_selected,
-            on_bbox_geometry_changed=on_bbox_geometry_changed,
-            id_font_size=id_font_size,
-        )
 
-    def set_segmentation_overlays(
-        self,
-        polygon_overlays: list[
-            tuple[list[list[tuple[float, float]]], tuple[float, float] | None, str, QColor, str, bool, str]
-        ],
-        mask_overlays: list[
-            tuple[
-                np.ndarray,
-                tuple[float, float] | None,
-                tuple[float, float] | None,
-                tuple[float, float] | None,
-                str,
-                QColor,
-                str,
-                bool,
-                str,
-            ]
-        ],
-        id_font_size: int = 9,
-    ) -> None:
-        if self._pixmap_item is None:
-            return
-        controller = self._view_controller
-        on_overlay_selected = controller.request_overlay_selection if controller is not None else None
-        on_polygon_geometry_changed = (
-            controller.request_polygon_geometry_update if controller is not None else None
-        )
-        self._overlay_renderer.set_segmentation_overlays(
-            polygon_overlays,
-            mask_overlays,
-            is_select_mode=self._current_tool_mode() == "select",
-            on_overlay_selected=on_overlay_selected,
-            on_polygon_geometry_changed=on_polygon_geometry_changed,
-            id_font_size=id_font_size,
-        )
 
     def _render_mask_overlay(
         self,
@@ -583,7 +526,7 @@ class AnnotationView(QGraphicsView):
         *,
         suppress_async_overwrite: bool = False,
     ) -> None:
-        self._overlay_renderer.render_mask_overlay(
+        self.overlay_renderer.render_mask_overlay(
             annotation_key,
             mask_array,
             origin,
@@ -591,30 +534,24 @@ class AnnotationView(QGraphicsView):
         )
 
     def mousePressEvent(self, event) -> None:
-        if self._require_view_controller().dispatch_mouse_press(event):
+        handler = self._on_mouse_press_event
+        if handler is not None and handler(event):
             return
         super().mousePressEvent(event)
 
     def mouseMoveEvent(self, event) -> None:
-        if self._require_view_controller().dispatch_mouse_move(event):
+        handler = self._on_mouse_move_event
+        if handler is not None and handler(event):
             return
         super().mouseMoveEvent(event)
 
     def mouseReleaseEvent(self, event) -> None:
-        if self._require_view_controller().dispatch_mouse_release(event):
+        handler = self._on_mouse_release_event
+        if handler is not None and handler(event):
             return
         if self._current_tool_mode() == "select" and event.button() == Qt.MouseButton.LeftButton:
             _debug_trace("mouseReleaseEvent(select) forwarding to super")
         super().mouseReleaseEvent(event)
-
-    def set_point_overlays(
-        self,
-        points: list[tuple[float, float, QColor, str, str]],
-        id_font_size: int = 9,
-    ) -> None:
-        if self._pixmap_item is None:
-            return
-        self._overlay_renderer.set_point_overlays(points, id_font_size=id_font_size)
 
     def set_sam_prompt_overlays(
         self,
@@ -622,7 +559,7 @@ class AnnotationView(QGraphicsView):
     ) -> None:
         if self._pixmap_item is None:
             return
-        self._overlay_renderer.set_sam_prompt_overlays(prompts)
+        self.overlay_renderer.set_sam_prompt_overlays(prompts)
 
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
@@ -630,7 +567,8 @@ class AnnotationView(QGraphicsView):
             self._fit_scene()
 
     def wheelEvent(self, event: QWheelEvent) -> None:
-        if self._require_view_controller().dispatch_wheel(event):
+        handler = self._on_wheel_event
+        if handler is not None and handler(event):
             return
         if self._pixmap_item is None:
             super().wheelEvent(event)
@@ -646,11 +584,8 @@ class AnnotationView(QGraphicsView):
         self._refresh_cursor_for_mode()
 
     def keyPressEvent(self, event) -> None:
-        if self._require_view_controller().dispatch_key_press(event):
-            return
-        if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
-            self._require_view_controller().request_commit_sam_preview()
-            event.accept()
+        handler = self._on_key_press_event
+        if handler is not None and handler(event):
             return
         super().keyPressEvent(event)
 

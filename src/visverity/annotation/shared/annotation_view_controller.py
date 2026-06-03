@@ -5,6 +5,7 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 from PySide6.QtCore import QObject, Signal
+from PySide6.QtGui import QPixmap
 from visverity.annotation.shared.tool_mode_handler import ToolModeHandler
 from visverity.annotation.tool_handlers import BBoxModeHandler
 from visverity.annotation.tool_handlers import BrushModeHandler
@@ -57,13 +58,26 @@ class AnnotationViewController(QObject):
         self._request_commit_sam_handler: Callable[[], None] | None = None
         self._mode_handlers: dict[str, ToolModeHandler] = {
             "pan_zoom": PanZoomModeHandler(),
-            "select": SelectModeHandler(debug_trace=_debug_trace),
+            "select": SelectModeHandler(self, debug_trace=_debug_trace),
             "bbox": BBoxModeHandler(self),
             "polygon": PolygonModeHandler(self),
             "sam": SamModeHandler(self),
             "brush": BrushModeHandler(self),
             "eraser": EraserModeHandler(self),
         }
+        set_input_event_handlers = getattr(annotation_view, "set_input_event_handlers", None)
+        if callable(set_input_event_handlers):
+            set_input_event_handlers(
+                on_mouse_press=self.dispatch_mouse_press,
+                on_mouse_move=self.dispatch_mouse_move,
+                on_mouse_release=self.dispatch_mouse_release,
+                on_wheel=self.dispatch_wheel,
+                on_key_press=self.dispatch_key_press,
+            )
+
+    @property
+    def annotation_view(self) -> AnnotationView:
+        return self._annotation_view
 
     def set_mask_edit_handlers(
         self,
@@ -223,15 +237,35 @@ class AnnotationViewController(QObject):
             except Exception:
                 continue
 
+    def clear_image(self) -> None:
+        self.cleanup_mode_handlers()
+        self._annotation_view.clear_image()
+
+    def set_image(self, pixmap: QPixmap) -> None:
+        self.cleanup_mode_handlers()
+        self._annotation_view.set_image(pixmap)
+
+    def clear_overlays(self) -> None:
+        self.cleanup_mode_handlers()
+        self._annotation_view.clear_overlays()
+
+    def set_brush_size(self, size_px: int) -> None:
+        self._annotation_view.apply_brush_size(size_px)
+
+    def set_eraser_size(self, size_px: int) -> None:
+        self._annotation_view.apply_eraser_size(size_px)
+
     def set_sam_input_mode(self, mode: str) -> None:
         handler = self._mode_handlers.get("sam")
         if isinstance(handler, SamModeHandler):
             handler.set_input_mode(mode)
+        self._annotation_view.apply_sam_input_mode(mode)
 
     def set_sam_point_label(self, label: str) -> None:
         handler = self._mode_handlers.get("sam")
         if isinstance(handler, SamModeHandler):
             handler.set_point_label(label)
+        self._annotation_view.apply_sam_point_label(label)
 
     def sam_input_mode(self) -> str:
         handler = self._mode_handlers.get("sam")
@@ -261,67 +295,46 @@ class AnnotationViewController(QObject):
             return handler.is_drag_active()
         return False
 
-    def scene_mask_shape(self) -> tuple[int, int] | None:
-        if self._annotation_view._pixmap_item is None:
-            return None
-        rect = self._annotation_view._scene.sceneRect()
-        height = max(0, int(round(float(rect.height()))))
-        width = max(0, int(round(float(rect.width()))))
-        if height <= 0 or width <= 0:
-            return None
-        return (height, width)
-
-    def mask_to_canvas(self, mask_array: np.ndarray) -> np.ndarray:
-        shape = self.scene_mask_shape()
-        if shape is None:
-            return np.array(mask_array, dtype=np.uint8, copy=True)
-        canvas_h, canvas_w = shape
-        source = np.array(mask_array, dtype=np.uint8, copy=False)
-        if source.ndim == 3:
-            source = source[:, :, 0]
-        if source.ndim != 2:
-            return np.zeros((canvas_h, canvas_w), dtype=np.uint8)
-        if source.shape == (canvas_h, canvas_w):
-            return np.array(source, dtype=np.uint8, copy=True)
-
-        canvas = np.zeros((canvas_h, canvas_w), dtype=np.uint8)
-        copy_h = min(canvas_h, source.shape[0])
-        copy_w = min(canvas_w, source.shape[1])
-        if copy_h > 0 and copy_w > 0:
-            canvas[:copy_h, :copy_w] = source[:copy_h, :copy_w]
-        return canvas
-
-    def mask_with_origin_to_canvas(
+    def set_bbox_overlays(
         self,
-        mask_array: np.ndarray,
-        origin: tuple[float, float] | None,
-    ) -> np.ndarray:
-        shape = self.scene_mask_shape()
-        if shape is None:
-            return np.array(mask_array, dtype=np.uint8, copy=True)
-        canvas_h, canvas_w = shape
+        overlays: list,
+        id_font_size: int = 9,
+    ) -> None:
+        view = self._annotation_view
+        if view._pixmap_item is None:
+            return
+        view.overlay_renderer.set_bbox_overlays(
+            overlays,
+            is_select_mode=view._current_tool_mode() == "select",
+            on_overlay_selected=self.request_overlay_selection,
+            on_bbox_geometry_changed=self.request_bbox_geometry_update,
+            id_font_size=id_font_size,
+        )
 
-        source = np.array(mask_array, dtype=np.uint8, copy=False)
-        if source.ndim == 3:
-            source = source[:, :, 0]
-        if source.ndim != 2:
-            return np.zeros((canvas_h, canvas_w), dtype=np.uint8)
+    def set_segmentation_overlays(
+        self,
+        polygon_overlays: list,
+        mask_overlays: list,
+        id_font_size: int = 9,
+    ) -> None:
+        view = self._annotation_view
+        if view._pixmap_item is None:
+            return
+        view.overlay_renderer.set_segmentation_overlays(
+            polygon_overlays,
+            mask_overlays,
+            is_select_mode=view._current_tool_mode() == "select",
+            on_overlay_selected=self.request_overlay_selection,
+            on_polygon_geometry_changed=self.request_polygon_geometry_update,
+            id_font_size=id_font_size,
+        )
 
-        ox = int(round(float(origin[0]))) if isinstance(origin, tuple) and len(origin) == 2 else 0
-        oy = int(round(float(origin[1]))) if isinstance(origin, tuple) and len(origin) == 2 else 0
-
-        x0 = max(0, ox)
-        y0 = max(0, oy)
-        x1 = min(canvas_w, ox + source.shape[1])
-        y1 = min(canvas_h, oy + source.shape[0])
-        if x0 >= x1 or y0 >= y1:
-            return np.zeros((canvas_h, canvas_w), dtype=np.uint8)
-
-        src_x0 = max(0, -ox)
-        src_y0 = max(0, -oy)
-        src_x1 = src_x0 + (x1 - x0)
-        src_y1 = src_y0 + (y1 - y0)
-
-        canvas = np.zeros((canvas_h, canvas_w), dtype=np.uint8)
-        canvas[y0:y1, x0:x1] = source[src_y0:src_y1, src_x0:src_x1]
-        return canvas
+    def set_point_overlays(
+        self,
+        points: list,
+        id_font_size: int = 9,
+    ) -> None:
+        view = self._annotation_view
+        if view._pixmap_item is None:
+            return
+        view.overlay_renderer.set_point_overlays(points, id_font_size=id_font_size)

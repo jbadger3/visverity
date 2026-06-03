@@ -58,6 +58,17 @@ class _FakeAnnotationView:
         self.images.append(pixmap)
 
 
+class _FakeAnnotationViewController:
+    def __init__(self, annotation_view: _FakeAnnotationView) -> None:
+        self.annotation_view = annotation_view
+
+    def clear_image(self) -> None:
+        self.annotation_view.clear_image()
+
+    def set_image(self, pixmap: Any) -> None:
+        self.annotation_view.set_image(pixmap)
+
+
 @dataclass
 class _FakeAnnotationIOController:
     result: Any
@@ -132,6 +143,7 @@ def _build_controller(
     selected_keys: list[Any] | None = None,
     window: _FakeWindow | None = None,
     annotation_io_controller: Any | None = None,
+    view_controller: Any | None = None,
 ) -> tuple[
     AnnotationWorkflowController,
     dict[str, int],
@@ -161,16 +173,18 @@ def _build_controller(
     )
 
     target_window = window or _FakeWindow()
+    target_view_controller = view_controller or _FakeAnnotationViewController(_FakeAnnotationView())
 
     controller = AnnotationWorkflowController(
         target_window,
         app_state,
-        categories_list_controller=_categories_list_controller,
-        annotations_list_controller=_annotations_list_controller,
+        categories_tableview_controller=_categories_list_controller,
+        annotations_tableview_controller=_annotations_list_controller,
         coerce_sam_score=_coerce_sam_score,
         update_change_annotation_category_button_state=_update_change_annotation_category_button_state,
         push_undo_command=services.undo_manager.push_command,
         sam2_controller_getter=lambda: services.runtime.sam2_controller,
+        annotation_view_controller=target_view_controller,
         annotation_io_controller=annotation_io_controller,
     )
     return controller, counters, services
@@ -390,6 +404,7 @@ def test_render_selected_image_sets_loaded_pixmap() -> None:
     app_state = AppState()
     annotation_view = _FakeAnnotationView()
     window = _FakeWindow(annotation_view=annotation_view)
+    view_controller = _FakeAnnotationViewController(annotation_view)
     fake_io = _FakeAnnotationIOController(
         result=type("ImageLoadResult", (), {"pixmap": "pixmap-1", "error": None})()
     )
@@ -397,6 +412,7 @@ def test_render_selected_image_sets_loaded_pixmap() -> None:
         app_state,
         window=window,
         annotation_io_controller=fake_io,
+        view_controller=view_controller,
     )
 
     image_path = Path("/tmp/example.png")
@@ -412,6 +428,7 @@ def test_render_selected_image_clears_view_and_shows_load_error() -> None:
     app_state = AppState()
     annotation_view = _FakeAnnotationView()
     window = _FakeWindow(annotation_view=annotation_view)
+    view_controller = _FakeAnnotationViewController(annotation_view)
     fake_io = _FakeAnnotationIOController(
         result=type(
             "ImageLoadResult",
@@ -423,6 +440,7 @@ def test_render_selected_image_clears_view_and_shows_load_error() -> None:
         app_state,
         window=window,
         annotation_io_controller=fake_io,
+        view_controller=view_controller,
     )
 
     controller.render_selected_image(Path("/tmp/broken.png"))
@@ -436,6 +454,7 @@ def test_render_selected_image_clears_view_for_none_selection() -> None:
     app_state = AppState()
     annotation_view = _FakeAnnotationView()
     window = _FakeWindow(annotation_view=annotation_view)
+    view_controller = _FakeAnnotationViewController(annotation_view)
     fake_io = _FakeAnnotationIOController(
         result=type("ImageLoadResult", (), {"pixmap": None, "error": None})()
     )
@@ -443,6 +462,7 @@ def test_render_selected_image_clears_view_for_none_selection() -> None:
         app_state,
         window=window,
         annotation_io_controller=fake_io,
+        view_controller=view_controller,
     )
 
     controller.render_selected_image(None)
@@ -577,6 +597,7 @@ def test_update_selected_image_resets_state_and_calls_render_refresh_load_and_qu
     image_path = Path("/tmp/frame.png")
     annotation_view = _FakeAnnotationView()
     window = _FakeWindow(annotation_view=annotation_view)
+    view_controller = _FakeAnnotationViewController(annotation_view)
     fake_io = _FakeSelectedImageIOController(
         image_result=type("ImageLoadResult", (), {"pixmap": "pixmap-1", "error": None})(),
         annotation_result=type(
@@ -604,6 +625,7 @@ def test_update_selected_image_resets_state_and_calls_render_refresh_load_and_qu
         app_state,
         window=window,
         annotation_io_controller=fake_io,
+        view_controller=view_controller,
     )
 
     controller.update_selected_image(
@@ -634,6 +656,7 @@ def test_update_selected_image_clears_view_for_none_path_and_still_runs_callback
     app_state = AppState()
     annotation_view = _FakeAnnotationView()
     window = _FakeWindow(annotation_view=annotation_view)
+    view_controller = _FakeAnnotationViewController(annotation_view)
     fake_io = _FakeSelectedImageIOController(
         image_result=type("ImageLoadResult", (), {"pixmap": None, "error": None})(),
         annotation_result=type(
@@ -650,6 +673,7 @@ def test_update_selected_image_clears_view_for_none_path_and_still_runs_callback
         app_state,
         window=window,
         annotation_io_controller=fake_io,
+        view_controller=view_controller,
     )
 
     controller.update_selected_image(

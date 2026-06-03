@@ -22,6 +22,7 @@ from visverity.ui.main_window.tableviews.tableviews_wiring import (
 )
 
 if TYPE_CHECKING:
+    from visverity.annotation.shared.annotation_view_controller import AnnotationViewController
     from visverity.services.app_services import AppServices
 
 
@@ -88,20 +89,15 @@ def wire_annotation_delete_shortcuts(
 
 
 def wire_reactive_state_bindings(
-    window: QMainWindow,
+    annotation_view_controller: AnnotationViewController,
     app_state: AppState,
-    annotation_view_type: type,
     refresh_annotation_visibility: Callable[[], None],
 ) -> None:
-    annotation_view = window.findChild(annotation_view_type, "annotationView")
-    if annotation_view is None:
-        return
-
-    # Direct UI updates for tool properties
-    app_state.tool.brushSizeChanged.connect(annotation_view.set_brush_size)
-    app_state.tool.eraserSizeChanged.connect(annotation_view.set_eraser_size)
-    app_state.sam.inputModeChanged.connect(annotation_view.set_sam_input_mode)
-    app_state.sam.pointLabelChanged.connect(annotation_view.set_sam_point_label)
+    # Route tool/sam state updates through controller so it drives view presentation.
+    app_state.tool.brushSizeChanged.connect(annotation_view_controller.set_brush_size)
+    app_state.tool.eraserSizeChanged.connect(annotation_view_controller.set_eraser_size)
+    app_state.sam.inputModeChanged.connect(annotation_view_controller.set_sam_input_mode)
+    app_state.sam.pointLabelChanged.connect(annotation_view_controller.set_sam_point_label)
 
     # Refresh overlays when selection or SAM preview/prompt state changes.
     def _on_overlay_relevant_state_changed(*_args: object) -> None:

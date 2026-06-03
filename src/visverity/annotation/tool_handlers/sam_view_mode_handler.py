@@ -88,6 +88,10 @@ class SamModeHandler(ToolModeHandler):
         return True
 
     def on_key_press(self, view: Any, event: Any) -> bool:
+        if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+            self._owner.request_commit_sam_preview()
+            event.accept()
+            return True
         if event.key() != Qt.Key.Key_Escape:
             return False
         self._box_drag_active = False

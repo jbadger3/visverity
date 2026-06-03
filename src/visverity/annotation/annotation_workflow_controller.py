@@ -29,6 +29,7 @@ from visverity.annotation.shared.transform_utils import (
     polygon_bbox,
 )
 from visverity.annotation.shared.category_helpers import category_id_value, category_label
+from visverity.annotation.shared.annotation_view_controller import AnnotationViewController
 from visverity.annotation.annotation_io_controller import AnnotationIOController
 from visverity.app_state import AppState
 from visverity.sam.sam2.sam2_controller import SAM2Controller
@@ -39,7 +40,6 @@ from visverity.services.undo.undo_commands import (
     DeleteImageAnnotationsCommand,
     ReplaceImageAnnotationsCommand,
 )
-from visverity.ui.main_window.annotation_view.annotation_view import AnnotationView
 
 
 class AnnotationWorkflowController:
@@ -62,7 +62,7 @@ class AnnotationWorkflowController:
         update_change_annotation_category_button_state: Callable[[], None],
         push_undo_command: Callable[[Any], None],
         sam2_controller_getter: Callable[[], Any],
-        view_controller_getter: Callable[[], Any | None] | None = None,
+        annotation_view_controller: AnnotationViewController,
         on_tool_mode_changed: Callable[[str], None] | None = None,
         annotation_io_controller: AnnotationIOController | None = None,
     ) -> None:
@@ -74,7 +74,7 @@ class AnnotationWorkflowController:
         self._update_change_annotation_category_button_state = update_change_annotation_category_button_state
         self._push_undo_command = push_undo_command
         self._sam2_controller_getter = sam2_controller_getter
-        self._view_controller_getter = view_controller_getter
+        self._annotation_view_controller = annotation_view_controller
         self._on_tool_mode_changed = on_tool_mode_changed
         self._annotation_io_controller = annotation_io_controller or AnnotationIOController()
         self._request_add_sam_point_handler: Callable[[float, float, str], None] | None = None
@@ -82,11 +82,7 @@ class AnnotationWorkflowController:
         self._request_reset_sam_preview_handler: Callable[[], None] | None = None
 
     def on_tool_mode_state_changed(self, mode_name: str) -> None:
-        getter = self._view_controller_getter
-        if getter is not None:
-            view_controller = getter()
-            if view_controller is not None:
-                view_controller.set_tool_mode(mode_name)
+        self._annotation_view_controller.set_tool_mode(mode_name)
 
         handler = self._on_tool_mode_changed
         if handler is not None:
@@ -229,7 +225,7 @@ class AnnotationWorkflowController:
         self._push_undo_command(command)
 
     def allow_mask_tool_action(self, show_popup: bool = True) -> bool:
-        controller = self._annotations_list_controller()
+        controller = self._annotations_tableview_controller()
         selected_keys = controller.selected_annotation_keys()
         if len(selected_keys) <= 1:
             return True
@@ -570,7 +566,7 @@ class AnnotationWorkflowController:
         if not np.any(after_mask > 0):
             return None
 
-        selected_category_id = self._categories_list_controller().selected_category_id()
+        selected_category_id = self._categories_tableview_controller().selected_category_id()
         if selected_category_id is None:
             return None
 
@@ -649,15 +645,11 @@ class AnnotationWorkflowController:
         self._request_reset_sam_preview_handler()
 
     def render_selected_image(self, image_path: Path | None) -> None:
-        annotation_view = self._window.findChild(AnnotationView, "annotationView")
-        if annotation_view is None:
-            return
-
         result = self._annotation_io_controller.load_image(image_path)
         if result.pixmap is None:
-            annotation_view.clear_image()
+            self._annotation_view_controller.clear_image()
         else:
-            annotation_view.set_image(result.pixmap)
+            self._annotation_view_controller.set_image(result.pixmap)
 
         if result.error is not None:
             self._window.statusBar().showMessage(result.error, 5000)
@@ -698,12 +690,10 @@ class AnnotationWorkflowController:
         return visible_annotations
 
     def refresh_annotation_visibility(self) -> None:
-        annotations_controller = self._annotations_list_controller()
+        annotations_controller = self._annotations_tableview_controller()
         if self._app_state.selection.selected_image_path is None:
             annotations_controller.clear()
-            annotation_view = self._window.findChild(AnnotationView, "annotationView")
-            if annotation_view is not None:
-                annotation_view.clear_overlays()
+            self._annotation_view_controller.clear_overlays()
             return
 
         category_names = {
@@ -874,59 +864,57 @@ class AnnotationWorkflowController:
 
         annotations_controller.set_rows(rows, selected_annotation_keys)
 
-        annotation_view = self._window.findChild(AnnotationView, "annotationView")
-        if annotation_view is not None:
-            sam_box_prompt = self._app_state.sam.sam_box_prompt
-            if isinstance(sam_box_prompt, tuple) and len(sam_box_prompt) == 4:
-                x0, y0, x1, y1 = sam_box_prompt
-                width = max(0.0, float(x1) - float(x0))
-                height = max(0.0, float(y1) - float(y0))
-                if width > 0.0 and height > 0.0:
-                    prompt_color = QColor("#00FF00")
-                    prompt_color.setAlpha(min(255, int(marker_alpha * 1.15)))
-                    overlays.append(
-                        (
-                            (float(x0), float(y0), float(width), float(height)),
-                            "SAM",
-                            prompt_color,
-                            "",
-                            False,
-                            "sam_box_prompt",
-                        )
-                    )
-
-            sam_preview_mask = self._app_state.sam.sam_current_mask
-            if isinstance(sam_preview_mask, np.ndarray) and sam_preview_mask.ndim == 2 and np.any(sam_preview_mask > 0):
-                preview_color = QColor("#00FF00")
-                preview_color.setAlpha(min(255, int(marker_alpha * 1.15)))
-                preview_label = self._sam_label_with_score(self._coerce_sam_score(self._app_state.sam.sam_current_score))
-                ys, xs = np.nonzero(sam_preview_mask)
-                anchor: tuple[float, float] | None = None
-                if ys.size > 0 and xs.size > 0:
-                    anchor = (float(np.mean(xs)), float(np.mean(ys)))
-                mask_overlays.append(
+        sam_box_prompt = self._app_state.sam.sam_box_prompt
+        if isinstance(sam_box_prompt, tuple) and len(sam_box_prompt) == 4:
+            x0, y0, x1, y1 = sam_box_prompt
+            width = max(0.0, float(x1) - float(x0))
+            height = max(0.0, float(y1) - float(y0))
+            if width > 0.0 and height > 0.0:
+                prompt_color = QColor("#00FF00")
+                prompt_color.setAlpha(min(255, int(marker_alpha * 1.15)))
+                overlays.append(
                     (
-                        np.array(sam_preview_mask, dtype=np.uint8, copy=True),
-                        anchor,
-                        anchor,
-                        (0.0, 0.0),
-                        preview_label,
-                        preview_color,
+                        (float(x0), float(y0), float(width), float(height)),
+                        "SAM",
+                        prompt_color,
                         "",
                         False,
-                        "sam_preview",
+                        "sam_box_prompt",
                     )
                 )
 
-            annotation_view.set_bbox_overlays(overlays)
-            annotation_view.set_segmentation_overlays(polygon_overlays, mask_overlays)
-            annotation_view.set_point_overlays(point_overlays)
-            sam_prompts = [
-                prompt
-                for prompt in (self._app_state.sam.sam_point_prompts or [])
-                if isinstance(prompt, tuple) and len(prompt) == 3
-            ]
-            annotation_view.set_sam_prompt_overlays(sam_prompts)
+        sam_preview_mask = self._app_state.sam.sam_current_mask
+        if isinstance(sam_preview_mask, np.ndarray) and sam_preview_mask.ndim == 2 and np.any(sam_preview_mask > 0):
+            preview_color = QColor("#00FF00")
+            preview_color.setAlpha(min(255, int(marker_alpha * 1.15)))
+            preview_label = self._sam_label_with_score(self._coerce_sam_score(self._app_state.sam.sam_current_score))
+            ys, xs = np.nonzero(sam_preview_mask)
+            anchor: tuple[float, float] | None = None
+            if ys.size > 0 and xs.size > 0:
+                anchor = (float(np.mean(xs)), float(np.mean(ys)))
+            mask_overlays.append(
+                (
+                    np.array(sam_preview_mask, dtype=np.uint8, copy=True),
+                    anchor,
+                    anchor,
+                    (0.0, 0.0),
+                    preview_label,
+                    preview_color,
+                    "",
+                    False,
+                    "sam_preview",
+                )
+            )
+
+        self._annotation_view_controller.set_bbox_overlays(overlays)
+        self._annotation_view_controller.set_segmentation_overlays(polygon_overlays, mask_overlays)
+        self._annotation_view_controller.set_point_overlays(point_overlays)
+        sam_prompts = [
+            prompt
+            for prompt in (self._app_state.sam.sam_point_prompts or [])
+            if isinstance(prompt, tuple) and len(prompt) == 3
+        ]
+        self._annotation_view_controller.annotation_view.set_sam_prompt_overlays(sam_prompts)
 
     def update_selected_image(
         self,
@@ -1072,7 +1060,7 @@ class AnnotationWorkflowController:
         ):
             return
 
-        selected_category_id = self._categories_list_controller().selected_category_id()
+        selected_category_id = self._categories_tableview_controller().selected_category_id()
         if selected_category_id is None:
             QMessageBox.information(
                 self._window,
@@ -1147,7 +1135,7 @@ class AnnotationWorkflowController:
         self._push_undo_command(command)
 
     def delete_selected_annotations(self) -> None:
-        controller = self._annotations_list_controller()
+        controller = self._annotations_tableview_controller()
         selected_keys = [
             key
             for key in controller.selected_annotation_keys()

@@ -98,15 +98,26 @@ def _new_services(window: Any | None = None, app_state: AppState | None = None) 
 
 def _build_workflow_controller(window: Any, app_state: AppState) -> AnnotationWorkflowController:
     pushed_commands: list[Any] = []
+    annotation_view_controller = SimpleNamespace(
+        annotation_view=SimpleNamespace(set_sam_prompt_overlays=lambda _prompts: None),
+        set_tool_mode=lambda _mode: None,
+        clear_image=lambda: None,
+        set_image=lambda _pixmap: None,
+        clear_overlays=lambda: None,
+        set_bbox_overlays=lambda _overlays: None,
+        set_segmentation_overlays=lambda _polygon_overlays, _mask_overlays: None,
+        set_point_overlays=lambda _point_overlays: None,
+    )
     return AnnotationWorkflowController(
         window,
         app_state,
-        categories_list_controller=lambda: SimpleNamespace(selected_category_id=lambda: 1),
-        annotations_list_controller=lambda: SimpleNamespace(selected_annotation_keys=lambda: []),
+        categories_tableview_controller=lambda: SimpleNamespace(selected_category_id=lambda: 1),
+        annotations_tableview_controller=lambda: SimpleNamespace(selected_annotation_keys=lambda: []),
         coerce_sam_score=lambda value: value,
         update_change_annotation_category_button_state=lambda: None,
         push_undo_command=lambda command: pushed_commands.append(command),
         sam2_controller_getter=lambda: None,
+        annotation_view_controller=annotation_view_controller,
     )
 
 
@@ -144,7 +155,7 @@ def test_initialize_tableview_controllers_requires_image_selection_callback() ->
     services = _new_services()
 
     with pytest.raises(RuntimeError, match="on_image_selection_changed callback not set"):
-    services.initialize_tableview_controllers()
+        services.initialize_tableview_controllers()
 
 
 def test_initialize_tableview_controllers_creates_and_stores_all_controllers(monkeypatch) -> None:
@@ -243,10 +254,10 @@ def test_category_callbacks_update_state_through_category_controller_and_refresh
     assert refresh_calls == ["refresh", "refresh", "refresh"]
 
 
-def test_overlay_click_selection_routes_to_annotations_list_controller() -> None:
+def test_overlay_click_selection_routes_to_annotations_tableview_controller() -> None:
     services = _new_services()
     controller = _FakeAnnotationsListController()
-    services._annotations_list_controller = controller
+    services._annotations_tableview_controller = controller
     traces: list[str] = []
     services.set_utility_functions(debug_trace=traces.append)
 
@@ -265,7 +276,7 @@ def test_category_actions_pass_direct_service_methods_to_category_controller(mon
     services = _new_services()
     categories_controller = _Clearable("categories")
     categories_controller.selected_category_id = lambda: 7
-    services._categories_list_controller = categories_controller
+    services._categories_tableview_controller = categories_controller
     push_calls: list[Any] = []
     services._undo_manager = SimpleNamespace(push_command=lambda command: push_calls.append(command))
     captured: dict[str, Any] = {}
@@ -308,26 +319,26 @@ def test_category_actions_pass_direct_service_methods_to_category_controller(mon
     assert add_kwargs["push_undo_command"] is services.undo_manager.push_command
     assert remove_window is services.window
     assert remove_state is services.app_state
-    assert remove_kwargs["categories_list_controller"] == services.categories_list_controller
+    assert remove_kwargs["categories_tableview_controller"] == services.categories_tableview_controller
     assert remove_kwargs["apply_categories_and_refresh"] == services.apply_categories_and_refresh
     assert remove_kwargs["push_undo_command"] is services.undo_manager.push_command
     assert update_window is services.window
     assert update_state is services.app_state
-    assert update_kwargs["categories_list_controller"] == services.categories_list_controller
+    assert update_kwargs["categories_tableview_controller"] == services.categories_tableview_controller
 
 
-def test_clear_all_list_controllers_calls_clear_on_cached_controllers() -> None:
+def test_clear_all_tableview_controllers_calls_clear_on_cached_controllers() -> None:
     services = _new_services()
     image_controller = _Clearable("image")
     categories_controller = _Clearable("categories")
     modalities_controller = _Clearable("modalities")
     annotations_controller = _Clearable("annotations")
-    services._image_list_controller = image_controller
-    services._categories_list_controller = categories_controller
-    services._modalities_list_controller = modalities_controller
-    services._annotations_list_controller = annotations_controller
+    services._image_tableview_controller = image_controller
+    services._categories_tableview_controller = categories_controller
+    services._modalities_tableview_controller = modalities_controller
+    services._annotations_tableview_controller = annotations_controller
 
-    services.clear_all_list_controllers()
+    services.clear_all_tableview_controllers()
 
     assert image_controller.clear_calls == 1
     assert categories_controller.clear_calls == 1

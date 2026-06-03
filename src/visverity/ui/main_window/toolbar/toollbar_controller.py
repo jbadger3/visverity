@@ -5,8 +5,6 @@ from typing import TYPE_CHECKING, Any, Callable, ClassVar
 from PySide6.QtCore import QObject, Signal
 from PySide6.QtGui import QAction, QActionGroup
 
-from visverity.ui.main_window.annotation_view.annotation_view import AnnotationView
-
 if TYPE_CHECKING:
     from PySide6.QtWidgets import QMainWindow
 
@@ -75,10 +73,6 @@ class ToolbarController(QObject):
         eraser_action.setToolTip(f"Eraser (E) - Diameter: {clamped}px")
         eraser_action.setStatusTip(f"Eraser (E) - Diameter: {clamped}px")
 
-        annotation_view = window.findChild(AnnotationView, "annotationView")
-        if annotation_view is not None:
-            annotation_view.set_eraser_size(clamped)
-
         self.eraserSizeChanged.emit(clamped)
 
     def apply_brush_size(
@@ -95,10 +89,6 @@ class ToolbarController(QObject):
         value_label.setText(f"Diameter: {clamped}px")
         brush_action.setToolTip(f"Brush (B) - Diameter: {clamped}px")
         brush_action.setStatusTip(f"Brush (B) - Diameter: {clamped}px")
-
-        annotation_view = window.findChild(AnnotationView, "annotationView")
-        if annotation_view is not None:
-            annotation_view.set_brush_size(clamped)
 
         self.brushSizeChanged.emit(clamped)
 
@@ -132,10 +122,6 @@ class ToolbarController(QObject):
         selected_mode = "box" if mode_name == "box" else "point"
         app_state.sam.sam_input_mode = selected_mode
 
-        annotation_view = window.findChild(AnnotationView, "annotationView")
-        if annotation_view is not None:
-            annotation_view.set_sam_input_mode(selected_mode)
-
         self.samInputModeChanged.emit(selected_mode)
 
     def apply_sam_point_label(
@@ -147,10 +133,6 @@ class ToolbarController(QObject):
     ) -> None:
         selected_label = "neg" if label_name == "neg" else "pos"
         app_state.sam.sam_point_label = selected_label
-
-        annotation_view = window.findChild(AnnotationView, "annotationView")
-        if annotation_view is not None:
-            annotation_view.set_sam_point_label(selected_label)
 
         self.samPointLabelChanged.emit(selected_label)
 
