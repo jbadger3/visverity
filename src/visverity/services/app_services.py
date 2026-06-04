@@ -8,7 +8,6 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QApplication,
     QMainWindow,
-    QPushButton,
 )
 
 from visverity.annotation.category_controller import CategoryController
@@ -27,10 +26,10 @@ from visverity.services.runtime_jobs import (
     WorkerRunner,
 )
 from visverity.ui.main_window import main_window_wiring as main_window_wiring_module
-from visverity.ui.main_window.tableviews.annotation_tableview_controller import AnnotationTableViewController
-from visverity.ui.main_window.tableviews.category_tableview_controller import CategoryTableViewController
-from visverity.ui.main_window.tableviews.image_tableview_controller import ImageTableViewController
-from visverity.ui.main_window.tableviews.modality_tableview_controller import ModalityTableViewController
+from visverity.ui.main_window.view_controllers.annotation_tableview_controller import AnnotationTableViewController
+from visverity.ui.main_window.view_controllers.category_tableview_controller import CategoryTableViewController
+from visverity.ui.main_window.view_controllers.image_listview_controller import ImageListViewController
+from visverity.ui.main_window.view_controllers.modality_tableview_controller import ModalityTableViewController
 from visverity.services.undo.undo_manager import UndoManager
 
 
@@ -73,15 +72,12 @@ class AppServices:
         init=False,
         repr=False,
     )
-    _on_image_selection_changed: Callable[[Path | None], None] | None = field(
-        default=None, init=False, repr=False
-    )
     _runtime: RuntimeDependencies = field(
         default_factory=RuntimeDependencies,
         init=False,
         repr=False,
     )
-    _image_tableview_controller: ImageTableViewController | None = field(default=None, init=False, repr=False)
+    _image_listview_controller: ImageListViewController | None = field(default=None, init=False, repr=False)
     _categories_tableview_controller: CategoryTableViewController | None = field(default=None, init=False, repr=False)
     _modalities_tableview_controller: ModalityTableViewController | None = field(default=None, init=False, repr=False)
     _annotations_tableview_controller: AnnotationTableViewController | None = field(default=None, init=False, repr=False)
@@ -115,12 +111,6 @@ class AppServices:
             runtime_sam2_controller=self.runtime.sam2_controller,
         )
 
-    def set_on_image_selection_changed(
-        self, callback: Callable[[Path | None], None]
-    ) -> None:
-        """Register the image selection callback."""
-        self._on_image_selection_changed = callback
-
     def set_utility_functions(
         self,
         *,
@@ -140,23 +130,6 @@ class AppServices:
         callback = self._refresh_category_hotkeys_callback
         if callback is not None:
             callback()
-
-    def bind_ui_buttons(
-        self,
-        *,
-        add_category_button: QPushButton | None = None,
-        remove_category_button: QPushButton | None = None,
-        change_annotation_category_button: QPushButton | None = None,
-    ) -> None:
-        """Bind runtime UI buttons once during wiring.
-
-        Runtime behavior callbacks should use these references and avoid window tree lookups.
-        """
-        self.category_controller.bind_buttons(
-            add_button=add_category_button,
-            remove_button=remove_category_button,
-            change_annotation_category_button=change_annotation_category_button,
-        )
 
     def initialize(
         self,
@@ -273,9 +246,6 @@ class AppServices:
             raise RuntimeError("Annotation workflow controller is not initialized")
         controller.render_selected_image(image_path)
 
-    def update_selected_image(self, image_path: Path | None) -> None:
-        self._annotation_sync.update_selected_image(image_path)
-
     def set_modalities_in_state(self, modalities: list[str]) -> None:
         normalized_modalities = [
             modality.strip()
@@ -315,15 +285,10 @@ class AppServices:
         self.debug_trace("_on_overlay_annotation_clicked apply_click_selection done")
 
     def initialize_tableview_controllers(self) -> None:
-        if self._on_image_selection_changed is None:
-            raise RuntimeError(
-                "on_image_selection_changed callback not set before initializing tableview controllers"
-            )
-
-        self._image_tableview_controller = (
-            main_window_wiring_module.create_image_tableview_controller(
+        self._image_listview_controller = (
+            main_window_wiring_module.create_image_listview_controller(
                 self.window,
-                on_selection_changed=self._on_image_selection_changed,
+                selection_state=self.app_state.selection,
             )
         )
         self._categories_tableview_controller = (
@@ -348,10 +313,10 @@ class AppServices:
             )
         )
 
-    def image_tableview_controller(self) -> ImageTableViewController:
-        controller = self._image_tableview_controller
+    def image_listview_controller(self) -> ImageListViewController:
+        controller = self._image_listview_controller
         if controller is None:
-            raise RuntimeError("Image tableview controller is not initialized")
+            raise RuntimeError("Image listview controller is not initialized")
         return controller
 
     def categories_tableview_controller(self) -> CategoryTableViewController:
@@ -388,8 +353,8 @@ class AppServices:
         return controller
 
     def clear_all_tableview_controllers(self) -> None:
-        if self._image_tableview_controller is not None:
-            self._image_tableview_controller.clear()
+        if self._image_listview_controller is not None:
+            self._image_listview_controller.clear()
         if self._categories_tableview_controller is not None:
             self._categories_tableview_controller.clear()
         if self._modalities_tableview_controller is not None:

@@ -6,7 +6,7 @@ from PySide6.QtCore import QItemSelectionModel, QModelIndex, Qt
 from PySide6.QtGui import QStandardItem, QStandardItemModel
 from PySide6.QtWidgets import QHeaderView, QTableView, QAbstractItemView, QApplication
 
-from visverity.ui.main_window.tableviews._shared import ANNOTATION_KEY_ROLE, _AnnotationSortProxyModel, _debug_trace
+from visverity.ui.main_window.view_controllers._shared import ANNOTATION_KEY_ROLE, _AnnotationSortProxyModel, _debug_trace
 
 
 class AnnotationTableViewController:

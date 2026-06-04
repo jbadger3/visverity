@@ -59,7 +59,6 @@ def _create_services(
         recent_projects=recent_projects,
         new_project_dialog_factory=NewProjectDialog,
     )
-    services.set_on_image_selection_changed(services.update_selected_image)
     services.set_utility_functions(
         debug_trace=_debug_trace,
         refresh_category_hotkeys=partial(refresh_category_hotkeys, window),
@@ -104,9 +103,9 @@ def _wire_main_window_actions(
     annotation_workflow_controller: AnnotationWorkflowController,
     sam_manager: SAMManager,
 ) -> None:
-    services.bind_ui_buttons(
-        add_category_button=window.findChild(QPushButton, "addCategoryButton"),
-        remove_category_button=window.findChild(QPushButton, "removeCategoryButton"),
+    services.category_controller.bind_buttons(
+        add_button=window.findChild(QPushButton, "addCategoryButton"),
+        remove_button=window.findChild(QPushButton, "removeCategoryButton"),
         change_annotation_category_button=window.findChild(QPushButton, "changeAnnotationCategoryButton"),
     )
     services.clear_all_tableview_controllers()
@@ -186,6 +185,12 @@ def _wire_annotation_view(
     )
 
 
+def _wire_state_orchestration(app_state: AppState, services: AppServices) -> None:
+    app_state.selection.selectedImagePathChanged.connect(
+        services.annotation_sync.update_selected_image
+    )
+
+
 def _connect_application_shutdown(
     app: QApplication,
     window: QMainWindow,
@@ -250,6 +255,7 @@ def _wire_application(
         annotation_workflow_controller,
         sam_manager,
     )
+    _wire_state_orchestration(app_state, services)
     annotation_workflow_controller.on_tool_mode_state_changed(app_state.tool.current_tool_mode)
 
     settings_module.wire_display_settings_bindings(

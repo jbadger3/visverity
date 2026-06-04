@@ -1,30 +1,30 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Callable
 
 from PySide6.QtCore import QModelIndex
 from PySide6.QtGui import QStandardItem, QStandardItemModel
 from PySide6.QtWidgets import QListView
 
 from visverity.projects.project import Project
-from visverity.ui.main_window.tableviews._shared import IMAGE_LIST_PAGE_SIZE, IMAGE_PATH_ROLE, _debug_trace
+from visverity.state.selection_state import SelectionState
+from visverity.ui.main_window.view_controllers._shared import IMAGE_LIST_PAGE_SIZE, IMAGE_PATH_ROLE, _debug_trace
 
 
-class ImageTableViewController:
+class ImageListViewController:
     """Provides paginated image loading into the left-panel list view."""
 
     def __init__(
         self,
         list_view: QListView,
+        selection_state: SelectionState,
         page_size: int = IMAGE_LIST_PAGE_SIZE,
-        on_selection_changed: Callable[[Path | None], None] | None = None,
     ) -> None:
         self._list_view = list_view
+        self._selection_state = selection_state
         self._page_size = page_size
         self._model = QStandardItemModel(self._list_view)
         self._project: Project | None = None
-        self._on_selection_changed = on_selection_changed
         self._offset = 0
         self._is_loading = False
         self._has_more = True
@@ -42,8 +42,7 @@ class ImageTableViewController:
         self._list_view.clearSelection()
         self._list_view.setCurrentIndex(QModelIndex())
         self._model.clear()
-        if self._on_selection_changed is not None:
-            self._on_selection_changed(None)
+        self._selection_state.selected_image_path = None
 
     def set_project(self, project: Project | None) -> None:
         if project is None:
@@ -108,22 +107,20 @@ class ImageTableViewController:
     def _on_current_changed(self, current, previous) -> None:
         del previous
         _debug_trace(
-            f"ImageTableViewController._on_current_changed valid={current.isValid() if current is not None else False} row={current.row() if current is not None and current.isValid() else -1}"
+            f"ImageListViewController._on_current_changed valid={current.isValid() if current is not None else False} row={current.row() if current is not None and current.isValid() else -1}"
         )
-        if self._on_selection_changed is None:
-            return
 
         if not current.isValid():
-            self._on_selection_changed(None)
+            self._selection_state.selected_image_path = None
             return
 
         path_value = self._model.data(current, IMAGE_PATH_ROLE)
-        _debug_trace(f"ImageTableViewController._on_current_changed path_value={path_value!s}")
+        _debug_trace(f"ImageListViewController._on_current_changed path_value={path_value!s}")
         if path_value:
-            self._on_selection_changed(Path(path_value))
+            self._selection_state.selected_image_path = Path(path_value)
             return
 
-        self._on_selection_changed(None)
+        self._selection_state.selected_image_path = None
 
     def _resolve_asset_path(
         self,

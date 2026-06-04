@@ -214,7 +214,6 @@ class _FakeAppServices:
         self.ui_state = SimpleNamespace(overlay_refresh_timer=None)
         self.refresh_annotation_visibility = lambda *_args, **_kwargs: None
         self.refresh_category_hotkeys = lambda *_args, **_kwargs: None
-        self.bind_ui_buttons = lambda **_kwargs: None
         self.show_all_annotations = lambda *_args, **_kwargs: None
         self.hide_all_annotations = lambda *_args, **_kwargs: None
         self.on_overlay_annotation_clicked = lambda *_args, **_kwargs: None
@@ -229,6 +228,7 @@ class _FakeAppServices:
         self.runtime = SimpleNamespace(sam2_controller=None)
         self.annotation_sync = SimpleNamespace(
             on_tool_mode_changed=lambda *_args, **_kwargs: None,
+            update_selected_image=lambda *_args, **_kwargs: None,
             annotation_cache=SimpleNamespace(),
             shutdown_annotation_cache_executor=lambda: None,
         )
@@ -236,6 +236,7 @@ class _FakeAppServices:
         self._annotation_workflow_controller: Any = None
         self._view_controller: Any = None
         self.category_controller = SimpleNamespace(
+            bind_buttons=lambda **kwargs: _FakeAppServices.category_bind_calls.append(kwargs),
             wire_category_buttons=lambda: _FakeAppServices.category_wire_calls.append(("wired",)),
             update_change_annotation_category_button_state=lambda: None,
         )
@@ -247,11 +248,8 @@ class _FakeAppServices:
     def clear_all_tableview_controllers(self) -> None:
         self._increment_clear_all_calls()
 
-    def image_list_controller(self) -> Any:
+    def image_listview_controller(self) -> Any:
         return self._image_list_controller
-
-    def categories_list_controller(self) -> Any:
-        return self._categories_list_controller
 
     def categories_tableview_controller(self) -> Any:
         return self._categories_list_controller
@@ -370,6 +368,7 @@ def test_wire_application_initializes_services_and_bootstrap_wiring(monkeypatch)
         SimpleNamespace(singleShot=lambda delay, callback: calls["singleShot"].append((delay, callback))),
     )
 
+    _FakeAppServices.category_bind_calls = []
     _FakeAppServices.category_wire_calls = []
     app_module._wire_application(app, window, app_state, recent_projects)
 
@@ -393,6 +392,16 @@ def test_wire_application_initializes_services_and_bootstrap_wiring(monkeypatch)
     assert len(calls["wire_sam_commit_shortcuts"]) == 1
     assert len(calls["wire_annotation_delete_shortcuts"]) == 1
     assert len(calls["wire_annotation_buttons"]) == 1
+    assert len(_FakeAppServices.category_bind_calls) == 1
+    bound_buttons = _FakeAppServices.category_bind_calls[0]
+    assert set(bound_buttons.keys()) == {
+        "add_button",
+        "remove_button",
+        "change_annotation_category_button",
+    }
+    assert bound_buttons["add_button"] is None
+    assert bound_buttons["remove_button"] is None
+    assert bound_buttons["change_annotation_category_button"] is None
     assert len(_FakeAppServices.category_wire_calls) == 1
     assert len(calls["wire_category_hotkeys"]) == 1
     assert len(calls["wire_reactive_state_bindings"]) == 1

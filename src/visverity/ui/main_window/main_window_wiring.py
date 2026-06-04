@@ -10,14 +10,14 @@ from PySide6.QtWidgets import QListView, QMainWindow, QPushButton, QTableView
 
 from visverity.annotation.annotation_workflow_controller import AnnotationWorkflowController
 from visverity.state.app_state import AppState
-from visverity.ui.main_window.tableviews.annotation_tableview_controller import AnnotationTableViewController
-from visverity.ui.main_window.tableviews.category_tableview_controller import CategoryTableViewController
-from visverity.ui.main_window.tableviews.image_tableview_controller import ImageTableViewController
-from visverity.ui.main_window.tableviews.modality_tableview_controller import ModalityTableViewController
-from visverity.ui.main_window.tableviews.tableviews_wiring import (
+from visverity.ui.main_window.view_controllers.annotation_tableview_controller import AnnotationTableViewController
+from visverity.ui.main_window.view_controllers.category_tableview_controller import CategoryTableViewController
+from visverity.ui.main_window.view_controllers.image_listview_controller import ImageListViewController
+from visverity.ui.main_window.view_controllers.modality_tableview_controller import ModalityTableViewController
+from visverity.ui.main_window.view_controllers.view_controllers_wiring import (
     create_annotations_tableview_controller,
     create_categories_tableview_controller,
-    create_image_tableview_controller,
+    create_image_listview_controller,
     create_modalities_tableview_controller,
 )
 

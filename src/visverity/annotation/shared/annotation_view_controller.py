@@ -34,7 +34,7 @@ def _debug_trace(message: str) -> None:
 class AnnotationViewController(QObject):
     """Owns view-level interaction routing and tool mode handler orchestration."""
 
-    tool_mode_changed = Signal(str)
+    tool_mode_changed = Signal(str) #consumed by annotation view to update presented tool mode
     request_add_bbox = Signal(float, float, float, float)
     request_add_polygon = Signal(object)
     request_overlay_selected = Signal(object, object)
@@ -74,6 +74,13 @@ class AnnotationViewController(QObject):
                 on_wheel=self.dispatch_wheel,
                 on_key_press=self.dispatch_key_press,
             )
+        self._wire_presented_tool_mode()
+
+    def _wire_presented_tool_mode(self) -> None:
+        set_presented_tool_mode = getattr(self._annotation_view, "set_presented_tool_mode", None)
+        if callable(set_presented_tool_mode):
+            self.tool_mode_changed.connect(set_presented_tool_mode)
+            set_presented_tool_mode(str(self.tool_mode))
 
     @property
     def annotation_view(self) -> AnnotationView:

@@ -47,7 +47,7 @@ def _set_active_project(
         7000,
     )
 
-    services.image_tableview_controller().set_project(project)
+    services.image_listview_controller().set_project(project)
     services.refresh_category_hotkeys()
 
 
@@ -187,12 +187,12 @@ def _close_active_project(
     closed_project_path = project.path
     app_state.project.current_project = None
 
-    # Reuse image-selection cleanup for annotation + SAM transient state.
-    services.update_selected_image(None)
+    # Clearing selection drives image/sam cleanup through state signal orchestration.
+    app_state.selection.selected_image_path = None
     services.category_controller.set_categories_in_state([])
     services.set_modalities_in_state([])
     services.annotations_tableview_controller().clear()
-    services.image_tableview_controller().clear()
+    services.image_listview_controller().clear()
     app_state.project.is_dirty = False
 
     services.undo_manager.clear()
@@ -253,7 +253,7 @@ def wire_actions(
                 job_registry=services.job_registry,
                 set_categories_in_state=services.category_controller.set_categories_in_state,
                 set_modalities_in_state=services.set_modalities_in_state,
-                image_list_controller=services.image_tableview_controller,
+                image_list_controller=services.image_listview_controller,
                 refresh_annotation_visibility=services.refresh_annotation_visibility,
             )
         )

@@ -7,12 +7,13 @@ from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import QListView, QMainWindow, QTableView, QWidget
 
-import visverity.ui.main_window.tableviews.category_tableview_controller as category_controller_module
-import visverity.ui.main_window.tableviews.tableviews_wiring as wiring_module
-from visverity.ui.main_window.tableviews.annotation_tableview_controller import AnnotationTableViewController
-from visverity.ui.main_window.tableviews.category_tableview_controller import CategoryTableViewController
-from visverity.ui.main_window.tableviews.image_tableview_controller import ImageTableViewController
-from visverity.ui.main_window.tableviews.modality_tableview_controller import ModalityTableViewController
+import visverity.ui.main_window.view_controllers.category_tableview_controller as category_controller_module
+import visverity.ui.main_window.view_controllers.view_controllers_wiring as wiring_module
+from visverity.state.selection_state import SelectionState
+from visverity.ui.main_window.view_controllers.annotation_tableview_controller import AnnotationTableViewController
+from visverity.ui.main_window.view_controllers.category_tableview_controller import CategoryTableViewController
+from visverity.ui.main_window.view_controllers.image_listview_controller import ImageListViewController
+from visverity.ui.main_window.view_controllers.modality_tableview_controller import ModalityTableViewController
 
 
 def _ensure_app() -> None:
@@ -23,7 +24,7 @@ def _ensure_app() -> None:
         QApplication([])
 
 
-def test_image_tableview_controller_sets_project_and_notifies_selection() -> None:
+def test_image_listview_controller_sets_project_and_updates_selection_state() -> None:
     _ensure_app()
 
     class _FakeIndex:
@@ -49,17 +50,17 @@ def test_image_tableview_controller_sets_project_and_notifies_selection() -> Non
             return self._index
 
     list_view = QListView()
-    selections: list[Path | None] = []
-    controller = ImageTableViewController(list_view, on_selection_changed=selections.append)
+    selection_state = SelectionState()
+    controller = ImageListViewController(list_view, selection_state=selection_state)
 
     controller.set_project(_FakeProject())
 
     assert controller._model.rowCount() == 2
-    assert selections[-1] == Path("/tmp/image-a.png")
+    assert selection_state.selected_image_path == Path("/tmp/image-a.png")
 
     controller.clear()
 
-    assert selections[-1] is None
+    assert selection_state.selected_image_path is None
 
 
 def test_category_tableview_controller_sets_rows_and_updates_callbacks(monkeypatch) -> None:
@@ -161,10 +162,11 @@ def test_list_wiring_creates_controllers_from_window() -> None:
     modalities.setObjectName("modalitiesTableView")
     annotations = QTableView(container)
     annotations.setObjectName("annotationsTableView")
+    selection_state = SelectionState()
 
     assert isinstance(
-        wiring_module.create_image_tableview_controller(window, lambda _path: None),
-        ImageTableViewController,
+        wiring_module.create_image_listview_controller(window, selection_state),
+        ImageListViewController,
     )
     assert isinstance(
         wiring_module.create_categories_tableview_controller(window, lambda *_args: None, lambda *_args: None, lambda *_args: None),

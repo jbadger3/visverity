@@ -7,6 +7,7 @@ refactors.
 
 from __future__ import annotations
 
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
@@ -153,17 +154,8 @@ def test_initialize_rejects_invalid_workflow_controller(monkeypatch) -> None:
         services.initialize(workflow_controller_factory=lambda: object())
 
 
-def test_initialize_tableview_controllers_requires_image_selection_callback() -> None:
-    services = _new_services()
-
-    with pytest.raises(RuntimeError, match="on_image_selection_changed callback not set"):
-        services.initialize_tableview_controllers()
-
-
 def test_initialize_tableview_controllers_creates_and_stores_all_controllers(monkeypatch) -> None:
     services = _new_services()
-    selection_callback = lambda *_args: None
-    services.set_on_image_selection_changed(selection_callback)
 
     image_controller = _Clearable("image")
     categories_controller = _Clearable("categories")
@@ -173,9 +165,9 @@ def test_initialize_tableview_controllers_creates_and_stores_all_controllers(mon
 
     monkeypatch.setattr(
         main_window_wiring_module,
-        "create_image_tableview_controller",
-        lambda window, on_selection_changed: (
-            created.setdefault("image", (window, on_selection_changed)),
+        "create_image_listview_controller",
+        lambda window, selection_state: (
+            created.setdefault("image", (window, selection_state)),
             image_controller,
         )[1],
     )
@@ -206,39 +198,17 @@ def test_initialize_tableview_controllers_creates_and_stores_all_controllers(mon
 
     services.initialize_tableview_controllers()
 
-    assert services.image_tableview_controller() is image_controller
+    assert services.image_listview_controller() is image_controller
     assert services.categories_tableview_controller() is categories_controller
     assert services.modalities_tableview_controller() is modalities_controller
     assert services.annotations_tableview_controller() is annotations_controller
-    assert created["image"][1] is selection_callback
+    assert created["image"][1] is services.app_state.selection
     assert created["categories"][1]["on_visibility_changed"] == services.category_controller.on_category_visibility_changed
     assert created["categories"][1]["on_name_changed"] == services.category_controller.on_category_name_changed
     assert created["categories"][1]["on_color_changed"] == services.category_controller.on_category_color_changed
     assert created["modalities"][1]["on_visibility_changed"] == services.on_modality_visibility_changed
     assert created["annotations"][1]["on_visibility_changed"] == services.annotation_sync.set_annotation_visibility
     assert created["annotations"][1]["on_selection_changed"] == services.annotation_sync.handle_annotation_selected
-
-
-def test_bind_ui_buttons_delegates_all_buttons_to_category_controller() -> None:
-    services = _new_services()
-    captured: dict[str, Any] = {}
-    services._category_controller = SimpleNamespace(
-        bind_buttons=lambda **kwargs: captured.update(kwargs),
-    )
-
-    add_button = SimpleNamespace()
-    remove_button = SimpleNamespace()
-    change_button = SimpleNamespace()
-
-    services.bind_ui_buttons(
-        add_category_button=add_button,
-        remove_category_button=remove_button,
-        change_annotation_category_button=change_button,
-    )
-
-    assert captured["add_button"] is add_button
-    assert captured["remove_button"] is remove_button
-    assert captured["change_annotation_category_button"] is change_button
 
 
 def test_overlay_click_selection_routes_to_annotations_tableview_controller() -> None:
@@ -271,13 +241,32 @@ def test_update_change_annotation_category_button_state_proxy_delegates_when_con
     assert calls == ["updated"]
 
 
+def test_selected_image_path_change_routes_to_annotation_sync(monkeypatch) -> None:
+    services = _new_services()
+    calls: list[Path | None] = []
+    monkeypatch.setattr(
+        services._annotation_sync,
+        "update_selected_image",
+        lambda image_path: calls.append(image_path),
+    )
+    services.app_state.selection.selectedImagePathChanged.connect(
+        services.annotation_sync.update_selected_image
+    )
+
+    selected_path = Path("/tmp/selected-image.png")
+    services.app_state.selection.selected_image_path = selected_path
+    services.app_state.selection.selected_image_path = None
+
+    assert calls == [selected_path, None]
+
+
 def test_clear_all_tableview_controllers_calls_clear_on_cached_controllers() -> None:
     services = _new_services()
     image_controller = _Clearable("image")
     categories_controller = _Clearable("categories")
     modalities_controller = _Clearable("modalities")
     annotations_controller = _Clearable("annotations")
-    services._image_tableview_controller = image_controller
+    services._image_listview_controller = image_controller
     services._categories_tableview_controller = categories_controller
     services._modalities_tableview_controller = modalities_controller
     services._annotations_tableview_controller = annotations_controller

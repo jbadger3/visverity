@@ -1,28 +1,28 @@
 from __future__ import annotations
 
-from pathlib import Path
 from typing import Callable
 
 from PySide6.QtWidgets import QListView, QMainWindow, QTableView
 
 from visverity.annotation.annotation_workflow_controller import AnnotationWorkflowController
-from visverity.ui.main_window.tableviews.annotation_tableview_controller import AnnotationTableViewController
-from visverity.ui.main_window.tableviews.category_tableview_controller import CategoryTableViewController
-from visverity.ui.main_window.tableviews.image_tableview_controller import ImageTableViewController
-from visverity.ui.main_window.tableviews.modality_tableview_controller import ModalityTableViewController
+from visverity.state.selection_state import SelectionState
+from visverity.ui.main_window.view_controllers.annotation_tableview_controller import AnnotationTableViewController
+from visverity.ui.main_window.view_controllers.category_tableview_controller import CategoryTableViewController
+from visverity.ui.main_window.view_controllers.image_listview_controller import ImageListViewController
+from visverity.ui.main_window.view_controllers.modality_tableview_controller import ModalityTableViewController
 
 
-def create_image_tableview_controller(
+def create_image_listview_controller(
     window: QMainWindow,
-    on_selection_changed: Callable[[Path | None], None],
-) -> ImageTableViewController:
+    selection_state: SelectionState,
+) -> ImageListViewController:
     list_view = window.findChild(QListView, "imagesListView")
     if list_view is None:
         raise RuntimeError("imagesListView not found in main window UI")
 
-    return ImageTableViewController(
+    return ImageListViewController(
         list_view,
-        on_selection_changed=on_selection_changed,
+        selection_state=selection_state,
     )
 
 
