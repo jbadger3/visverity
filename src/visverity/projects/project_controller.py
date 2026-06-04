@@ -25,8 +25,7 @@ def _set_active_project(
     app_state.project.selected_image_annotations = []
     app_state.selection.selected_annotation_key = None
     app_state.project.annotation_visibility = {}
-    app_state.project.annotation_render_entries = None
-    app_state.project.annotation_render_index_by_key = None
+    services.annotation_sync.clear_annotation_render_cache()
     app_state.project.modality_visibility = {}
     app_state.project.is_dirty = False
     services.render_selected_image(None)
@@ -251,6 +250,7 @@ def wire_actions(
             lambda: run_import_wizard(
                 window,
                 app_state,
+                job_registry=services.job_registry,
                 set_categories_in_state=services.set_categories_in_state,
                 set_modalities_in_state=services.set_modalities_in_state,
                 image_list_controller=services.image_tableview_controller,
@@ -264,5 +264,6 @@ def wire_actions(
             lambda: run_export_wizard(
                 window,
                 app_state,
+                job_registry=services.job_registry,
             )
         )

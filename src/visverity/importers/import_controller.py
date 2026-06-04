@@ -5,23 +5,23 @@ from typing import Any, Callable
 from PySide6.QtCore import QObject, QThread, Slot, Qt
 from PySide6.QtWidgets import QMainWindow, QMessageBox, QProgressDialog
 
-from visverity.services.app_services import require_app_services
-from visverity.services.runtime_jobs import WorkerRunner
+from visverity.services.runtime_jobs import JobRegistry, WorkerRunner
 from visverity.importers.base import ImportWorkerBase
 
 
-def _track_import_runner(window: QMainWindow, runner: WorkerRunner) -> None:
-    require_app_services(window).job_registry.active_import_runners.append(runner)
+def _track_import_runner(job_registry: JobRegistry, runner: WorkerRunner) -> None:
+    job_registry.active_import_runners.append(runner)
 
 
-def _untrack_import_runner(window: QMainWindow, runner: WorkerRunner) -> None:
-    active = require_app_services(window).job_registry.active_import_runners
+def _untrack_import_runner(job_registry: JobRegistry, runner: WorkerRunner) -> None:
+    active = job_registry.active_import_runners
     if runner in active:
         active.remove(runner)
 
 
 def run_import_worker(
     window: QMainWindow,
+    job_registry: JobRegistry,
     worker: ImportWorkerBase,
     on_finished: Callable[[dict[str, Any]], None],
 ) -> None:
@@ -41,7 +41,7 @@ def run_import_worker(
         worker=worker,
         progress_dialog=progress_dialog,
     )
-    _track_import_runner(window, runner)
+    _track_import_runner(job_registry, runner)
 
     state = {"done": False, "cancel_requested": False}
 
@@ -87,7 +87,7 @@ def run_import_worker(
         progress_dialog.deleteLater()
 
     def on_thread_finished() -> None:
-        _untrack_import_runner(window, runner)
+        _untrack_import_runner(job_registry, runner)
         worker.deleteLater()
         thread.deleteLater()
 

@@ -5,9 +5,10 @@ from typing import Callable
 from PySide6.QtCore import QSettings, QTimer
 from PySide6.QtWidgets import QCheckBox, QMainWindow, QSlider
 
-from visverity.services.app_services import require_app_services
 from visverity.app_state import AppState
-from visverity.ui.main_window.toolbar.toollbar_controller import ToolbarController
+from visverity.services.annotation_sync import UIRuntimeState
+from visverity.ui.main_window.toolbar.toolbar_controller import ToolbarController
+from visverity.ui.main_window.settings.settings_controller import SettingsController
 
 
 TOOL_SIZE_MIN = ToolbarController.TOOL_SIZE_MIN
@@ -120,24 +121,24 @@ def wire_display_settings_bindings(
     app_state: AppState,
     *,
     toolbar_controller: ToolbarController,
+    settings_controller: SettingsController,
+    ui_state: UIRuntimeState,
     refresh_annotation_visibility: Callable[[], None],
 ) -> None:
-    services = require_app_services(window)
-
     toolbar_controller.samModelChanged.connect(
-        lambda model_name: services.settings_controller.save_setting(
+        lambda model_name: settings_controller.save_setting(
             SettingKeys.sam_model,
             model_name,
         )
     )
     toolbar_controller.samInputModeChanged.connect(
-        lambda mode_name: services.settings_controller.save_setting(
+        lambda mode_name: settings_controller.save_setting(
             SettingKeys.sam_input_mode,
             mode_name,
         )
     )
     toolbar_controller.samPointLabelChanged.connect(
-        lambda label_name: services.settings_controller.save_setting(
+        lambda label_name: settings_controller.save_setting(
             SettingKeys.sam_point_label,
             label_name,
         )
@@ -157,7 +158,7 @@ def wire_display_settings_bindings(
             lambda _: refresh_annotation_visibility()
         )
         app_state.viewport.showCategoryNamesChanged.connect(
-            lambda checked: services.settings_controller.save_setting(
+            lambda checked: settings_controller.save_setting(
                 SettingKeys.show_category_names,
                 checked,
             )
@@ -177,7 +178,7 @@ def wire_display_settings_bindings(
             lambda _: refresh_annotation_visibility()
         )
         app_state.viewport.showAnnotationIdsChanged.connect(
-            lambda checked: services.settings_controller.save_setting(
+            lambda checked: settings_controller.save_setting(
                 SettingKeys.show_annotation_ids,
                 checked,
             )
@@ -192,7 +193,7 @@ def wire_display_settings_bindings(
         refresh_annotation_visibility()
 
     overlay_refresh_timer.timeout.connect(_on_overlay_refresh_timeout)
-    services.ui_state.overlay_refresh_timer = overlay_refresh_timer
+    ui_state.overlay_refresh_timer = overlay_refresh_timer
     if opacity_slider is not None:
         # UI -> state
         opacity_slider.valueChanged.connect(
@@ -206,7 +207,7 @@ def wire_display_settings_bindings(
             lambda _: overlay_refresh_timer.start()
         )
         app_state.viewport.markerOpacityChanged.connect(
-            lambda opacity: services.settings_controller.save_setting(
+            lambda opacity: settings_controller.save_setting(
                 SettingKeys.marker_opacity,
                 int(opacity),
             )

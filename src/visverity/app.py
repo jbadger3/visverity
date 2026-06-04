@@ -7,12 +7,10 @@ from functools import partial
 from PySide6.QtWidgets import (
     QApplication,
     QMainWindow,
+    QPushButton,
 )
 
 from visverity.services.app_services import AppServices
-from visverity.annotation.annotation_cache_service import (
-    _shutdown_annotation_cache_executor,
-)
 from visverity.annotation.annotation_workflow_controller import AnnotationWorkflowController
 from visverity.annotation.annotation_io_controller import AnnotationIOController
 from visverity.annotation.shared.annotation_view_controller import AnnotationViewController
@@ -23,7 +21,7 @@ from visverity.ui.main_window.annotation_view.annotation_view import AnnotationV
 from visverity.ui.dialogs import NewProjectDialog
 from visverity.ui.main_window.main_window_controller import MainWindowController
 from visverity.ui.main_window.settings import settings_wiring as settings_module
-from visverity.ui.main_window.toolbar.toollbar_controller import ToolbarController
+from visverity.ui.main_window.toolbar.toolbar_controller import ToolbarController
 from visverity.ui.main_window.toolbar import toolbar_wiring as main_window_toolbar_module
 from visverity.ui.main_window import main_window_wiring as main_window_wiring_module
 from visverity.projects.recent_projects_controller import RecentProjectsController
@@ -90,6 +88,7 @@ def _initialize_services(
             update_change_annotation_category_button_state=services.update_change_annotation_category_button_state,
             push_undo_command=lambda command: services.undo_manager.push_command(command),
             sam2_controller_getter=lambda: services.runtime.sam2_controller,
+            annotation_cache=services.annotation_sync.annotation_cache,
             annotation_view_controller=annotation_view_controller,
             on_tool_mode_changed=services.annotation_sync.on_tool_mode_changed,
             annotation_io_controller=annotation_io_controller,
@@ -106,6 +105,10 @@ def _wire_main_window_actions(
     annotation_workflow_controller: AnnotationWorkflowController,
     sam_manager: SAMManager,
 ) -> None:
+    services.bind_ui_buttons(
+        remove_category_button=window.findChild(QPushButton, "removeCategoryButton"),
+        change_annotation_category_button=window.findChild(QPushButton, "changeAnnotationCategoryButton"),
+    )
     services.clear_all_tableview_controllers()
     project_controller_module.wire_actions(services, app)
     main_window_toolbar_module.wire(
@@ -215,9 +218,8 @@ def _connect_application_shutdown(
             str(app_state.sam.sam_prompt),
         )
 
-    shutdown_annotation_cache_executor = partial(_shutdown_annotation_cache_executor, window)
     app.aboutToQuit.connect(_save_ui_settings)
-    app.aboutToQuit.connect(shutdown_annotation_cache_executor)
+    app.aboutToQuit.connect(services.annotation_sync.shutdown_annotation_cache_executor)
     app.aboutToQuit.connect(services.cancel_tracked_runners)
     app.aboutToQuit.connect(sam_manager.shutdown)
 
@@ -264,6 +266,8 @@ def _wire_application(
         window,
         app_state,
         toolbar_controller=toolbar_controller,
+        settings_controller=services.settings_controller,
+        ui_state=services.ui_state,
         refresh_annotation_visibility=services.refresh_annotation_visibility,
     )
     _connect_application_shutdown(app, window, app_state, services, sam_manager)

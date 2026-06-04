@@ -4,7 +4,7 @@ from types import SimpleNamespace
 
 import visverity.ui.main_window.settings.settings_wiring as settings_module
 import visverity.ui.main_window.settings.settings_controller as settings_controller_module
-from visverity.ui.main_window.toolbar.toollbar_controller import ToolbarController
+from visverity.ui.main_window.toolbar.toolbar_controller import ToolbarController
 from visverity.ui.main_window.settings.settings_controller import SettingsController
 
 
@@ -66,13 +66,6 @@ def test_save_window_settings_persists_window_dimensions(monkeypatch) -> None:
 def test_wire_display_settings_bindings_persists_sam_selection_signals(monkeypatch) -> None:
     saved: list[tuple[str, object]] = []
 
-    class _FakeServices:
-        def __init__(self) -> None:
-            self.settings_controller = SimpleNamespace(
-                save_setting=lambda key, value: saved.append((key, value))
-            )
-            self.ui_state = SimpleNamespace(overlay_refresh_timer=None)
-
     class _FakeSignal:
         def __init__(self) -> None:
             self._callbacks: list[object] = []
@@ -98,16 +91,21 @@ def test_wire_display_settings_bindings_persists_sam_selection_signals(monkeypat
             return None
 
     monkeypatch.setattr(settings_module, "QTimer", _FakeTimer)
-    monkeypatch.setattr(settings_module, "require_app_services", lambda _window: _FakeServices())
 
     toolbar_controller = ToolbarController()
     app_state = SimpleNamespace(viewport=SimpleNamespace())
     window = _FakeWindow()
+    settings_controller = SimpleNamespace(
+        save_setting=lambda key, value: saved.append((key, value))
+    )
+    ui_state = SimpleNamespace(overlay_refresh_timer=None)
 
     settings_module.wire_display_settings_bindings(
         window,
         app_state,
         toolbar_controller=toolbar_controller,
+        settings_controller=settings_controller,
+        ui_state=ui_state,
         refresh_annotation_visibility=lambda: None,
     )
 

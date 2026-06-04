@@ -21,6 +21,9 @@ from typing import Any
 import numpy as np
 
 from visverity.annotation import annotation_workflow_controller as workflow_module
+from visverity.annotation.annotation_cache import (
+    AnnotationCache,
+)
 from visverity.annotation.annotation_workflow_controller import AnnotationWorkflowController
 from visverity.app_state import AppState
 from visverity.services.undo.undo_commands import (
@@ -118,6 +121,7 @@ class _FakeRuntime:
 class _FakeServices:
     undo_manager: _FakeUndoManager
     runtime: _FakeRuntime
+    annotation_cache: AnnotationCache
 
 
 class _FakeCategoriesListController:
@@ -170,6 +174,7 @@ def _build_controller(
     services = _FakeServices(
         undo_manager=_FakeUndoManager(),
         runtime=_FakeRuntime(sam2_controller=None),
+        annotation_cache=AnnotationCache(),
     )
 
     target_window = window or _FakeWindow()
@@ -184,6 +189,7 @@ def _build_controller(
         update_change_annotation_category_button_state=_update_change_annotation_category_button_state,
         push_undo_command=services.undo_manager.push_command,
         sam2_controller_getter=lambda: services.runtime.sam2_controller,
+        annotation_cache=services.annotation_cache,
         annotation_view_controller=target_view_controller,
         annotation_io_controller=annotation_io_controller,
     )
@@ -587,8 +593,6 @@ def test_update_selected_image_resets_state_and_calls_render_refresh_load_and_qu
     app_state.project.selected_image_info = {"asset_id": 99}
     app_state.project.selected_image_annotations = [{"id": 9}]
     app_state.project.annotation_visibility = {"id:9": True}
-    app_state.project.annotation_render_entries = [{"annotation_key": "id:9"}]
-    app_state.project.annotation_render_index_by_key = {"id:9": 0}
     app_state.sam.sam_point_prompts = [(1.0, 2.0, "pos")]
     app_state.sam.sam_box_prompt = (0.0, 0.0, 1.0, 1.0)
     app_state.sam.sam_current_mask = np.array([[1]], dtype=np.uint8)
@@ -621,11 +625,15 @@ def test_update_selected_image_resets_state_and_calls_render_refresh_load_and_qu
     refresh_calls: list[str] = []
     queue_calls: list[str] = []
 
-    controller, _, _ = _build_controller(
+    controller, _, services = _build_controller(
         app_state,
         window=window,
         annotation_io_controller=fake_io,
         view_controller=view_controller,
+    )
+    services.annotation_cache.set(
+        [{"annotation_key": "id:9"}],
+        {"id:9": 0},
     )
 
     controller.update_selected_image(
@@ -640,8 +648,9 @@ def test_update_selected_image_resets_state_and_calls_render_refresh_load_and_qu
     assert app_state.project.selected_image_info == {"asset_id": 42}
     assert app_state.project.selected_image_annotations == [{"id": 1}]
     assert app_state.project.annotation_visibility == {}
-    assert app_state.project.annotation_render_entries is None
-    assert app_state.project.annotation_render_index_by_key is None
+    cached_entries, cached_index_map = services.annotation_cache.snapshot()
+    assert cached_entries is None
+    assert cached_index_map is None
     assert app_state.sam.sam_point_prompts == []
     assert app_state.sam.sam_box_prompt is None
     assert app_state.sam.sam_current_mask is None

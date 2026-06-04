@@ -20,6 +20,7 @@ from PySide6.QtWidgets import (
 from visverity.exporters.coco import CocoExportWorker
 from visverity.exporters.export_controller import run_export_worker
 from visverity.app_state import AppState
+from visverity.services.runtime_jobs import JobRegistry
 
 
 def _is_simple_relative_name(value: str) -> bool:
@@ -154,7 +155,11 @@ def _on_coco_export_finished(
     )
 
 
-def _export_coco_dataset(window: QMainWindow, app_state: AppState) -> None:
+def _export_coco_dataset(
+    window: QMainWindow,
+    app_state: AppState,
+    job_registry: JobRegistry,
+) -> None:
     project = app_state.project.current_project
     if project is None:
         QMessageBox.information(window, "Export", "Open or create a project first.")
@@ -179,6 +184,7 @@ def _export_coco_dataset(window: QMainWindow, app_state: AppState) -> None:
     )
     run_export_worker(
         window,
+        job_registry,
         worker,
         lambda payload: _on_coco_export_finished(window, payload),
     )
@@ -187,5 +193,7 @@ def _export_coco_dataset(window: QMainWindow, app_state: AppState) -> None:
 def run_export_wizard(
     window: QMainWindow,
     app_state: AppState,
+    *,
+    job_registry: JobRegistry,
 ) -> None:
-    _export_coco_dataset(window, app_state)
+    _export_coco_dataset(window, app_state, job_registry)

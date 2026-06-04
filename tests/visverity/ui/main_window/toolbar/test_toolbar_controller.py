@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
-from visverity.ui.main_window.toolbar.toollbar_controller import ToolbarController
+from visverity.ui.main_window.toolbar.toolbar_controller import ToolbarController
 from visverity.app_state import AppState
 
 

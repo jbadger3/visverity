@@ -23,7 +23,7 @@ from PySide6.QtWidgets import (
 )
 
 from visverity.app_state import AppState
-from visverity.ui.main_window.toolbar.toollbar_controller import ToolbarController
+from visverity.ui.main_window.toolbar.toolbar_controller import ToolbarController
 
 
 def wire(

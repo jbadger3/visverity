@@ -20,6 +20,7 @@ from visverity.importers.coco import CocoImportWorker
 from visverity.importers.import_controller import run_import_worker
 from visverity.importers.raw import RawImportWorker
 from visverity.app_state import AppState
+from visverity.services.runtime_jobs import JobRegistry
 
 
 class ImportWizardDialog(QDialog):
@@ -182,6 +183,7 @@ def _on_coco_import_finished(
 def _import_raw_images(
     window: QMainWindow,
     app_state: AppState,
+    job_registry: JobRegistry,
     copy_images: bool,
     image_list_controller: Callable[[], Any],
     refresh_annotation_visibility: Callable[[], None],
@@ -208,6 +210,7 @@ def _import_raw_images(
     worker = RawImportWorker(project.path, source_root, copy_images)
     run_import_worker(
         window,
+        job_registry,
         worker,
         lambda payload: _on_raw_import_finished(
             window,
@@ -222,6 +225,7 @@ def _import_raw_images(
 def _import_coco_dataset(
     window: QMainWindow,
     app_state: AppState,
+    job_registry: JobRegistry,
     copy_images: bool,
     set_categories_in_state: Callable[[list[dict[str, Any]]], None],
     set_modalities_in_state: Callable[[list[str]], None],
@@ -261,6 +265,7 @@ def _import_coco_dataset(
     worker = CocoImportWorker(project.path, coco_json_path, images_root, copy_images)
     run_import_worker(
         window,
+        job_registry,
         worker,
         lambda payload: _on_coco_import_finished(
             window,
@@ -278,6 +283,7 @@ def run_import_wizard(
     window: QMainWindow,
     app_state: AppState,
     *,
+    job_registry: JobRegistry,
     set_categories_in_state: Callable[[list[dict[str, Any]]], None],
     set_modalities_in_state: Callable[[list[str]], None],
     image_list_controller: Callable[[], Any],
@@ -293,6 +299,7 @@ def run_import_wizard(
         _import_coco_dataset(
             window,
             app_state,
+            job_registry,
             copy_images,
             set_categories_in_state,
             set_modalities_in_state,
@@ -304,6 +311,7 @@ def run_import_wizard(
     _import_raw_images(
         window,
         app_state,
+        job_registry,
         copy_images,
         image_list_controller,
         refresh_annotation_visibility,

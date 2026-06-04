@@ -74,3 +74,41 @@ def test_window_private_state_usage_is_contained() -> None:
         "window private-state usage changed; expected single known occurrence in "
         f"src/visverity/ui/main_window/category_hotkeys/category_hotkeys_wiring.py:30, got: {occurrences}"
     )
+
+
+# -----------------------------------------------------------------------------
+# Toolbar wiring surface guard
+# Keep a single canonical toolbar wiring module.
+# -----------------------------------------------------------------------------
+
+def test_toolbar_wiring_surface_is_single_canonical_module() -> None:
+    toolbar_dir = SRC_ROOT / "ui" / "main_window" / "toolbar"
+    legacy_toolbar_module = toolbar_dir / "toolbar.py"
+    typo_toolbar_controller_module = toolbar_dir / "toollbar_controller.py"
+    assert not legacy_toolbar_module.exists(), (
+        "Legacy toolbar module reintroduced. Use "
+        "src/visverity/ui/main_window/toolbar/toolbar_wiring.py as canonical wiring surface."
+    )
+    assert not typo_toolbar_controller_module.exists(), (
+        "Typo toolbar controller module reintroduced. Use "
+        "src/visverity/ui/main_window/toolbar/toolbar_controller.py as canonical controller module."
+    )
+
+    disallowed_imports: list[str] = []
+    pattern = re.compile(
+        r"^\s*(from\s+visverity\.ui\.main_window\.toolbar\s+import\s+toolbar\b|"
+        r"import\s+visverity\.ui\.main_window\.toolbar\.toolbar\b|"
+        r"from\s+visverity\.ui\.main_window\.toolbar\.toollbar_controller\s+import\s+|"
+        r"import\s+visverity\.ui\.main_window\.toolbar\.toollbar_controller\b)"
+    )
+
+    for path in _all_source_files():
+        text = path.read_text(encoding="utf-8")
+        if any(pattern.search(line) for line in text.splitlines()):
+            disallowed_imports.append(str(path.relative_to(REPO_ROOT)))
+
+    assert disallowed_imports == [], (
+        "Disallowed imports of legacy toolbar module found; use "
+        "visverity.ui.main_window.toolbar.toolbar_wiring instead. "
+        f"Found in: {disallowed_imports}"
+    )

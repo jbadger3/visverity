@@ -4,7 +4,7 @@ from PySide6.QtWidgets import QApplication, QComboBox, QMainWindow, QToolBar
 
 import visverity.ui.main_window.toolbar.toolbar_wiring as toolbar_module
 from visverity.app_state import AppState
-from visverity.ui.main_window.toolbar.toollbar_controller import ToolbarController
+from visverity.ui.main_window.toolbar.toolbar_controller import ToolbarController
 
 
 def test_sam_model_dropdown_rejection_rolls_back_and_does_not_emit_model_change() -> None:

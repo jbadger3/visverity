@@ -8,11 +8,7 @@ from pycocotools import mask as coco_mask
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import QInputDialog, QMainWindow, QMessageBox
 
-from visverity.annotation.annotation_cache_service import (
-    ensure_annotation_render_cache,
-    rebuild_annotation_render_cache,
-    update_cached_annotation_entry,
-)
+from visverity.annotation.annotation_cache import AnnotationCache
 from visverity.annotation.shared.annotation_identity import (
     annotation_visibility_key,
     next_annotation_id,
@@ -62,6 +58,7 @@ class AnnotationWorkflowController:
         update_change_annotation_category_button_state: Callable[[], None],
         push_undo_command: Callable[[Any], None],
         sam2_controller_getter: Callable[[], Any],
+        annotation_cache: AnnotationCache,
         annotation_view_controller: AnnotationViewController,
         on_tool_mode_changed: Callable[[str], None] | None = None,
         annotation_io_controller: AnnotationIOController | None = None,
@@ -74,12 +71,42 @@ class AnnotationWorkflowController:
         self._update_change_annotation_category_button_state = update_change_annotation_category_button_state
         self._push_undo_command = push_undo_command
         self._sam2_controller_getter = sam2_controller_getter
+        self._annotation_cache = annotation_cache
         self._annotation_view_controller = annotation_view_controller
         self._on_tool_mode_changed = on_tool_mode_changed
         self._annotation_io_controller = annotation_io_controller or AnnotationIOController()
         self._request_add_sam_point_handler: Callable[[float, float, str], None] | None = None
         self._request_add_sam_box_handler: Callable[[float, float, float, float], None] | None = None
         self._request_reset_sam_preview_handler: Callable[[], None] | None = None
+
+    def _annotation_dicts(self) -> list[dict[str, Any]]:
+        return [
+            annotation
+            for annotation in (self._app_state.project.selected_image_annotations or [])
+            if isinstance(annotation, dict)
+        ]
+
+    def _rebuild_annotation_cache(self) -> list[dict[str, Any]]:
+        return self._annotation_cache.rebuild(self._annotation_dicts())
+
+    def _ensure_annotation_cache(self, *, allow_rebuild: bool = True) -> list[dict[str, Any]]:
+        return self._annotation_cache.ensure(
+            self._annotation_dicts(),
+            allow_rebuild=allow_rebuild,
+        )
+
+    def _update_cached_annotation_entry(
+        self,
+        annotation_key: str,
+        annotation: dict[str, Any],
+        index_1based: int,
+    ) -> None:
+        self._annotation_cache.update_entry(
+            annotation_key=annotation_key,
+            annotation=annotation,
+            index_1based=index_1based,
+            annotations=self._annotation_dicts(),
+        )
 
     def on_tool_mode_state_changed(self, mode_name: str) -> None:
         self._annotation_view_controller.set_tool_mode(mode_name)
@@ -254,7 +281,7 @@ class AnnotationWorkflowController:
             annotation for annotation in annotations if isinstance(annotation, dict)
         ]
         self._app_state.selection.selected_annotation_key = selected_annotation_key
-        rebuild_annotation_render_cache(self._app_state)
+        self._rebuild_annotation_cache()
         self._app_state.project.is_dirty = True
 
         saved = self._save_selected_image_annotations()
@@ -287,7 +314,7 @@ class AnnotationWorkflowController:
 
         self._app_state.project.selected_image_annotations = annotations
         self._app_state.selection.selected_annotation_key = selected_annotation_key
-        rebuild_annotation_render_cache(self._app_state)
+        self._rebuild_annotation_cache()
         self._app_state.project.is_dirty = True
 
         saved = self._save_selected_image_annotations()
@@ -324,7 +351,7 @@ class AnnotationWorkflowController:
 
         x, y, w, h = (float(value) for value in bbox)
         target["bbox"] = [x, y, w, h]
-        update_cached_annotation_entry(self._app_state, annotation_key, target, annotation_index + 1)
+        self._update_cached_annotation_entry(annotation_key, target, annotation_index + 1)
         self._app_state.project.is_dirty = True
 
         saved = self._save_selected_image_annotations()
@@ -373,7 +400,7 @@ class AnnotationWorkflowController:
         except Exception:
             pass
 
-        update_cached_annotation_entry(self._app_state, annotation_key, target, annotation_index + 1)
+        self._update_cached_annotation_entry(annotation_key, target, annotation_index + 1)
         self._app_state.project.is_dirty = True
 
         saved = self._save_selected_image_annotations()
@@ -438,7 +465,7 @@ class AnnotationWorkflowController:
             area += polygon_area(points)
         target["area"] = float(area)
 
-        update_cached_annotation_entry(self._app_state, annotation_key, target, annotation_index + 1)
+        self._update_cached_annotation_entry(annotation_key, target, annotation_index + 1)
         self._app_state.project.is_dirty = True
 
         saved = self._save_selected_image_annotations()
@@ -663,7 +690,7 @@ class AnnotationWorkflowController:
         if self._app_state.selection.selected_image_path is None:
             return []
 
-        entries = ensure_annotation_render_cache(self._app_state, allow_rebuild=False)
+        entries = self._ensure_annotation_cache(allow_rebuild=False)
         category_visibility = self._app_state.project.category_visibility or {}
         annotation_visibility = self._app_state.project.annotation_visibility or {}
         modality_visibility = self._app_state.project.modality_visibility or {}
@@ -704,7 +731,7 @@ class AnnotationWorkflowController:
         show_category_names = self._app_state.viewport.show_category_names
         show_anno_ids = self._app_state.viewport.show_annotation_ids
         marker_alpha = round((self._app_state.viewport.marker_opacity / 100.0) * 255)
-        entries = ensure_annotation_render_cache(self._app_state, allow_rebuild=False)
+        entries = self._ensure_annotation_cache(allow_rebuild=False)
         annotation_visibility = self._app_state.project.annotation_visibility or {}
         modality_visibility = self._app_state.project.modality_visibility or {}
         visible_annotations = self._visible_annotations_for_selected_image()
@@ -929,8 +956,7 @@ class AnnotationWorkflowController:
         self._app_state.project.selected_image_annotations = []
         self._app_state.selection.selected_annotation_key = None
         self._app_state.project.annotation_visibility = {}
-        self._app_state.project.annotation_render_entries = None
-        self._app_state.project.annotation_render_index_by_key = None
+        self._annotation_cache.clear()
         self._app_state.sam.sam_point_prompts = []
         self._app_state.sam.sam_box_prompt = None
         self._app_state.sam.sam_current_mask = None

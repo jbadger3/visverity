@@ -92,6 +92,8 @@ class AppServices:
     _annotation_view: Any | None = field(default=None, init=False, repr=False)
     _debug_trace_callback: Callable[[str], None] | None = field(default=None, init=False, repr=False)
     _refresh_category_hotkeys_callback: Callable[[], None] | None = field(default=None, init=False, repr=False)
+    _remove_category_button: QPushButton | None = field(default=None, init=False, repr=False)
+    _change_annotation_category_button: QPushButton | None = field(default=None, init=False, repr=False)
 
     def __post_init__(self) -> None:
         self._annotation_sync = AnnotationSyncService(
@@ -135,6 +137,19 @@ class AppServices:
         callback = self._refresh_category_hotkeys_callback
         if callback is not None:
             callback()
+
+    def bind_ui_buttons(
+        self,
+        *,
+        remove_category_button: QPushButton | None = None,
+        change_annotation_category_button: QPushButton | None = None,
+    ) -> None:
+        """Bind runtime UI buttons once during wiring.
+
+        Runtime behavior callbacks should use these references and avoid window tree lookups.
+        """
+        self._remove_category_button = remove_category_button
+        self._change_annotation_category_button = change_annotation_category_button
 
     def initialize(
         self,
@@ -322,10 +337,11 @@ class AppServices:
             self.window,
             self.app_state,
             categories_tableview_controller=self.categories_tableview_controller,
+            remove_button=self._remove_category_button,
         )
 
     def update_change_annotation_category_button_state(self) -> None:
-        button = self.window.findChild(QPushButton, "changeAnnotationCategoryButton")
+        button = self._change_annotation_category_button
         if button is None:
             return
         button.setEnabled(isinstance(self.app_state.selection.selected_annotation_key, str))

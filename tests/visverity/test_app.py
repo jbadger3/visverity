@@ -213,8 +213,10 @@ class _FakeAppServices:
         self.initialize_called = 0
         self.clear_all_tableview_controllers_called = 0
         self.settings_controller = SettingsController()
+        self.ui_state = SimpleNamespace(overlay_refresh_timer=None)
         self.refresh_annotation_visibility = lambda *_args, **_kwargs: None
         self.refresh_category_hotkeys = lambda *_args, **_kwargs: None
+        self.bind_ui_buttons = lambda **_kwargs: None
         self.update_change_annotation_category_button_state = lambda: None
         self.add_category = lambda *_args, **_kwargs: None
         self.remove_selected_category = lambda *_args, **_kwargs: None
@@ -231,7 +233,11 @@ class _FakeAppServices:
         self.set_modalities_in_state = lambda *_args, **_kwargs: None
         self.undo_manager = SimpleNamespace(push_command=lambda *_args, **_kwargs: None, clear=lambda: None)
         self.runtime = SimpleNamespace(sam2_controller=None)
-        self.annotation_sync = SimpleNamespace(on_tool_mode_changed=lambda *_args, **_kwargs: None)
+        self.annotation_sync = SimpleNamespace(
+            on_tool_mode_changed=lambda *_args, **_kwargs: None,
+            annotation_cache=SimpleNamespace(),
+            shutdown_annotation_cache_executor=lambda: None,
+        )
         self._sam_manager = _FakeSAMManager()
         self._annotation_workflow_controller: Any = None
         self._view_controller: Any = None
@@ -366,7 +372,6 @@ def test_wire_application_initializes_services_and_bootstrap_wiring(monkeypatch)
     monkeypatch.setattr(app_module.main_window_wiring_module, "wire_reactive_state_bindings", lambda *args, **kwargs: calls["wire_reactive_state_bindings"].append(args))
     monkeypatch.setattr(app_module.settings_module, "wire_display_settings_bindings", lambda *args, **kwargs: calls["wire_display_settings_bindings"].append(args))
     monkeypatch.setattr(app_module.settings_module, "restore_application_settings", lambda *args: calls["restore_application_settings"].append(args))
-    monkeypatch.setattr(app_module, "_shutdown_annotation_cache_executor", lambda *_args, **_kwargs: None)
     monkeypatch.setattr(
         main_window_controller_module,
         "QTimer",

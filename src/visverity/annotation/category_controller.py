@@ -195,8 +195,9 @@ def update_remove_category_button_state(
     app_state: AppState,
     *,
     categories_tableview_controller: Callable[[], Any],
+    remove_button: QPushButton | None = None,
 ) -> None:
-    remove_button = window.findChild(QPushButton, "removeCategoryButton")
+    del window, app_state
     if remove_button is None:
         return
 

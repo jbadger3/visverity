@@ -14,6 +14,7 @@ import pytest
 from PySide6.QtCore import Qt
 
 from visverity.services import app_services as app_services_module
+from visverity.annotation.annotation_cache import AnnotationCache
 from visverity.annotation.annotation_workflow_controller import AnnotationWorkflowController
 from visverity.services.app_services import AppServices
 from visverity.app_state import AppState
@@ -108,7 +109,7 @@ def _build_workflow_controller(window: Any, app_state: AppState) -> AnnotationWo
         set_segmentation_overlays=lambda _polygon_overlays, _mask_overlays: None,
         set_point_overlays=lambda _point_overlays: None,
     )
-    return AnnotationWorkflowController(
+        return AnnotationWorkflowController(
         window,
         app_state,
         categories_tableview_controller=lambda: SimpleNamespace(selected_category_id=lambda: 1),
@@ -117,6 +118,7 @@ def _build_workflow_controller(window: Any, app_state: AppState) -> AnnotationWo
         update_change_annotation_category_button_state=lambda: None,
         push_undo_command=lambda command: pushed_commands.append(command),
         sam2_controller_getter=lambda: None,
+            annotation_cache=AnnotationCache(),
         annotation_view_controller=annotation_view_controller,
     )
 
@@ -325,6 +327,7 @@ def test_category_actions_pass_direct_service_methods_to_category_controller(mon
     assert update_window is services.window
     assert update_state is services.app_state
     assert update_kwargs["categories_tableview_controller"] == services.categories_tableview_controller
+    assert update_kwargs["remove_button"] is None
 
 
 def test_clear_all_tableview_controllers_calls_clear_on_cached_controllers() -> None:
