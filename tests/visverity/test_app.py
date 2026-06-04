@@ -12,7 +12,7 @@ from types import SimpleNamespace
 from typing import Any
 
 from visverity import app as app_module
-from visverity.app_state import AppState
+from visverity.state.app_state import AppState
 from visverity.ui.main_window.settings.settings_controller import SettingsController
 from visverity.ui.main_window import main_window_controller as main_window_controller_module
 
@@ -173,11 +173,8 @@ class _FakeSAMManager:
 
 
 class _FakeToolbarController:
-    def __init__(self) -> None:
-        self.brushSizeChanged = _FakeSignal()
-        self.eraserSizeChanged = _FakeSignal()
-        self.samInputModeChanged = _FakeSignal()
-        self.samPointLabelChanged = _FakeSignal()
+    def __init__(self, _app_state: Any) -> None:
+        self._app_state = _app_state
 
     def select_model(self, *_args: Any) -> None:
         return None

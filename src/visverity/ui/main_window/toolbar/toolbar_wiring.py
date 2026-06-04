@@ -22,7 +22,7 @@ from PySide6.QtWidgets import (
     QWidgetAction,
 )
 
-from visverity.app_state import AppState
+from visverity.state.app_state import AppState
 from visverity.ui.main_window.toolbar.toolbar_controller import ToolbarController
 
 
@@ -69,10 +69,7 @@ def _wire_tool_mode_actions(
 ) -> None:
     action_group = QActionGroup(window)
     action_group.setExclusive(True)
-
-    toolbar_controller.toolModeChanged.connect(
-        lambda mode_name: setattr(app_state.tool, "current_tool_mode", mode_name)
-    )
+    selected_action_name: str | None = None
 
     for action_name, mode_name in toolbar_controller.mode_actions:
         action = window.findChild(QAction, action_name)
@@ -85,6 +82,8 @@ def _wire_tool_mode_actions(
         action.setShortcutContext(Qt.ShortcutContext.ApplicationShortcut)
         action.setCheckable(True)
         action_group.addAction(action)
+        if selected_action_name is None and action.isChecked():
+            selected_action_name = action_name
         action.triggered.connect(
             lambda checked, a=action, m=mode_name: toolbar_controller.on_mode_change_triggered(
                 action_group=action_group,
@@ -95,7 +94,15 @@ def _wire_tool_mode_actions(
             )
         )
 
-    toolbar_controller.initialize_default_mode(window=window, app_state=app_state)
+    if selected_action_name is None:
+        default_action = window.findChild(QAction, "actionModePan")
+        if default_action is not None:
+            default_action.setChecked(True)
+            selected_action_name = default_action.objectName()
+
+    toolbar_controller.initialize_default_mode(
+        selected_action_name=selected_action_name,
+    )
 
 
 def _wire_eraser_size_selector(
@@ -120,14 +127,14 @@ def _wire_eraser_size_selector(
     row_layout.setContentsMargins(8, 6, 8, 6)
     row_layout.setSpacing(8)
     label = QLabel("Eraser Size", row)
-    value_label = QLabel(row)
+    eraser_size_label = QLabel(row)
     slider = QSlider(Qt.Orientation.Horizontal, row)
     slider.setRange(ToolbarController.TOOL_SIZE_MIN, ToolbarController.TOOL_SIZE_MAX)
     slider.setSingleStep(1)
     slider.setPageStep(8)
     slider.setValue(current_size)
     row_layout.addWidget(label)
-    row_layout.addWidget(value_label)
+    row_layout.addWidget(eraser_size_label)
     row_layout.addWidget(slider)
 
     row_action = QWidgetAction(menu)
@@ -136,18 +143,14 @@ def _wire_eraser_size_selector(
 
     slider.valueChanged.connect(
         lambda size: toolbar_controller.apply_eraser_size(
-            window=window,
-            app_state=app_state,
             eraser_action=eraser_action,
-            value_label=value_label,
+            eraser_size_label=eraser_size_label,
             size=size,
         )
     )
     toolbar_controller.apply_eraser_size(
-        window=window,
-        app_state=app_state,
         eraser_action=eraser_action,
-        value_label=value_label,
+        eraser_size_label=eraser_size_label,
         size=current_size,
     )
 
@@ -178,14 +181,14 @@ def _wire_brush_size_selector(
     row_layout.setContentsMargins(8, 6, 8, 6)
     row_layout.setSpacing(8)
     label = QLabel("Brush Size", row)
-    value_label = QLabel(row)
+    brush_size_label = QLabel(row)
     slider = QSlider(Qt.Orientation.Horizontal, row)
     slider.setRange(ToolbarController.TOOL_SIZE_MIN, ToolbarController.TOOL_SIZE_MAX)
     slider.setSingleStep(1)
     slider.setPageStep(8)
     slider.setValue(current_size)
     row_layout.addWidget(label)
-    row_layout.addWidget(value_label)
+    row_layout.addWidget(brush_size_label)
     row_layout.addWidget(slider)
 
     row_action = QWidgetAction(menu)
@@ -194,18 +197,14 @@ def _wire_brush_size_selector(
 
     slider.valueChanged.connect(
         lambda size: toolbar_controller.apply_brush_size(
-            window=window,
-            app_state=app_state,
             brush_action=brush_action,
-            value_label=value_label,
+            brush_size_label=brush_size_label,
             size=size,
         )
     )
     toolbar_controller.apply_brush_size(
-        window=window,
-        app_state=app_state,
         brush_action=brush_action,
-        value_label=value_label,
+        brush_size_label=brush_size_label,
         size=current_size,
     )
 
@@ -306,7 +305,6 @@ def _wire_sam_controls(
 
     def _on_model_combo_changed(model_name: str) -> None:
         accepted = toolbar_controller.apply_sam_model(
-            app_state=app_state,
             model_name=model_name,
             sam_model_options=sam_model_options,
             apply_sam_model=apply_sam_model,
@@ -320,32 +318,24 @@ def _wire_sam_controls(
     def _on_point_button_clicked(checked: bool) -> None:
         if checked:
             toolbar_controller.apply_sam_input_mode(
-                window=window,
-                app_state=app_state,
                 mode_name="point",
             )
 
     def _on_box_button_clicked(checked: bool) -> None:
         if checked:
             toolbar_controller.apply_sam_input_mode(
-                window=window,
-                app_state=app_state,
                 mode_name="box",
             )
 
     def _on_point_pos_toggled(checked: bool) -> None:
         if checked:
             toolbar_controller.apply_sam_point_label(
-                window=window,
-                app_state=app_state,
                 label_name="pos",
             )
 
     def _on_point_neg_toggled(checked: bool) -> None:
         if checked:
             toolbar_controller.apply_sam_point_label(
-                window=window,
-                app_state=app_state,
                 label_name="neg",
             )
 
@@ -371,16 +361,16 @@ def _wire_sam_controls(
         prompt_edit.setText(prompt_text)
         prompt_edit.blockSignals(False)
 
-    toolbar_controller.samModelChanged.connect(
+    app_state.sam.modelChanged.connect(
         _sync_model_combo
     )
-    toolbar_controller.samInputModeChanged.connect(
+    app_state.sam.inputModeChanged.connect(
         _sync_input_mode_controls
     )
-    toolbar_controller.samPointLabelChanged.connect(
+    app_state.sam.pointLabelChanged.connect(
         _sync_point_label_controls
     )
-    toolbar_controller.samPromptChanged.connect(
+    app_state.sam.promptChanged.connect(
         _sync_prompt_text
     )
 
@@ -391,21 +381,14 @@ def _wire_sam_controls(
     point_neg_radio.toggled.connect(_on_point_neg_toggled)
     prompt_edit.textChanged.connect(
         lambda prompt_text: toolbar_controller.apply_sam_prompt(
-            app_state=app_state,
             prompt_text=prompt_text,
         )
     )
 
-    toolbar_controller.apply_sam_input_mode(
-        window=window,
-        app_state=app_state,
-        mode_name=app_state.sam.sam_input_mode,
-    )
-    toolbar_controller.apply_sam_point_label(
-        window=window,
-        app_state=app_state,
-        label_name=app_state.sam.sam_point_label,
-    )
+    _sync_model_combo(app_state.sam.sam_model)
+    _sync_input_mode_controls(app_state.sam.sam_input_mode)
+    _sync_point_label_controls(app_state.sam.sam_point_label)
+    _sync_prompt_text(app_state.sam.sam_prompt)
     _sync_prompt_enabled_state()
 
 def apply_toolbar_icons(window: QMainWindow) -> None:

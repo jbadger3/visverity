@@ -17,7 +17,7 @@ from visverity.services import app_services as app_services_module
 from visverity.annotation.annotation_cache import AnnotationCache
 from visverity.annotation.annotation_workflow_controller import AnnotationWorkflowController
 from visverity.services.app_services import AppServices
-from visverity.app_state import AppState
+from visverity.state.app_state import AppState
 from visverity.ui.main_window.settings.settings_controller import SettingsController
 from visverity.ui.main_window import main_window_wiring as main_window_wiring_module
 
@@ -109,7 +109,7 @@ def _build_workflow_controller(window: Any, app_state: AppState) -> AnnotationWo
         set_segmentation_overlays=lambda _polygon_overlays, _mask_overlays: None,
         set_point_overlays=lambda _point_overlays: None,
     )
-        return AnnotationWorkflowController(
+    return AnnotationWorkflowController(
         window,
         app_state,
         categories_tableview_controller=lambda: SimpleNamespace(selected_category_id=lambda: 1),

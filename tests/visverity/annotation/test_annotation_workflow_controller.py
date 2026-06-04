@@ -25,7 +25,7 @@ from visverity.annotation.annotation_cache import (
     AnnotationCache,
 )
 from visverity.annotation.annotation_workflow_controller import AnnotationWorkflowController
-from visverity.app_state import AppState
+from visverity.state.app_state import AppState
 from visverity.services.undo.undo_commands import (
     DeleteImageAnnotationsCommand,
     ReplaceImageAnnotationsCommand,

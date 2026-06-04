@@ -13,7 +13,7 @@ from visverity.annotation.annotation_cache import (
 )
 from visverity.annotation.shared.transform_utils import build_annotation_render_cache_from_annotations
 from visverity.annotation.shared.annotation_identity import annotation_visibility_key
-from visverity.app_state import AppState
+from visverity.state.app_state import AppState
 from visverity.sam.sam_manager import SAMManager
 
 if TYPE_CHECKING:

@@ -4,7 +4,7 @@ from typing import Any
 
 from PySide6.QtGui import QColor
 
-from visverity.app_state import AppState
+from visverity.state.app_state import AppState
 
 
 def default_category_color(category_id: int | None) -> QColor:

@@ -25,7 +25,7 @@ from PySide6.QtWidgets import (
     QProgressDialog,
 )
 
-from visverity.app_state import AppState
+from visverity.state.app_state import AppState
 from visverity.app_support import paths as app_paths
 from visverity.app_support.install_python_packages import (
     InstallCanceled,

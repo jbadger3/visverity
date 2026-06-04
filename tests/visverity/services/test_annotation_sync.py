@@ -3,7 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
-from visverity.app_state import AppState
+from visverity.state.app_state import AppState
 from visverity.services.annotation_sync import AnnotationSyncService
 
 

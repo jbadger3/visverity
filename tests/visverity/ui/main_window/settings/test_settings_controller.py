@@ -6,6 +6,7 @@ import visverity.ui.main_window.settings.settings_wiring as settings_module
 import visverity.ui.main_window.settings.settings_controller as settings_controller_module
 from visverity.ui.main_window.toolbar.toolbar_controller import ToolbarController
 from visverity.ui.main_window.settings.settings_controller import SettingsController
+from visverity.state.app_state import AppState
 
 
 def test_get_setting_reads_value_from_qsettings(monkeypatch) -> None:
@@ -92,8 +93,8 @@ def test_wire_display_settings_bindings_persists_sam_selection_signals(monkeypat
 
     monkeypatch.setattr(settings_module, "QTimer", _FakeTimer)
 
-    toolbar_controller = ToolbarController()
-    app_state = SimpleNamespace(viewport=SimpleNamespace())
+    app_state = AppState()
+    toolbar_controller = ToolbarController(app_state)
     window = _FakeWindow()
     settings_controller = SimpleNamespace(
         save_setting=lambda key, value: saved.append((key, value))
@@ -109,12 +110,10 @@ def test_wire_display_settings_bindings_persists_sam_selection_signals(monkeypat
         refresh_annotation_visibility=lambda: None,
     )
 
-    toolbar_controller.brushSizeChanged.emit(11)
-    toolbar_controller.eraserSizeChanged.emit(13)
-    toolbar_controller.samModelChanged.emit("SAM 3")
-    toolbar_controller.samInputModeChanged.emit("box")
-    toolbar_controller.samPointLabelChanged.emit("neg")
-    toolbar_controller.samPromptChanged.emit("find lung nodules")
+    app_state.sam.sam_model = "SAM 3"
+    app_state.sam.sam_input_mode = "box"
+    app_state.sam.sam_point_label = "neg"
+    app_state.sam.sam_prompt = "find lung nodules"
 
     assert saved == [
         (settings_module.SettingKeys.sam_model, "SAM 3"),

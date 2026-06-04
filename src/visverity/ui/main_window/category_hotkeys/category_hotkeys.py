@@ -5,7 +5,7 @@ from collections.abc import Callable
 from PySide6.QtCore import QObject, QEvent, QTimer, Qt
 from PySide6.QtWidgets import QMainWindow
 
-from visverity.app_state import AppState
+from visverity.state.app_state import AppState
 
 CATEGORY_HOTKEY_SEQUENCE_TIMEOUT_MS = 2000
 

@@ -9,7 +9,7 @@ from PySide6.QtUiTools import QUiLoader
 from PySide6.QtWidgets import QListView, QMainWindow, QPushButton, QTableView
 
 from visverity.annotation.annotation_workflow_controller import AnnotationWorkflowController
-from visverity.app_state import AppState
+from visverity.state.app_state import AppState
 from visverity.ui.main_window.tableviews.annotation_tableview_controller import AnnotationTableViewController
 from visverity.ui.main_window.tableviews.category_tableview_controller import CategoryTableViewController
 from visverity.ui.main_window.tableviews.image_tableview_controller import ImageTableViewController

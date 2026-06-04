@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
-from visverity.app_state import AppState
+from visverity.state.app_state import AppState
 from visverity.ui.main_window import main_window_controller as main_window_controller_module
 from visverity.ui.main_window.main_window_controller import MainWindowController
 

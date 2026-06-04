@@ -3,7 +3,7 @@ from __future__ import annotations
 from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QMainWindow, QSplitter
 
-from visverity.app_state import AppState
+from visverity.state.app_state import AppState
 
 
 class MainWindowController:

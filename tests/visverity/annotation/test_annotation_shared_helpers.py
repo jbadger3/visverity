@@ -4,7 +4,7 @@ from visverity.annotation.shared import annotation_identity
 from visverity.annotation.shared import annotation_modalities
 from visverity.annotation.shared import category_colors
 from visverity.annotation.shared import category_helpers
-from visverity.app_state import AppState
+from visverity.state.app_state import AppState
 
 
 def test_identity_helpers_match_facade_behavior() -> None:

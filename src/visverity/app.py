@@ -26,7 +26,7 @@ from visverity.ui.main_window.toolbar import toolbar_wiring as main_window_toolb
 from visverity.ui.main_window import main_window_wiring as main_window_wiring_module
 from visverity.projects.recent_projects_controller import RecentProjectsController
 import visverity.resources.resources_rc  # noqa: F401  registers bundled Qt resources
-from visverity.app_state import AppState
+from visverity.state.app_state import AppState
 from visverity.app_support.debug_trace import configure_from_argv, is_enabled as is_debug_trace_enabled
 from visverity.ui.main_window.category_hotkeys.category_hotkeys_wiring import (
     refresh_category_hotkeys,
@@ -159,11 +159,6 @@ def _wire_annotation_view(
     view_controller.set_sam_input_mode(app_state.sam.sam_input_mode)
     view_controller.set_sam_point_label(app_state.sam.sam_point_label)
 
-    toolbar_controller.brushSizeChanged.connect(view_controller.set_brush_size)
-    toolbar_controller.eraserSizeChanged.connect(view_controller.set_eraser_size)
-    toolbar_controller.samInputModeChanged.connect(view_controller.set_sam_input_mode)
-    toolbar_controller.samPointLabelChanged.connect(view_controller.set_sam_point_label)
-
     main_window_wiring_module.wire_reactive_state_bindings(
         view_controller,
         app_state,
@@ -237,7 +232,7 @@ def _wire_application(
     annotation_view_controller = services.bind_annotation_view(annotation_view)
     settings_module.restore_application_settings(window, app_state)
     _initialize_services(window, app_state, services, annotation_view_controller)
-    toolbar_controller = ToolbarController()
+    toolbar_controller = ToolbarController(app_state)
 
     sam_manager = services.sam_manager
     annotation_workflow_controller = services.annotation_workflow_controller

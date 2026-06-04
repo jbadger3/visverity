@@ -4,7 +4,7 @@ from collections.abc import Callable
 
 from PySide6.QtWidgets import QApplication, QMainWindow
 
-from visverity.app_state import AppState
+from visverity.state.app_state import AppState
 from visverity.ui.main_window.category_hotkeys.category_hotkeys import _CategoryNumpadHotkeyFilter
 
 

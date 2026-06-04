@@ -3,7 +3,7 @@ from __future__ import annotations
 from PySide6.QtWidgets import QApplication, QComboBox, QMainWindow, QToolBar
 
 import visverity.ui.main_window.toolbar.toolbar_wiring as toolbar_module
-from visverity.app_state import AppState
+from visverity.state.app_state import AppState
 from visverity.ui.main_window.toolbar.toolbar_controller import ToolbarController
 
 
@@ -19,9 +19,9 @@ def test_sam_model_dropdown_rejection_rolls_back_and_does_not_emit_model_change(
 
     app_state = AppState()
     app_state.sam.sam_model = "SAM 2"
-    toolbar_controller = ToolbarController()
+    toolbar_controller = ToolbarController(app_state)
     saved_models: list[str] = []
-    toolbar_controller.samModelChanged.connect(saved_models.append)
+    app_state.sam.modelChanged.connect(saved_models.append)
 
     toolbar_module._wire_sam_controls(
         window,

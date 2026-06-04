@@ -14,7 +14,7 @@ from PySide6.QtWidgets import (
 from visverity.annotation import category_controller as category_controller_module
 from visverity.annotation.annotation_workflow_controller import AnnotationWorkflowController
 from visverity.annotation.shared import AnnotationViewController
-from visverity.app_state import AppState
+from visverity.state.app_state import AppState
 from visverity.projects.recent_projects_controller import RecentProjectsController
 from visverity.sam import SAMManager
 from visverity.ui.main_window.settings.settings_controller import SettingsController

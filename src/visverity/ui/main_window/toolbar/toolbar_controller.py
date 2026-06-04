@@ -2,25 +2,15 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any, Callable, ClassVar
 
-from PySide6.QtCore import QObject, Signal
 from PySide6.QtGui import QAction, QActionGroup
 
 if TYPE_CHECKING:
-    from PySide6.QtWidgets import QMainWindow
-
-    from visverity.app_state import AppState
+    from visverity.state.app_state import AppState
 
 
-class ToolbarController(QObject):
+class ToolbarController:
     """Controller scaffold for toolbar selection interactions."""
 
-    toolModeChanged = Signal(str)
-    brushSizeChanged = Signal(int)
-    eraserSizeChanged = Signal(int)
-    samModelChanged = Signal(str)
-    samInputModeChanged = Signal(str)
-    samPointLabelChanged = Signal(str)
-    samPromptChanged = Signal(str)
     TOOL_SIZE_MIN: ClassVar[int] = 1
     TOOL_SIZE_MAX: ClassVar[int] = 120
     mode_shortcuts: ClassVar[dict[str, str]] = {
@@ -44,8 +34,8 @@ class ToolbarController(QObject):
         ("actionModeSAM", "sam"),
     )
 
-    def __init__(self) -> None:
-        super().__init__()
+    def __init__(self, app_state: AppState) -> None:
+        self._app_state = app_state
         self._selected_tool: str | None = None
 
     @property
@@ -56,94 +46,73 @@ class ToolbarController(QObject):
         if tool_name == self._selected_tool:
             return
         self._selected_tool = tool_name
-        self.toolModeChanged.emit(tool_name)
 
     def apply_eraser_size(
         self,
         *,
-        window: QMainWindow,
-        app_state: AppState,
         eraser_action: QAction,
-        value_label: Any,
+        eraser_size_label: Any,
         size: int,
     ) -> None:
         clamped = max(self.TOOL_SIZE_MIN, min(self.TOOL_SIZE_MAX, int(size)))
-        app_state.tool.eraser_size_px = clamped
-        value_label.setText(f"Diameter: {clamped}px")
+        self._app_state.tool.eraser_size_px = clamped
+        eraser_size_label.setText(f"Diameter: {clamped}px")
         eraser_action.setToolTip(f"Eraser (E) - Diameter: {clamped}px")
         eraser_action.setStatusTip(f"Eraser (E) - Diameter: {clamped}px")
-
-        self.eraserSizeChanged.emit(clamped)
 
     def apply_brush_size(
         self,
         *,
-        window: QMainWindow,
-        app_state: AppState,
         brush_action: QAction,
-        value_label: Any,
+        brush_size_label: Any,
         size: int,
     ) -> None:
         clamped = max(self.TOOL_SIZE_MIN, min(self.TOOL_SIZE_MAX, int(size)))
-        app_state.tool.brush_size_px = clamped
-        value_label.setText(f"Diameter: {clamped}px")
+        self._app_state.tool.brush_size_px = clamped
+        brush_size_label.setText(f"Diameter: {clamped}px")
         brush_action.setToolTip(f"Brush (B) - Diameter: {clamped}px")
         brush_action.setStatusTip(f"Brush (B) - Diameter: {clamped}px")
-
-        self.brushSizeChanged.emit(clamped)
 
     def apply_sam_model(
         self,
         *,
-        app_state: AppState,
         model_name: str,
         sam_model_options: tuple[str, ...],
         apply_sam_model: Callable[[str], bool],
     ) -> bool:
         selected_model = model_name.strip() or sam_model_options[0]
-        previous_model = app_state.sam.sam_model
+        previous_model = self._app_state.sam.sam_model
         if selected_model == previous_model:
             return True
 
         if not apply_sam_model(selected_model):
             return False
 
-        app_state.sam.sam_model = selected_model
-        self.samModelChanged.emit(selected_model)
+        self._app_state.sam.sam_model = selected_model
         return True
 
     def apply_sam_input_mode(
         self,
         *,
-        window: QMainWindow,
-        app_state: AppState,
         mode_name: str,
     ) -> None:
         selected_mode = "box" if mode_name == "box" else "point"
-        app_state.sam.sam_input_mode = selected_mode
-
-        self.samInputModeChanged.emit(selected_mode)
+        self._app_state.sam.sam_input_mode = selected_mode
 
     def apply_sam_point_label(
         self,
         *,
-        window: QMainWindow,
-        app_state: AppState,
         label_name: str,
     ) -> None:
         selected_label = "neg" if label_name == "neg" else "pos"
-        app_state.sam.sam_point_label = selected_label
-
-        self.samPointLabelChanged.emit(selected_label)
+        self._app_state.sam.sam_point_label = selected_label
 
     def apply_sam_prompt(
         self,
         *,
-        app_state: AppState,
         prompt_text: str,
     ) -> None:
-        app_state.sam.sam_prompt = prompt_text
-        self.samPromptChanged.emit(prompt_text)
+        self._app_state.sam.sam_prompt = prompt_text
 
     def on_mode_change_triggered(
         self,
@@ -169,29 +138,18 @@ class ToolbarController(QObject):
             return
 
         self.select_tool(mode_name)
+        self._app_state.tool.current_tool_mode = mode_name
 
     def initialize_default_mode(
         self,
         *,
-        window: QMainWindow,
-        app_state: AppState,
+        selected_action_name: str | None,
     ) -> None:
-        selected_action: QAction | None = None
-        for action_name, _mode_name in self.mode_actions:
-            action = window.findChild(QAction, action_name)
-            if action is not None and action.isChecked():
-                selected_action = action
-                break
-
-        if selected_action is None:
-            default_action = window.findChild(QAction, "actionModePan")
-            if default_action is not None:
-                default_action.setChecked(True)
-                selected_action = default_action
-
-        app_state.tool.current_tool_mode = "pan_zoom"
-        if selected_action is not None:
-            self.select_tool(self.mode_for_action_name(selected_action.objectName()))
+        selected_mode = "pan_zoom"
+        if selected_action_name is not None:
+            selected_mode = self.mode_for_action_name(selected_action_name)
+        self.select_tool(selected_mode)
+        self._app_state.tool.current_tool_mode = selected_mode
 
     @classmethod
     def mode_for_action_name(cls, action_name: str) -> str:

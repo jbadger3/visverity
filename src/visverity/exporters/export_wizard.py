@@ -19,7 +19,7 @@ from PySide6.QtWidgets import (
 
 from visverity.exporters.coco import CocoExportWorker
 from visverity.exporters.export_controller import run_export_worker
-from visverity.app_state import AppState
+from visverity.state.app_state import AppState
 from visverity.services.runtime_jobs import JobRegistry
 
 

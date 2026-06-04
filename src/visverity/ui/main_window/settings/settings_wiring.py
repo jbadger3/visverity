@@ -5,7 +5,7 @@ from typing import Callable
 from PySide6.QtCore import QSettings, QTimer
 from PySide6.QtWidgets import QCheckBox, QMainWindow, QSlider
 
-from visverity.app_state import AppState
+from visverity.state.app_state import AppState
 from visverity.services.annotation_sync import UIRuntimeState
 from visverity.ui.main_window.toolbar.toolbar_controller import ToolbarController
 from visverity.ui.main_window.settings.settings_controller import SettingsController
@@ -125,19 +125,19 @@ def wire_display_settings_bindings(
     ui_state: UIRuntimeState,
     refresh_annotation_visibility: Callable[[], None],
 ) -> None:
-    toolbar_controller.samModelChanged.connect(
+    app_state.sam.modelChanged.connect(
         lambda model_name: settings_controller.save_setting(
             SettingKeys.sam_model,
             model_name,
         )
     )
-    toolbar_controller.samInputModeChanged.connect(
+    app_state.sam.inputModeChanged.connect(
         lambda mode_name: settings_controller.save_setting(
             SettingKeys.sam_input_mode,
             mode_name,
         )
     )
-    toolbar_controller.samPointLabelChanged.connect(
+    app_state.sam.pointLabelChanged.connect(
         lambda label_name: settings_controller.save_setting(
             SettingKeys.sam_point_label,
             label_name,
