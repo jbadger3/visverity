@@ -11,7 +11,7 @@ from PySide6.QtWidgets import (
     QPushButton,
 )
 
-from visverity.annotation import category_controller as category_controller_module
+from visverity.annotation.category_controller import CategoryController
 from visverity.annotation.annotation_workflow_controller import AnnotationWorkflowController
 from visverity.annotation.shared import AnnotationViewController
 from visverity.state.app_state import AppState
@@ -89,20 +89,23 @@ class AppServices:
     _annotation_sync: AnnotationSyncService = field(init=False, repr=False)
     _runtime_jobs: RuntimeJobsService = field(init=False, repr=False)
     _view_controller: AnnotationViewController | None = field(default=None, init=False, repr=False)
-    _annotation_view: Any | None = field(default=None, init=False, repr=False)
     _debug_trace_callback: Callable[[str], None] | None = field(default=None, init=False, repr=False)
     _refresh_category_hotkeys_callback: Callable[[], None] | None = field(default=None, init=False, repr=False)
-    _remove_category_button: QPushButton | None = field(default=None, init=False, repr=False)
-    _change_annotation_category_button: QPushButton | None = field(default=None, init=False, repr=False)
+    _category_controller: CategoryController | None = field(default=None, init=False, repr=False)
 
     def __post_init__(self) -> None:
         self._annotation_sync = AnnotationSyncService(
             window=self.window,
             app_state=self.app_state,
             debug_trace=self.debug_trace,
-            update_change_annotation_category_button_state=self.update_change_annotation_category_button_state,
+            update_change_annotation_category_button_state=self._update_change_annotation_category_button_state_proxy,
         )
         self._runtime_jobs = RuntimeJobsService(self._runtime.jobs)
+
+    def _update_change_annotation_category_button_state_proxy(self) -> None:
+        controller = self._category_controller
+        if controller is not None:
+            controller.update_change_annotation_category_button_state()
 
     def _wire_annotation_sync(self) -> None:
         self._annotation_sync.wire_runtime(
@@ -141,6 +144,7 @@ class AppServices:
     def bind_ui_buttons(
         self,
         *,
+        add_category_button: QPushButton | None = None,
         remove_category_button: QPushButton | None = None,
         change_annotation_category_button: QPushButton | None = None,
     ) -> None:
@@ -148,8 +152,11 @@ class AppServices:
 
         Runtime behavior callbacks should use these references and avoid window tree lookups.
         """
-        self._remove_category_button = remove_category_button
-        self._change_annotation_category_button = change_annotation_category_button
+        self.category_controller.bind_buttons(
+            add_button=add_category_button,
+            remove_button=remove_category_button,
+            change_annotation_category_button=change_annotation_category_button,
+        )
 
     def initialize(
         self,
@@ -214,25 +221,10 @@ class AppServices:
     def view_controller_or_none(self) -> AnnotationViewController | None:
         return self._view_controller
 
-    @property
-    def annotation_view(self) -> Any:
-        view = self._annotation_view
-        if view is None:
-            raise RuntimeError("Annotation view is not initialized")
-        return view
-
-    def annotation_view_or_none(self) -> Any | None:
-        return self._annotation_view
-
     def bind_annotation_view(self, annotation_view: Any) -> AnnotationViewController:
-        self._annotation_view = annotation_view
         controller = AnnotationViewController(annotation_view)
         self._view_controller = controller
         self._wire_annotation_sync()
-        set_presented_tool_mode = getattr(annotation_view, "set_presented_tool_mode", None)
-        if callable(set_presented_tool_mode):
-            controller.tool_mode_changed.connect(set_presented_tool_mode)
-            set_presented_tool_mode(str(controller.tool_mode))
         return controller
 
     def create_annotation_view_controller(self, annotation_view: Any) -> AnnotationViewController:
@@ -284,20 +276,6 @@ class AppServices:
     def update_selected_image(self, image_path: Path | None) -> None:
         self._annotation_sync.update_selected_image(image_path)
 
-    def set_categories_in_state(self, categories: list[dict[str, Any]]) -> None:
-        category_controller_module.set_categories_in_state(
-            self.window,
-            self.app_state,
-            categories,
-            categories_tableview_controller=self.categories_tableview_controller,
-            update_remove_category_button_state=self.update_remove_category_button_state,
-        )
-        self.refresh_category_hotkeys()
-
-    def apply_categories_and_refresh(self, categories: list[dict[str, Any]]) -> None:
-        self.set_categories_in_state(categories)
-        self.refresh_annotation_visibility()
-
     def set_modalities_in_state(self, modalities: list[str]) -> None:
         normalized_modalities = [
             modality.strip()
@@ -314,64 +292,6 @@ class AppServices:
             normalized_modalities,
             modality_visibility,
         )
-
-    def add_category(self) -> None:
-        category_controller_module.add_category(
-            self.window,
-            self.app_state,
-            apply_categories_and_refresh=self.apply_categories_and_refresh,
-            push_undo_command=self.undo_manager.push_command,
-        )
-
-    def remove_selected_category(self) -> None:
-        category_controller_module.remove_selected_category(
-            self.window,
-            self.app_state,
-            categories_tableview_controller=self.categories_tableview_controller,
-            apply_categories_and_refresh=self.apply_categories_and_refresh,
-            push_undo_command=self.undo_manager.push_command,
-        )
-
-    def update_remove_category_button_state(self) -> None:
-        category_controller_module.update_remove_category_button_state(
-            self.window,
-            self.app_state,
-            categories_tableview_controller=self.categories_tableview_controller,
-            remove_button=self._remove_category_button,
-        )
-
-    def update_change_annotation_category_button_state(self) -> None:
-        button = self._change_annotation_category_button
-        if button is None:
-            return
-        button.setEnabled(isinstance(self.app_state.selection.selected_annotation_key, str))
-
-    def on_category_visibility_changed(self, category_id: int, visible: bool) -> None:
-        category_controller_module.on_category_visibility_changed(
-            self.window,
-            self.app_state,
-            category_id,
-            visible,
-        )
-        self.refresh_annotation_visibility()
-
-    def on_category_color_changed(self, category_id: int, color_hex: str) -> None:
-        category_controller_module.on_category_color_changed(
-            self.window,
-            self.app_state,
-            category_id,
-            color_hex,
-        )
-        self.refresh_annotation_visibility()
-
-    def on_category_name_changed(self, category_id: int, name: str) -> None:
-        category_controller_module.on_category_name_changed(
-            self.window,
-            self.app_state,
-            category_id,
-            name,
-        )
-        self.refresh_annotation_visibility()
 
     def on_modality_visibility_changed(self, modality: str, visible: bool) -> None:
         self._annotation_sync.set_modality_visibility(modality, visible)
@@ -409,9 +329,9 @@ class AppServices:
         self._categories_tableview_controller = (
             main_window_wiring_module.create_categories_tableview_controller(
                 self.window,
-                on_visibility_changed=self.on_category_visibility_changed,
-                on_name_changed=self.on_category_name_changed,
-                on_color_changed=self.on_category_color_changed,
+                on_visibility_changed=self.category_controller.on_category_visibility_changed,
+                on_name_changed=self.category_controller.on_category_name_changed,
+                on_color_changed=self.category_controller.on_category_color_changed,
             )
         )
         self._modalities_tableview_controller = (
@@ -438,6 +358,21 @@ class AppServices:
         controller = self._categories_tableview_controller
         if controller is None:
             raise RuntimeError("Categories tableview controller is not initialized")
+        return controller
+
+    @property
+    def category_controller(self) -> CategoryController:
+        controller = self._category_controller
+        if controller is None:
+            controller = CategoryController(
+                self.window,
+                self.app_state,
+                categories_tableview_controller=self.categories_tableview_controller,
+                refresh_annotation_visibility=self.refresh_annotation_visibility,
+                refresh_category_hotkeys=self.refresh_category_hotkeys,
+                push_undo_command=lambda command: self.undo_manager.push_command(command),
+            )
+            self._category_controller = controller
         return controller
 
     def modalities_tableview_controller(self) -> ModalityTableViewController:

@@ -191,6 +191,7 @@ class _FakeToolbarController:
 
 class _FakeAppServices:
     latest: "_FakeAppServices | None" = None
+    category_wire_calls: list[tuple[Any, Any]] = []
 
     def __init__(
         self,
@@ -214,10 +215,6 @@ class _FakeAppServices:
         self.refresh_annotation_visibility = lambda *_args, **_kwargs: None
         self.refresh_category_hotkeys = lambda *_args, **_kwargs: None
         self.bind_ui_buttons = lambda **_kwargs: None
-        self.update_change_annotation_category_button_state = lambda: None
-        self.add_category = lambda *_args, **_kwargs: None
-        self.remove_selected_category = lambda *_args, **_kwargs: None
-        self.update_remove_category_button_state = lambda *_args, **_kwargs: None
         self.show_all_annotations = lambda *_args, **_kwargs: None
         self.hide_all_annotations = lambda *_args, **_kwargs: None
         self.on_overlay_annotation_clicked = lambda *_args, **_kwargs: None
@@ -238,7 +235,10 @@ class _FakeAppServices:
         self._sam_manager = _FakeSAMManager()
         self._annotation_workflow_controller: Any = None
         self._view_controller: Any = None
-        self._annotation_view: Any = None
+        self.category_controller = SimpleNamespace(
+            wire_category_buttons=lambda: _FakeAppServices.category_wire_calls.append(("wired",)),
+            update_change_annotation_category_button_state=lambda: None,
+        )
         _FakeAppServices.latest = self
 
     def _increment_clear_all_calls(self) -> None:
@@ -278,7 +278,6 @@ class _FakeAppServices:
         self.initialize_tableview_controllers_called += 1
 
     def bind_annotation_view(self, annotation_view: Any) -> Any:
-        self._annotation_view = annotation_view
         bbox_signal = _FakeSignal()
         polygon_signal = _FakeSignal()
         overlay_selected_signal = _FakeSignal()
@@ -312,9 +311,6 @@ class _FakeAppServices:
 
     def view_controller_or_none(self) -> Any:
         return self._view_controller
-
-    def annotation_view_or_none(self) -> Any:
-        return self._annotation_view
 
     def initialize(self, *, workflow_controller_factory: Any, undo_limit: int = 100) -> None:
         del undo_limit
@@ -364,7 +360,6 @@ def test_wire_application_initializes_services_and_bootstrap_wiring(monkeypatch)
     monkeypatch.setattr(app_module.main_window_wiring_module, "wire_sam_commit_shortcuts", lambda *args: calls["wire_sam_commit_shortcuts"].append(args))
     monkeypatch.setattr(app_module.main_window_wiring_module, "wire_annotation_delete_shortcuts", lambda *args: calls["wire_annotation_delete_shortcuts"].append(args))
     monkeypatch.setattr(app_module.main_window_wiring_module, "wire_annotation_buttons", lambda *args: calls["wire_annotation_buttons"].append(args))
-    monkeypatch.setattr(app_module.category_controller_module, "wire_category_buttons", lambda *args, **kwargs: calls["wire_category_buttons"].append(args))
     monkeypatch.setattr(app_module, "wire_category_hotkeys", lambda *args: calls["wire_category_hotkeys"].append(args))
     monkeypatch.setattr(app_module.main_window_wiring_module, "wire_reactive_state_bindings", lambda *args, **kwargs: calls["wire_reactive_state_bindings"].append(args))
     monkeypatch.setattr(app_module.settings_module, "wire_display_settings_bindings", lambda *args, **kwargs: calls["wire_display_settings_bindings"].append(args))
@@ -375,6 +370,7 @@ def test_wire_application_initializes_services_and_bootstrap_wiring(monkeypatch)
         SimpleNamespace(singleShot=lambda delay, callback: calls["singleShot"].append((delay, callback))),
     )
 
+    _FakeAppServices.category_wire_calls = []
     app_module._wire_application(app, window, app_state, recent_projects)
 
     services = _FakeAppServices.latest
@@ -397,7 +393,7 @@ def test_wire_application_initializes_services_and_bootstrap_wiring(monkeypatch)
     assert len(calls["wire_sam_commit_shortcuts"]) == 1
     assert len(calls["wire_annotation_delete_shortcuts"]) == 1
     assert len(calls["wire_annotation_buttons"]) == 1
-    assert len(calls["wire_category_buttons"]) == 1
+    assert len(_FakeAppServices.category_wire_calls) == 1
     assert len(calls["wire_category_hotkeys"]) == 1
     assert len(calls["wire_reactive_state_bindings"]) == 1
     assert len(calls["wire_display_settings_bindings"]) == 1

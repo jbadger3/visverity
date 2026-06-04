@@ -29,7 +29,7 @@ def _set_active_project(
     app_state.project.modality_visibility = {}
     app_state.project.is_dirty = False
     services.render_selected_image(None)
-    services.set_categories_in_state(project.categories)
+    services.category_controller.set_categories_in_state(project.categories)
     services.set_modalities_in_state(project.modalities)
     services.annotations_tableview_controller().clear()
 
@@ -189,7 +189,7 @@ def _close_active_project(
 
     # Reuse image-selection cleanup for annotation + SAM transient state.
     services.update_selected_image(None)
-    services.set_categories_in_state([])
+    services.category_controller.set_categories_in_state([])
     services.set_modalities_in_state([])
     services.annotations_tableview_controller().clear()
     services.image_tableview_controller().clear()
@@ -251,7 +251,7 @@ def wire_actions(
                 window,
                 app_state,
                 job_registry=services.job_registry,
-                set_categories_in_state=services.set_categories_in_state,
+                set_categories_in_state=services.category_controller.set_categories_in_state,
                 set_modalities_in_state=services.set_modalities_in_state,
                 image_list_controller=services.image_tableview_controller,
                 refresh_annotation_visibility=services.refresh_annotation_visibility,

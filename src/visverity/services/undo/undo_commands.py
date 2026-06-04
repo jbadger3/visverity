@@ -8,7 +8,6 @@ from typing import TYPE_CHECKING, Any, Callable
 from PySide6.QtGui import QUndoCommand
 
 if TYPE_CHECKING:
-    from PySide6.QtWidgets import QMainWindow
     from visverity.state.app_state import AppState
 
 
@@ -144,8 +143,6 @@ class UpdateAnnotationBBoxCommand(AnnotationCommand):
 
     def __init__(
         self,
-        window: QMainWindow,
-        app_state: AppState,
         annotation_key: str,
         old_bbox: tuple[float, float, float, float],
         new_bbox: tuple[float, float, float, float],
@@ -153,14 +150,14 @@ class UpdateAnnotationBBoxCommand(AnnotationCommand):
             [str, tuple[float, float, float, float]],
             bool,
         ],
+        merge_context: object | None = None,
     ):
         super().__init__(f"Adjust Annotation '{annotation_key}'")
-        self.window = window
-        self.app_state = app_state
         self.annotation_key = annotation_key
         self.old_bbox = old_bbox
         self.new_bbox = new_bbox
         self.on_apply = on_apply
+        self.merge_context = merge_context
 
     def id(self) -> int:
         return self.MERGE_ID
@@ -168,7 +165,7 @@ class UpdateAnnotationBBoxCommand(AnnotationCommand):
     def mergeWith(self, other: QUndoCommand) -> bool:
         if not isinstance(other, UpdateAnnotationBBoxCommand):
             return False
-        if self.window is not other.window:
+        if self.merge_context != other.merge_context:
             return False
         if self.annotation_key != other.annotation_key:
             return False
@@ -187,16 +184,12 @@ class UpdateAnnotationMaskCommand(AnnotationCommand):
 
     def __init__(
         self,
-        window: QMainWindow,
-        app_state: AppState,
         annotation_key: str,
         old_segmentation: dict[str, Any],
         new_segmentation: dict[str, Any],
         on_apply: Callable[[str, dict[str, Any]], bool],
     ):
         super().__init__(f"Edit Mask '{annotation_key}'")
-        self.window = window
-        self.app_state = app_state
         self.annotation_key = annotation_key
         self.old_segmentation = dict(old_segmentation)
         self.new_segmentation = dict(new_segmentation)
@@ -216,20 +209,18 @@ class UpdateAnnotationPolygonCommand(AnnotationCommand):
 
     def __init__(
         self,
-        window: QMainWindow,
-        app_state: AppState,
         annotation_key: str,
         old_polygons: list[list[tuple[float, float]]],
         new_polygons: list[list[tuple[float, float]]],
         on_apply: Callable[[str, list[list[tuple[float, float]]]], bool],
+        merge_context: object | None = None,
     ):
         super().__init__(f"Edit Polygon '{annotation_key}'")
-        self.window = window
-        self.app_state = app_state
         self.annotation_key = annotation_key
         self.old_polygons = copy.deepcopy(old_polygons)
         self.new_polygons = copy.deepcopy(new_polygons)
         self.on_apply = on_apply
+        self.merge_context = merge_context
 
     def id(self) -> int:
         return self.MERGE_ID
@@ -237,7 +228,7 @@ class UpdateAnnotationPolygonCommand(AnnotationCommand):
     def mergeWith(self, other: QUndoCommand) -> bool:
         if not isinstance(other, UpdateAnnotationPolygonCommand):
             return False
-        if self.window is not other.window:
+        if self.merge_context != other.merge_context:
             return False
         if self.annotation_key != other.annotation_key:
             return False
@@ -282,7 +273,6 @@ class AddCategoryCommand(CategoryCommand):
 
     def __init__(
         self,
-        window: QMainWindow,
         app_state: AppState,
         category: dict[str, Any],
         on_apply: Callable[[list[dict[str, Any]]], None],
@@ -290,14 +280,11 @@ class AddCategoryCommand(CategoryCommand):
         """Initialize add category command.
         
         Args:
-            window: The main window.
             app_state: The application state.
             category: The category dict to add.
             on_apply: Callback to apply category changes (typically _set_categories_in_state).
         """
         super().__init__(f"Add Category '{category.get('name', 'New Category')}'")
-        self.window = window
-        self.app_state = app_state
         self.category = category
         self.on_apply = on_apply
         # Store the state before this command
@@ -319,7 +306,6 @@ class RemoveCategoryCommand(CategoryCommand):
 
     def __init__(
         self,
-        window: QMainWindow,
         app_state: AppState,
         category_id: int,
         on_apply: Callable[[list[dict[str, Any]]], None],
@@ -327,7 +313,6 @@ class RemoveCategoryCommand(CategoryCommand):
         """Initialize remove category command.
         
         Args:
-            window: The main window.
             app_state: The application state.
             category_id: The ID of the category to remove.
             on_apply: Callback to apply category changes (typically _set_categories_in_state).
@@ -340,8 +325,6 @@ class RemoveCategoryCommand(CategoryCommand):
                 break
         
         super().__init__(f"Remove Category '{category_name}'")
-        self.window = window
-        self.app_state = app_state
         self.category_id = category_id
         self.on_apply = on_apply
         # Store the state before this command
@@ -365,21 +348,17 @@ class ReplaceImageAnnotationsCommand(AnnotationCommand):
 
     def __init__(
         self,
-        window: QMainWindow,
-        app_state: AppState,
         old_annotations: list[dict[str, Any]],
         new_annotations: list[dict[str, Any]],
         old_selected_key: str | None,
         new_selected_key: str | None,
         on_apply: Callable[
-            [QMainWindow, AppState, list[dict[str, Any]], str | None],
+            [list[dict[str, Any]], str | None],
             bool,
         ],
         description: str = "Update Annotations",
     ):
         super().__init__(description)
-        self.window = window
-        self.app_state = app_state
         self.old_annotations = copy.deepcopy(old_annotations)
         self.new_annotations = copy.deepcopy(new_annotations)
         self.old_selected_key = old_selected_key
@@ -404,20 +383,16 @@ class DeleteImageAnnotationsCommand(AnnotationCommand):
 
     def __init__(
         self,
-        window: QMainWindow,
-        app_state: AppState,
         removed_entries: list[tuple[int, dict[str, Any]]],
         old_selected_key: str | None,
         new_selected_key: str | None,
         on_apply: Callable[
-            [QMainWindow, AppState, list[tuple[int, dict[str, Any]]], str | None, bool],
+            [list[tuple[int, dict[str, Any]]], str | None, bool],
             bool,
         ],
         description: str = "Delete Annotation",
     ):
         super().__init__(description)
-        self.window = window
-        self.app_state = app_state
         self.removed_entries = [
             (int(index), copy.deepcopy(annotation))
             for index, annotation in sorted(removed_entries, key=lambda item: item[0])

@@ -108,6 +108,13 @@ class AnnotationWorkflowController:
             annotations=self._annotation_dicts(),
         )
 
+    def _undo_merge_context(self, annotation_key: str) -> tuple[str | None, str | None, str]:
+        project = self._app_state.project.current_project
+        project_path = str(project.path) if project is not None else None
+        image_path = self._app_state.selection.selected_image_path
+        image_path_text = str(image_path) if isinstance(image_path, Path) else None
+        return (project_path, image_path_text, annotation_key)
+
     def on_tool_mode_state_changed(self, mode_name: str) -> None:
         self._annotation_view_controller.set_tool_mode(mode_name)
 
@@ -170,8 +177,6 @@ class AnnotationWorkflowController:
         new_selected_key = annotation_visibility_key(bbox_annotation, len(new_annotations))
 
         command = ReplaceImageAnnotationsCommand(
-            self._window,
-            self._app_state,
             old_annotations,
             new_annotations,
             old_selected_key,
@@ -240,8 +245,6 @@ class AnnotationWorkflowController:
         new_selected_key = annotation_visibility_key(polygon_annotation, len(new_annotations))
 
         command = ReplaceImageAnnotationsCommand(
-            self._window,
-            self._app_state,
             old_annotations,
             new_annotations,
             old_selected_key,
@@ -500,8 +503,6 @@ class AnnotationWorkflowController:
             return
 
         command = UpdateAnnotationMaskCommand(
-            self._window,
-            self._app_state,
             annotation_key,
             dict(old_segmentation),
             new_segmentation,
@@ -519,12 +520,11 @@ class AnnotationWorkflowController:
             return
 
         command = UpdateAnnotationBBoxCommand(
-            self._window,
-            self._app_state,
             annotation_key,
             old_bbox,
             new_bbox,
             self.apply_annotation_bbox_change,
+            merge_context=self._undo_merge_context(annotation_key),
         )
         self._push_undo_command(command)
 
@@ -538,12 +538,11 @@ class AnnotationWorkflowController:
             return
 
         command = UpdateAnnotationPolygonCommand(
-            self._window,
-            self._app_state,
             annotation_key,
             old_polygons,
             new_polygons,
             self.apply_annotation_polygon_change,
+            merge_context=self._undo_merge_context(annotation_key),
         )
         self._push_undo_command(command)
 
@@ -644,8 +643,6 @@ class AnnotationWorkflowController:
         new_selected_key = annotation_visibility_key(new_annotation, len(new_annotations))
 
         command = ReplaceImageAnnotationsCommand(
-            self._window,
-            self._app_state,
             old_annotations,
             new_annotations,
             old_selected_key,
@@ -1065,8 +1062,6 @@ class AnnotationWorkflowController:
         selected_annotation_key = self._app_state.selection.selected_annotation_key
 
         command = ReplaceImageAnnotationsCommand(
-            self._window,
-            self._app_state,
             old_annotations,
             new_annotations,
             selected_annotation_key,
@@ -1149,8 +1144,6 @@ class AnnotationWorkflowController:
         self._app_state.sam.sam_current_score = None
 
         command = ReplaceImageAnnotationsCommand(
-            self._window,
-            self._app_state,
             old_annotations,
             new_annotations,
             old_selected_key,
@@ -1202,8 +1195,6 @@ class AnnotationWorkflowController:
             else f"Delete {removed_count} Annotations"
         )
         command = DeleteImageAnnotationsCommand(
-            self._window,
-            self._app_state,
             removed_entries,
             old_selected_key,
             new_selected_key,

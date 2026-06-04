@@ -211,49 +211,34 @@ def test_initialize_tableview_controllers_creates_and_stores_all_controllers(mon
     assert services.modalities_tableview_controller() is modalities_controller
     assert services.annotations_tableview_controller() is annotations_controller
     assert created["image"][1] is selection_callback
-    assert created["categories"][1]["on_visibility_changed"] == services.on_category_visibility_changed
-    assert created["categories"][1]["on_name_changed"] == services.on_category_name_changed
-    assert created["categories"][1]["on_color_changed"] == services.on_category_color_changed
+    assert created["categories"][1]["on_visibility_changed"] == services.category_controller.on_category_visibility_changed
+    assert created["categories"][1]["on_name_changed"] == services.category_controller.on_category_name_changed
+    assert created["categories"][1]["on_color_changed"] == services.category_controller.on_category_color_changed
     assert created["modalities"][1]["on_visibility_changed"] == services.on_modality_visibility_changed
     assert created["annotations"][1]["on_visibility_changed"] == services.annotation_sync.set_annotation_visibility
     assert created["annotations"][1]["on_selection_changed"] == services.annotation_sync.handle_annotation_selected
 
 
-def test_category_callbacks_update_state_through_category_controller_and_refresh(monkeypatch) -> None:
+def test_bind_ui_buttons_delegates_all_buttons_to_category_controller() -> None:
     services = _new_services()
-    refresh_calls: list[str] = []
-    calls: list[tuple[str, tuple[Any, ...]]] = []
-    monkeypatch.setattr(
-        app_services_module.AppServices,
-        "refresh_annotation_visibility",
-        lambda self, window=None, app_state=None: refresh_calls.append("refresh"),
-    )
-    monkeypatch.setattr(
-        app_services_module.category_controller_module,
-        "on_category_visibility_changed",
-        lambda *args: calls.append(("visibility", args)),
-    )
-    monkeypatch.setattr(
-        app_services_module.category_controller_module,
-        "on_category_name_changed",
-        lambda *args: calls.append(("name", args)),
-    )
-    monkeypatch.setattr(
-        app_services_module.category_controller_module,
-        "on_category_color_changed",
-        lambda *args: calls.append(("color", args)),
+    captured: dict[str, Any] = {}
+    services._category_controller = SimpleNamespace(
+        bind_buttons=lambda **kwargs: captured.update(kwargs),
     )
 
-    services.on_category_visibility_changed(3, False)
-    services.on_category_name_changed(3, "Vehicle")
-    services.on_category_color_changed(3, "#abcdef")
+    add_button = SimpleNamespace()
+    remove_button = SimpleNamespace()
+    change_button = SimpleNamespace()
 
-    assert calls == [
-        ("visibility", (services.window, services.app_state, 3, False)),
-        ("name", (services.window, services.app_state, 3, "Vehicle")),
-        ("color", (services.window, services.app_state, 3, "#abcdef")),
-    ]
-    assert refresh_calls == ["refresh", "refresh", "refresh"]
+    services.bind_ui_buttons(
+        add_category_button=add_button,
+        remove_category_button=remove_button,
+        change_annotation_category_button=change_button,
+    )
+
+    assert captured["add_button"] is add_button
+    assert captured["remove_button"] is remove_button
+    assert captured["change_annotation_category_button"] is change_button
 
 
 def test_overlay_click_selection_routes_to_annotations_tableview_controller() -> None:
@@ -274,60 +259,16 @@ def test_overlay_click_selection_routes_to_annotations_tableview_controller() ->
     ]
 
 
-def test_category_actions_pass_direct_service_methods_to_category_controller(monkeypatch) -> None:
+def test_update_change_annotation_category_button_state_proxy_delegates_when_controller_available() -> None:
     services = _new_services()
-    categories_controller = _Clearable("categories")
-    categories_controller.selected_category_id = lambda: 7
-    services._categories_tableview_controller = categories_controller
-    push_calls: list[Any] = []
-    services._undo_manager = SimpleNamespace(push_command=lambda command: push_calls.append(command))
-    captured: dict[str, Any] = {}
-
-    monkeypatch.setattr(
-        app_services_module.category_controller_module,
-        "add_category",
-        lambda window, app_state, **kwargs: captured.setdefault(
-            "add",
-            (window, app_state, kwargs),
-        ),
-    )
-    monkeypatch.setattr(
-        app_services_module.category_controller_module,
-        "remove_selected_category",
-        lambda window, app_state, **kwargs: captured.setdefault(
-            "remove",
-            (window, app_state, kwargs),
-        ),
-    )
-    monkeypatch.setattr(
-        app_services_module.category_controller_module,
-        "update_remove_category_button_state",
-        lambda window, app_state, **kwargs: captured.setdefault(
-            "update",
-            (window, app_state, kwargs),
-        ),
+    calls: list[str] = []
+    services._category_controller = SimpleNamespace(
+        update_change_annotation_category_button_state=lambda: calls.append("updated")
     )
 
-    services.add_category()
-    services.remove_selected_category()
-    services.update_remove_category_button_state()
+    services._update_change_annotation_category_button_state_proxy()
 
-    add_window, add_state, add_kwargs = captured["add"]
-    remove_window, remove_state, remove_kwargs = captured["remove"]
-    update_window, update_state, update_kwargs = captured["update"]
-    assert add_window is services.window
-    assert add_state is services.app_state
-    assert add_kwargs["apply_categories_and_refresh"] == services.apply_categories_and_refresh
-    assert add_kwargs["push_undo_command"] is services.undo_manager.push_command
-    assert remove_window is services.window
-    assert remove_state is services.app_state
-    assert remove_kwargs["categories_tableview_controller"] == services.categories_tableview_controller
-    assert remove_kwargs["apply_categories_and_refresh"] == services.apply_categories_and_refresh
-    assert remove_kwargs["push_undo_command"] is services.undo_manager.push_command
-    assert update_window is services.window
-    assert update_state is services.app_state
-    assert update_kwargs["categories_tableview_controller"] == services.categories_tableview_controller
-    assert update_kwargs["remove_button"] is None
+    assert calls == ["updated"]
 
 
 def test_clear_all_tableview_controllers_calls_clear_on_cached_controllers() -> None:

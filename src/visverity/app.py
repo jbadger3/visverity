@@ -14,7 +14,6 @@ from visverity.services.app_services import AppServices
 from visverity.annotation.annotation_workflow_controller import AnnotationWorkflowController
 from visverity.annotation.annotation_io_controller import AnnotationIOController
 from visverity.annotation.shared.annotation_view_controller import AnnotationViewController
-from visverity.annotation import category_controller as category_controller_module
 from visverity.projects import project_controller as project_controller_module
 from visverity.sam import SAMManager, SAM_MODEL_OPTIONS
 from visverity.ui.main_window.annotation_view.annotation_view import AnnotationView
@@ -85,7 +84,7 @@ def _initialize_services(
             categories_tableview_controller=services.categories_tableview_controller,
             annotations_tableview_controller=services.annotations_tableview_controller,
             coerce_sam_score=SAMManager._coerce_sam_score,
-            update_change_annotation_category_button_state=services.update_change_annotation_category_button_state,
+            update_change_annotation_category_button_state=services.category_controller.update_change_annotation_category_button_state,
             push_undo_command=lambda command: services.undo_manager.push_command(command),
             sam2_controller_getter=lambda: services.runtime.sam2_controller,
             annotation_cache=services.annotation_sync.annotation_cache,
@@ -106,6 +105,7 @@ def _wire_main_window_actions(
     sam_manager: SAMManager,
 ) -> None:
     services.bind_ui_buttons(
+        add_category_button=window.findChild(QPushButton, "addCategoryButton"),
         remove_category_button=window.findChild(QPushButton, "removeCategoryButton"),
         change_annotation_category_button=window.findChild(QPushButton, "changeAnnotationCategoryButton"),
     )
@@ -126,12 +126,7 @@ def _wire_main_window_actions(
     main_window_wiring_module.wire_sam_commit_shortcuts(window, annotation_workflow_controller)
     main_window_wiring_module.wire_annotation_delete_shortcuts(window, annotation_workflow_controller)
     main_window_wiring_module.wire_annotation_buttons(window, services, annotation_workflow_controller)
-    category_controller_module.wire_category_buttons(
-        window,
-        add_category=services.add_category,
-        remove_selected_category=services.remove_selected_category,
-        update_remove_category_button_state=services.update_remove_category_button_state,
-    )
+    services.category_controller.wire_category_buttons()
     wire_category_hotkeys(
         app,
         window,

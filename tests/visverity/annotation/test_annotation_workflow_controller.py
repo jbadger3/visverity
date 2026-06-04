@@ -29,6 +29,8 @@ from visverity.state.app_state import AppState
 from visverity.services.undo.undo_commands import (
     DeleteImageAnnotationsCommand,
     ReplaceImageAnnotationsCommand,
+    UpdateAnnotationBBoxCommand,
+    UpdateAnnotationPolygonCommand,
 )
 
 
@@ -404,6 +406,42 @@ def test_on_request_add_polygon_pushes_replace_command_for_valid_polygon() -> No
     assert new_annotation["area"] == 25.0
     assert new_annotation["image_id"] == 7
     assert new_annotation["segmentation"] == [[0.0, 0.0, 10.0, 0.0, 10.0, 5.0]]
+
+
+def test_on_request_update_bbox_geometry_pushes_mergeable_command_with_context_token() -> None:
+    app_state = AppState()
+    app_state.project.current_project = type("_Project", (), {"path": Path("/tmp/project.slproj")})()
+    app_state.selection.selected_image_path = Path("/tmp/image.png")
+    controller, _, services = _build_controller(app_state)
+
+    controller.on_request_update_bbox_geometry(
+        "id:3",
+        (10.0, 20.0, 30.0, 40.0),
+        (11.0, 20.0, 30.0, 40.0),
+    )
+
+    assert len(services.undo_manager.commands) == 1
+    command = services.undo_manager.commands[0]
+    assert isinstance(command, UpdateAnnotationBBoxCommand)
+    assert command.merge_context == ("/tmp/project.slproj", "/tmp/image.png", "id:3")
+
+
+def test_on_request_update_polygon_geometry_pushes_mergeable_command_with_context_token() -> None:
+    app_state = AppState()
+    app_state.project.current_project = type("_Project", (), {"path": Path("/tmp/project.slproj")})()
+    app_state.selection.selected_image_path = Path("/tmp/image.png")
+    controller, _, services = _build_controller(app_state)
+
+    controller.on_request_update_polygon_geometry(
+        "id:4",
+        [[(0.0, 0.0), (1.0, 0.0), (1.0, 1.0)]],
+        [[(0.0, 0.0), (2.0, 0.0), (2.0, 1.0)]],
+    )
+
+    assert len(services.undo_manager.commands) == 1
+    command = services.undo_manager.commands[0]
+    assert isinstance(command, UpdateAnnotationPolygonCommand)
+    assert command.merge_context == ("/tmp/project.slproj", "/tmp/image.png", "id:4")
 
 
 def test_render_selected_image_sets_loaded_pixmap() -> None:

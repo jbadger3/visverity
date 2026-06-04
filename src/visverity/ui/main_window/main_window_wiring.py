@@ -66,7 +66,7 @@ def wire_annotation_buttons(
     if change_category_button is not None:
         change_category_button.clicked.connect(workflow_controller.change_selected_annotation_category)
 
-    services.update_change_annotation_category_button_state()
+    services.category_controller.update_change_annotation_category_button_state()
 
 
 def wire_sam_commit_shortcuts(window: QMainWindow, workflow_controller: AnnotationWorkflowController) -> None:
