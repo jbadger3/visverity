@@ -1,4 +1,4 @@
-"""SAM2 model management, lifecycle, and inference coordination."""
+"""SAM model management, lifecycle, and inference coordination."""
 
 from __future__ import annotations
 
@@ -36,18 +36,19 @@ from visverity.app_support.install_python_packages import (
 from visverity.app_support.gpu_runtime import detect_linux_cuda_major_version
 from visverity.app_support.pyenv import ensure_path_visible_to_python
 from visverity.app_support.debug_trace import is_enabled as is_debug_trace_enabled
-from visverity.sam.sam2.sam2_controller import SAM2Controller
-from visverity.sam.sam2.sam2_models import SAM2_MODELS
+from visverity.sam.model_registry import MODEL_REGISTRY
+from visverity.sam.model_spec import ArtifactSpec, ModelSpec
+from visverity.sam.sam_controller import SamController
+from visverity.sam.sam2_controller import SAM2Controller
+from visverity.sam.sam3_controller import SAM3Controller
 from visverity.ui.dialogs import LicenseAgreementDialog
 
 
 # Constants
 SAM_MODEL_NO_SELECTION = "No model selected"
-SAM_MODEL_OPTIONS = (SAM_MODEL_NO_SELECTION, *(model["display_name"] for model in SAM2_MODELS.values()))
-SAM2_MODELS_BY_DISPLAY_NAME = {
-    model["display_name"]: model for model in SAM2_MODELS.values()
-}
-SETTINGS_ACCEPTED_SAM2_LICENSE = "licenses/accepted_sam2"
+SAM_MODEL_OPTIONS = (SAM_MODEL_NO_SELECTION, *(model.display_name for model in MODEL_REGISTRY))
+SAM_MODELS_BY_DISPLAY_NAME = {model.display_name: model for model in MODEL_REGISTRY}
+SAM_MODELS_BY_ID = {model.model_id: model for model in MODEL_REGISTRY}
 
 # Settings keys for saving state
 SETTINGS_SAM_MODEL = "tools/sam_model"
@@ -187,18 +188,63 @@ def _sam2_license_path() -> Path:
     return Path(__file__).resolve().parent.parent / "licensing" / "sam_2_license.txt"
 
 
+def _artifact_url(artifact: ArtifactSpec) -> str:
+    return str(artifact.url or "").strip()
+
+
+def _artifact_path(model_spec: ModelSpec, artifact: ArtifactSpec) -> Path:
+    artifact_url = _artifact_url(artifact)
+    artifact_name = Path(urlparse(artifact_url).path).name
+    if not artifact_name:
+        raise ValueError("Unable to determine artifact file name from model URL")
+    checkpoints_dir = app_paths.model_checkpoints_dir(model_spec.family)
+    return checkpoints_dir / artifact_name
+
+
+def _artifact_download_label(model_spec: ModelSpec, artifact: ArtifactSpec) -> str:
+    """Build a human-readable label for download progress messages."""
+    model_label = str(model_spec.display_name).strip()
+    if model_spec.family == "sam2":
+        model_label = model_label.replace(" Hiera", "")
+        if "(" in model_label:
+            model_label = model_label.split("(", 1)[0].strip()
+
+    artifact_label = artifact.artifact_id.replace("_", " ").strip()
+    if artifact.role == "encoder" and artifact.artifact_id == "encoder":
+        artifact_label = "Encoder"
+    elif artifact.role == "decoder" and artifact.artifact_id == "decoder":
+        artifact_label = "Decoder"
+    elif artifact.role == "config":
+        artifact_label = "Config"
+    elif artifact.role == "data":
+        artifact_label = artifact_label.title()
+    else:
+        artifact_label = artifact_label.title()
+
+    return f"{model_label} {artifact_label}".strip()
+
+
+def _model_loading_label(model_spec: ModelSpec) -> str:
+    """Build a compact label for the model loading dialog."""
+    label = str(model_spec.display_name).strip()
+    if "(" in label and label.endswith(")"):
+        label = label.rsplit("(", 1)[0].strip()
+    return label
+
+
 class _CheckpointDownloadWorker(QObject):
-    """Worker thread for downloading SAM2 checkpoint files."""
+    """Worker thread for downloading SAM model checkpoints."""
     
     progress = Signal(int, int, str)  # (downloaded, total, message)
     failed = Signal(str)
     finished = Signal(str)  # (path)
     canceled = Signal()
 
-    def __init__(self, url: str, target_path: Path) -> None:
+    def __init__(self, url: str, target_path: Path, display_label: str) -> None:
         super().__init__()
         self._url = url
         self._target_path = target_path
+        self._display_label = display_label
         self._cancel_requested = False
 
     @Slot()
@@ -206,6 +252,16 @@ class _CheckpointDownloadWorker(QObject):
         temp_path = self._target_path.with_suffix(f"{self._target_path.suffix}.part")
         downloaded = 0
         total = 0
+
+        def _format_progress_message(prefix: str) -> str:
+            downloaded_mb = downloaded / (1024 * 1024)
+            if total > 0:
+                total_mb = total / (1024 * 1024)
+                return (
+                    f"{prefix} {self._display_label}... "
+                    f"({downloaded_mb:.1f} MB / {total_mb:.1f} MB)"
+                )
+            return f"{prefix} {self._display_label}... ({downloaded_mb:.1f} MB downloaded)"
 
         try:
             self._target_path.parent.mkdir(parents=True, exist_ok=True)
@@ -238,10 +294,10 @@ class _CheckpointDownloadWorker(QObject):
                     self.progress.emit(
                         downloaded,
                         total,
-                        f"Resuming SAM2 checkpoint download... ({downloaded // (1024 * 1024)} MB)",
+                        _format_progress_message("Resuming"),
                     )
                 else:
-                    self.progress.emit(0, total, "Downloading SAM2 checkpoint...")
+                    self.progress.emit(0, total, _format_progress_message("Downloading"))
 
                 while True:
                     if self._cancel_requested:
@@ -256,7 +312,7 @@ class _CheckpointDownloadWorker(QObject):
                     self.progress.emit(
                         downloaded,
                         total,
-                        f"Downloading SAM2 checkpoint... ({downloaded // (1024 * 1024)} MB)",
+                        _format_progress_message("Downloading"),
                     )
 
             temp_path.replace(self._target_path)
@@ -275,14 +331,14 @@ class _CheckpointDownloadWorker(QObject):
 
 
 class _SAMModelInitWorker(QObject):
-    """Worker thread for initializing SAM2 model."""
+    """Worker thread for initializing a SAM model controller."""
     
     finished = Signal()
     failed = Signal(str)
     canceled = Signal()
     status = Signal(str)
 
-    def __init__(self, controller: SAM2Controller) -> None:
+    def __init__(self, controller: SamController) -> None:
         super().__init__()
         self._controller = controller
         self._cancel_event = threading.Event()
@@ -319,7 +375,7 @@ class _SAMModelInitWorker(QObject):
 
 
 class SAMManager(QObject):
-    """Manages SAM2 model lifecycle: selection, licensing, downloads, async initialization."""
+    """Manages SAM model lifecycle: selection, licensing, downloads, async initialization."""
 
     model_ready = Signal(str)  # model_name
     model_loading = Signal(str)  # model_name
@@ -331,7 +387,7 @@ class SAMManager(QObject):
         app_state: AppState,
         parent: QObject | None = None,
         *,
-        set_runtime_sam_state: Callable[[QMainWindow, SAM2Controller | None, bool], None] | None = None,
+        set_runtime_sam_state: Callable[[QMainWindow, SamController | None, bool], None] | None = None,
     ) -> None:
         """Initialize SAM manager.
 
@@ -341,7 +397,8 @@ class SAMManager(QObject):
         """
         super().__init__(parent)
         self._app_state = app_state
-        self._current_controller: SAM2Controller | None = None
+        self._current_controller: SamController | None = None
+        self._loaded_model_id: str | None = None
         self._is_loading = False
         self._load_thread: QThread | None = None
         self._load_worker: _SAMModelInitWorker | None = None
@@ -353,7 +410,7 @@ class SAMManager(QObject):
     def _set_runtime_state(
         self,
         window: QMainWindow,
-        controller: SAM2Controller | None,
+        controller: SamController | None,
         loading: bool,
     ) -> None:
         callback = self._set_runtime_sam_state
@@ -372,8 +429,8 @@ class SAMManager(QObject):
         """Check if a model is currently loading."""
         return self._is_loading
 
-    def get_model(self) -> SAM2Controller | None:
-        """Get the current SAM2 controller, or None if not ready."""
+    def get_model(self) -> SamController | None:
+        """Get the current SAM controller, or None if not ready."""
         return self._current_controller if self.is_model_ready() else None
 
     def select_model(self, window: QMainWindow, model_name: str) -> bool:
@@ -391,33 +448,36 @@ class SAMManager(QObject):
         if model_name == SAM_MODEL_NO_SELECTION:
             return self._select_no_model()
 
-        model_config = SAM2_MODELS_BY_DISPLAY_NAME.get(model_name)
-        if model_config is None:
-            QMessageBox.warning(window, "SAM", f"Unknown SAM 2 model selection: {model_name}")
+        model_spec = SAM_MODELS_BY_DISPLAY_NAME.get(model_name)
+        if model_spec is None:
+            QMessageBox.warning(window, "SAM", f"Unknown SAM model selection: {model_name}")
             return False
 
-        if not self._ensure_license_accepted(window):
+        if not self._ensure_license_accepted(window, model_spec):
             return False
 
-        if self._is_model_already_loaded(model_name, model_config):
+        if self._is_model_already_loaded(model_spec):
             return True
 
-        onnx_paths = self._ensure_onnx_files_available(window, model_config)
-        if onnx_paths is None:
+        artifact_paths = self._ensure_model_artifacts_available(window, model_spec)
+        if artifact_paths is None:
             return False
 
-        encoder_path, decoder_path = onnx_paths
-        controller = SAM2Controller(
-            config=str(model_config.get("config", model_name)),
-            encoder_checkpoint_path=encoder_path,
-            decoder_checkpoint_path=decoder_path,
-        )
+        controller = self._build_controller(model_spec, artifact_paths)
+        if controller is None:
+            QMessageBox.warning(
+                window,
+                "SAM",
+                f"Model family '{model_spec.family}' is not wired to a runtime controller yet.",
+            )
+            return False
 
         self._current_controller = None
+        self._loaded_model_id = None
         self._is_loading = True
         self._app_state.sam.sam_model = model_name
         self.model_loading.emit(model_name)
-        self._start_init_async(window, controller, model_name)
+        self._start_init_async(window, controller, model_spec)
         return True
 
     def ensure_selected_model_ready(self, window: QMainWindow) -> bool:
@@ -492,6 +552,23 @@ class SAMManager(QObject):
         if self._current_controller is not None:
             self._current_controller.clear_prompts()
 
+    def submit_text_prompt(self, prompt_text: str) -> None:
+        """Store a SAM text prompt and rerun inference when current prompts allow it."""
+        if not self.is_model_ready():
+            return
+
+        controller = self._current_controller
+        if controller is None or controller.model is None:
+            return
+
+        self._app_state.sam.sam_prompt = str(prompt_text)
+        try:
+            controller.set_text_prompt(self._app_state.sam.sam_prompt)
+        except Exception:
+            return
+
+        self._run_inference_with_current_state(controller, error_context="submit_text_prompt")
+
     def add_point_prompt(self, x: float, y: float, label: str) -> None:
         """Add a point prompt and run SAM inference, updating SAMState reactively.
         
@@ -523,28 +600,7 @@ class SAMManager(QObject):
         self._app_state.sam.sam_point_prompts = prompts
         
         # Prepare image and run inference
-        image = QImage(str(self._app_state.selection.selected_image_path))
-        image_array = self._qimage_to_rgb_array(image)
-        if image_array is None:
-            return
-        
-        try:
-            _debug_trace(_describe_debug_value("sam_image_array", image_array))
-            controller.set_current_image(image_array)
-            prediction = controller.perform_inference()
-        except Exception:
-            _debug_trace(f"SAM inference exception in add_point_prompt")
-            return
-        
-        # Extract best mask and update SAMState reactively
-        best_mask, best_score = self._extract_best_mask_from_prediction(prediction)
-        if best_mask is None or best_mask.ndim != 2 or not np.any(best_mask > 0):
-            self._app_state.sam.sam_current_mask = None
-            self._app_state.sam.sam_current_score = None
-            return
-        
-        self._app_state.sam.sam_current_mask = np.array(best_mask, dtype=np.uint8, copy=True)
-        self._app_state.sam.sam_current_score = self._coerce_sam_score(best_score)
+        self._run_inference_with_current_state(controller, error_context="add_point_prompt")
 
     def add_box_prompt(self, x0: float, y0: float, x1: float, y1: float) -> None:
         """Add a box prompt and run SAM inference, updating SAMState reactively.
@@ -574,28 +630,7 @@ class SAMManager(QObject):
         self._app_state.sam.sam_box_prompt = box_prompt
         
         # Prepare image and run inference
-        image = QImage(str(self._app_state.selection.selected_image_path))
-        image_array = self._qimage_to_rgb_array(image)
-        if image_array is None:
-            return
-        
-        try:
-            _debug_trace(_describe_debug_value("sam_image_array", image_array))
-            controller.set_current_image(image_array)
-            prediction = controller.perform_inference()
-        except Exception:
-            _debug_trace(f"SAM inference exception in add_box_prompt")
-            return
-        
-        # Extract best mask and update SAMState reactively
-        best_mask, best_score = self._extract_best_mask_from_prediction(prediction)
-        if best_mask is None or best_mask.ndim != 2 or not np.any(best_mask > 0):
-            self._app_state.sam.sam_current_mask = None
-            self._app_state.sam.sam_current_score = None
-            return
-        
-        self._app_state.sam.sam_current_mask = np.array(best_mask, dtype=np.uint8, copy=True)
-        self._app_state.sam.sam_current_score = self._coerce_sam_score(best_score)
+        self._run_inference_with_current_state(controller, error_context="add_box_prompt")
 
     # Private methods
 
@@ -618,6 +653,35 @@ class SAMManager(QObject):
             return None
         array = array.reshape((height, row_stride))
         return np.array(array[:, : width * 3].reshape((height, width, 3)), dtype=np.uint8, copy=True)
+
+    def _run_inference_with_current_state(self, controller: SamController, *, error_context: str) -> None:
+        selected_image_path = self._app_state.selection.selected_image_path
+        if selected_image_path is None:
+            return
+
+        image = QImage(str(selected_image_path))
+        image_array = self._qimage_to_rgb_array(image)
+        if image_array is None:
+            return
+
+        try:
+            controller.set_text_prompt(self._app_state.sam.sam_prompt)
+            _debug_trace(_describe_debug_value("sam_image_array", image_array))
+            controller.set_current_image(image_array)
+            prediction = controller.perform_inference()
+        except Exception as e:
+            _debug_trace(f"SAM inference exception in {error_context} {e!r}")
+            QMessageBox.critical(None, "SAM Inference Error", str(e))
+            return
+
+        best_mask, best_score = self._extract_best_mask_from_prediction(prediction)
+        if best_mask is None or best_mask.ndim != 2 or not np.any(best_mask > 0):
+            self._app_state.sam.sam_current_mask = None
+            self._app_state.sam.sam_current_score = None
+            return
+
+        self._app_state.sam.sam_current_mask = np.array(best_mask, dtype=np.uint8, copy=True)
+        self._app_state.sam.sam_current_score = self._coerce_sam_score(best_score)
 
     @staticmethod
     def _coerce_sam_score(value: Any) -> float | None:
@@ -673,12 +737,15 @@ class SAMManager(QObject):
                 if score_array.size > 0:
                     best_score = SAMManager._coerce_sam_score(score_array[0])
         elif masks_array.ndim == 3:
+            if masks_array.shape[0] == 0:
+                _debug_trace("_extract_best_mask_from_prediction empty_mask_candidates")
+                return (None, None)
             best_index = 0
             score_array: np.ndarray | None = None
             if scores is not None:
                 score_array = np.asarray(scores).reshape(-1)
                 _debug_trace(_describe_debug_value("score_array", score_array))
-                if score_array.size == masks_array.shape[0]:
+                if score_array.size > 0 and score_array.size == masks_array.shape[0]:
                     best_index = int(np.argmax(score_array))
             if score_array is not None and score_array.size > best_index:
                 best_score = SAMManager._coerce_sam_score(score_array[best_index])
@@ -696,53 +763,46 @@ class SAMManager(QObject):
     def _select_no_model(self) -> bool:
         """Deselect the current model."""
         self._current_controller = None
+        self._loaded_model_id = None
         self._is_loading = False
         self._app_state.sam.sam_model = SAM_MODEL_NO_SELECTION
         return True
 
-    def _is_model_already_loaded(self, model_name: str, model_config: dict[str, Any]) -> bool:
+    def _is_model_already_loaded(self, model_spec: ModelSpec) -> bool:
         """Check if the requested model is already loaded and ready."""
         if self._current_controller is None or self._current_controller.model is None:
             return False
 
-        expected_encoder_path = _sam2_onnx_path(model_config, "onnx_encoder_url")
-        expected_decoder_path = _sam2_onnx_path(model_config, "onnx_decoder_url")
-        model_runtime_config = str(model_config.get("config", model_name))
+        return self._loaded_model_id == model_spec.model_id
 
-        return (
-            self._current_controller.config == model_runtime_config
-            and self._current_controller.encoder_checkpoint_path == expected_encoder_path
-            and self._current_controller.decoder_checkpoint_path == expected_decoder_path
-        )
-
-    def _ensure_license_accepted(self, window: QMainWindow) -> bool:
-        """Ensure SAM2 license has been accepted by user."""
+    def _ensure_license_accepted(self, window: QMainWindow, model_spec: ModelSpec) -> bool:
+        """Ensure required SAM model license has been accepted by user."""
         from PySide6.QtCore import QSettings
 
         settings = QSettings()
-        if settings.value(SETTINGS_ACCEPTED_SAM2_LICENSE, False, type=bool):
+        if settings.value(model_spec.license.settings_key, False, type=bool):
             return True
 
-        self._show_license_intro_dialog(window)
+        self._show_license_intro_dialog(window, model_spec)
 
         accepted = self._show_license_agreement_dialog(
             window,
-            "SAM2 License Agreement",
-            _sam2_license_path(),
+            f"{model_spec.display_name} License Agreement",
+            model_spec.license.license_path,
         )
         if accepted:
-            settings.setValue(SETTINGS_ACCEPTED_SAM2_LICENSE, True)
+            settings.setValue(model_spec.license.settings_key, True)
 
         return accepted
 
     @staticmethod
-    def _show_license_intro_dialog(window: QMainWindow) -> None:
+    def _show_license_intro_dialog(window: QMainWindow, model_spec: ModelSpec) -> None:
         """Show introductory license dialog."""
         dialog = QMessageBox(window)
-        dialog.setWindowTitle("SAM2 License")
+        dialog.setWindowTitle(f"{model_spec.display_name} License")
         dialog.setIcon(QMessageBox.Icon.Information)
         dialog.setText(
-            "To use the Segment Anything 2 Models you must first agree to the SAM2 license."
+            f"To use {model_spec.display_name} you must first agree to its license."
         )
         dialog.setStandardButtons(QMessageBox.StandardButton.NoButton)
         continue_button = dialog.addButton("Continue", QMessageBox.ButtonRole.AcceptRole)
@@ -763,51 +823,44 @@ class SAMManager(QObject):
         dialog = LicenseAgreementDialog(title, license_text, parent=window)
         return dialog.exec() == dialog.DialogCode.Accepted
 
-    def _ensure_onnx_files_available(
-        self, window: QMainWindow, model_config: dict[str, Any]
-    ) -> tuple[Path, Path] | None:
-        """Ensure both encoder and decoder ONNX files are available."""
-        encoder_path = self._ensure_onnx_file_available(
-            window,
-            model_config,
-            url_key="onnx_encoder_url",
-            display_label="SAM2 encoder ONNX",
-        )
-        if encoder_path is None:
-            return None
-
-        decoder_path = self._ensure_onnx_file_available(
-            window,
-            model_config,
-            url_key="onnx_decoder_url",
-            display_label="SAM2 decoder ONNX",
-        )
-        if decoder_path is None:
-            return None
-
-        return encoder_path, decoder_path
+    def _ensure_model_artifacts_available(
+        self, window: QMainWindow, model_spec: ModelSpec
+    ) -> dict[str, Path] | None:
+        """Ensure all model artifacts are available locally."""
+        artifact_paths: dict[str, Path] = {}
+        for artifact in model_spec.artifacts:
+            artifact_path = self._ensure_artifact_available(window, model_spec, artifact)
+            if artifact_path is None:
+                return None
+            artifact_paths[artifact.artifact_id] = artifact_path
+        return artifact_paths
 
     @staticmethod
-    def _ensure_onnx_file_available(
+    def _ensure_artifact_available(
         window: QMainWindow,
-        model_config: dict[str, Any],
-        url_key: str,
-        display_label: str,
+        model_spec: ModelSpec,
+        artifact: ArtifactSpec,
     ) -> Path | None:
-        """Ensure a single ONNX file is available, downloading if necessary."""
-        onnx_path = _sam2_onnx_path(model_config, url_key)
-        if onnx_path.exists():
-            return onnx_path
+        """Ensure a single model artifact is available, downloading if necessary."""
+        artifact_path = _artifact_path(model_spec, artifact)
+        if artifact_path.exists():
+            return artifact_path
 
-        onnx_url = _sam2_model_url(model_config, url_key)
-        if not onnx_url:
-            QMessageBox.critical(window, "SAM", f"Model {display_label} URL is missing.")
+        artifact_url = _artifact_url(artifact)
+        if not artifact_url:
+            QMessageBox.critical(
+                window,
+                "SAM",
+                f"Model artifact URL is missing: {model_spec.display_name} / {artifact.artifact_id}",
+            )
             return None
+
+        display_label = f"{model_spec.display_name} {artifact.artifact_id}"
 
         progress_dialog = QProgressDialog(
             f"Preparing {display_label} download...", "Cancel", 0, 0, window
         )
-        progress_dialog.setWindowTitle("SAM2 Model Download")
+        progress_dialog.setWindowTitle("SAM Model Download")
         progress_dialog.setWindowModality(__import__('PySide6.QtCore', fromlist=['Qt']).Qt.WindowModality.WindowModal)
         progress_dialog.setAutoClose(False)
         progress_dialog.setAutoReset(False)
@@ -815,7 +868,7 @@ class SAMManager(QObject):
         progress_dialog.setValue(0)
 
         thread = QThread(window)
-        worker = _CheckpointDownloadWorker(onnx_url, onnx_path)
+        worker = _CheckpointDownloadWorker(artifact_url, artifact_path, _artifact_download_label(model_spec, artifact))
         worker.moveToThread(thread)
         loop = QEventLoop(window)
 
@@ -885,10 +938,61 @@ class SAMManager(QObject):
         downloaded = result["path"]
         return Path(downloaded) if isinstance(downloaded, str) and downloaded else None
 
+    def _build_controller(
+        self,
+        model_spec: ModelSpec,
+        artifact_paths: dict[str, Path],
+    ) -> SamController | None:
+        """Create a runtime controller for a model spec when supported."""
+        if model_spec.family == "sam2":
+            encoder_path = artifact_paths.get("encoder")
+            decoder_path = artifact_paths.get("decoder")
+            if encoder_path is None or decoder_path is None:
+                return None
+
+            return SAM2Controller(
+                config=model_spec.model_id,
+                encoder_checkpoint_path=encoder_path,
+                decoder_checkpoint_path=decoder_path,
+            )
+
+        if model_spec.family == "sam3":
+            config_path = artifact_paths.get("config")
+            image_encoder_path = artifact_paths.get("image_encoder")
+            image_encoder_data_path = artifact_paths.get("image_encoder_data")
+            language_encoder_path = artifact_paths.get("language_encoder")
+            language_encoder_data_path = artifact_paths.get("language_encoder_data")
+            decoder_path = artifact_paths.get("decoder")
+            decoder_data_path = artifact_paths.get("decoder_data")
+
+            if (
+                config_path is None
+                or image_encoder_path is None
+                or image_encoder_data_path is None
+                or language_encoder_path is None
+                or language_encoder_data_path is None
+                or decoder_path is None
+                or decoder_data_path is None
+            ):
+                return None
+
+            return SAM3Controller(
+                config_path=config_path,
+                image_encoder_checkpoint_path=image_encoder_path,
+                image_encoder_data_path=image_encoder_data_path,
+                language_encoder_checkpoint_path=language_encoder_path,
+                language_encoder_data_path=language_encoder_data_path,
+                decoder_checkpoint_path=decoder_path,
+                decoder_data_path=decoder_data_path,
+            )
+
+        return None
+
     def _start_init_async(
-        self, window: QMainWindow, controller: SAM2Controller, model_name: str
+        self, window: QMainWindow, controller: SamController, model_spec: ModelSpec
     ) -> None:
         """Start async model initialization in background thread."""
+        model_name = _model_loading_label(model_spec)
         progress_dialog = QProgressDialog(
             f"Loading SAM model: {model_name}…", "Cancel", 0, 0, window
         )
@@ -911,6 +1015,7 @@ class SAMManager(QObject):
             @Slot()
             def on_finished(inner_self) -> None:
                 self._current_controller = controller
+                self._loaded_model_id = model_spec.model_id
                 self._is_loading = False
                 self._set_runtime_state(window, controller, False)
                 progress_dialog.close()
@@ -923,6 +1028,7 @@ class SAMManager(QObject):
             @Slot()
             def on_canceled(inner_self) -> None:
                 self._current_controller = None
+                self._loaded_model_id = None
                 self._is_loading = False
                 self._set_runtime_state(window, None, False)
                 progress_dialog.close()
@@ -935,6 +1041,7 @@ class SAMManager(QObject):
             @Slot(str)
             def on_failed(inner_self, error_msg: str) -> None:
                 self._current_controller = None
+                self._loaded_model_id = None
                 self._is_loading = False
                 self._set_runtime_state(window, None, False)
                 progress_dialog.close()

@@ -27,7 +27,7 @@ from visverity.annotation.shared.category_helpers import category_id_value, cate
 from visverity.annotation.shared.annotation_view_controller import AnnotationViewController
 from visverity.annotation.annotation_io_controller import AnnotationIOController
 from visverity.state.app_state import AppState
-from visverity.sam.sam2.sam2_controller import SAM2Controller
+from visverity.sam.sam2_controller import SAM2Controller
 from visverity.services.annotation_sync import AnnotationSyncService
 from visverity.services.undo.undo_commands import (
     UpdateAnnotationBBoxCommand,

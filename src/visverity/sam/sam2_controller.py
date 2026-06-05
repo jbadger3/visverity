@@ -106,6 +106,9 @@ def _preload_ort_gpu_libraries(ort: Any) -> None:
 
 
 class SAM2Controller:
+    _IMAGENET_MEAN = np.array([0.485, 0.456, 0.406], dtype=np.float32)
+    _IMAGENET_STD = np.array([0.229, 0.224, 0.225], dtype=np.float32)
+
     def __init__(self, config: str, encoder_checkpoint_path: Path, decoder_checkpoint_path: Path) -> None:
         self.config = config
         self.encoder_checkpoint_path = encoder_checkpoint_path
@@ -114,7 +117,8 @@ class SAM2Controller:
         self.decoder_model: Any | None = None
         # Backward-compatible alias used by app-level readiness checks.
         self.model: Any | None = None
-        self.current_image: Any | None = None
+        self.current_image: np.ndarray | None = None
+        self._encoder_outputs: dict[str, np.ndarray] | None = None
         self.point_prompts: list[PointPrompt] = []
         self.point_prompt_labels: list[PointLabel] = []
         self.box_prompts: list[BoxPrompt] = []
@@ -178,10 +182,12 @@ class SAM2Controller:
             self.encoder_model = _create_session(self.encoder_checkpoint_path, "encoder")
             self.decoder_model = _create_session(self.decoder_checkpoint_path, "decoder")
             self.model = self.decoder_model
+            self._encoder_outputs = None
         except Exception:
             self.encoder_model = None
             self.decoder_model = None
             self.model = None
+            self._encoder_outputs = None
             raise
 
         return self.encoder_model is not None and self.decoder_model is not None
@@ -208,8 +214,13 @@ class SAM2Controller:
         self.clear_point_prompts()
         self.clear_box_prompts()
 
-    def set_current_image(self, image: Any) -> None:
+    def set_text_prompt(self, prompt: str) -> None:
+        # SAM2 ONNX runtime path currently ignores text prompts.
+        del prompt
+
+    def set_current_image(self, image: np.ndarray) -> None:
         self.current_image = image
+        self._encoder_outputs = None
         self._original_image_height: int = 0
         self._original_image_width: int = 0
         self._preprocess_scale: float = 1.0
@@ -217,6 +228,9 @@ class SAM2Controller:
         self._preprocess_pad_y: int = 0
         self._preprocess_resized_height: int = 0
         self._preprocess_resized_width: int = 0
+
+        if self.encoder_model is not None:
+            self._encoder_outputs = self._run_encoder()
 
     # SAM2 encoder expects images resized to this square side length.
     _ENCODER_IMAGE_SIZE: int = 1024
@@ -269,12 +283,22 @@ class SAM2Controller:
         letterboxed = np.zeros((encoder_size, encoder_size, 3), dtype=np.float32)
         letterboxed[pad_y : pad_y + resized_h, pad_x : pad_x + resized_w] = resized
 
-        # Normalize to [0, 1] and convert HWC -> NCHW [1, 3, H, W].
+        # Normalize using ImageNet mean/std and convert HWC -> NCHW [1, 3, H, W].
         letterboxed /= 255.0
+        letterboxed = (letterboxed - self._IMAGENET_MEAN) / self._IMAGENET_STD
         encoder_input = np.expand_dims(np.transpose(letterboxed, (2, 0, 1)), axis=0)
         _debug_trace(_describe_debug_value("encoder_input", encoder_input))
 
-        encoder_outputs_raw = self.encoder_model.run(None, {"image": encoder_input})
+        try:
+            encoder_outputs_raw = self.encoder_model.run(None, {"image": encoder_input})
+        except Exception as exc:
+            _debug_trace(f"_run_encoder ONNX Runtime exception {type(exc).__name__}: {exc}")
+            _debug_trace(traceback.format_exc().rstrip())
+            raise RuntimeError(
+                "SAM2 encoder inference failed while running ONNX Runtime.\n"
+                f"checkpoint={self.encoder_checkpoint_path}\n"
+                f"error={type(exc).__name__}: {exc}"
+            ) from exc
         encoder_output_names = [output_meta.name for output_meta in self.encoder_model.get_outputs()]
         encoder_outputs = {
             name: encoder_outputs_raw[index]
@@ -478,7 +502,10 @@ class SAM2Controller:
                 f"points={len(self.point_prompts)} point_labels={self.point_prompt_labels!r} "
                 f"boxes={len(self.box_prompts)}"
             )
-            encoder_outputs = self._run_encoder()
+            encoder_outputs = self._encoder_outputs
+            if encoder_outputs is None:
+                encoder_outputs = self._run_encoder()
+                self._encoder_outputs = encoder_outputs
             inputs = self._build_decoder_inputs(encoder_outputs)
             session_outputs = self.decoder_model.run(None, inputs)
             _debug_trace(_describe_debug_value("session_outputs", session_outputs))

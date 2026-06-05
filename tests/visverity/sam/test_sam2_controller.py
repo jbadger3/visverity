@@ -1,0 +1,160 @@
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import pytest
+
+from visverity.sam.sam2_controller import SAM2Controller
+
+
+class _FakeOutputMeta:
+    def __init__(self, name: str) -> None:
+        self.name = name
+
+
+class _FakeDecoderSession:
+    def __init__(self, outputs: list[np.ndarray], output_names: list[str]) -> None:
+        self._outputs = outputs
+        self._output_names = output_names
+        self.inputs_received: dict[str, np.ndarray] | None = None
+
+    def run(self, _unused: Any, inputs: dict[str, np.ndarray]) -> list[np.ndarray]:
+        self.inputs_received = inputs
+        return self._outputs
+
+    def get_outputs(self) -> list[_FakeOutputMeta]:
+        return [_FakeOutputMeta(name) for name in self._output_names]
+
+
+
+def _new_controller() -> SAM2Controller:
+    return SAM2Controller(
+        config="sam2_test",
+        encoder_checkpoint_path=Path("/tmp/encoder.onnx"),
+        decoder_checkpoint_path=Path("/tmp/decoder.onnx"),
+    )
+
+
+def test_prompt_helpers_add_and_clear() -> None:
+    controller = _new_controller()
+
+    controller.add_point_prompt((10.0, 20.0), "pos")
+    controller.add_point_prompt((20.0, 30.0), "neg")
+    controller.add_box_prompt((1.0, 2.0, 3.0, 4.0))
+
+    assert controller.point_prompts == [(10.0, 20.0), (20.0, 30.0)]
+    assert controller.point_prompt_labels == ["pos", "neg"]
+    assert controller.box_prompts == [(1.0, 2.0, 3.0, 4.0)]
+
+    controller.clear_prompts()
+    assert controller.point_prompts == []
+    assert controller.point_prompt_labels == []
+    assert controller.box_prompts == []
+
+
+def test_add_point_prompt_rejects_unknown_label() -> None:
+    controller = _new_controller()
+
+    with pytest.raises(ValueError, match="Point prompt label"):
+        controller.add_point_prompt((10.0, 20.0), "maybe")
+
+
+def test_set_model_returns_none_when_config_and_paths_are_unchanged() -> None:
+    controller = _new_controller()
+    result = controller.set_model("sam2_test", Path("/tmp/encoder.onnx"), Path("/tmp/decoder.onnx"))
+    assert result is None
+
+
+def test_build_decoder_inputs_includes_points_and_latest_box() -> None:
+    controller = _new_controller()
+    controller.decoder_model = object()
+    controller.set_current_image(np.zeros((16, 32, 3), dtype=np.uint8))
+    controller._preprocess_scale = 2.0
+    controller._preprocess_pad_x = 3
+    controller._preprocess_pad_y = 5
+
+    controller.add_point_prompt((10.0, 20.0), "pos")
+    controller.add_point_prompt((11.0, 21.0), "neg")
+    controller.add_box_prompt((1.0, 2.0, 3.0, 4.0))
+
+    encoder_outputs = {
+        "image_embed": np.zeros((1, 256, 64, 64), dtype=np.float32),
+        "high_res_feats_0": np.zeros((1, 32, 256, 256), dtype=np.float32),
+        "high_res_feats_1": np.zeros((1, 64, 128, 128), dtype=np.float32),
+    }
+
+    inputs = controller._build_decoder_inputs(encoder_outputs)
+
+    assert tuple(inputs["point_coords"].shape) == (1, 4, 2)
+    assert tuple(inputs["point_labels"].shape) == (1, 4)
+    # point labels (pos/neg) then box corner labels (2,3)
+    assert np.array_equal(inputs["point_labels"], np.array([[1.0, 0.0, 2.0, 3.0]], dtype=np.float32))
+
+
+def test_select_decoder_output_prefers_exact_name() -> None:
+    controller = _new_controller()
+    output_by_name = {
+        "iou_predictions": np.array([[0.9]], dtype=np.float32),
+        "other": np.array([1], dtype=np.float32),
+    }
+
+    selected = controller._select_decoder_output(
+        output_by_name=output_by_name,
+        session_outputs=[output_by_name["other"], output_by_name["iou_predictions"]],
+        exact_names=("iou_predictions",),
+        fuzzy_tokens=("score",),
+        predicate=lambda _value: True,
+        fallback_index=1,
+    )
+
+    assert selected is output_by_name["iou_predictions"]
+
+
+def test_perform_inference_requires_image_and_prompts() -> None:
+    controller = _new_controller()
+    controller.decoder_model = object()
+
+    with pytest.raises(RuntimeError, match="No current image"):
+        controller.perform_inference()
+
+    controller.set_current_image(np.zeros((10, 10, 3), dtype=np.uint8))
+    with pytest.raises(ValueError, match="At least one point or box prompt"):
+        controller.perform_inference()
+
+
+def test_perform_inference_returns_masks_scores_and_outputs(monkeypatch) -> None:
+    controller = _new_controller()
+
+    fake_decoder = _FakeDecoderSession(
+        outputs=[
+            np.array([[[[0.0, 1.0], [1.0, 0.0]]]], dtype=np.float32),
+            np.array([[0.25]], dtype=np.float32),
+        ],
+        output_names=["masks", "iou_predictions"],
+    )
+    controller.decoder_model = fake_decoder
+
+    controller.set_current_image(np.zeros((10, 10, 3), dtype=np.uint8))
+    controller.add_point_prompt((1.0, 2.0), "pos")
+
+    monkeypatch.setattr(
+        controller,
+        "_run_encoder",
+        lambda: {
+            "image_embed": np.zeros((1, 256, 64, 64), dtype=np.float32),
+            "high_res_feats_0": np.zeros((1, 32, 256, 256), dtype=np.float32),
+            "high_res_feats_1": np.zeros((1, 64, 128, 128), dtype=np.float32),
+        },
+    )
+    monkeypatch.setattr(controller, "_resize_masks_to_original", lambda masks_raw: masks_raw)
+
+    result = controller.perform_inference()
+
+    assert set(result.keys()) == {"masks", "scores", "outputs"}
+    assert isinstance(result["masks"], np.ndarray)
+    assert isinstance(result["scores"], np.ndarray)
+    assert "masks" in result["outputs"]
+    assert fake_decoder.inputs_received is not None
+    assert "point_coords" in fake_decoder.inputs_received

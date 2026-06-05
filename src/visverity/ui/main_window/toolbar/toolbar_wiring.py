@@ -26,12 +26,18 @@ from visverity.state.app_state import AppState
 from visverity.ui.main_window.toolbar.toolbar_controller import ToolbarController
 
 
+def _is_sam3_model_name(model_name: str) -> bool:
+    normalized = model_name.strip().lower().replace(" ", "")
+    return normalized.startswith("sam3")
+
+
 def wire(
     window: QMainWindow,
     app_state: AppState,
     *,
     toolbar_controller: ToolbarController,
     on_sam_mode_selected: Callable[[], bool] | None,
+    on_sam_prompt_submitted: Callable[[str], None] | None,
     apply_sam_model: Callable[[str], bool],
     sam_model_options: tuple[str, ...],
 ) -> None:
@@ -55,6 +61,7 @@ def wire(
         window,
         app_state,
         toolbar_controller=toolbar_controller,
+        on_sam_prompt_submitted=on_sam_prompt_submitted,
         apply_sam_model=apply_sam_model,
         sam_model_options=sam_model_options,
     )
@@ -218,6 +225,7 @@ def _wire_sam_controls(
     app_state: AppState,
     *,
     toolbar_controller: ToolbarController,
+    on_sam_prompt_submitted: Callable[[str], None] | None,
     apply_sam_model: Callable[[str], bool],
     sam_model_options: tuple[str, ...],
 ) -> None:
@@ -296,7 +304,7 @@ def _wire_sam_controls(
     prompt_edit.setText(app_state.sam.sam_prompt)
 
     def _sync_prompt_enabled_state() -> None:
-        is_sam3 = app_state.sam.sam_model.strip().lower() == "sam 3"
+        is_sam3 = _is_sam3_model_name(app_state.sam.sam_model)
         prompt_edit.setEnabled(is_sam3)
         if is_sam3:
             prompt_edit.setStatusTip("Text prompt used for SAM 3")
@@ -384,6 +392,13 @@ def _wire_sam_controls(
             prompt_text=prompt_text,
         )
     )
+    if on_sam_prompt_submitted is not None:
+        prompt_edit.returnPressed.connect(
+            lambda: (
+                toolbar_controller.apply_sam_prompt(prompt_text=prompt_edit.text()),
+                on_sam_prompt_submitted(prompt_edit.text()),
+            )
+        )
 
     _sync_model_combo(app_state.sam.sam_model)
     _sync_input_mode_controls(app_state.sam.sam_input_mode)

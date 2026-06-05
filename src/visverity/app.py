@@ -115,6 +115,7 @@ def _wire_main_window_actions(
         app_state,
         toolbar_controller=toolbar_controller,
         on_sam_mode_selected=partial(sam_manager.ensure_selected_model_ready, window),
+        on_sam_prompt_submitted=sam_manager.submit_text_prompt,
         apply_sam_model=partial(sam_manager.select_model, window),
         sam_model_options=SAM_MODEL_OPTIONS,
     )
