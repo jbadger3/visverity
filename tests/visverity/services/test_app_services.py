@@ -119,7 +119,7 @@ def _build_workflow_controller(window: Any, app_state: AppState) -> AnnotationWo
         update_change_annotation_category_button_state=lambda: None,
         push_undo_command=lambda command: pushed_commands.append(command),
         sam2_controller_getter=lambda: None,
-            annotation_cache=AnnotationCache(),
+        annotation_sync_service=SimpleNamespace(annotation_cache=AnnotationCache()),
         annotation_view_controller=annotation_view_controller,
     )
 

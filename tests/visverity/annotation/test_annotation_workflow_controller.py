@@ -16,6 +16,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import numpy as np
@@ -191,7 +192,7 @@ def _build_controller(
         update_change_annotation_category_button_state=_update_change_annotation_category_button_state,
         push_undo_command=services.undo_manager.push_command,
         sam2_controller_getter=lambda: services.runtime.sam2_controller,
-        annotation_cache=services.annotation_cache,
+        annotation_sync_service=SimpleNamespace(annotation_cache=services.annotation_cache),
         annotation_view_controller=target_view_controller,
         annotation_io_controller=annotation_io_controller,
     )

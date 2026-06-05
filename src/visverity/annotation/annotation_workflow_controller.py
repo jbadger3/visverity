@@ -8,7 +8,6 @@ from pycocotools import mask as coco_mask
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import QInputDialog, QMainWindow, QMessageBox
 
-from visverity.annotation.annotation_cache import AnnotationCache
 from visverity.annotation.shared.annotation_identity import (
     annotation_visibility_key,
     next_annotation_id,
@@ -29,6 +28,7 @@ from visverity.annotation.shared.annotation_view_controller import AnnotationVie
 from visverity.annotation.annotation_io_controller import AnnotationIOController
 from visverity.state.app_state import AppState
 from visverity.sam.sam2.sam2_controller import SAM2Controller
+from visverity.services.annotation_sync import AnnotationSyncService
 from visverity.services.undo.undo_commands import (
     UpdateAnnotationBBoxCommand,
     UpdateAnnotationMaskCommand,
@@ -58,7 +58,7 @@ class AnnotationWorkflowController:
         update_change_annotation_category_button_state: Callable[[], None],
         push_undo_command: Callable[[Any], None],
         sam2_controller_getter: Callable[[], Any],
-        annotation_cache: AnnotationCache,
+        annotation_sync_service: AnnotationSyncService,
         annotation_view_controller: AnnotationViewController,
         on_tool_mode_changed: Callable[[str], None] | None = None,
         annotation_io_controller: AnnotationIOController | None = None,
@@ -71,7 +71,7 @@ class AnnotationWorkflowController:
         self._update_change_annotation_category_button_state = update_change_annotation_category_button_state
         self._push_undo_command = push_undo_command
         self._sam2_controller_getter = sam2_controller_getter
-        self._annotation_cache = annotation_cache
+        self._annotation_sync_service = annotation_sync_service
         self._annotation_view_controller = annotation_view_controller
         self._on_tool_mode_changed = on_tool_mode_changed
         self._annotation_io_controller = annotation_io_controller or AnnotationIOController()
@@ -87,10 +87,10 @@ class AnnotationWorkflowController:
         ]
 
     def _rebuild_annotation_cache(self) -> list[dict[str, Any]]:
-        return self._annotation_cache.rebuild(self._annotation_dicts())
+        return self._annotation_sync_service.annotation_cache.rebuild(self._annotation_dicts())
 
     def _ensure_annotation_cache(self, *, allow_rebuild: bool = True) -> list[dict[str, Any]]:
-        return self._annotation_cache.ensure(
+        return self._annotation_sync_service.annotation_cache.ensure(
             self._annotation_dicts(),
             allow_rebuild=allow_rebuild,
         )
@@ -101,7 +101,7 @@ class AnnotationWorkflowController:
         annotation: dict[str, Any],
         index_1based: int,
     ) -> None:
-        self._annotation_cache.update_entry(
+        self._annotation_sync_service.annotation_cache.update_entry(
             annotation_key=annotation_key,
             annotation=annotation,
             index_1based=index_1based,
@@ -288,7 +288,7 @@ class AnnotationWorkflowController:
         self._app_state.project.is_dirty = True
 
         saved = self._save_selected_image_annotations()
-        self.refresh_annotation_visibility()
+        self.render_annotation_visibility()
         if not saved:
             self._window.statusBar().showMessage("Unable to save annotation changes.", 5000)
         return saved
@@ -321,7 +321,7 @@ class AnnotationWorkflowController:
         self._app_state.project.is_dirty = True
 
         saved = self._save_selected_image_annotations()
-        self.refresh_annotation_visibility()
+        self.render_annotation_visibility()
         if not saved:
             self._window.statusBar().showMessage("Unable to save annotation changes.", 5000)
         return saved
@@ -358,7 +358,7 @@ class AnnotationWorkflowController:
         self._app_state.project.is_dirty = True
 
         saved = self._save_selected_image_annotations()
-        self.refresh_annotation_visibility()
+        self.render_annotation_visibility()
         if not saved:
             self._window.statusBar().showMessage("Unable to save annotation changes.", 5000)
         return saved
@@ -407,7 +407,7 @@ class AnnotationWorkflowController:
         self._app_state.project.is_dirty = True
 
         saved = self._save_selected_image_annotations()
-        self.refresh_annotation_visibility()
+        self.render_annotation_visibility()
         if not saved:
             self._window.statusBar().showMessage("Unable to save annotation changes.", 5000)
         return saved
@@ -472,7 +472,7 @@ class AnnotationWorkflowController:
         self._app_state.project.is_dirty = True
 
         saved = self._save_selected_image_annotations()
-        self.refresh_annotation_visibility()
+        self.render_annotation_visibility()
         if not saved:
             self._window.statusBar().showMessage("Unable to save annotation changes.", 5000)
         return saved
@@ -713,7 +713,7 @@ class AnnotationWorkflowController:
 
         return visible_annotations
 
-    def refresh_annotation_visibility(self) -> None:
+    def render_annotation_visibility(self) -> None:
         annotations_controller = self._annotations_tableview_controller()
         if self._app_state.selection.selected_image_path is None:
             annotations_controller.clear()
@@ -953,7 +953,7 @@ class AnnotationWorkflowController:
         self._app_state.project.selected_image_annotations = []
         self._app_state.selection.selected_annotation_key = None
         self._app_state.project.annotation_visibility = {}
-        self._annotation_cache.clear()
+        self._annotation_sync_service.annotation_cache.clear()
         self._app_state.sam.sam_point_prompts = []
         self._app_state.sam.sam_box_prompt = None
         self._app_state.sam.sam_current_mask = None

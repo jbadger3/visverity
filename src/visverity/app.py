@@ -86,7 +86,7 @@ def _initialize_services(
             update_change_annotation_category_button_state=services.category_controller.update_change_annotation_category_button_state,
             push_undo_command=lambda command: services.undo_manager.push_command(command),
             sam2_controller_getter=lambda: services.runtime.sam2_controller,
-            annotation_cache=services.annotation_sync.annotation_cache,
+            annotation_sync_service=services.annotation_sync,
             annotation_view_controller=annotation_view_controller,
             on_tool_mode_changed=services.annotation_sync.on_tool_mode_changed,
             annotation_io_controller=annotation_io_controller,

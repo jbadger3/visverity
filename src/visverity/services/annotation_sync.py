@@ -263,7 +263,7 @@ class AnnotationSyncService:
             workflow_controller = self._annotation_workflow_controller
             if workflow_controller is None:
                 raise RuntimeError("Annotation workflow controller must be initialized before refreshing visibility")
-            workflow_controller.refresh_annotation_visibility()
+            workflow_controller.render_annotation_visibility()
         finally:
             self._state.refresh_annotation_visibility_in_progress = False
             self._debug_trace("_refresh_annotation_visibility end")
