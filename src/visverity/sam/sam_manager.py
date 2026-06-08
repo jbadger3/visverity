@@ -417,6 +417,21 @@ class SAMManager(QObject):
         if callback is not None:
             callback(window, controller, loading)
 
+    def _teardown_controller(self, controller: SamController | None, *, reason: str) -> None:
+        if controller is None:
+            return
+        teardown_fn = getattr(controller, "teardown", None)
+        if not callable(teardown_fn):
+            return
+        try:
+            teardown_fn()
+            _debug_trace(f"controller teardown completed reason={reason}")
+        except Exception as exc:
+            _debug_trace(
+                "controller teardown failed "
+                f"reason={reason} error={type(exc).__name__}: {exc}"
+            )
+
     def is_model_ready(self) -> bool:
         """Check if a SAM model is ready for use."""
         return (
@@ -472,6 +487,8 @@ class SAMManager(QObject):
             )
             return False
 
+        previous_controller = self._current_controller
+        self._teardown_controller(previous_controller, reason="select_model_switch")
         self._current_controller = None
         self._loaded_model_id = None
         self._is_loading = True
@@ -502,8 +519,9 @@ class SAMManager(QObject):
         Returns True when preview state was changed.
         """
         has_pending_mask = (
-            isinstance(self._app_state.sam.sam_current_mask, np.ndarray)
-            and self._app_state.sam.sam_current_mask.ndim == 2
+            isinstance(self._app_state.sam.sam_current_masks, np.ndarray)
+            and self._app_state.sam.sam_current_masks.ndim == 3
+            and self._app_state.sam.sam_current_masks.shape[0] > 0
         )
         has_pending_prompts = bool(self._app_state.sam.sam_point_prompts)
         has_pending_box = (
@@ -514,7 +532,7 @@ class SAMManager(QObject):
             return False
 
         self.clear_prompts()
-        self._app_state.sam.sam_current_mask = None
+        self._app_state.sam.sam_current_masks = None
         self._app_state.sam.sam_current_score = None
         self._app_state.sam.sam_point_prompts = []
         self._app_state.sam.sam_box_prompt = None
@@ -533,14 +551,16 @@ class SAMManager(QObject):
             self._load_progress_dialog.close()
             self._load_progress_dialog = None
         thread = self._load_thread
-        if thread is None:
-            return
+        if thread is not None:
+            if thread.isRunning():
+                thread.quit()
+                if not thread.wait(5000):
+                    thread.terminate()
+                    thread.wait(2000)
 
-        if thread.isRunning():
-            thread.quit()
-            if not thread.wait(5000):
-                thread.terminate()
-                thread.wait(2000)
+        self._teardown_controller(self._current_controller, reason="shutdown")
+        self._current_controller = None
+        self._loaded_model_id = None
 
         self._load_thread = None
         self._load_worker = None
@@ -674,14 +694,17 @@ class SAMManager(QObject):
             QMessageBox.critical(None, "SAM Inference Error", str(e))
             return
 
-        best_mask, best_score = self._extract_best_mask_from_prediction(prediction)
-        if best_mask is None or best_mask.ndim != 2 or not np.any(best_mask > 0):
-            self._app_state.sam.sam_current_mask = None
+        masks_array, scores_array = self._extract_masks_from_prediction(prediction)
+        if masks_array is None or masks_array.ndim != 3 or masks_array.shape[0] == 0:
+            self._app_state.sam.sam_current_masks = None
             self._app_state.sam.sam_current_score = None
             return
 
-        self._app_state.sam.sam_current_mask = np.array(best_mask, dtype=np.uint8, copy=True)
-        self._app_state.sam.sam_current_score = self._coerce_sam_score(best_score)
+        self._app_state.sam.sam_current_masks = np.array(masks_array, dtype=np.uint8, copy=True)
+        first_score: float | None = None
+        if isinstance(scores_array, np.ndarray) and scores_array.size > 0:
+            first_score = self._coerce_sam_score(scores_array[0])
+        self._app_state.sam.sam_current_score = first_score
 
     @staticmethod
     def _coerce_sam_score(value: Any) -> float | None:
@@ -697,8 +720,8 @@ class SAMManager(QObject):
         return score
 
     @staticmethod
-    def _extract_best_mask_from_prediction(prediction: Any) -> tuple[np.ndarray | None, float | None]:
-        """Extract best mask and score from SAM inference output."""
+    def _extract_masks_from_prediction(prediction: Any) -> tuple[np.ndarray | None, np.ndarray | None]:
+        """Extract controller-selected preview masks and optional scores."""
         masks: Any = None
         scores: Any = None
         
@@ -717,51 +740,40 @@ class SAMManager(QObject):
             masks = prediction
         
         if masks is None:
-            _debug_trace("_extract_best_mask_from_prediction masks=None")
+            _debug_trace("_extract_masks_from_prediction masks=None")
             return (None, None)
         
         masks_array = np.asarray(masks)
-        best_score: float | None = None
         _debug_trace(_describe_debug_value("masks_array", masks_array))
-        if masks_array.ndim == 4 and masks_array.shape[0] == 1:
-            masks_array = masks_array[0]
-            _debug_trace(_describe_debug_value("masks_array_batch_squeezed", masks_array))
-        if masks_array.ndim == 3 and masks_array.shape[0] == 1:
-            masks_array = masks_array[0]
-            _debug_trace(_describe_debug_value("masks_array_candidate_squeezed", masks_array))
+        if masks_array.ndim == 4 and masks_array.shape[1] == 1:
+            masks_array = masks_array[:, 0]
+            _debug_trace(_describe_debug_value("masks_array_channel_squeezed", masks_array))
         if masks_array.ndim == 2:
-            best_mask = masks_array
-            if scores is not None:
-                score_array = np.asarray(scores).reshape(-1)
-                _debug_trace(_describe_debug_value("score_array", score_array))
-                if score_array.size > 0:
-                    best_score = SAMManager._coerce_sam_score(score_array[0])
-        elif masks_array.ndim == 3:
-            if masks_array.shape[0] == 0:
-                _debug_trace("_extract_best_mask_from_prediction empty_mask_candidates")
-                return (None, None)
-            best_index = 0
-            score_array: np.ndarray | None = None
-            if scores is not None:
-                score_array = np.asarray(scores).reshape(-1)
-                _debug_trace(_describe_debug_value("score_array", score_array))
-                if score_array.size > 0 and score_array.size == masks_array.shape[0]:
-                    best_index = int(np.argmax(score_array))
-            if score_array is not None and score_array.size > best_index:
-                best_score = SAMManager._coerce_sam_score(score_array[best_index])
-            _debug_trace(f"_extract_best_mask_from_prediction best_index={best_index}")
-            best_mask = masks_array[best_index]
-        else:
-            _debug_trace(f"_extract_best_mask_from_prediction unsupported_ndim={masks_array.ndim}")
+            masks_array = masks_array.reshape(1, masks_array.shape[0], masks_array.shape[1])
+            _debug_trace(_describe_debug_value("masks_array_single_expanded", masks_array))
+        if masks_array.ndim != 3:
+            _debug_trace(f"_extract_masks_from_prediction unsupported_ndim={masks_array.ndim}")
             return (None, None)
-        
-        result = np.array(best_mask > 0, dtype=np.uint8, copy=True)
-        _debug_trace(_describe_debug_value("best_mask_result", result))
-        _debug_trace(f"_extract_best_mask_from_prediction best_score={best_score!r}")
-        return (result, best_score)
+
+        masks_result = np.array(masks_array > 0, dtype=np.uint8, copy=True)
+        score_array: np.ndarray | None = None
+        if scores is not None:
+            score_array = np.asarray(scores).reshape(-1)
+            _debug_trace(_describe_debug_value("score_array", score_array))
+            if score_array.size >= masks_result.shape[0]:
+                score_array = score_array[: masks_result.shape[0]]
+            elif score_array.size == 0:
+                score_array = None
+            else:
+                # Keep score alignment strict; partial score vectors are ignored.
+                score_array = None
+
+        _debug_trace(_describe_debug_value("masks_result", masks_result))
+        return (masks_result, score_array)
 
     def _select_no_model(self) -> bool:
         """Deselect the current model."""
+        self._teardown_controller(self._current_controller, reason="select_no_model")
         self._current_controller = None
         self._loaded_model_id = None
         self._is_loading = False
@@ -968,11 +980,8 @@ class SAMManager(QObject):
             if (
                 config_path is None
                 or image_encoder_path is None
-                or image_encoder_data_path is None
                 or language_encoder_path is None
-                or language_encoder_data_path is None
                 or decoder_path is None
-                or decoder_data_path is None
             ):
                 return None
 
@@ -1027,6 +1036,7 @@ class SAMManager(QObject):
 
             @Slot()
             def on_canceled(inner_self) -> None:
+                self._teardown_controller(controller, reason="init_canceled")
                 self._current_controller = None
                 self._loaded_model_id = None
                 self._is_loading = False
@@ -1040,6 +1050,7 @@ class SAMManager(QObject):
 
             @Slot(str)
             def on_failed(inner_self, error_msg: str) -> None:
+                self._teardown_controller(controller, reason="init_failed")
                 self._current_controller = None
                 self._loaded_model_id = None
                 self._is_loading = False

@@ -634,7 +634,7 @@ def test_update_selected_image_resets_state_and_calls_render_refresh_load_and_qu
     app_state.project.annotation_visibility = {"id:9": True}
     app_state.sam.sam_point_prompts = [(1.0, 2.0, "pos")]
     app_state.sam.sam_box_prompt = (0.0, 0.0, 1.0, 1.0)
-    app_state.sam.sam_current_mask = np.array([[1]], dtype=np.uint8)
+    app_state.sam.sam_current_masks = np.array([[[1]]], dtype=np.uint8)
     app_state.sam.sam_current_score = 0.5
 
     image_path = Path("/tmp/frame.png")
@@ -692,7 +692,7 @@ def test_update_selected_image_resets_state_and_calls_render_refresh_load_and_qu
     assert cached_index_map is None
     assert app_state.sam.sam_point_prompts == []
     assert app_state.sam.sam_box_prompt is None
-    assert app_state.sam.sam_current_mask is None
+    assert app_state.sam.sam_current_masks is None
     assert app_state.sam.sam_current_score is None
     assert annotation_view.images == ["pixmap-1"]
     assert fake_io.image_calls == [image_path]
@@ -749,13 +749,13 @@ def test_commit_sam_preview_returns_for_invalid_mask_shapes(monkeypatch) -> None
     app_state = AppState()
     controller, _, services = _build_controller(app_state)
 
-    app_state.sam.sam_current_mask = None
+    app_state.sam.sam_current_masks = None
     controller.commit_sam_preview_annotation()
 
-    app_state.sam.sam_current_mask = np.zeros((2, 2, 1), dtype=np.uint8)
+    app_state.sam.sam_current_masks = np.zeros((2, 2, 1), dtype=np.uint8)
     controller.commit_sam_preview_annotation()
 
-    app_state.sam.sam_current_mask = np.zeros((2, 2), dtype=np.uint8)
+    app_state.sam.sam_current_masks = np.zeros((2, 2), dtype=np.uint8)
     controller.commit_sam_preview_annotation()
 
     assert services.undo_manager.commands == []
@@ -763,7 +763,7 @@ def test_commit_sam_preview_returns_for_invalid_mask_shapes(monkeypatch) -> None
 
 def test_commit_sam_preview_shows_message_when_category_missing(monkeypatch) -> None:
     app_state = AppState()
-    app_state.sam.sam_current_mask = np.array([[0, 1], [1, 1]], dtype=np.uint8)
+    app_state.sam.sam_current_masks = np.array([[[0, 1], [1, 1]]], dtype=np.uint8)
     app_state.sam.sam_current_score = 0.85
     controller, _, services = _build_controller(app_state, categories_selected_id=None)
     info_calls: list[tuple[str, str]] = []
@@ -778,7 +778,7 @@ def test_commit_sam_preview_shows_message_when_category_missing(monkeypatch) -> 
 
     assert info_calls == [("SAM", "Please select a category for this annotation.")]
     assert services.undo_manager.commands == []
-    assert isinstance(app_state.sam.sam_current_mask, np.ndarray)
+    assert isinstance(app_state.sam.sam_current_masks, np.ndarray)
 
 
 def test_commit_sam_preview_pushes_replace_command_and_resets_state(monkeypatch) -> None:
@@ -786,7 +786,7 @@ def test_commit_sam_preview_pushes_replace_command_and_resets_state(monkeypatch)
     app_state.selection.selected_annotation_key = "id:existing"
     app_state.project.selected_image_annotations = [{"id": 7, "category_id": 1}]
     app_state.project.selected_image_info = {"asset_id": 42}
-    app_state.sam.sam_current_mask = np.array([[0, 1], [1, 1]], dtype=np.uint8)
+    app_state.sam.sam_current_masks = np.array([[[0, 1], [1, 1]]], dtype=np.uint8)
     app_state.sam.sam_current_score = 0.75
     app_state.sam.sam_point_prompts = [(1.0, 2.0, "pos")]
     app_state.sam.sam_box_prompt = (0.0, 0.0, 1.0, 1.0)
@@ -809,7 +809,7 @@ def test_commit_sam_preview_pushes_replace_command_and_resets_state(monkeypatch)
     assert fake_controller.clear_prompts_calls == 1
     assert app_state.sam.sam_point_prompts == []
     assert app_state.sam.sam_box_prompt is None
-    assert app_state.sam.sam_current_mask is None
+    assert app_state.sam.sam_current_masks is None
     assert app_state.sam.sam_current_score is None
 
     assert len(services.undo_manager.commands) == 1
@@ -832,7 +832,7 @@ def test_commit_sam_preview_pushes_replace_command_and_resets_state(monkeypatch)
 def test_commit_sam_preview_handles_bbox_and_area_failures(monkeypatch) -> None:
     app_state = AppState()
     app_state.project.selected_image_annotations = []
-    app_state.sam.sam_current_mask = np.array([[0, 1], [1, 1]], dtype=np.uint8)
+    app_state.sam.sam_current_masks = np.array([[[0, 1], [1, 1]]], dtype=np.uint8)
     app_state.sam.sam_current_score = 0.25
 
     monkeypatch.setattr(workflow_module.coco_mask, "toBbox", lambda _seg: (_ for _ in ()).throw(ValueError()))

@@ -59,41 +59,6 @@ def test_coerce_sam_score_filters_invalid_values() -> None:
     assert SAMManager._coerce_sam_score(True) is None
 
 
-def test_extract_best_mask_from_prediction_prefers_highest_score() -> None:
-    prediction = {
-        "masks": np.array(
-            [
-                [
-                    [[0.0, 1.0], [0.0, 0.0]],
-                    [[1.0, 1.0], [0.0, 0.0]],
-                ]
-            ],
-            dtype=np.float32,
-        ),
-        "scores": np.array([[0.2, 0.9]], dtype=np.float32),
-    }
-
-    mask, score = SAMManager._extract_best_mask_from_prediction(prediction)
-
-    assert score == pytest.approx(0.9)
-    assert mask is not None
-    assert mask.shape == (2, 2)
-    assert np.array_equal(mask, np.array([[1, 1], [0, 0]], dtype=np.uint8))
-
-
-def test_extract_best_mask_from_prediction_handles_tuple_payload() -> None:
-    prediction = (
-        np.array([[[0.0, 1.0], [1.0, 0.0]]], dtype=np.float32),
-        np.array([0.7], dtype=np.float32),
-    )
-
-    mask, score = SAMManager._extract_best_mask_from_prediction(prediction)
-
-    assert score == pytest.approx(0.7)
-    assert mask is not None
-    assert np.array_equal(mask, np.array([[0, 1], [1, 0]], dtype=np.uint8))
-
-
 def test_select_no_model_clears_runtime_selection() -> None:
     app_state = AppState()
     app_state.sam.sam_model = "SAM2.1 Hiera Tiny (126 MB)"
@@ -200,6 +165,35 @@ def test_select_model_aborts_when_required_onnx_files_unavailable(monkeypatch) -
     assert manager._current_controller is None
 
 
+def test_build_controller_supports_sam3_without_data_companions(tmp_path) -> None:
+    app_state = AppState()
+    manager = SAMManager(app_state)
+
+    sam3_spec = next(spec for spec in MODEL_REGISTRY if spec.family == "sam3")
+
+    config_path = tmp_path / "config.yaml"
+    image_encoder_path = tmp_path / "sam3_image_encoder.onnx"
+    language_encoder_path = tmp_path / "sam3_language_encoder.onnx"
+    decoder_path = tmp_path / "sam3_decoder.onnx"
+
+    config_path.write_text("model: sam3\n", encoding="utf-8")
+    image_encoder_path.write_bytes(b"onnx")
+    language_encoder_path.write_bytes(b"onnx")
+    decoder_path.write_bytes(b"onnx")
+
+    controller = manager._build_controller(
+        sam3_spec,
+        {
+            "config": config_path,
+            "image_encoder": image_encoder_path,
+            "language_encoder": language_encoder_path,
+            "decoder": decoder_path,
+        },
+    )
+
+    assert controller is not None
+
+
 def test_submit_text_prompt_updates_controller_before_inference(monkeypatch, tmp_path) -> None:
     app_state = AppState()
     image_path = tmp_path / "image.png"
@@ -230,8 +224,8 @@ def test_submit_text_prompt_updates_controller_before_inference(monkeypatch, tmp
     assert critical_calls == []
     assert app_state.sam.sam_current_score == pytest.approx(0.9)
     assert np.array_equal(
-        app_state.sam.sam_current_mask,
-        np.array([[1, 0], [0, 0]], dtype=np.uint8),
+        app_state.sam.sam_current_masks,
+        np.array([[[1, 0], [0, 0]]], dtype=np.uint8),
     )
 
 
@@ -256,6 +250,66 @@ def test_submit_text_prompt_runs_inference_without_geometric_prompts(monkeypatch
     assert controller.calls[3] == ("perform_inference", None)
     assert app_state.sam.sam_current_score == pytest.approx(0.9)
     assert np.array_equal(
-        app_state.sam.sam_current_mask,
-        np.array([[1, 0], [0, 0]], dtype=np.uint8),
+        app_state.sam.sam_current_masks,
+        np.array([[[1, 0], [0, 0]]], dtype=np.uint8),
     )
+
+
+def test_select_model_tears_down_previous_controller(monkeypatch) -> None:
+    class _TeardownController:
+        def __init__(self) -> None:
+            self.model = object()
+            self.teardown_calls = 0
+
+        def teardown(self) -> None:
+            self.teardown_calls += 1
+
+    class _NewController:
+        def __init__(self) -> None:
+            self.model = None
+
+    app_state = AppState()
+    manager = SAMManager(app_state)
+    old_controller = _TeardownController()
+    manager._current_controller = old_controller
+
+    model_name = next(iter(SAM_MODELS_BY_DISPLAY_NAME.keys()))
+    model_spec = SAM_MODELS_BY_DISPLAY_NAME[model_name]
+    resolved_paths = {
+        "encoder": Path("/tmp/model.encoder.onnx"),
+        "decoder": Path("/tmp/model.decoder.onnx"),
+    }
+
+    monkeypatch.setattr(manager, "_ensure_license_accepted", lambda _window, _spec: True)
+    monkeypatch.setattr(manager, "_is_model_already_loaded", lambda _spec: False)
+    monkeypatch.setattr(manager, "_ensure_model_artifacts_available", lambda _window, _spec: resolved_paths)
+    monkeypatch.setattr(manager, "_build_controller", lambda _spec, _paths: _NewController())
+    monkeypatch.setattr(manager, "_start_init_async", lambda _window, _controller, _spec: None)
+
+    assert manager.select_model(object(), model_name) is True
+    assert old_controller.teardown_calls == 1
+    assert manager._is_loading is True
+    assert app_state.sam.sam_model == model_name
+    assert model_spec.display_name == model_name
+
+
+def test_shutdown_tears_down_current_controller() -> None:
+    class _TeardownController:
+        def __init__(self) -> None:
+            self.model = object()
+            self.teardown_calls = 0
+
+        def teardown(self) -> None:
+            self.teardown_calls += 1
+
+    app_state = AppState()
+    manager = SAMManager(app_state)
+    controller = _TeardownController()
+    manager._current_controller = controller
+    manager._loaded_model_id = "sam2.1_hiera_tiny"
+
+    manager.shutdown()
+
+    assert controller.teardown_calls == 1
+    assert manager._current_controller is None
+    assert manager._loaded_model_id is None

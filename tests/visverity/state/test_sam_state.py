@@ -12,7 +12,7 @@ def test_sam_state_initializes_with_expected_defaults() -> None:
     assert state.sam_point_label == "pos"
     assert state.sam_point_prompts == []
     assert state.sam_box_prompt is None
-    assert state.sam_current_mask is None
+    assert state.sam_current_masks is None
     assert state.sam_current_score is None
     assert state.sam_prompt == ""
 
@@ -158,13 +158,13 @@ def test_sam_box_prompt_setter_overwrites_previous_box() -> None:
     state.sam_box_prompt = test_box_prompt_2
     assert state.sam_box_prompt == test_box_prompt_2
 
-def test_sam_current_mask_setter_emits_signal_and_changed() -> None:
+def test_sam_current_masks_setter_emits_signal_and_changed() -> None:
     state = SAMState()
     current_mask_changed_emitted = False
     test_mask = np.array([[0, 1], [1, 0]], dtype=np.uint8)
     changed_emitted = False
 
-    def on_current_mask_changed(value: np.ndarray | None) -> None:
+    def on_current_masks_changed(value: np.ndarray | None) -> None:
         nonlocal current_mask_changed_emitted
         current_mask_changed_emitted = True
         assert np.array_equal(value, test_mask)
@@ -172,26 +172,26 @@ def test_sam_current_mask_setter_emits_signal_and_changed() -> None:
     def on_changed(key: str) -> None:
         nonlocal changed_emitted
         changed_emitted = True
-        assert key == "sam_current_mask"
+        assert key == "sam_current_masks"
 
-    state.currentMaskChanged.connect(on_current_mask_changed)
+    state.currentMasksChanged.connect(on_current_masks_changed)
     state.changed.connect(on_changed)
 
-    state.sam_current_mask = test_mask
+    state.sam_current_masks = test_mask
 
     assert current_mask_changed_emitted
     assert changed_emitted
 
-def test_sam_current_mask_setter_overwrites_previous_mask() -> None:
+def test_sam_current_masks_setter_overwrites_previous_mask() -> None:
     state = SAMState()
     test_mask_1 = np.array([[0, 1], [1, 0]], dtype=np.uint8)
     test_mask_2 = np.array([[1, 1], [0, 0]], dtype=np.uint8)
 
-    state.sam_current_mask = test_mask_1
-    assert np.array_equal(state.sam_current_mask, test_mask_1)
+    state.sam_current_masks = test_mask_1
+    assert np.array_equal(state.sam_current_masks, test_mask_1)
 
-    state.sam_current_mask = test_mask_2
-    assert np.array_equal(state.sam_current_mask, test_mask_2)
+    state.sam_current_masks = test_mask_2
+    assert np.array_equal(state.sam_current_masks, test_mask_2)
 
 def test_sam_current_score_setter_emits_signal_and_changed() -> None:
     state = SAMState()

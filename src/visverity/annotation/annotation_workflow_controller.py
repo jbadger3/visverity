@@ -907,28 +907,37 @@ class AnnotationWorkflowController:
                     )
                 )
 
-        sam_preview_mask = self._app_state.sam.sam_current_mask
-        if isinstance(sam_preview_mask, np.ndarray) and sam_preview_mask.ndim == 2 and np.any(sam_preview_mask > 0):
+        sam_preview_masks = self._app_state.sam.sam_current_masks
+        if isinstance(sam_preview_masks, np.ndarray) and sam_preview_masks.ndim == 3:
             preview_color = QColor("#00FF00")
             preview_color.setAlpha(min(255, int(marker_alpha * 1.15)))
-            preview_label = self._sam_label_with_score(self._coerce_sam_score(self._app_state.sam.sam_current_score))
-            ys, xs = np.nonzero(sam_preview_mask)
-            anchor: tuple[float, float] | None = None
-            if ys.size > 0 and xs.size > 0:
-                anchor = (float(np.mean(xs)), float(np.mean(ys)))
-            mask_overlays.append(
-                (
-                    np.array(sam_preview_mask, dtype=np.uint8, copy=True),
-                    anchor,
-                    anchor,
-                    (0.0, 0.0),
-                    preview_label,
-                    preview_color,
-                    "",
-                    False,
-                    "sam_preview",
+            for mask_index, sam_preview_mask in enumerate(sam_preview_masks):
+                if not isinstance(sam_preview_mask, np.ndarray) or sam_preview_mask.ndim != 2:
+                    continue
+                if not np.any(sam_preview_mask > 0):
+                    continue
+                ys, xs = np.nonzero(sam_preview_mask)
+                anchor: tuple[float, float] | None = None
+                if ys.size > 0 and xs.size > 0:
+                    anchor = (float(np.mean(xs)), float(np.mean(ys)))
+                preview_label = (
+                    self._sam_label_with_score(self._coerce_sam_score(self._app_state.sam.sam_current_score))
+                    if mask_index == 0
+                    else "SAM"
                 )
-            )
+                mask_overlays.append(
+                    (
+                        np.array(sam_preview_mask, dtype=np.uint8, copy=True),
+                        anchor,
+                        anchor,
+                        (0.0, 0.0),
+                        preview_label,
+                        preview_color,
+                        "",
+                        False,
+                        f"sam_preview:{mask_index}",
+                    )
+                )
 
         self._annotation_view_controller.set_bbox_overlays(overlays)
         self._annotation_view_controller.set_segmentation_overlays(polygon_overlays, mask_overlays)
@@ -956,7 +965,7 @@ class AnnotationWorkflowController:
         self._annotation_sync_service.annotation_cache.clear()
         self._app_state.sam.sam_point_prompts = []
         self._app_state.sam.sam_box_prompt = None
-        self._app_state.sam.sam_current_mask = None
+        self._app_state.sam.sam_current_masks = None
         self._app_state.sam.sam_current_score = None
 
         self.render_selected_image(image_path)
@@ -1072,13 +1081,18 @@ class AnnotationWorkflowController:
         self._push_undo_command(command)
 
     def commit_sam_preview_annotation(self) -> None:
-        preview_mask = self._app_state.sam.sam_current_mask
+        preview_masks = self._app_state.sam.sam_current_masks
         preview_score = self._coerce_sam_score(self._app_state.sam.sam_current_score)
-        if (
-            not isinstance(preview_mask, np.ndarray)
-            or preview_mask.ndim != 2
-            or not np.any(preview_mask > 0)
-        ):
+        preview_mask: np.ndarray | None = None
+        if isinstance(preview_masks, np.ndarray):
+            if preview_masks.ndim == 2 and np.any(preview_masks > 0):
+                preview_mask = np.array(preview_masks, dtype=np.uint8, copy=True)
+            elif preview_masks.ndim == 3:
+                for mask_candidate in preview_masks:
+                    if isinstance(mask_candidate, np.ndarray) and mask_candidate.ndim == 2 and np.any(mask_candidate > 0):
+                        preview_mask = np.array(mask_candidate, dtype=np.uint8, copy=True)
+                        break
+        if preview_mask is None:
             return
 
         selected_category_id = self._categories_tableview_controller().selected_category_id()
@@ -1140,7 +1154,7 @@ class AnnotationWorkflowController:
             controller.clear_prompts()
         self._app_state.sam.sam_point_prompts = []
         self._app_state.sam.sam_box_prompt = None
-        self._app_state.sam.sam_current_mask = None
+        self._app_state.sam.sam_current_masks = None
         self._app_state.sam.sam_current_score = None
 
         command = ReplaceImageAnnotationsCommand(

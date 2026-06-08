@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import gc
 import sys
 import traceback
 from pathlib import Path
@@ -191,6 +192,33 @@ class SAM2Controller:
             raise
 
         return self.encoder_model is not None and self.decoder_model is not None
+
+    @staticmethod
+    def _release_ort_session(session: Any, *, label: str) -> None:
+        if session is None:
+            return
+        close_fn = getattr(session, "close", None)
+        if callable(close_fn):
+            try:
+                close_fn()
+            except Exception as exc:
+                _debug_trace(f"teardown {label} close() failed: {type(exc).__name__}: {exc}")
+
+    def teardown(self) -> None:
+        """Best-effort release of ORT sessions and cached arrays."""
+        self._release_ort_session(self.encoder_model, label="encoder")
+        self._release_ort_session(self.decoder_model, label="decoder")
+
+        self.encoder_model = None
+        self.decoder_model = None
+        self.model = None
+
+        self.current_image = None
+        self._encoder_outputs = None
+        self.clear_prompts()
+
+        # Ensure C++-backed session objects are promptly collected.
+        gc.collect()
 
     def add_point_prompt(self, point: PointPrompt, label: PointLabel) -> None:
         normalized_label = label.strip().lower()
@@ -551,20 +579,59 @@ class SAM2Controller:
 
             masks_raw = np.asarray(masks_raw) if masks_raw is not None else None
             if isinstance(masks_raw, np.ndarray) and masks_raw.ndim == 4:
-                masks = self._postprocess_mask_logits(masks_raw)
-            
-            _debug_trace(_describe_debug_value("masks", masks))
+                masks_raw = self._postprocess_mask_logits(masks_raw)
+
+            _debug_trace(_describe_debug_value("masks_processed", masks_raw))
             # Resize mask logits back to original image dimensions if needed.
             masks = self._resize_masks_to_original(masks_raw)
+            selected_masks, selected_scores = self._select_preview_masks(
+                masks=masks,
+                scores=scores,
+            )
             return {
-                "masks": masks,
-                "scores": scores,
+                "masks": selected_masks,
+                "scores": selected_scores,
                 "outputs": output_by_name,
             }
         except Exception as exc:
             _debug_trace(f"perform_inference failed {type(exc).__name__}: {exc}")
             _debug_trace(traceback.format_exc().rstrip())
             raise
+
+    def _select_preview_masks(
+        self,
+        *,
+        masks: Any,
+        scores: Any,
+    ) -> tuple[np.ndarray | None, np.ndarray | None]:
+        if masks is None:
+            return (None, None)
+
+        masks_array = np.asarray(masks)
+        if masks_array.ndim == 4 and masks_array.shape[0] >= 1:
+            masks_array = masks_array[0]
+        if masks_array.ndim == 2:
+            masks_array = masks_array.reshape(1, masks_array.shape[0], masks_array.shape[1])
+        if masks_array.ndim != 3 or masks_array.shape[0] == 0:
+            return (None, None)
+
+        scores_array: np.ndarray | None = None
+        if scores is not None:
+            score_values = np.asarray(scores).reshape(-1)
+            if score_values.size >= masks_array.shape[0]:
+                scores_array = score_values[: masks_array.shape[0]].astype(np.float32, copy=False)
+
+        best_index = 0
+        if isinstance(scores_array, np.ndarray) and scores_array.size > 0:
+            best_index = int(np.argmax(scores_array))
+        selected = np.array(masks_array[best_index] > self._MASK_THRESHOLD, dtype=bool, copy=True)
+        selected_masks = selected.reshape(1, selected.shape[0], selected.shape[1])
+        if isinstance(scores_array, np.ndarray) and scores_array.size > best_index:
+            selected_scores = np.asarray([scores_array[best_index]], dtype=np.float32)
+        else:
+            selected_scores = None
+
+        return (selected_masks, selected_scores)
 
     def _resize_masks_to_original(self, masks_raw: Any) -> Any:
         if masks_raw is None:

@@ -14,6 +14,9 @@ class SamController(Protocol):
     def init_model(self) -> bool:
         """Initialize model runtime resources."""
 
+    def teardown(self) -> None:
+        """Release runtime resources and invalidate sessions/prompts."""
+
     def clear_prompts(self) -> None:
         """Clear all active prompts."""
 
@@ -30,7 +33,11 @@ class SamController(Protocol):
         """Set the image used for subsequent inference."""
 
     def perform_inference(self) -> Any:
-        """Run model inference for current prompts/image."""
+        """Run model inference and return controller-selected preview masks.
+
+        Contract: returns a dict containing "masks" with shape [N, H, W]
+        (or [H, W] for a single mask) and optional "scores" aligned with N.
+        """
 
     def set_text_prompt(self, prompt: str) -> None:
         """Set a text prompt when supported by the backend."""

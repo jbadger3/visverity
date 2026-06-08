@@ -1,7 +1,11 @@
 from __future__ import annotations
 
+import gc
+import os
 import sys
+import threading
 import traceback
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -13,6 +17,7 @@ from visverity.sam.text_tokenizer import SimpleTokenizer
 
 
 _DEBUG_TRACE_COUNTER = 0
+_ORT_SESSION_CWD_LOCK = threading.Lock()
 
 
 def _debug_trace(message: str) -> None:
@@ -68,6 +73,16 @@ def _format_ort_tensor_info(info: Any) -> str:
     return f"{name} shape={shape} type={dtype}"
 
 
+@contextmanager
+def _temporary_cwd(path: Path):
+    original_cwd = Path.cwd()
+    os.chdir(path)
+    try:
+        yield
+    finally:
+        os.chdir(original_cwd)
+
+
 class SAM3Controller:
     """SAM3 runtime controller focused on model loading and session startup.
 
@@ -79,11 +94,11 @@ class SAM3Controller:
         *,
         config_path: Path,
         image_encoder_checkpoint_path: Path,
-        image_encoder_data_path: Path,
+        image_encoder_data_path: Path | None,
         language_encoder_checkpoint_path: Path,
-        language_encoder_data_path: Path,
+        language_encoder_data_path: Path | None,
         decoder_checkpoint_path: Path,
-        decoder_data_path: Path,
+        decoder_data_path: Path | None,
     ) -> None:
         self.config_path = config_path
         self.image_encoder_checkpoint_path = image_encoder_checkpoint_path
@@ -107,6 +122,8 @@ class SAM3Controller:
         self.text_prompt: str = ""
         self._ENCODER_IMAGE_SIZE: int = 1008
         self._LANGUAGE_TOKEN_LENGTH: int = 32
+        self._DECODER_BOX_SLOTS: int = 10
+        self._DECODER_POINT_SLOTS: int = 20
         self._language_prompt_cache_key: str | None = None
         self._language_outputs_cache: dict[str, np.ndarray] | None = None
         self._language_tokenizer = SimpleTokenizer(
@@ -115,15 +132,18 @@ class SAM3Controller:
         )
 
     def _validate_required_files(self) -> None:
-        required_paths = (
+        required_paths = [
             self.config_path,
             self.image_encoder_checkpoint_path,
-            self.image_encoder_data_path,
             self.language_encoder_checkpoint_path,
-            self.language_encoder_data_path,
             self.decoder_checkpoint_path,
+        ]
+        optional_companions = (
+            self.image_encoder_data_path,
+            self.language_encoder_data_path,
             self.decoder_data_path,
         )
+        required_paths.extend(path for path in optional_companions if path is not None)
         missing = [str(path) for path in required_paths if not path.exists()]
         if missing:
             raise RuntimeError("Missing SAM3 model artifacts:\n" + "\n".join(missing))
@@ -143,13 +163,22 @@ class SAM3Controller:
             configured_providers = ["CPUExecutionProvider"]
 
         def _create_session(checkpoint_path: Path, label: str) -> Any:
+            checkpoint_dir = checkpoint_path.parent
+
+            def _create_with_providers(providers: list[str]) -> Any:
+                # Some ONNX exports with external data resolve "location" entries
+                # relative to process CWD instead of model path.
+                with _ORT_SESSION_CWD_LOCK:
+                    with _temporary_cwd(checkpoint_dir):
+                        return ort.InferenceSession(str(checkpoint_path), providers=providers)
+
             try:
                 _preload_ort_gpu_libraries(ort)
-                return ort.InferenceSession(str(checkpoint_path), providers=configured_providers)
+                return _create_with_providers(configured_providers)
             except Exception as exc:
                 if configured_providers != ["CPUExecutionProvider"]:
                     try:
-                        return ort.InferenceSession(str(checkpoint_path), providers=["CPUExecutionProvider"])
+                        return _create_with_providers(["CPUExecutionProvider"])
                     except Exception as cpu_exc:
                         raise RuntimeError(
                             "Failed to initialize SAM3 ONNX model "
@@ -181,6 +210,37 @@ class SAM3Controller:
             and self.language_encoder_model is not None
             and self.decoder_model is not None
         )
+
+    @staticmethod
+    def _release_ort_session(session: Any, *, label: str) -> None:
+        if session is None:
+            return
+        close_fn = getattr(session, "close", None)
+        if callable(close_fn):
+            try:
+                close_fn()
+            except Exception as exc:
+                _debug_trace(f"teardown {label} close() failed: {type(exc).__name__}: {exc}")
+
+    def teardown(self) -> None:
+        """Best-effort release of ORT sessions and cached arrays."""
+        self._release_ort_session(self.image_encoder_model, label="image_encoder")
+        self._release_ort_session(self.language_encoder_model, label="language_encoder")
+        self._release_ort_session(self.decoder_model, label="decoder")
+
+        self.image_encoder_model = None
+        self.language_encoder_model = None
+        self.decoder_model = None
+        self.model = None
+
+        self.current_image = None
+        self._image_coder_outputs = None
+        self._language_prompt_cache_key = None
+        self._language_outputs_cache = None
+        self.clear_prompts()
+
+        # Ensure C++-backed session objects are promptly collected.
+        gc.collect()
 
     def clear_prompts(self) -> None:
         self.point_prompts.clear()
@@ -329,7 +389,15 @@ class SAM3Controller:
             text = "visual"
 
         token_array = self._language_tokenizer(text, context_length=self._LANGUAGE_TOKEN_LENGTH)
-        return np.asarray(token_array, dtype=np.int64)
+        tokens = np.asarray(token_array, dtype=np.int64)
+        if tokens.shape == (self._LANGUAGE_TOKEN_LENGTH,):
+            tokens = tokens.reshape(1, self._LANGUAGE_TOKEN_LENGTH)
+        if tokens.shape != (1, self._LANGUAGE_TOKEN_LENGTH):
+            raise RuntimeError(
+                "SAM3 language tokens must have shape "
+                f"[1, {self._LANGUAGE_TOKEN_LENGTH}], got {tokens.shape}"
+            )
+        return tokens
 
     def _run_language_encoder(self) -> dict[str, np.ndarray]:
         if self.language_encoder_model is None:
@@ -396,60 +464,165 @@ class SAM3Controller:
         bh = np.clip((bottom - top) / h, 1e-6, 1.0)
         return (float(cx), float(cy), float(bw), float(bh))
 
-    def _build_decoder_box_inputs(self) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    @staticmethod
+    def _normalize_xy_point(
+        point: tuple[float, float],
+        image_width: int,
+        image_height: int,
+    ) -> tuple[float, float]:
+        x, y = point
+        w = max(1e-6, float(image_width))
+        h = max(1e-6, float(image_height))
+        nx = np.clip(float(x) / w, 0.0, 1.0)
+        ny = np.clip(float(y) / h, 0.0, 1.0)
+        return (float(nx), float(ny))
+
+    def _build_decoder_box_inputs(
+        self,
+        *,
+        max_boxes: int | None = None,
+        fixed_boxes: int | None = None,
+    ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
         if self.current_image is None:
             raise RuntimeError("No current image has been set")
 
         image_height = int(self.current_image.shape[0])
         image_width = int(self.current_image.shape[1])
 
-        # The current SAM3 decoder export expects exactly one box-shaped prompt
-        # tensor slot ([1, 1, 4] coords + [1, 1] labels/masks). When no
-        # geometric prompt is present, we send a masked placeholder so text-only
-        # prompting can still flow through the decoder.
-        if self.point_prompts:
-            x, y = self.point_prompts[-1]
-            selected_box = (
-                float(np.clip(x / max(1e-6, float(image_width)), 0.0, 1.0)),
-                float(np.clip(y / max(1e-6, float(image_height)), 0.0, 1.0)),
-                0.01,
-                0.01,
-            )
-            label_name = self.point_prompt_labels[-1] if self.point_prompt_labels else "pos"
-            selected_label = 0 if str(label_name).startswith("neg") else 1
-            selected_mask = False
-            if len(self.point_prompts) > 1:
-                _debug_trace(
-                    "decoder_prompt_capped "
-                    f"point_count={len(self.point_prompts)} using_last_point_only"
+        box_prompts = self.box_prompts
+        if max_boxes is not None and max_boxes > 0 and len(box_prompts) > max_boxes:
+            box_prompts = box_prompts[-max_boxes:]
+
+        if box_prompts:
+            box_coords_list = [
+                self._normalize_xyxy_box(
+                    prompt,
+                    image_width=image_width,
+                    image_height=image_height,
                 )
-        elif self.box_prompts:
-            selected_box = self._normalize_xyxy_box(
-                self.box_prompts[-1],
-                image_width=image_width,
-                image_height=image_height,
-            )
-            selected_label = 1
-            selected_mask = False
-            if len(self.box_prompts) > 1:
+                for prompt in box_prompts
+            ]
+            box_labels_list = [1] * len(box_coords_list)
+            box_masks_list = [False] * len(box_coords_list)
+            if max_boxes is not None and len(self.box_prompts) > len(box_prompts):
                 _debug_trace(
                     "decoder_prompt_capped "
-                    f"box_count={len(self.box_prompts)} using_last_box_only"
+                    f"box_count={len(self.box_prompts)} used={len(box_prompts)}"
                 )
         else:
-            selected_box = (0.0, 0.0, 0.0, 0.0)
-            selected_label = 0
-            selected_mask = True
-            _debug_trace("decoder_prompt_text_only using_masked_placeholder_box")
+            # SAM3 expects at least one token for each prompt stream.
+            box_coords_list = [(0.0, 0.0, 0.0, 0.0)]
+            box_labels_list = [1]
+            box_masks_list = [True]
+            _debug_trace("decoder_prompt_no_boxes using_masked_placeholder_box")
 
-        box_coords = np.asarray([selected_box], dtype=np.float32).reshape(1, 1, 4)
-        box_labels = np.asarray([selected_label], dtype=np.int64).reshape(1, 1)
-        box_masks = np.asarray([selected_mask], dtype=bool).reshape(1, 1)
+        box_coords = np.asarray(box_coords_list, dtype=np.float32).reshape(-1, 1, 4)
+        box_labels = np.asarray(box_labels_list, dtype=np.int64).reshape(-1, 1)
+        box_masks = np.asarray(box_masks_list, dtype=bool).reshape(1, -1)
+
+        if fixed_boxes is None:
+            fixed_boxes = int(self._DECODER_BOX_SLOTS)
+        if fixed_boxes is not None and fixed_boxes > 0:
+            current_boxes = int(box_coords.shape[0])
+            if current_boxes > fixed_boxes:
+                box_coords = box_coords[-fixed_boxes:]
+                box_labels = box_labels[-fixed_boxes:]
+                box_masks = box_masks[:, -fixed_boxes:]
+                _debug_trace(
+                    "decoder_prompt_truncated "
+                    f"box_count={current_boxes} used={fixed_boxes}"
+                )
+            elif current_boxes < fixed_boxes:
+                pad = fixed_boxes - current_boxes
+                pad_coords = np.zeros((pad, 1, 4), dtype=np.float32)
+                pad_labels = np.ones((pad, 1), dtype=np.int64)
+                pad_masks = np.ones((1, pad), dtype=bool)
+                box_coords = np.concatenate((box_coords, pad_coords), axis=0)
+                box_labels = np.concatenate((box_labels, pad_labels), axis=0)
+                box_masks = np.concatenate((box_masks, pad_masks), axis=1)
 
         _debug_trace(_describe_debug_value("decoder_box_coords", box_coords))
         _debug_trace(_describe_debug_value("decoder_box_labels", box_labels))
         _debug_trace(_describe_debug_value("decoder_box_masks", box_masks))
         return (box_coords, box_labels, box_masks)
+
+    def _build_decoder_point_inputs(
+        self,
+        *,
+        max_points: int | None = None,
+        fixed_points: int | None = None,
+    ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        if self.current_image is None:
+            raise RuntimeError("No current image has been set")
+
+        image_height = int(self.current_image.shape[0])
+        image_width = int(self.current_image.shape[1])
+
+        point_prompts = self.point_prompts
+        point_labels_raw = self.point_prompt_labels
+        if max_points is not None and max_points > 0 and len(point_prompts) > max_points:
+            point_prompts = point_prompts[-max_points:]
+            point_labels_raw = point_labels_raw[-max_points:]
+
+        if point_prompts:
+            point_coords_list = [
+                self._normalize_xy_point(
+                    point,
+                    image_width=image_width,
+                    image_height=image_height,
+                )
+                for point in point_prompts
+            ]
+            point_labels_list = [
+                0 if str(label).strip().lower().startswith("neg") else 1
+                for label in point_labels_raw
+            ]
+            if len(point_labels_list) < len(point_coords_list):
+                point_labels_list.extend([0] * (len(point_coords_list) - len(point_labels_list)))
+            elif len(point_labels_list) > len(point_coords_list):
+                point_labels_list = point_labels_list[: len(point_coords_list)]
+            point_masks_list = [False] * len(point_coords_list)
+            if max_points is not None and len(self.point_prompts) > len(point_prompts):
+                _debug_trace(
+                    "decoder_prompt_capped "
+                    f"point_count={len(self.point_prompts)} used={len(point_prompts)}"
+                )
+        else:
+            point_coords_list = [(0.0, 0.0)]
+            point_labels_list = [0]
+            point_masks_list = [True]
+            _debug_trace("decoder_prompt_no_points using_masked_placeholder_point")
+
+        point_coords = np.asarray(point_coords_list, dtype=np.float32).reshape(-1, 1, 2)
+        point_labels = np.asarray(point_labels_list, dtype=np.int64).reshape(-1, 1)
+        point_masks = np.asarray(point_masks_list, dtype=bool).reshape(1, -1)
+
+        if fixed_points is None:
+            fixed_points = int(self._DECODER_POINT_SLOTS)
+        if fixed_points is not None and fixed_points > 0:
+            current_points = int(point_coords.shape[0])
+            if current_points > fixed_points:
+                point_coords = point_coords[-fixed_points:]
+                point_labels = point_labels[-fixed_points:]
+                point_masks = point_masks[:, -fixed_points:]
+                _debug_trace(
+                    "decoder_prompt_truncated "
+                    f"point_count={current_points} used={fixed_points}"
+                )
+            elif current_points < fixed_points:
+                pad = fixed_points - current_points
+                pad_coords = np.zeros((pad, 1, 2), dtype=np.float32)
+                pad_labels = np.zeros((pad, 1), dtype=np.int64)
+                pad_masks = np.ones((1, pad), dtype=bool)
+                point_coords = np.concatenate((point_coords, pad_coords), axis=0)
+                point_labels = np.concatenate((point_labels, pad_labels), axis=0)
+                point_masks = np.concatenate((point_masks, pad_masks), axis=1)
+        print(point_coords)
+        print(point_labels)
+        _debug_trace(_describe_debug_value("decoder_point_coords", point_coords))
+        _debug_trace(_describe_debug_value("decoder_point_labels", point_labels))
+        _debug_trace(_describe_debug_value("decoder_point_masks", point_masks))
+        return (point_coords, point_labels, point_masks)
 
     def _run_decoder(
         self,
@@ -461,35 +634,79 @@ class SAM3Controller:
         if self.current_image is None:
             raise RuntimeError("No current image has been set")
 
-        try:
-            vision_pos_enc_2 = image_outputs["vision_pos_enc_2"]
-            backbone_fpn_0 = image_outputs["backbone_fpn_0"]
-            backbone_fpn_1 = image_outputs["backbone_fpn_1"]
-            backbone_fpn_2 = image_outputs["backbone_fpn_2"]
-        except KeyError as exc:
-            raise RuntimeError(f"Missing required SAM3 image encoder output: {exc}") from exc
-
-        try:
-            language_mask = language_outputs["text_attention_mask"]
-            language_features = language_outputs["text_memory"]
-        except KeyError as exc:
-            raise RuntimeError(f"Missing required SAM3 language encoder output: {exc}") from exc
-
-        box_coords, box_labels, box_masks = self._build_decoder_box_inputs()
-
-        decoder_inputs: dict[str, np.ndarray] = {
-            "original_height": np.asarray(self.current_image.shape[0], dtype=np.int64),
-            "original_width": np.asarray(self.current_image.shape[1], dtype=np.int64),
-            "vision_pos_enc_2": np.asarray(vision_pos_enc_2, dtype=np.float32),
-            "backbone_fpn_0": np.asarray(backbone_fpn_0, dtype=np.float32),
-            "backbone_fpn_1": np.asarray(backbone_fpn_1, dtype=np.float32),
-            "backbone_fpn_2": np.asarray(backbone_fpn_2, dtype=np.float32),
-            "language_mask": np.asarray(language_mask, dtype=bool),
-            "language_features": np.asarray(language_features, dtype=np.float32),
-            "box_coords": box_coords,
-            "box_labels": box_labels,
-            "box_masks": box_masks,
+        decoder_input_names = {
+            input_meta.name for input_meta in self.decoder_model.get_inputs()
         }
+        def _assemble_decoder_inputs() -> dict[str, np.ndarray]:
+            box_coords, box_labels, box_masks = self._build_decoder_box_inputs(
+                fixed_boxes=self._DECODER_BOX_SLOTS,
+            )
+            point_coords, point_labels, point_masks = self._build_decoder_point_inputs(
+                fixed_points=self._DECODER_POINT_SLOTS,
+            )
+
+            decoder_inputs: dict[str, np.ndarray] = {
+                "original_height": np.asarray(self.current_image.shape[0], dtype=np.int64),
+                "original_width": np.asarray(self.current_image.shape[1], dtype=np.int64),
+                "box_coords": box_coords,
+                "box_labels": box_labels,
+                "box_masks": box_masks,
+                "point_coords": point_coords,
+                "point_labels": point_labels,
+                "point_masks": point_masks,
+            }
+
+            image_input_keys = (
+                "vision_pos_enc_0",
+                "vision_pos_enc_1",
+                "vision_pos_enc_2",
+                "backbone_fpn_0",
+                "backbone_fpn_1",
+                "backbone_fpn_2",
+            )
+            for key in image_input_keys:
+                if key not in decoder_input_names:
+                    continue
+                if key not in image_outputs:
+                    raise RuntimeError(
+                        "Missing required SAM3 image encoder output "
+                        f"for decoder input '{key}'"
+                    )
+                decoder_inputs[key] = np.asarray(image_outputs[key], dtype=np.float32)
+
+            language_input_mapping = {
+                "language_mask": ("text_attention_mask", bool),
+                "language_features": ("text_memory", np.float32),
+                "language_embeds": ("text_embeds", np.float32),
+            }
+            for decoder_name, (language_name, cast_dtype) in language_input_mapping.items():
+                if decoder_name not in decoder_input_names:
+                    continue
+                if language_name not in language_outputs:
+                    raise RuntimeError(
+                        "Missing required SAM3 language encoder output "
+                        f"'{language_name}' for decoder input '{decoder_name}'"
+                    )
+                decoder_inputs[decoder_name] = np.asarray(language_outputs[language_name], dtype=cast_dtype)
+
+            decoder_inputs = {
+                key: value
+                for key, value in decoder_inputs.items()
+                if key in decoder_input_names
+            }
+
+            missing_decoder_inputs = sorted(decoder_input_names - set(decoder_inputs.keys()))
+            if missing_decoder_inputs:
+                raise RuntimeError(
+                    "Missing SAM3 decoder inputs: "
+                    f"{missing_decoder_inputs}; "
+                    f"available image outputs={sorted(image_outputs.keys())}; "
+                    f"available language outputs={sorted(language_outputs.keys())}"
+                )
+
+            return decoder_inputs
+
+        decoder_inputs = _assemble_decoder_inputs()
         _debug_trace(
             "decoder_inputs "
             + ", ".join(
@@ -526,6 +743,74 @@ class SAM3Controller:
         )
         return decoder_outputs
 
+    @staticmethod
+    def _resize_nearest_masks(
+        masks: np.ndarray,
+        out_height: int,
+        out_width: int,
+    ) -> np.ndarray:
+        in_height = int(masks.shape[1])
+        in_width = int(masks.shape[2])
+        if in_height == out_height and in_width == out_width:
+            return np.array(masks, copy=True)
+
+        row_idx = np.linspace(0, in_height - 1, out_height).round().astype(np.int32)
+        col_idx = np.linspace(0, in_width - 1, out_width).round().astype(np.int32)
+        return masks[:, row_idx[:, None], col_idx]
+
+    def _normalize_decoder_masks_to_original(
+        self,
+        masks_array: np.ndarray,
+    ) -> np.ndarray:
+        if self.current_image is None:
+            return np.asarray(masks_array, dtype=bool)
+
+        target_height = int(self.current_image.shape[0])
+        target_width = int(self.current_image.shape[1])
+        masks = np.asarray(masks_array)
+        if masks.ndim != 3:
+            return np.asarray(masks, dtype=bool)
+
+        in_height = int(masks.shape[1])
+        in_width = int(masks.shape[2])
+        if in_height == target_height and in_width == target_width:
+            return np.asarray(masks, dtype=bool)
+
+        # Fallback for exports that still emit encoder-space masks.
+        if (
+            in_height == self._ENCODER_IMAGE_SIZE
+            and in_width == self._ENCODER_IMAGE_SIZE
+            and self._preprocess_resized_height > 0
+            and self._preprocess_resized_width > 0
+        ):
+            top = max(0, int(self._preprocess_pad_y))
+            left = max(0, int(self._preprocess_pad_x))
+            bottom = min(in_height, top + int(self._preprocess_resized_height))
+            right = min(in_width, left + int(self._preprocess_resized_width))
+            if top < bottom and left < right:
+                masks = masks[:, top:bottom, left:right]
+                in_height = int(masks.shape[1])
+                in_width = int(masks.shape[2])
+                _debug_trace(
+                    "normalize_decoder_masks letterbox_crop "
+                    f"in=({self._ENCODER_IMAGE_SIZE},{self._ENCODER_IMAGE_SIZE}) "
+                    f"crop=({left},{top})-({right},{bottom}) "
+                    f"cropped=({in_width},{in_height})"
+                )
+
+        if in_height != target_height or in_width != target_width:
+            masks = self._resize_nearest_masks(
+                masks,
+                out_height=target_height,
+                out_width=target_width,
+            )
+            _debug_trace(
+                "normalize_decoder_masks resized "
+                f"in=({in_width},{in_height}) out=({target_width},{target_height})"
+            )
+
+        return np.asarray(masks, dtype=bool)
+
     def perform_inference(self) -> Any:
         if self.current_image is None:
             raise RuntimeError("No current image has been set")
@@ -549,6 +834,12 @@ class SAM3Controller:
         masks_array = np.asarray(masks)
         if masks_array.ndim == 4 and masks_array.shape[1] == 1:
             masks_array = masks_array[:, 0]
+        if masks_array.ndim == 2:
+            masks_array = masks_array.reshape(1, masks_array.shape[0], masks_array.shape[1])
+        masks_array = self._normalize_decoder_masks_to_original(masks_array)
+
+        total_masks = int(masks_array.shape[0]) if masks_array.ndim >= 3 else 0
+        _debug_trace(f"perform_inference total_masks={total_masks}")
 
         return {
             "masks": np.asarray(masks_array, dtype=bool),

@@ -107,5 +107,5 @@ def wire_reactive_state_bindings(
     app_state.selection.selectedAnnotationKeyChanged.connect(_on_overlay_relevant_state_changed)
     app_state.sam.pointPromptsChanged.connect(_on_overlay_relevant_state_changed)
     app_state.sam.boxPromptChanged.connect(_on_overlay_relevant_state_changed)
-    app_state.sam.currentMaskChanged.connect(_on_overlay_relevant_state_changed)
+    app_state.sam.currentMasksChanged.connect(_on_overlay_relevant_state_changed)
     app_state.sam.currentScoreChanged.connect(_on_overlay_relevant_state_changed)

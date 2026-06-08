@@ -16,7 +16,7 @@ class SAMState(QObject):
     pointLabelChanged = Signal(str)
     pointPromptsChanged = Signal(list)
     boxPromptChanged = Signal(object)
-    currentMaskChanged = Signal(object)
+    currentMasksChanged = Signal(object)
     currentScoreChanged = Signal(object)
     promptChanged = Signal(str)
     changed = Signal(str)
@@ -28,7 +28,7 @@ class SAMState(QObject):
         sam_point_label: str = "pos",
         sam_point_prompts: list[tuple[float, float, str]] | None = None,
         sam_box_prompt: tuple[float, float, float, float] | None = None,
-        sam_current_mask: Any | None = None,
+        sam_current_masks: Any | None = None,
         sam_current_score: float | None = None,
         sam_prompt: str = "",
         parent: QObject | None = None,
@@ -39,7 +39,7 @@ class SAMState(QObject):
         self._sam_point_label = str(sam_point_label)
         self._sam_point_prompts = list(sam_point_prompts or [])
         self._sam_box_prompt = sam_box_prompt
-        self._sam_current_mask = sam_current_mask
+        self._sam_current_masks = sam_current_masks
         self._sam_current_score = sam_current_score
         self._sam_prompt = str(sam_prompt)
 
@@ -106,14 +106,14 @@ class SAMState(QObject):
         self.changed.emit("sam_box_prompt")
 
     @property
-    def sam_current_mask(self) -> np.ndarray | None:
-        return self._sam_current_mask
+    def sam_current_masks(self) -> np.ndarray | None:
+        return self._sam_current_masks
 
-    @sam_current_mask.setter
-    def sam_current_mask(self, value: np.ndarray | None) -> None:
-        self._sam_current_mask = value
-        self.currentMaskChanged.emit(value)
-        self.changed.emit("sam_current_mask")
+    @sam_current_masks.setter
+    def sam_current_masks(self, value: np.ndarray | None) -> None:
+        self._sam_current_masks = value
+        self.currentMasksChanged.emit(value)
+        self.changed.emit("sam_current_masks")
 
     @property
     def sam_current_score(self) -> float | None:
