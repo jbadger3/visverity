@@ -4,6 +4,7 @@ import faulthandler
 import sys
 from functools import partial
 
+from PySide6.QtCore import QEvent, QObject
 from PySide6.QtWidgets import (
     QApplication,
     QMainWindow,
@@ -199,7 +200,12 @@ def _connect_application_shutdown(
     services: AppServices,
     sam_manager: SAMManager,
 ) -> None:
+    state = {"saved": False}
+
     def _save_ui_settings() -> None:
+        if state["saved"]:
+            return
+        state["saved"] = True
         services.settings_controller.save_window_settings(window)
         services.settings_controller.save_setting(
             settings_module.SettingKeys.brush_size,
@@ -213,6 +219,24 @@ def _connect_application_shutdown(
             settings_module.SettingKeys.sam_prompt,
             str(app_state.sam.sam_prompt),
         )
+
+    class _WindowClosePersistenceFilter(QObject):
+        def eventFilter(self, watched: QObject, event: QEvent) -> bool:
+            if watched is window and event.type() == QEvent.Type.Close:
+                _save_ui_settings()
+            return False
+
+    close_filter = _WindowClosePersistenceFilter()
+    install_event_filter = getattr(window, "installEventFilter", None)
+    if callable(install_event_filter):
+        install_event_filter(close_filter)
+    set_property = getattr(window, "setProperty", None)
+    if callable(set_property):
+        set_property("_close_persistence_filter", close_filter)
+    try:
+        window._close_persistence_filter = close_filter
+    except Exception:
+        pass
 
     app.aboutToQuit.connect(_save_ui_settings)
     app.aboutToQuit.connect(services.annotation_sync.shutdown_annotation_cache_executor)

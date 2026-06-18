@@ -2,8 +2,9 @@ from __future__ import annotations
 
 from typing import Callable
 
-from PySide6.QtCore import QSettings, QTimer
-from PySide6.QtWidgets import QCheckBox, QMainWindow, QSlider
+from PySide6.QtCore import QByteArray, QSettings, QTimer, Qt
+from PySide6.QtGui import QAction
+from PySide6.QtWidgets import QCheckBox, QDockWidget, QMainWindow, QSlider
 
 from visverity.state.app_state import AppState
 from visverity.services.annotation_sync import UIRuntimeState
@@ -20,6 +21,12 @@ class SettingKeys:
     marker_opacity = "display/marker_opacity"
     window_width = "window/width"
     window_height = "window/height"
+    window_state = "window/state"
+    window_state_schema = "window/state_schema"
+    dock_media_visible = "window/docks/media_visible"
+    dock_categories_visible = "window/docks/categories_visible"
+    dock_annotations_visible = "window/docks/annotations_visible"
+    dock_sam_visible = "window/docks/sam_visible"
     brush_size = "tools/brush_size"
     eraser_size = "tools/eraser_size"
     sam_model = "tools/sam_model"
@@ -28,6 +35,79 @@ class SettingKeys:
     sam_prompt = "tools/sam_prompt"
     accepted_app_license = "licenses/accepted_app"
     accepted_sam3_license = "licenses/accepted_sam3"
+
+
+WINDOW_STATE_SCHEMA = "dock-layout-v2"
+
+_DOCK_ACTION_KEYS: tuple[tuple[str, str, str], ...] = (
+    ("mediaDockWidget", "actionShowMedia", SettingKeys.dock_media_visible),
+    ("categoriesDockWidget", "actionShowCategories", SettingKeys.dock_categories_visible),
+    ("annotationsDockWidget", "actionShowAnnotations", SettingKeys.dock_annotations_visible),
+    ("samDockWidget", "actionShowSAM", SettingKeys.dock_sam_visible),
+)
+
+
+def _apply_default_dock_layout(window: QMainWindow) -> None:
+    media_dock = window.findChild(QDockWidget, "mediaDockWidget")
+    categories_dock = window.findChild(QDockWidget, "categoriesDockWidget")
+    annotations_dock = window.findChild(QDockWidget, "annotationsDockWidget")
+    sam_dock = window.findChild(QDockWidget, "samDockWidget")
+    if sam_dock is None:
+        sam_dock = window.findChild(QDockWidget, "sAMDockWidget")
+
+    if media_dock is not None:
+        window.addDockWidget(Qt.DockWidgetArea.LeftDockWidgetArea, media_dock)
+        media_dock.setVisible(True)
+    if categories_dock is not None:
+        window.addDockWidget(Qt.DockWidgetArea.LeftDockWidgetArea, categories_dock)
+        categories_dock.setVisible(True)
+    if media_dock is not None and categories_dock is not None:
+        window.splitDockWidget(media_dock, categories_dock, Qt.Orientation.Vertical)
+
+    if annotations_dock is not None:
+        window.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, annotations_dock)
+        annotations_dock.setVisible(True)
+    if sam_dock is not None:
+        window.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, sam_dock)
+        sam_dock.setVisible(True)
+    if annotations_dock is not None and sam_dock is not None:
+        window.splitDockWidget(annotations_dock, sam_dock, Qt.Orientation.Vertical)
+
+
+def _restore_or_apply_default_dock_layout(window: QMainWindow, settings: QSettings) -> None:
+    stored_schema = settings.value(SettingKeys.window_state_schema, "", type=str)
+    if stored_schema != WINDOW_STATE_SCHEMA:
+        _apply_default_dock_layout(window)
+        return
+
+    state_value = settings.value(SettingKeys.window_state)
+    restored = False
+
+    if isinstance(state_value, QByteArray):
+        restored = not state_value.isEmpty() and window.restoreState(state_value, 1)
+    elif isinstance(state_value, (bytes, bytearray)):
+        restored = window.restoreState(QByteArray(state_value), 1)
+    elif isinstance(state_value, str) and state_value:
+        restored = window.restoreState(QByteArray.fromBase64(state_value.encode("ascii")), 1)
+
+    if not restored:
+        _apply_default_dock_layout(window)
+
+
+def _restore_explicit_dock_visibility(window: QMainWindow, settings: QSettings) -> None:
+    for dock_name, action_name, key in _DOCK_ACTION_KEYS:
+        has_value = settings.contains(key)
+        if not has_value:
+            continue
+
+        visible = settings.value(key, True, type=bool)
+        dock = window.findChild(QDockWidget, dock_name)
+        action = window.findChild(QAction, action_name)
+
+        if dock is not None:
+            dock.setVisible(bool(visible))
+        if action is not None:
+            action.setChecked(bool(visible))
 
 
 def restore_application_settings(
@@ -40,6 +120,9 @@ def restore_application_settings(
     height = settings.value(SettingKeys.window_height, window.height(), type=int)
     if width > 0 and height > 0:
         window.resize(width, height)
+
+    _restore_or_apply_default_dock_layout(window, settings)
+    _restore_explicit_dock_visibility(window, settings)
 
     show_names_cb = window.findChild(QCheckBox, "showCategoryNamesCheckBox")
     if show_names_cb is not None:
