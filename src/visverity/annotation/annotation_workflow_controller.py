@@ -690,14 +690,10 @@ class AnnotationWorkflowController:
         entries = self._ensure_annotation_cache(allow_rebuild=False)
         category_visibility = self._app_state.project.category_visibility or {}
         annotation_visibility = self._app_state.project.annotation_visibility or {}
-        modality_visibility = self._app_state.project.modality_visibility or {}
         visible_annotations: list[tuple[str, dict[str, Any]]] = []
         for entry in entries:
             category_id = entry.get("category_id")
             if category_id is not None and not category_visibility.get(category_id, True):
-                continue
-            modality = entry.get("primary_modality")
-            if isinstance(modality, str) and not modality_visibility.get(modality, True):
                 continue
             annotation_key = entry.get("annotation_key")
             if not isinstance(annotation_key, str):
@@ -730,7 +726,6 @@ class AnnotationWorkflowController:
         marker_alpha = round((self._app_state.viewport.marker_opacity / 100.0) * 255)
         entries = self._ensure_annotation_cache(allow_rebuild=False)
         annotation_visibility = self._app_state.project.annotation_visibility or {}
-        modality_visibility = self._app_state.project.modality_visibility or {}
         visible_annotations = self._visible_annotations_for_selected_image()
 
         rows: list[tuple[str, bool, str, str, str]] = []
@@ -795,8 +790,6 @@ class AnnotationWorkflowController:
             else:
                 overlay_color.setAlpha(max(0, int(marker_alpha * 0.85)))
             modality = entry.get("primary_modality")
-            if isinstance(modality, str) and not modality_visibility.get(modality, True):
-                continue
 
             bbox = entry.get("bbox")
             polygons = entry.get("polygons")
@@ -808,7 +801,7 @@ class AnnotationWorkflowController:
             mask_pixel_anchor = entry.get("mask_pixel_anchor")
             keypoint_anchor = entry.get("keypoint_anchor")
 
-            if modality == "Bounding Box" and bbox is not None and modality_visibility.get("Bounding Box", True):
+            if modality == "Bounding Box" and bbox is not None:
                 overlays.append(
                     (
                         bbox,
@@ -824,7 +817,6 @@ class AnnotationWorkflowController:
                 modality == "Segmentation (polygon)"
                 and isinstance(polygons, list)
                 and polygons
-                and modality_visibility.get("Segmentation (polygon)", True)
             ):
                 polygon_overlays.append(
                     (
@@ -842,7 +834,6 @@ class AnnotationWorkflowController:
                 modality == "Segmentation (mask)"
                 and isinstance(segmentation, dict)
                 and isinstance(mask_array, np.ndarray)
-                and modality_visibility.get("Segmentation (mask)", True)
             ):
                 label_anchor = None
                 if (
@@ -880,7 +871,6 @@ class AnnotationWorkflowController:
             if (
                 modality == "Keypoints"
                 and isinstance(keypoint_anchor, tuple)
-                and modality_visibility.get("Keypoints", True)
             ):
                 point_overlays.append((keypoint_anchor[0], keypoint_anchor[1], overlay_color, anno_id_label, annotation_key))
 

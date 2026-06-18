@@ -157,18 +157,17 @@ def test_initialize_rejects_invalid_workflow_controller(monkeypatch) -> None:
 def test_initialize_tableview_controllers_creates_and_stores_all_controllers(monkeypatch) -> None:
     services = _new_services()
 
-    image_controller = _Clearable("image")
+    media_controller = _Clearable("media")
     categories_controller = _Clearable("categories")
-    modalities_controller = _Clearable("modalities")
     annotations_controller = _FakeAnnotationsListController()
     created: dict[str, Any] = {}
 
     monkeypatch.setattr(
         main_window_wiring_module,
-        "create_image_listview_controller",
+        "create_media_listview_controller",
         lambda window, selection_state: (
-            created.setdefault("image", (window, selection_state)),
-            image_controller,
+            created.setdefault("media", (window, selection_state)),
+            media_controller,
         )[1],
     )
     monkeypatch.setattr(
@@ -177,14 +176,6 @@ def test_initialize_tableview_controllers_creates_and_stores_all_controllers(mon
         lambda window, **kwargs: (
             created.setdefault("categories", (window, kwargs)),
             categories_controller,
-        )[1],
-    )
-    monkeypatch.setattr(
-        main_window_wiring_module,
-        "create_modalities_tableview_controller",
-        lambda window, **kwargs: (
-            created.setdefault("modalities", (window, kwargs)),
-            modalities_controller,
         )[1],
     )
     monkeypatch.setattr(
@@ -198,15 +189,13 @@ def test_initialize_tableview_controllers_creates_and_stores_all_controllers(mon
 
     services.initialize_tableview_controllers()
 
-    assert services.image_listview_controller() is image_controller
+    assert services.media_listview_controller() is media_controller
     assert services.categories_tableview_controller() is categories_controller
-    assert services.modalities_tableview_controller() is modalities_controller
     assert services.annotations_tableview_controller() is annotations_controller
-    assert created["image"][1] is services.app_state.selection
+    assert created["media"][1] is services.app_state.selection
     assert created["categories"][1]["on_visibility_changed"] == services.category_controller.on_category_visibility_changed
     assert created["categories"][1]["on_name_changed"] == services.category_controller.on_category_name_changed
     assert created["categories"][1]["on_color_changed"] == services.category_controller.on_category_color_changed
-    assert created["modalities"][1]["on_visibility_changed"] == services.on_modality_visibility_changed
     assert created["annotations"][1]["on_visibility_changed"] == services.annotation_sync.set_annotation_visibility
     assert created["annotations"][1]["on_selection_changed"] == services.annotation_sync.handle_annotation_selected
 
@@ -262,20 +251,17 @@ def test_selected_image_path_change_routes_to_annotation_sync(monkeypatch) -> No
 
 def test_clear_all_tableview_controllers_calls_clear_on_cached_controllers() -> None:
     services = _new_services()
-    image_controller = _Clearable("image")
+    media_controller = _Clearable("media")
     categories_controller = _Clearable("categories")
-    modalities_controller = _Clearable("modalities")
     annotations_controller = _Clearable("annotations")
-    services._image_listview_controller = image_controller
+    services._media_listview_controller = media_controller
     services._categories_tableview_controller = categories_controller
-    services._modalities_tableview_controller = modalities_controller
     services._annotations_tableview_controller = annotations_controller
 
     services.clear_all_tableview_controllers()
 
-    assert image_controller.clear_calls == 1
+    assert media_controller.clear_calls == 1
     assert categories_controller.clear_calls == 1
-    assert modalities_controller.clear_calls == 1
     assert annotations_controller.clear_calls == 1
 
 

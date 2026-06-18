@@ -21,5 +21,4 @@ class ProjectState:
     categories: list[dict[str, Any]] = field(default_factory=list)
     category_visibility: dict[int, bool] = field(default_factory=dict)
     category_colors: dict[int, str] = field(default_factory=dict)
-    modality_visibility: dict[str, bool] = field(default_factory=dict)
     is_dirty: bool = False

@@ -8,7 +8,6 @@ from typing import Any
 
 from PySide6.QtCore import Slot
 
-from visverity.annotation.shared.annotation_modalities import get_annotation_modalities
 from visverity.importers.base import IMAGE_EXTENSIONS, ImportWorkerBase
 from visverity.projects.project import Project
 
@@ -188,7 +187,6 @@ class CocoImportWorker(ImportWorkerBase):
                 project.save_metadata()
 
                 annotations_by_image_id: dict[int, list[dict[str, Any]]] = defaultdict(list)
-                all_modalities: set[str] = set()
 
                 for annotation in annotations:
                     if not isinstance(annotation, dict):
@@ -203,9 +201,6 @@ class CocoImportWorker(ImportWorkerBase):
                     if image_id not in annotation_file_by_image_id:
                         continue
                     annotations_by_image_id[image_id].append(annotation)
-
-                    modalities = get_annotation_modalities(annotation)
-                    all_modalities.update(modalities)
 
                 project.annotations_dir.mkdir(exist_ok=True)
                 write_total = len(annotation_file_by_image_id)
@@ -227,9 +222,6 @@ class CocoImportWorker(ImportWorkerBase):
                     ]
                     with open(annotation_file_path, "w", encoding="utf-8") as handle:
                         json.dump(reassigned, handle, indent=2)
-
-                project.modalities = sorted(list(all_modalities))
-                project.save_metadata()
 
                 counts = index.counts_by_status()
                 total_assets = index.total_assets()

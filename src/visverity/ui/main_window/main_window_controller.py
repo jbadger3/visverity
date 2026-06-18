@@ -1,7 +1,6 @@
 from __future__ import annotations
 
-from PySide6.QtCore import QTimer
-from PySide6.QtWidgets import QMainWindow, QSplitter
+from PySide6.QtWidgets import QMainWindow
 
 from visverity.state.app_state import AppState
 
@@ -36,17 +35,4 @@ class MainWindowController:
 
     def show_main_window(self) -> None:
         self._window.show()
-        QTimer.singleShot(0, self.apply_default_splitter_sizes)
 
-    def apply_default_splitter_sizes(self) -> None:
-        splitter = self._window.findChild(QSplitter, "splitter")
-        if splitter is None or splitter.count() < 3:
-            return
-
-        total = splitter.width()
-        if total <= 0:
-            return
-
-        quarter = max(1, total // 4)
-        half = max(1, total - (quarter * 2))
-        splitter.setSizes([quarter, half, quarter])

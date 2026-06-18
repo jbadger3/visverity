@@ -106,7 +106,7 @@ def _on_raw_import_finished(
     window: QMainWindow,
     app_state: AppState,
     payload: dict[str, Any],
-    image_list_controller: Callable[[], Any],
+    media_listview_controller: Callable[[], Any],
     refresh_annotation_visibility: Callable[[], None],
 ) -> None:
     project = app_state.project.current_project
@@ -131,7 +131,7 @@ def _on_raw_import_finished(
         12000,
     )
 
-    image_list_controller().set_project(project)
+    media_listview_controller().set_project(project)
     refresh_annotation_visibility()
 
 
@@ -140,8 +140,7 @@ def _on_coco_import_finished(
     app_state: AppState,
     payload: dict[str, Any],
     set_categories_in_state: Callable[[list[dict[str, Any]]], None],
-    set_modalities_in_state: Callable[[list[str]], None],
-    image_list_controller: Callable[[], Any],
+    media_listview_controller: Callable[[], Any],
     refresh_annotation_visibility: Callable[[], None],
 ) -> None:
     project = app_state.project.current_project
@@ -154,8 +153,6 @@ def _on_coco_import_finished(
     if isinstance(imported_categories, list):
         project.categories = [item for item in imported_categories if isinstance(item, dict)]
         set_categories_in_state(project.categories)
-
-    set_modalities_in_state(project.modalities)
 
     counts = payload.get("counts", {})
     total_assets = int(payload.get("total_assets", 0))
@@ -176,7 +173,7 @@ def _on_coco_import_finished(
         12000,
     )
 
-    image_list_controller().set_project(project)
+    media_listview_controller().set_project(project)
     refresh_annotation_visibility()
 
 
@@ -185,7 +182,7 @@ def _import_raw_images(
     app_state: AppState,
     job_registry: JobRegistry,
     copy_images: bool,
-    image_list_controller: Callable[[], Any],
+    media_listview_controller: Callable[[], Any],
     refresh_annotation_visibility: Callable[[], None],
 ) -> None:
     project = app_state.project.current_project
@@ -216,7 +213,7 @@ def _import_raw_images(
             window,
             app_state,
             payload,
-            image_list_controller,
+            media_listview_controller,
             refresh_annotation_visibility,
         ),
     )
@@ -228,8 +225,7 @@ def _import_coco_dataset(
     job_registry: JobRegistry,
     copy_images: bool,
     set_categories_in_state: Callable[[list[dict[str, Any]]], None],
-    set_modalities_in_state: Callable[[list[str]], None],
-    image_list_controller: Callable[[], Any],
+    media_listview_controller: Callable[[], Any],
     refresh_annotation_visibility: Callable[[], None],
 ) -> None:
     project = app_state.project.current_project
@@ -272,8 +268,7 @@ def _import_coco_dataset(
             app_state,
             payload,
             set_categories_in_state,
-            set_modalities_in_state,
-            image_list_controller,
+            media_listview_controller,
             refresh_annotation_visibility,
         ),
     )
@@ -285,8 +280,7 @@ def run_import_wizard(
     *,
     job_registry: JobRegistry,
     set_categories_in_state: Callable[[list[dict[str, Any]]], None],
-    set_modalities_in_state: Callable[[list[str]], None],
-    image_list_controller: Callable[[], Any],
+    media_listview_controller: Callable[[], Any],
     refresh_annotation_visibility: Callable[[], None],
 ) -> None:
     dialog = ImportWizardDialog(window)
@@ -302,8 +296,7 @@ def run_import_wizard(
             job_registry,
             copy_images,
             set_categories_in_state,
-            set_modalities_in_state,
-            image_list_controller,
+            media_listview_controller,
             refresh_annotation_visibility,
         )
         return
@@ -313,6 +306,6 @@ def run_import_wizard(
         app_state,
         job_registry,
         copy_images,
-        image_list_controller,
+        media_listview_controller,
         refresh_annotation_visibility,
     )

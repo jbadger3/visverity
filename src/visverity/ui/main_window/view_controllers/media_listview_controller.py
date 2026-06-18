@@ -11,8 +11,8 @@ from visverity.state.selection_state import SelectionState
 from visverity.ui.main_window.view_controllers._shared import IMAGE_LIST_PAGE_SIZE, IMAGE_PATH_ROLE, _debug_trace
 
 
-class ImageListViewController:
-    """Provides paginated image loading into the left-panel list view."""
+class MediaListViewController:
+    """Provides paginated media loading into the media list view."""
 
     def __init__(
         self,
@@ -107,7 +107,7 @@ class ImageListViewController:
     def _on_current_changed(self, current, previous) -> None:
         del previous
         _debug_trace(
-            f"ImageListViewController._on_current_changed valid={current.isValid() if current is not None else False} row={current.row() if current is not None and current.isValid() else -1}"
+            f"MediaListViewController._on_current_changed valid={current.isValid() if current is not None else False} row={current.row() if current is not None and current.isValid() else -1}"
         )
 
         if not current.isValid():
@@ -115,7 +115,7 @@ class ImageListViewController:
             return
 
         path_value = self._model.data(current, IMAGE_PATH_ROLE)
-        _debug_trace(f"ImageListViewController._on_current_changed path_value={path_value!s}")
+        _debug_trace(f"MediaListViewController._on_current_changed path_value={path_value!s}")
         if path_value:
             self._selection_state.selected_image_path = Path(path_value)
             return

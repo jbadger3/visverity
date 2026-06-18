@@ -6,19 +6,14 @@ from typing import TYPE_CHECKING, Callable
 from PySide6.QtCore import QFile, QIODevice, Qt
 from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtUiTools import QUiLoader
-from PySide6.QtWidgets import QListView, QMainWindow, QPushButton, QTableView
+from PySide6.QtWidgets import QMainWindow, QPushButton
 
 from visverity.annotation.annotation_workflow_controller import AnnotationWorkflowController
 from visverity.state.app_state import AppState
-from visverity.ui.main_window.view_controllers.annotation_tableview_controller import AnnotationTableViewController
-from visverity.ui.main_window.view_controllers.category_tableview_controller import CategoryTableViewController
-from visverity.ui.main_window.view_controllers.image_listview_controller import ImageListViewController
-from visverity.ui.main_window.view_controllers.modality_tableview_controller import ModalityTableViewController
 from visverity.ui.main_window.view_controllers.view_controllers_wiring import (
     create_annotations_tableview_controller,
     create_categories_tableview_controller,
-    create_image_listview_controller,
-    create_modalities_tableview_controller,
+    create_media_listview_controller,
 )
 
 if TYPE_CHECKING:

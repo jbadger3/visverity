@@ -189,12 +189,6 @@ class AnnotationSyncService:
         self._app_state.project.annotation_visibility = annotation_visibility
         self.refresh_annotation_visibility()
 
-    def set_modality_visibility(self, modality: str, visible: bool) -> None:
-        modality_visibility = self._app_state.project.modality_visibility or {}
-        modality_visibility[modality] = visible
-        self._app_state.project.modality_visibility = modality_visibility
-        self.refresh_annotation_visibility()
-
     def set_all_annotations_visibility(self, visible: bool) -> None:
         annotations = [
             annotation

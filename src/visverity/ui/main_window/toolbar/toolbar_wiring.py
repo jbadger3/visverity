@@ -4,23 +4,7 @@ from typing import Callable
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QAction, QActionGroup, QIcon
-from PySide6.QtWidgets import (
-    QButtonGroup,
-    QComboBox,
-    QHBoxLayout,
-    QLabel,
-    QLineEdit,
-    QMainWindow,
-    QMenu,
-    QRadioButton,
-    QSlider,
-    QStyle,
-    QToolBar,
-    QToolButton,
-    QVBoxLayout,
-    QWidget,
-    QWidgetAction,
-)
+from PySide6.QtWidgets import QButtonGroup, QComboBox, QGroupBox, QLabel, QLineEdit, QMainWindow, QMenu, QRadioButton, QSlider, QStyle, QToolBar, QToolButton, QVBoxLayout, QWidget, QWidgetAction
 
 from visverity.state.app_state import AppState
 from visverity.ui.main_window.toolbar.toolbar_controller import ToolbarController
@@ -229,58 +213,36 @@ def _wire_sam_controls(
     apply_sam_model: Callable[[str], bool],
     sam_model_options: tuple[str, ...],
 ) -> None:
-    toolbar = window.findChild(QToolBar, "toolBar")
-    if toolbar is None:
+    group_box = window.findChild(QGroupBox, "samGroupBox")
+    if group_box is None:
+        group_box = window.findChild(QGroupBox, "sAMGroupBox")
+    if group_box is None:
         return
 
-    model_label = QLabel("Model:")
-    model_label.setObjectName("samModelLabel")
+    model_label = group_box.findChild(QLabel, "samModelLabel")
+    model_combo = group_box.findChild(QComboBox, "samModelComboBox")
+    point_button = group_box.findChild(QToolButton, "samPointModeButton")
+    box_button = group_box.findChild(QToolButton, "samBoxModeButton")
+    point_pos_radio = group_box.findChild(QRadioButton, "samPointPosRadio")
+    point_neg_radio = group_box.findChild(QRadioButton, "samPointNegRadio")
+    prompt_edit = group_box.findChild(QLineEdit, "samPromptLineEdit")
+    if (
+        model_label is None
+        or model_combo is None
+        or point_button is None
+        or box_button is None
+        or point_pos_radio is None
+        or point_neg_radio is None
+        or prompt_edit is None
+    ):
+        return
 
-    model_combo = QComboBox()
-    model_combo.setObjectName("samModelComboBox")
-    model_combo.setMinimumWidth(160)
-
-    point_button = QToolButton()
-    point_button.setObjectName("samPointModeButton")
-    point_button.setText("Point")
     point_button.setCheckable(True)
     point_button.setChecked(True)
     point_button.setToolTip("SAM point prompt mode")
 
-    box_button = QToolButton()
-    box_button.setObjectName("samBoxModeButton")
-    box_button.setText("Box")
     box_button.setCheckable(True)
     box_button.setToolTip("SAM box prompt mode")
-
-    point_label_widget = QWidget()
-    point_label_widget.setObjectName("samPointLabelWidget")
-    _plw_layout = QHBoxLayout(point_label_widget)
-    _plw_layout.setContentsMargins(4, 0, 4, 0)
-    _plw_layout.setSpacing(4)
-    point_pos_radio = QRadioButton("Pos")
-    point_pos_radio.setObjectName("samPointPosRadio")
-    point_pos_radio.setChecked(True)
-    point_neg_radio = QRadioButton("Neg")
-    point_neg_radio.setObjectName("samPointNegRadio")
-    _plw_layout.addWidget(point_pos_radio)
-    _plw_layout.addWidget(point_neg_radio)
-
-    prompt_edit = QLineEdit()
-    prompt_edit.setObjectName("samPromptLineEdit")
-    prompt_edit.setMinimumWidth(120)
-    prompt_edit.setPlaceholderText("Prompt (SAM 3)")
-
-    toolbar.addSeparator()
-    toolbar.addWidget(model_label)
-    toolbar.addWidget(model_combo)
-    toolbar.addSeparator()
-    toolbar.addWidget(point_button)
-    toolbar.addWidget(box_button)
-    toolbar.addSeparator()
-    toolbar.addWidget(point_label_widget)
-    toolbar.addSeparator()
-    toolbar.addWidget(prompt_edit)
 
     model_combo.blockSignals(True)
     model_combo.clear()
@@ -354,9 +316,11 @@ def _wire_sam_controls(
         _sync_prompt_enabled_state()
 
     def _sync_input_mode_controls(mode_name: str) -> None:
+        is_point_mode = mode_name == "point"
         point_button.setChecked(mode_name == "point")
         box_button.setChecked(mode_name == "box")
-        point_label_widget.setEnabled(mode_name == "point")
+        point_pos_radio.setEnabled(is_point_mode)
+        point_neg_radio.setEnabled(is_point_mode)
 
     def _sync_point_label_controls(label_name: str) -> None:
         point_pos_radio.setChecked(label_name == "pos")

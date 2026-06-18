@@ -11,7 +11,7 @@ from visverity.services.annotation_sync import AnnotationSyncService
 class _FakeWorkflowController:
     refresh_calls: int = 0
 
-    def refresh_annotation_visibility(self) -> None:
+    def render_annotation_visibility(self) -> None:
         self.refresh_calls += 1
 
 
@@ -94,16 +94,6 @@ def test_handle_annotation_selected_skips_flush_during_active_brush_drag() -> No
     assert annotation_view.prepare_calls == ["id:2"]
     assert workflow.refresh_calls == 1
     assert counters["button_updates"] == 1
-
-
-def test_set_modality_visibility_updates_state_and_refreshes() -> None:
-    app_state = AppState()
-    service, workflow, _counters, _traces = _build_service(app_state)
-
-    service.set_modality_visibility("Bounding Box", False)
-
-    assert app_state.project.modality_visibility == {"Bounding Box": False}
-    assert workflow.refresh_calls == 1
 
 
 def test_set_all_annotations_visibility_updates_each_annotation_and_refreshes() -> None:

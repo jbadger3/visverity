@@ -28,8 +28,7 @@ from visverity.services.runtime_jobs import (
 from visverity.ui.main_window import main_window_wiring as main_window_wiring_module
 from visverity.ui.main_window.view_controllers.annotation_tableview_controller import AnnotationTableViewController
 from visverity.ui.main_window.view_controllers.category_tableview_controller import CategoryTableViewController
-from visverity.ui.main_window.view_controllers.image_listview_controller import ImageListViewController
-from visverity.ui.main_window.view_controllers.modality_tableview_controller import ModalityTableViewController
+from visverity.ui.main_window.view_controllers.media_listview_controller import MediaListViewController
 from visverity.services.undo.undo_manager import UndoManager
 
 
@@ -77,9 +76,8 @@ class AppServices:
         init=False,
         repr=False,
     )
-    _image_listview_controller: ImageListViewController | None = field(default=None, init=False, repr=False)
+    _media_listview_controller: MediaListViewController | None = field(default=None, init=False, repr=False)
     _categories_tableview_controller: CategoryTableViewController | None = field(default=None, init=False, repr=False)
-    _modalities_tableview_controller: ModalityTableViewController | None = field(default=None, init=False, repr=False)
     _annotations_tableview_controller: AnnotationTableViewController | None = field(default=None, init=False, repr=False)
     _settings_controller: SettingsController = field(default_factory=SettingsController, init=False, repr=False)
     _annotation_sync: AnnotationSyncService = field(init=False, repr=False)
@@ -246,26 +244,6 @@ class AppServices:
             raise RuntimeError("Annotation workflow controller is not initialized")
         controller.render_selected_image(image_path)
 
-    def set_modalities_in_state(self, modalities: list[str]) -> None:
-        normalized_modalities = [
-            modality.strip()
-            for modality in modalities
-            if isinstance(modality, str) and modality.strip()
-        ]
-        existing_visibility = self.app_state.project.modality_visibility or {}
-        modality_visibility = {
-            modality: existing_visibility.get(modality, True)
-            for modality in normalized_modalities
-        }
-        self.app_state.project.modality_visibility = modality_visibility
-        self.modalities_tableview_controller().set_modalities(
-            normalized_modalities,
-            modality_visibility,
-        )
-
-    def on_modality_visibility_changed(self, modality: str, visible: bool) -> None:
-        self._annotation_sync.set_modality_visibility(modality, visible)
-
     def show_all_annotations(self) -> None:
         self._annotation_sync.set_all_annotations_visibility(True)
 
@@ -285,8 +263,8 @@ class AppServices:
         self.debug_trace("_on_overlay_annotation_clicked apply_click_selection done")
 
     def initialize_tableview_controllers(self) -> None:
-        self._image_listview_controller = (
-            main_window_wiring_module.create_image_listview_controller(
+        self._media_listview_controller = (
+            main_window_wiring_module.create_media_listview_controller(
                 self.window,
                 selection_state=self.app_state.selection,
             )
@@ -299,12 +277,6 @@ class AppServices:
                 on_color_changed=self.category_controller.on_category_color_changed,
             )
         )
-        self._modalities_tableview_controller = (
-            main_window_wiring_module.create_modalities_tableview_controller(
-                self.window,
-                on_visibility_changed=self.on_modality_visibility_changed,
-            )
-        )
         self._annotations_tableview_controller = (
             main_window_wiring_module.create_annotations_tableview_controller(
                 self.window,
@@ -313,10 +285,10 @@ class AppServices:
             )
         )
 
-    def image_listview_controller(self) -> ImageListViewController:
-        controller = self._image_listview_controller
+    def media_listview_controller(self) -> MediaListViewController:
+        controller = self._media_listview_controller
         if controller is None:
-            raise RuntimeError("Image listview controller is not initialized")
+            raise RuntimeError("Media listview controller is not initialized")
         return controller
 
     def categories_tableview_controller(self) -> CategoryTableViewController:
@@ -340,12 +312,6 @@ class AppServices:
             self._category_controller = controller
         return controller
 
-    def modalities_tableview_controller(self) -> ModalityTableViewController:
-        controller = self._modalities_tableview_controller
-        if controller is None:
-            raise RuntimeError("Modalities tableview controller is not initialized")
-        return controller
-
     def annotations_tableview_controller(self) -> AnnotationTableViewController:
         controller = self._annotations_tableview_controller
         if controller is None:
@@ -353,12 +319,10 @@ class AppServices:
         return controller
 
     def clear_all_tableview_controllers(self) -> None:
-        if self._image_listview_controller is not None:
-            self._image_listview_controller.clear()
+        if self._media_listview_controller is not None:
+            self._media_listview_controller.clear()
         if self._categories_tableview_controller is not None:
             self._categories_tableview_controller.clear()
-        if self._modalities_tableview_controller is not None:
-            self._modalities_tableview_controller.clear()
         if self._annotations_tableview_controller is not None:
             self._annotations_tableview_controller.clear()
 

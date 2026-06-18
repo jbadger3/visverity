@@ -8,19 +8,18 @@ from visverity.annotation.annotation_workflow_controller import AnnotationWorkfl
 from visverity.state.selection_state import SelectionState
 from visverity.ui.main_window.view_controllers.annotation_tableview_controller import AnnotationTableViewController
 from visverity.ui.main_window.view_controllers.category_tableview_controller import CategoryTableViewController
-from visverity.ui.main_window.view_controllers.image_listview_controller import ImageListViewController
-from visverity.ui.main_window.view_controllers.modality_tableview_controller import ModalityTableViewController
+from visverity.ui.main_window.view_controllers.media_listview_controller import MediaListViewController
 
 
-def create_image_listview_controller(
+def create_media_listview_controller(
     window: QMainWindow,
     selection_state: SelectionState,
-) -> ImageListViewController:
-    list_view = window.findChild(QListView, "imagesListView")
+) -> MediaListViewController:
+    list_view = window.findChild(QListView, "mediaListView")
     if list_view is None:
-        raise RuntimeError("imagesListView not found in main window UI")
+        raise RuntimeError("mediaListView not found in main window UI")
 
-    return ImageListViewController(
+    return MediaListViewController(
         list_view,
         selection_state=selection_state,
     )
@@ -41,20 +40,6 @@ def create_categories_tableview_controller(
         on_visibility_changed=on_visibility_changed,
         on_name_changed=on_name_changed,
         on_color_changed=on_color_changed,
-    )
-
-
-def create_modalities_tableview_controller(
-    window: QMainWindow,
-    on_visibility_changed: Callable[[str, bool], None],
-) -> ModalityTableViewController:
-    table_view = window.findChild(QTableView, "modalitiesTableView")
-    if table_view is None:
-        raise RuntimeError("modalitiesTableView not found in main window UI")
-
-    return ModalityTableViewController(
-        table_view,
-        on_visibility_changed=on_visibility_changed,
     )
 
 

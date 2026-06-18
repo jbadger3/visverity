@@ -12,7 +12,7 @@ import visverity.ui.main_window.view_controllers.view_controllers_wiring as wiri
 from visverity.state.selection_state import SelectionState
 from visverity.ui.main_window.view_controllers.annotation_tableview_controller import AnnotationTableViewController
 from visverity.ui.main_window.view_controllers.category_tableview_controller import CategoryTableViewController
-from visverity.ui.main_window.view_controllers.image_listview_controller import ImageListViewController
+from visverity.ui.main_window.view_controllers.media_listview_controller import MediaListViewController
 from visverity.ui.main_window.view_controllers.modality_tableview_controller import ModalityTableViewController
 
 
@@ -24,7 +24,7 @@ def _ensure_app() -> None:
         QApplication([])
 
 
-def test_image_listview_controller_sets_project_and_updates_selection_state() -> None:
+def test_media_listview_controller_sets_project_and_updates_selection_state() -> None:
     _ensure_app()
 
     class _FakeIndex:
@@ -51,7 +51,7 @@ def test_image_listview_controller_sets_project_and_updates_selection_state() ->
 
     list_view = QListView()
     selection_state = SelectionState()
-    controller = ImageListViewController(list_view, selection_state=selection_state)
+    controller = MediaListViewController(list_view, selection_state=selection_state)
 
     controller.set_project(_FakeProject())
 
@@ -155,26 +155,20 @@ def test_list_wiring_creates_controllers_from_window() -> None:
     window.setCentralWidget(container)
 
     images = QListView(container)
-    images.setObjectName("imagesListView")
+    images.setObjectName("mediaListView")
     categories = QTableView(container)
     categories.setObjectName("categoriesTableView")
-    modalities = QTableView(container)
-    modalities.setObjectName("modalitiesTableView")
     annotations = QTableView(container)
     annotations.setObjectName("annotationsTableView")
     selection_state = SelectionState()
 
     assert isinstance(
-        wiring_module.create_image_listview_controller(window, selection_state),
-        ImageListViewController,
+        wiring_module.create_media_listview_controller(window, selection_state),
+        MediaListViewController,
     )
     assert isinstance(
         wiring_module.create_categories_tableview_controller(window, lambda *_args: None, lambda *_args: None, lambda *_args: None),
         CategoryTableViewController,
-    )
-    assert isinstance(
-        wiring_module.create_modalities_tableview_controller(window, lambda *_args: None),
-        ModalityTableViewController,
     )
     assert isinstance(
         wiring_module.create_annotations_tableview_controller(window, lambda *_args: None, lambda *_args: None),

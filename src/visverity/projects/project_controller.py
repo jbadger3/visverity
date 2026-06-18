@@ -26,11 +26,9 @@ def _set_active_project(
     app_state.selection.selected_annotation_key = None
     app_state.project.annotation_visibility = {}
     services.annotation_sync.clear_annotation_render_cache()
-    app_state.project.modality_visibility = {}
     app_state.project.is_dirty = False
     services.render_selected_image(None)
     services.category_controller.set_categories_in_state(project.categories)
-    services.set_modalities_in_state(project.modalities)
     services.annotations_tableview_controller().clear()
 
     index = project.get_index()
@@ -47,7 +45,7 @@ def _set_active_project(
         7000,
     )
 
-    services.image_listview_controller().set_project(project)
+    services.media_listview_controller().set_project(project)
     services.refresh_category_hotkeys()
 
 
@@ -190,9 +188,8 @@ def _close_active_project(
     # Clearing selection drives image/sam cleanup through state signal orchestration.
     app_state.selection.selected_image_path = None
     services.category_controller.set_categories_in_state([])
-    services.set_modalities_in_state([])
     services.annotations_tableview_controller().clear()
-    services.image_listview_controller().clear()
+    services.media_listview_controller().clear()
     app_state.project.is_dirty = False
 
     services.undo_manager.clear()
@@ -252,8 +249,7 @@ def wire_actions(
                 app_state,
                 job_registry=services.job_registry,
                 set_categories_in_state=services.category_controller.set_categories_in_state,
-                set_modalities_in_state=services.set_modalities_in_state,
-                image_list_controller=services.image_listview_controller,
+                media_listview_controller=services.media_listview_controller,
                 refresh_annotation_visibility=services.refresh_annotation_visibility,
             )
         )
