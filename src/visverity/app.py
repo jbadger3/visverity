@@ -15,6 +15,13 @@ from visverity.services.app_services import AppServices
 from visverity.annotation.annotation_workflow_controller import AnnotationWorkflowController
 from visverity.annotation.annotation_io_controller import AnnotationIOController
 from visverity.annotation.shared.annotation_view_controller import AnnotationViewController
+from visverity.extensions import (
+    AppStateExtensionFacade,
+    ServicesExtensionFacade,
+    ExtensionContext,
+    ExtensionHost,
+    QtUIExtensionAPI,
+)
 from visverity.projects import project_controller as project_controller_module
 from visverity.sam import SAMManager, SAM_MODEL_OPTIONS
 from visverity.ui.main_window.annotation_view.annotation_view import AnnotationView
@@ -249,6 +256,7 @@ def _wire_application(
     window: QMainWindow,
     app_state: AppState,
     recent_projects: RecentProjectsController,
+    extension_host: ExtensionHost | None = None,
 ) -> None:
     services = _create_services(app, window, app_state, recent_projects)
     annotation_view = window.findChild(AnnotationView, "annotationView")
@@ -257,7 +265,7 @@ def _wire_application(
     annotation_view_controller = services.bind_annotation_view(annotation_view)
     settings_module.restore_application_settings(window, app_state)
     _initialize_services(window, app_state, services, annotation_view_controller)
-    toolbar_controller = ToolbarController(app_state)
+    toolbar_controller = ToolbarController(app_state.tool)
 
     sam_manager = services.sam_manager
     annotation_workflow_controller = services.annotation_workflow_controller
@@ -281,6 +289,14 @@ def _wire_application(
         sam_manager,
     )
     _wire_state_orchestration(app_state, services)
+    if extension_host is not None:
+        extension_host.initialize_all(
+            ExtensionContext(
+                ui=QtUIExtensionAPI(window),
+                state=AppStateExtensionFacade(app_state),
+                services=ServicesExtensionFacade(services),
+            )
+        )
     annotation_workflow_controller.on_tool_mode_state_changed(app_state.tool.current_tool_mode)
 
     settings_module.wire_display_settings_bindings(
@@ -299,7 +315,7 @@ def _wire_application(
     main_window_controller.show_main_window()
 
 
-def main() -> int:
+def main(extension_host: ExtensionHost | None = None) -> int:
     sys.argv = configure_from_argv(sys.argv)
 
     app = QApplication.instance()
@@ -312,7 +328,7 @@ def main() -> int:
         _debug_trace("faulthandler enabled")
 
     app.setOrganizationName("DabblingBadgerLLC")
-    app.setApplicationName("Visverity")
+    app.setApplicationName("VisVerity")
 
     app_state = AppState()
     app.setProperty("app_state", app_state)
@@ -321,5 +337,5 @@ def main() -> int:
     window = main_window_wiring_module.create_main_window(AnnotationView)
     main_window_toolbar_module.apply_toolbar_icons(window)
 
-    _wire_application(app, window, app_state, recent_projects)
+    _wire_application(app, window, app_state, recent_projects, extension_host=extension_host)
     return app.exec()

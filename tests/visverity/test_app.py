@@ -14,7 +14,6 @@ from typing import Any
 from visverity import app as app_module
 from visverity.state.app_state import AppState
 from visverity.ui.main_window.settings.settings_controller import SettingsController
-from visverity.ui.main_window import main_window_controller as main_window_controller_module
 
 
 class _FakeSignal:
@@ -83,9 +82,6 @@ class _FakeDispatcher:
         return None
 
     def on_category_color_changed(self, *_args: Any) -> None:
-        return None
-
-    def on_modality_visibility_changed(self, *_args: Any) -> None:
         return None
 
     def on_annotation_visibility_changed(self, *_args: Any) -> None:
@@ -159,6 +155,9 @@ class _FakeSAMManager:
     def ensure_selected_model_ready(self, *_args: Any) -> None:
         return None
 
+    def submit_text_prompt(self, *_args: Any, **_kwargs: Any) -> None:
+        return None
+
     def select_model(self, *_args: Any, **_kwargs: Any) -> bool:
         return True
 
@@ -218,12 +217,10 @@ class _FakeAppServices:
         self.hide_all_annotations = lambda *_args, **_kwargs: None
         self.on_overlay_annotation_clicked = lambda *_args, **_kwargs: None
         self.render_selected_image = lambda *_args, **_kwargs: None
-        self._image_list_controller = SimpleNamespace(clear=lambda: None)
+        self._media_list_controller = SimpleNamespace(clear=lambda: None)
         self._categories_list_controller = SimpleNamespace(selected_category_id=lambda: 1, clear=lambda: None)
-        self._modalities_list_controller = SimpleNamespace(clear=lambda: None)
         self._annotations_list_controller = SimpleNamespace(selected_annotation_keys=lambda: [], clear=lambda: None)
         self.set_categories_in_state = lambda *_args, **_kwargs: None
-        self.set_modalities_in_state = lambda *_args, **_kwargs: None
         self.undo_manager = SimpleNamespace(push_command=lambda *_args, **_kwargs: None, clear=lambda: None)
         self.runtime = SimpleNamespace(sam2_controller=None)
         self.annotation_sync = SimpleNamespace(
@@ -248,14 +245,11 @@ class _FakeAppServices:
     def clear_all_tableview_controllers(self) -> None:
         self._increment_clear_all_calls()
 
-    def image_listview_controller(self) -> Any:
-        return self._image_list_controller
+    def media_listview_controller(self) -> Any:
+        return self._media_list_controller
 
     def categories_tableview_controller(self) -> Any:
         return self._categories_list_controller
-
-    def modalities_list_controller(self) -> Any:
-        return self._modalities_list_controller
 
     def annotations_list_controller(self) -> Any:
         return self._annotations_list_controller
@@ -349,7 +343,6 @@ def test_wire_application_initializes_services_and_bootstrap_wiring(monkeypatch)
         "wire_reactive_state_bindings": [],
         "wire_display_settings_bindings": [],
         "restore_application_settings": [],
-        "singleShot": [],
     }
 
     monkeypatch.setattr(app_module.project_controller_module, "wire_actions", lambda *args: calls["wire_actions"].append(args))
@@ -362,11 +355,6 @@ def test_wire_application_initializes_services_and_bootstrap_wiring(monkeypatch)
     monkeypatch.setattr(app_module.main_window_wiring_module, "wire_reactive_state_bindings", lambda *args, **kwargs: calls["wire_reactive_state_bindings"].append(args))
     monkeypatch.setattr(app_module.settings_module, "wire_display_settings_bindings", lambda *args, **kwargs: calls["wire_display_settings_bindings"].append(args))
     monkeypatch.setattr(app_module.settings_module, "restore_application_settings", lambda *args: calls["restore_application_settings"].append(args))
-    monkeypatch.setattr(
-        main_window_controller_module,
-        "QTimer",
-        SimpleNamespace(singleShot=lambda delay, callback: calls["singleShot"].append((delay, callback))),
-    )
 
     _FakeAppServices.category_bind_calls = []
     _FakeAppServices.category_wire_calls = []
@@ -407,7 +395,45 @@ def test_wire_application_initializes_services_and_bootstrap_wiring(monkeypatch)
     assert len(calls["wire_reactive_state_bindings"]) == 1
     assert len(calls["wire_display_settings_bindings"]) == 1
     assert len(calls["restore_application_settings"]) == 1
-    assert len(calls["singleShot"]) == 1
-    assert calls["singleShot"][0][0] == 0
 
     assert len(app.aboutToQuit.callbacks) == 4
+
+
+def test_wire_application_initializes_extension_host(monkeypatch) -> None:
+    annotation_view = _FakeAnnotationView()
+    window = _FakeWindow(annotation_view=annotation_view)
+    app = _FakeApp()
+    app_state = AppState()
+    recent_projects = object()
+
+    monkeypatch.setattr(app_module, "AppServices", _FakeAppServices)
+    monkeypatch.setattr(app_module, "AnnotationWorkflowController", lambda *_args, **_kwargs: _FakeWorkflowController())
+    monkeypatch.setattr(app_module, "NewProjectDialog", object())
+    monkeypatch.setattr(app_module.SAMManager, "_coerce_sam_score", staticmethod(lambda value: value))
+    monkeypatch.setattr(app_module.project_controller_module, "wire_actions", lambda *args: None)
+    monkeypatch.setattr(app_module, "ToolbarController", _FakeToolbarController)
+    monkeypatch.setattr(app_module.main_window_toolbar_module, "wire", lambda *args, **kwargs: None)
+    monkeypatch.setattr(app_module.main_window_wiring_module, "wire_sam_commit_shortcuts", lambda *args: None)
+    monkeypatch.setattr(app_module.main_window_wiring_module, "wire_annotation_delete_shortcuts", lambda *args: None)
+    monkeypatch.setattr(app_module.main_window_wiring_module, "wire_annotation_buttons", lambda *args: None)
+    monkeypatch.setattr(app_module, "wire_category_hotkeys", lambda *args: None)
+    monkeypatch.setattr(app_module.main_window_wiring_module, "wire_reactive_state_bindings", lambda *args, **kwargs: None)
+    monkeypatch.setattr(app_module.settings_module, "wire_display_settings_bindings", lambda *args, **kwargs: None)
+    monkeypatch.setattr(app_module.settings_module, "restore_application_settings", lambda *args: None)
+
+    class _FakeExtensionHost:
+        def __init__(self) -> None:
+            self.calls: list[Any] = []
+
+        def initialize_all(self, context: Any) -> None:
+            self.calls.append(context)
+
+    extension_host = _FakeExtensionHost()
+
+    app_module._wire_application(app, window, app_state, recent_projects, extension_host=extension_host)
+
+    assert len(extension_host.calls) == 1
+    context = extension_host.calls[0]
+    assert context.ui is not None
+    assert context.state is not None
+    assert context.services is not None
