@@ -1,4 +1,4 @@
-"""Visverity project structure and management."""
+"""VisVerity project structure and management."""
 
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ from visverity.projects.project_index import ProjectIndex
 
 @dataclass
 class Project:
-    """Represents a Visverity project (.slproj folder).
+    """Represents a VisVerity project (.slproj folder).
 
     A project folder contains:
     - annotations/ : folder containing image annotation JSON files in COCO format

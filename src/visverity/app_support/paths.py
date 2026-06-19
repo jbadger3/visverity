@@ -9,7 +9,7 @@ from PySide6.QtCore import QStandardPaths
 
 def get_app_data_dir() -> Path:
     r"""
-    Returns a path to a platform specific app data directory where Visverity can store application data.
+    Returns a path to a platform specific app data directory where VisVerity can store application data.
     
     * On Linux this is ~/.local/share/visverity
     * On Windows this is C:/Users\<UserName>\AppData\Roaming\visverity

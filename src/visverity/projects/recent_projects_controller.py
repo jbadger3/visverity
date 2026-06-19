@@ -1,4 +1,4 @@
-"""Recent project persistence for Visverity."""
+"""Recent project persistence for VisVerity."""
 
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ class RecentProjectsController:
     SETTINGS_KEY = "recentProjects"
 
     def __init__(self, max_items: int = 10) -> None:
-        self._settings = QSettings("Visverity", "Visverity")
+        self._settings = QSettings("DabblingBadgerLLC", "VisVerity")
         self._max_items = max_items
 
     def add_project(self, project_path: Path | str) -> None:

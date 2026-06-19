@@ -36,7 +36,7 @@ def _set_active_project(
     total = index.total_assets()
     index.close()
 
-    window.setWindowTitle(f"Visverity - {project.name}")
+    window.setWindowTitle(f"VisVerity - {project.name}")
     window.statusBar().showMessage(
         (
             f"Opened project: {project.path} "
@@ -194,7 +194,7 @@ def _close_active_project(
 
     services.undo_manager.clear()
 
-    window.setWindowTitle("Visverity")
+    window.setWindowTitle("VisVerity")
     window.statusBar().showMessage(f"Closed project: {closed_project_path}", 5000)
 
 
