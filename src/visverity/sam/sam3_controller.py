@@ -49,21 +49,19 @@ def _describe_debug_value(name: str, value: Any) -> str:
 
 def _preload_ort_gpu_libraries(ort: Any) -> None:
     """Preload ORT GPU runtime libraries when running on Linux."""
+    preload_fn = getattr(ort, "preload_dlls", None)
+    if not callable(preload_fn):
+        raise RuntimeError("onnxruntime-gpu==1.21.0 is required (missing preload_dlls)")
+
     if sys.platform.lower() != "linux":
-        ort.preload_dlls()
+        preload_fn()
         return
 
-    try:
-        extra_packages_dir = get_extra_packages_dir()
-        cuda_path = str(extra_packages_dir / "nvidia" / "cuda_runtime" / "lib")
-        ort.preload_dlls(cuda=True, cudnn=False, msvc=False, directory=cuda_path)
-        cudnn_path = str(extra_packages_dir / "nvidia" / "cudnn" / "lib")
-        ort.preload_dlls(cuda=False, cudnn=True, msvc=False, directory=cudnn_path)
-    except TypeError:
-        # Older ORT builds may not support directory=...
-        ort.preload_dlls()
-    except Exception:
-        ort.preload_dlls()
+    extra_packages_dir = get_extra_packages_dir()
+    cuda_path = str(extra_packages_dir / "nvidia" / "cuda_runtime" / "lib")
+    preload_fn(cuda=True, cudnn=False, msvc=False, directory=cuda_path)
+    cudnn_path = str(extra_packages_dir / "nvidia" / "cudnn" / "lib")
+    preload_fn(cuda=False, cudnn=True, msvc=False, directory=cudnn_path)
 
 
 def _format_ort_tensor_info(info: Any) -> str:
@@ -154,7 +152,7 @@ class SAM3Controller:
         try:
             import onnxruntime as ort  # type: ignore[import-not-found]
         except Exception as exc:
-            raise RuntimeError("Unable to import ONNX Runtime") from exc
+            raise RuntimeError(f"Unable to import ONNX Runtime: {exc}") from exc
 
         available_providers = set(ort.get_available_providers())
         preferred = ["CUDAExecutionProvider", "CPUExecutionProvider"]

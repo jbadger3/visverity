@@ -94,12 +94,12 @@ def wire_reactive_state_bindings(
     app_state.sam.inputModeChanged.connect(annotation_view_controller.set_sam_input_mode)
     app_state.sam.pointLabelChanged.connect(annotation_view_controller.set_sam_point_label)
 
-    # Refresh overlays when selection or SAM preview/prompt state changes.
+    # Refresh overlays when selected image or SAM preview/prompt state changes.
+    # Annotation selection changes already trigger refresh through AnnotationSyncService.
     def _on_overlay_relevant_state_changed(*_args: object) -> None:
         refresh_annotation_visibility()
 
     app_state.selection.selectedImagePathChanged.connect(_on_overlay_relevant_state_changed)
-    app_state.selection.selectedAnnotationKeyChanged.connect(_on_overlay_relevant_state_changed)
     app_state.sam.pointPromptsChanged.connect(_on_overlay_relevant_state_changed)
     app_state.sam.boxPromptChanged.connect(_on_overlay_relevant_state_changed)
     app_state.sam.currentMasksChanged.connect(_on_overlay_relevant_state_changed)

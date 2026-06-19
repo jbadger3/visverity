@@ -4,15 +4,24 @@ from typing import Callable
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QAction, QActionGroup, QIcon
-from PySide6.QtWidgets import QButtonGroup, QComboBox, QGroupBox, QLabel, QLineEdit, QMainWindow, QMenu, QRadioButton, QSlider, QStyle, QToolBar, QToolButton, QVBoxLayout, QWidget, QWidgetAction
+from PySide6.QtWidgets import (
+    QComboBox,
+    QLabel,
+    QLineEdit,
+    QMainWindow,
+    QMenu,
+    QRadioButton,
+    QSlider,
+    QStyle,
+    QToolBar,
+    QToolButton,
+    QVBoxLayout,
+    QWidget,
+    QWidgetAction,
+)
 
 from visverity.state.app_state import AppState
 from visverity.ui.main_window.toolbar.toolbar_controller import ToolbarController
-
-
-def _is_sam3_model_name(model_name: str) -> bool:
-    normalized = model_name.strip().lower().replace(" ", "")
-    return normalized.startswith("sam3")
 
 
 def wire(
@@ -21,7 +30,7 @@ def wire(
     *,
     toolbar_controller: ToolbarController,
     on_sam_mode_selected: Callable[[], bool] | None,
-    on_sam_prompt_submitted: Callable[[str], None] | None,
+    on_sam_prompt_submitted: Callable[[str], None] | None = None,
     apply_sam_model: Callable[[str], bool],
     sam_model_options: tuple[str, ...],
 ) -> None:
@@ -41,7 +50,7 @@ def wire(
         app_state,
         toolbar_controller=toolbar_controller,
     )
-    _wire_sam_controls(
+    _wire_sam_dock_controls(
         window,
         app_state,
         toolbar_controller=toolbar_controller,
@@ -204,45 +213,25 @@ def _wire_brush_size_selector(
         button.setMenu(menu)
         button.setPopupMode(QToolButton.ToolButtonPopupMode.MenuButtonPopup)
 
-def _wire_sam_controls(
+def _wire_sam_dock_controls(
     window: QMainWindow,
     app_state: AppState,
     *,
     toolbar_controller: ToolbarController,
-    on_sam_prompt_submitted: Callable[[str], None] | None,
+    on_sam_prompt_submitted: Callable[[str], None] | None = None,
     apply_sam_model: Callable[[str], bool],
     sam_model_options: tuple[str, ...],
 ) -> None:
-    group_box = window.findChild(QGroupBox, "samGroupBox")
-    if group_box is None:
-        group_box = window.findChild(QGroupBox, "sAMGroupBox")
-    if group_box is None:
+    model_combo = window.findChild(QComboBox, "samModelComboBox")
+    point_button = window.findChild(QToolButton, "samPointModeButton")
+    box_button = window.findChild(QToolButton, "samBoxModeButton")
+    point_pos_radio = window.findChild(QRadioButton, "samPointPosRadio")
+    point_neg_radio = window.findChild(QRadioButton, "samPointNegRadio")
+    point_label_widget = window.findChild(QWidget, "samPointLabelWidget")
+    prompt_edit = window.findChild(QLineEdit, "samPromptLineEdit")
+
+    if model_combo is None:
         return
-
-    model_label = group_box.findChild(QLabel, "samModelLabel")
-    model_combo = group_box.findChild(QComboBox, "samModelComboBox")
-    point_button = group_box.findChild(QToolButton, "samPointModeButton")
-    box_button = group_box.findChild(QToolButton, "samBoxModeButton")
-    point_pos_radio = group_box.findChild(QRadioButton, "samPointPosRadio")
-    point_neg_radio = group_box.findChild(QRadioButton, "samPointNegRadio")
-    prompt_edit = group_box.findChild(QLineEdit, "samPromptLineEdit")
-    if (
-        model_label is None
-        or model_combo is None
-        or point_button is None
-        or box_button is None
-        or point_pos_radio is None
-        or point_neg_radio is None
-        or prompt_edit is None
-    ):
-        return
-
-    point_button.setCheckable(True)
-    point_button.setChecked(True)
-    point_button.setToolTip("SAM point prompt mode")
-
-    box_button.setCheckable(True)
-    box_button.setToolTip("SAM box prompt mode")
 
     model_combo.blockSignals(True)
     model_combo.clear()
@@ -253,20 +242,13 @@ def _wire_sam_controls(
     model_combo.setCurrentText(app_state.sam.sam_model)
     model_combo.blockSignals(False)
 
-    mode_group = QButtonGroup(window)
-    mode_group.setExclusive(True)
-    mode_group.addButton(point_button)
-    mode_group.addButton(box_button)
-
-    point_label_group = QButtonGroup(window)
-    point_label_group.setExclusive(True)
-    point_label_group.addButton(point_pos_radio)
-    point_label_group.addButton(point_neg_radio)
-
-    prompt_edit.setText(app_state.sam.sam_prompt)
+    if prompt_edit is not None:
+        prompt_edit.setText(app_state.sam.sam_prompt)
 
     def _sync_prompt_enabled_state() -> None:
-        is_sam3 = _is_sam3_model_name(app_state.sam.sam_model)
+        if prompt_edit is None:
+            return
+        is_sam3 = app_state.sam.sam_model.strip().lower() == "sam 3"
         prompt_edit.setEnabled(is_sam3)
         if is_sam3:
             prompt_edit.setStatusTip("Text prompt used for SAM 3")
@@ -275,6 +257,7 @@ def _wire_sam_controls(
 
     def _on_model_combo_changed(model_name: str) -> None:
         accepted = toolbar_controller.apply_sam_model(
+            app_state=app_state,
             model_name=model_name,
             sam_model_options=sam_model_options,
             apply_sam_model=apply_sam_model,
@@ -288,24 +271,28 @@ def _wire_sam_controls(
     def _on_point_button_clicked(checked: bool) -> None:
         if checked:
             toolbar_controller.apply_sam_input_mode(
+                app_state=app_state,
                 mode_name="point",
             )
 
     def _on_box_button_clicked(checked: bool) -> None:
         if checked:
             toolbar_controller.apply_sam_input_mode(
+                app_state=app_state,
                 mode_name="box",
             )
 
     def _on_point_pos_toggled(checked: bool) -> None:
         if checked:
             toolbar_controller.apply_sam_point_label(
+                app_state=app_state,
                 label_name="pos",
             )
 
     def _on_point_neg_toggled(checked: bool) -> None:
         if checked:
             toolbar_controller.apply_sam_point_label(
+                app_state=app_state,
                 label_name="neg",
             )
 
@@ -316,58 +303,59 @@ def _wire_sam_controls(
         _sync_prompt_enabled_state()
 
     def _sync_input_mode_controls(mode_name: str) -> None:
-        is_point_mode = mode_name == "point"
-        point_button.setChecked(mode_name == "point")
-        box_button.setChecked(mode_name == "box")
-        point_pos_radio.setEnabled(is_point_mode)
-        point_neg_radio.setEnabled(is_point_mode)
+        if point_button is not None:
+            point_button.setChecked(mode_name == "point")
+        if box_button is not None:
+            box_button.setChecked(mode_name == "box")
+        if point_label_widget is not None:
+            point_label_widget.setEnabled(mode_name == "point")
 
     def _sync_point_label_controls(label_name: str) -> None:
-        point_pos_radio.setChecked(label_name == "pos")
-        point_neg_radio.setChecked(label_name == "neg")
+        if point_pos_radio is not None:
+            point_pos_radio.setChecked(label_name == "pos")
+        if point_neg_radio is not None:
+            point_neg_radio.setChecked(label_name == "neg")
 
     def _sync_prompt_text(prompt_text: str) -> None:
+        if prompt_edit is None:
+            return
         if prompt_edit.text() == prompt_text:
             return
         prompt_edit.blockSignals(True)
         prompt_edit.setText(prompt_text)
         prompt_edit.blockSignals(False)
 
-    app_state.sam.modelChanged.connect(
-        _sync_model_combo
-    )
-    app_state.sam.inputModeChanged.connect(
-        _sync_input_mode_controls
-    )
-    app_state.sam.pointLabelChanged.connect(
-        _sync_point_label_controls
-    )
-    app_state.sam.promptChanged.connect(
-        _sync_prompt_text
-    )
+    app_state.sam.modelChanged.connect(_sync_model_combo)
+    app_state.sam.inputModeChanged.connect(_sync_input_mode_controls)
+    app_state.sam.pointLabelChanged.connect(_sync_point_label_controls)
+    app_state.sam.promptChanged.connect(_sync_prompt_text)
 
     model_combo.currentTextChanged.connect(_on_model_combo_changed)
-    point_button.clicked.connect(_on_point_button_clicked)
-    box_button.clicked.connect(_on_box_button_clicked)
-    point_pos_radio.toggled.connect(_on_point_pos_toggled)
-    point_neg_radio.toggled.connect(_on_point_neg_toggled)
-    prompt_edit.textChanged.connect(
-        lambda prompt_text: toolbar_controller.apply_sam_prompt(
-            prompt_text=prompt_text,
-        )
-    )
-    if on_sam_prompt_submitted is not None:
-        prompt_edit.returnPressed.connect(
-            lambda: (
-                toolbar_controller.apply_sam_prompt(prompt_text=prompt_edit.text()),
-                on_sam_prompt_submitted(prompt_edit.text()),
+    if point_button is not None:
+        point_button.clicked.connect(_on_point_button_clicked)
+    if box_button is not None:
+        box_button.clicked.connect(_on_box_button_clicked)
+    if point_pos_radio is not None:
+        point_pos_radio.toggled.connect(_on_point_pos_toggled)
+    if point_neg_radio is not None:
+        point_neg_radio.toggled.connect(_on_point_neg_toggled)
+    if prompt_edit is not None:
+        prompt_edit.textChanged.connect(
+            lambda prompt_text: toolbar_controller.apply_sam_prompt(
+                app_state=app_state,
+                prompt_text=prompt_text,
             )
         )
+        if on_sam_prompt_submitted is not None:
+            prompt_edit.returnPressed.connect(
+                lambda: on_sam_prompt_submitted(prompt_edit.text())
+            )
 
     _sync_model_combo(app_state.sam.sam_model)
     _sync_input_mode_controls(app_state.sam.sam_input_mode)
     _sync_point_label_controls(app_state.sam.sam_point_label)
-    _sync_prompt_text(app_state.sam.sam_prompt)
+    if prompt_edit is not None:
+        _sync_prompt_text(app_state.sam.sam_prompt)
     _sync_prompt_enabled_state()
 
 def apply_toolbar_icons(window: QMainWindow) -> None:

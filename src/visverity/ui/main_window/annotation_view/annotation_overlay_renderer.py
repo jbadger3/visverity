@@ -18,7 +18,7 @@ from visverity.ui.main_window.annotation_view.label_primitives.item_utils import
 
 
 class MaskRasterBridge(QObject):
-    raster_ready = Signal(str, int, object)
+    raster_ready = Signal(str, int)
 
 
 def build_mask_rgba(mask_array: np.ndarray, rgba_color: tuple[int, int, int, int]) -> np.ndarray:
@@ -60,6 +60,7 @@ class AnnotationOverlayRenderer:
         self._mask_overlay_origins: dict[str, tuple[float, float]] = {}
         self._mask_overlay_state: dict[str, tuple[Any, ...]] = {}
         self._mask_overlay_generation: dict[str, int] = {}
+        self._pending_mask_rasters: dict[tuple[str, int], np.ndarray] = {}
         self._point_overlay_items: dict[str, list[Any]] = {}
         self._point_overlay_state: dict[str, tuple[Any, ...]] = {}
         self._sam_prompt_overlay_items: dict[str, list[Any]] = {}
@@ -129,7 +130,8 @@ class AnnotationOverlayRenderer:
         while item in self._overlay_items:
             self._overlay_items.remove(item)
 
-    def on_mask_raster_ready(self, annotation_key: str, generation: int, rgba: object) -> None:
+    def on_mask_raster_ready(self, annotation_key: str, generation: int) -> None:
+        rgba = self._pending_mask_rasters.pop((annotation_key, generation), None)
         current_generation = self._mask_overlay_generation.get(annotation_key)
         if current_generation != generation:
             return
@@ -393,9 +395,14 @@ class AnnotationOverlayRenderer:
             fill_color = QColor(color)
             fill_color.setAlpha(max(20, (color.alpha() * 5 // 6) if is_selected else (color.alpha() * 2 // 3)))
 
+            mask_signature = (
+                int(cropped_mask.shape[0]),
+                int(cropped_mask.shape[1]),
+                int(np.count_nonzero(cropped_mask)),
+                int(np.sum(cropped_mask, dtype=np.uint64)),
+            )
             state = (
-                int(id(cropped_mask)),
-                cropped_mask.shape,
+                mask_signature,
                 self._mask_overlay_origins[key],
                 anchor,
                 id_anchor,
@@ -452,7 +459,8 @@ class AnnotationOverlayRenderer:
                         rgba_result = result_future.result()
                     except Exception:
                         return
-                    self._mask_raster_bridge.raster_ready.emit(annotation_key, generation_id, rgba_result)
+                    self._pending_mask_rasters[(annotation_key, generation_id)] = rgba_result
+                    self._mask_raster_bridge.raster_ready.emit(annotation_key, generation_id)
 
                 future.add_done_callback(_emit_ready)
                 self._mask_overlay_state[key] = state
@@ -494,6 +502,9 @@ class AnnotationOverlayRenderer:
             self._mask_overlay_generation.pop(key, None)
             self._mask_overlay_arrays.pop(key, None)
             self._mask_overlay_origins.pop(key, None)
+            stale_pending = [pending_key for pending_key in self._pending_mask_rasters.keys() if pending_key[0] == key]
+            for pending_key in stale_pending:
+                self._pending_mask_rasters.pop(pending_key, None)
 
     def set_point_overlays(
         self,

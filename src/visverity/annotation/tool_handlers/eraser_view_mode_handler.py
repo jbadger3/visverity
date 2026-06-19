@@ -106,17 +106,17 @@ class EraserModeHandler(ToolModeHandler):
             event.accept()
             return True
 
-        key = view._overlay_renderer.selected_mask_annotation_key
+        key = view.overlay_renderer.selected_mask_annotation_key
         if not isinstance(key, str):
             event.accept()
             return True
 
-        source_mask = view._overlay_renderer.mask_overlay_array(key)
+        source_mask = view.overlay_renderer.mask_overlay_array(key)
         if not isinstance(source_mask, np.ndarray) or source_mask.ndim != 2:
             event.accept()
             return True
 
-        source_mask = view._mask_with_origin_to_canvas(source_mask, view._overlay_renderer.mask_overlay_origin(key))
+        source_mask = view._mask_with_origin_to_canvas(source_mask, view.overlay_renderer.mask_overlay_origin(key))
 
         self._drag_active = True
         self._drag_key = key

@@ -6,6 +6,7 @@ from PySide6.QtGui import QAction, QActionGroup
 
 if TYPE_CHECKING:
     from visverity.state.app_state import AppState
+    from visverity.state.tool_state import ToolState
 
 
 class ToolbarController:
@@ -34,8 +35,8 @@ class ToolbarController:
         ("actionModeSAM", "sam"),
     )
 
-    def __init__(self, app_state: AppState) -> None:
-        self._app_state = app_state
+    def __init__(self, tool_state: ToolState) -> None:
+        self._tool_state = tool_state
         self._selected_tool: str | None = None
 
     @property
@@ -55,7 +56,7 @@ class ToolbarController:
         size: int,
     ) -> None:
         clamped = max(self.TOOL_SIZE_MIN, min(self.TOOL_SIZE_MAX, int(size)))
-        self._app_state.tool.eraser_size_px = clamped
+        self._tool_state.eraser_size_px = clamped
         eraser_size_label.setText(f"Diameter: {clamped}px")
         eraser_action.setToolTip(f"Eraser (E) - Diameter: {clamped}px")
         eraser_action.setStatusTip(f"Eraser (E) - Diameter: {clamped}px")
@@ -68,7 +69,7 @@ class ToolbarController:
         size: int,
     ) -> None:
         clamped = max(self.TOOL_SIZE_MIN, min(self.TOOL_SIZE_MAX, int(size)))
-        self._app_state.tool.brush_size_px = clamped
+        self._tool_state.brush_size_px = clamped
         brush_size_label.setText(f"Diameter: {clamped}px")
         brush_action.setToolTip(f"Brush (B) - Diameter: {clamped}px")
         brush_action.setStatusTip(f"Brush (B) - Diameter: {clamped}px")
@@ -76,43 +77,47 @@ class ToolbarController:
     def apply_sam_model(
         self,
         *,
+        app_state: AppState,
         model_name: str,
         sam_model_options: tuple[str, ...],
         apply_sam_model: Callable[[str], bool],
     ) -> bool:
         selected_model = model_name.strip() or sam_model_options[0]
-        previous_model = self._app_state.sam.sam_model
+        previous_model = app_state.sam.sam_model
         if selected_model == previous_model:
             return True
 
         if not apply_sam_model(selected_model):
             return False
 
-        self._app_state.sam.sam_model = selected_model
+        app_state.sam.sam_model = selected_model
         return True
 
     def apply_sam_input_mode(
         self,
         *,
+        app_state: AppState,
         mode_name: str,
     ) -> None:
         selected_mode = "box" if mode_name == "box" else "point"
-        self._app_state.sam.sam_input_mode = selected_mode
+        app_state.sam.sam_input_mode = selected_mode
 
     def apply_sam_point_label(
         self,
         *,
+        app_state: AppState,
         label_name: str,
     ) -> None:
         selected_label = "neg" if label_name == "neg" else "pos"
-        self._app_state.sam.sam_point_label = selected_label
+        app_state.sam.sam_point_label = selected_label
 
     def apply_sam_prompt(
         self,
         *,
+        app_state: AppState,
         prompt_text: str,
     ) -> None:
-        self._app_state.sam.sam_prompt = prompt_text
+        app_state.sam.sam_prompt = prompt_text
 
     def on_mode_change_triggered(
         self,
@@ -138,7 +143,7 @@ class ToolbarController:
             return
 
         self.select_tool(mode_name)
-        self._app_state.tool.current_tool_mode = mode_name
+        self._tool_state.current_tool_mode = mode_name
 
     def initialize_default_mode(
         self,
@@ -149,7 +154,7 @@ class ToolbarController:
         if selected_action_name is not None:
             selected_mode = self.mode_for_action_name(selected_action_name)
         self.select_tool(selected_mode)
-        self._app_state.tool.current_tool_mode = selected_mode
+        self._tool_state.current_tool_mode = selected_mode
 
     @classmethod
     def mode_for_action_name(cls, action_name: str) -> str:

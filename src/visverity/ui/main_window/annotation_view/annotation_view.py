@@ -4,7 +4,7 @@ from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Callable
 
 import numpy as np
-from PySide6.QtCore import QPointF, QRectF, Qt
+from PySide6.QtCore import QPointF, QRectF, Qt, Slot
 from PySide6.QtGui import (
     QBrush,
     QColor,
@@ -76,7 +76,10 @@ class AnnotationView(QGraphicsView):
         self._on_mouse_release_event: Callable[[Any], bool] | None = None
         self._on_wheel_event: Callable[[Any], bool] | None = None
         self._on_key_press_event: Callable[[Any], bool] | None = None
-        self._mask_raster_bridge.raster_ready.connect(self.overlay_renderer.on_mask_raster_ready)
+        self._mask_raster_bridge.raster_ready.connect(
+            self._on_mask_raster_ready,
+            Qt.ConnectionType.QueuedConnection,
+        )
 
         self.setScene(self._scene)
         self.setRenderHint(QPainter.RenderHint.Antialiasing)
@@ -109,6 +112,11 @@ class AnnotationView(QGraphicsView):
 
     def _reset_runtime_state(self) -> None:
         self._suppress_select_release_once = False
+
+    @Slot(str, int)
+    def _on_mask_raster_ready(self, annotation_key: str, generation: int) -> None:
+        # Raster jobs complete on worker threads; scene updates must be marshaled to UI thread.
+        self.overlay_renderer.on_mask_raster_ready(annotation_key, generation)
 
     def _build_circle_cursor(self, diameter: int, fill_alpha: int) -> QCursor:
         diameter = max(1, int(diameter))

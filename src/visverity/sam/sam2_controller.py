@@ -86,24 +86,20 @@ def _preload_ort_gpu_libraries(ort: Any) -> None:
         since they are not included in the app site-packages directory.
         see https://onnxruntime.ai/docs/execution-providers/CUDA-ExecutionProvider.html#preload-dlls
     """
-    current_platform = sys.platform.lower()
-    if current_platform == "linux":
-        try:
-            extra_packages_dir = get_extra_packages_dir()
-            _debug_trace(f"ORT preload using extra_packages directory: {extra_packages_dir}")
-            print(extra_packages_dir)
-            cuda_path = str(extra_packages_dir / "nvidia" / "cuda_runtime" / "lib")
-            ort.preload_dlls(cuda=True, cudnn=False, msvc=False, directory=cuda_path)
-            cudnn_path = str(extra_packages_dir / "nvidia" / "cudnn" / "lib") 
-            ort.preload_dlls(cuda=False, cudnn=True, msvc=False,  directory=cudnn_path)
-            return
-        except TypeError:
-            # Older ORT builds may not support the directory kwarg.
-            _debug_trace("ORT preload_dlls(directory=...) unsupported; using default preload")
-        except Exception as exc:
-            _debug_trace(f"ORT preload_dlls(directory=...) failed: {exc}")
-    else:
-        ort.preload_dlls()
+    preload_fn = getattr(ort, "preload_dlls", None)
+    if not callable(preload_fn):
+        raise RuntimeError("onnxruntime-gpu==1.21.0 is required (missing preload_dlls)")
+
+    if sys.platform.lower() != "linux":
+        preload_fn()
+        return
+
+    extra_packages_dir = get_extra_packages_dir()
+    _debug_trace(f"ORT preload using extra_packages directory: {extra_packages_dir}")
+    cuda_path = str(extra_packages_dir / "nvidia" / "cuda_runtime" / "lib")
+    preload_fn(cuda=True, cudnn=False, msvc=False, directory=cuda_path)
+    cudnn_path = str(extra_packages_dir / "nvidia" / "cudnn" / "lib")
+    preload_fn(cuda=False, cudnn=True, msvc=False, directory=cudnn_path)
 
 
 class SAM2Controller:
@@ -146,7 +142,7 @@ class SAM2Controller:
         try:
             import onnxruntime as ort  # type: ignore[import-not-found]
         except Exception as exc:
-            raise RuntimeError("Unable to import ONNX Runtime") from exc
+            raise RuntimeError(f"Unable to import ONNX Runtime: {exc}") from exc
 
         available_providers = set(ort.get_available_providers())
         preferred_providers = ["CUDAExecutionProvider", "CPUExecutionProvider"]

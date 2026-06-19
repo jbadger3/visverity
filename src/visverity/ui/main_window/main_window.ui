@@ -13,6 +13,76 @@
   <property name="windowTitle">
    <string>Visverity</string>
   </property>
+  <property name="styleSheet">
+   <string notr="true">/* ==================================================================== */
+/* MODERN LIGHT SLATE THEME                                             */
+/* ==================================================================== */
+
+/* --- Global &amp; Main Window Layout --- */
+QMainWindow {
+    background-color: #f1f3f5; /* Light slate background */
+}
+
+/* --- Splitters / Separator Lines between Panels --- */
+QMainWindow::separator {
+    background-color: #cbd5e1; /* Subtle border line between sections */
+    width: 3px;                 /* Visible spacing thickness */
+    height: 3px;
+}
+
+QMainWindow::separator:hover {
+    background-color: #3b82f6; /* Accent blue glow when dragging panels */
+}
+
+/* --- Dock Widgets --- */
+QDockWidget {
+    color: #1e293b;            /* Deep charcoal text */
+    font-size: 14px;
+    font-weight: 500;
+}
+
+/* The structural wrapper inside the dock */
+QDockWidget &gt; QWidget {
+    background-color: #ffffff; /* Clean white interior workspace */
+    border: 1px solid #e2e8f0; /* Crisp outer edge border */
+    border-radius: 6px;        /* Smooth modern corners */
+}
+
+/* --- Standard Controls Inside Docks --- */
+/* Text inputs, dropdowns, buttons */
+QLineEdit, QComboBox, QSpinBox {
+    background-color: #f8fafc;
+    border: 1px solid #cbd5e1;
+    border-radius: 4px;
+    padding: 4px 8px;
+    color: #1e293b;
+}
+
+QLineEdit:focus, QComboBox:focus, QSpinBox:focus {
+    border: 1px solid #3b82f6; /* Modern blue focus ring */
+    background-color: #ffffff;
+}
+
+QPushButton {
+    background-color: #e2e8f0;
+    color: #334155;
+    border: 1px solid #cbd5e1;
+    border-radius: 4px;
+    padding: 5px 12px;
+    font-weight: 500;
+}
+
+QPushButton:hover {
+    background-color: #cbd5e1;
+}
+
+QPushButton:pressed {
+    background-color: #94a3b8;
+}</string>
+  </property>
+  <property name="dockOptions">
+   <set>QMainWindow::DockOption::AllowTabbedDocks|QMainWindow::DockOption::AnimatedDocks</set>
+  </property>
   <widget class="QWidget" name="centralwidget">
    <layout class="QVBoxLayout" name="verticalLayout">
     <item>
@@ -74,10 +144,16 @@
     <addaction name="actionShowAnnotations"/>
     <addaction name="actionShowSAM"/>
    </widget>
+   <widget class="QMenu" name="menuOxen">
+    <property name="title">
+     <string>&amp;Oxen</string>
+    </property>
+   </widget>
    <addaction name="menuFile"/>
    <addaction name="menuEdit"/>
-   <addaction name="menuTools"/>
    <addaction name="menuView"/>
+   <addaction name="menuOxen"/>
+   <addaction name="menuTools"/>
    <addaction name="menuHelp"/>
   </widget>
   <widget class="QStatusBar" name="statusbar"/>
@@ -106,10 +182,18 @@
    <addaction name="actionModePolygon"/>
    <addaction name="actionModeBrush"/>
    <addaction name="actionModeEraser"/>
-   <addaction name="separator"/>
    <addaction name="actionModeSAM"/>
   </widget>
   <widget class="QDockWidget" name="annotationsDockWidget">
+   <property name="font">
+    <font>
+     <pointsize>-1</pointsize>
+     <fontweight>Medium</fontweight>
+    </font>
+   </property>
+   <property name="windowTitle">
+    <string>Annotations</string>
+   </property>
    <property name="dockLocation">
     <enum>Qt::DockWidgetArea::RightDockWidgetArea</enum>
    </property>
@@ -120,15 +204,24 @@
     <layout class="QVBoxLayout" name="verticalLayout_4">
      <item>
       <widget class="QGroupBox" name="annotationsGroupBox">
+       <property name="font">
+        <font>
+         <bold>false</bold>
+        </font>
+       </property>
        <property name="title">
-        <string>Annotations</string>
+        <string/>
        </property>
        <property name="alignment">
         <set>Qt::AlignmentFlag::AlignCenter</set>
        </property>
        <layout class="QVBoxLayout" name="verticalLayout_5">
         <item>
-         <widget class="QTableView" name="annotationsTableView"/>
+         <widget class="QTableView" name="annotationsTableView">
+          <attribute name="horizontalHeaderCascadingSectionResizes">
+           <bool>false</bool>
+          </attribute>
+         </widget>
         </item>
         <item>
          <widget class="QCheckBox" name="showCategoryNamesCheckBox">
@@ -199,6 +292,9 @@
    </widget>
   </widget>
   <widget class="QDockWidget" name="categoriesDockWidget">
+   <property name="windowTitle">
+    <string>Categories</string>
+   </property>
    <property name="dockLocation">
     <enum>Qt::DockWidgetArea::LeftDockWidgetArea</enum>
    </property>
@@ -210,7 +306,7 @@
      <item>
       <widget class="QGroupBox" name="categoriesGroupBox">
        <property name="title">
-        <string>Categories</string>
+        <string/>
        </property>
        <property name="alignment">
         <set>Qt::AlignmentFlag::AlignCenter</set>
@@ -257,6 +353,9 @@
    </widget>
   </widget>
   <widget class="QDockWidget" name="mediaDockWidget">
+   <property name="windowTitle">
+    <string>Media</string>
+   </property>
    <attribute name="dockWidgetArea">
     <number>1</number>
    </attribute>
@@ -265,7 +364,7 @@
      <item>
       <widget class="QGroupBox" name="mediaGroupBox">
        <property name="title">
-        <string>Media</string>
+        <string/>
        </property>
        <property name="alignment">
         <set>Qt::AlignmentFlag::AlignCenter</set>
@@ -285,6 +384,9 @@
    </widget>
   </widget>
   <widget class="QDockWidget" name="samDockWidget">
+   <property name="windowTitle">
+    <string>SAM</string>
+   </property>
    <attribute name="dockWidgetArea">
     <number>2</number>
    </attribute>
@@ -293,7 +395,7 @@
      <item>
       <widget class="QGroupBox" name="samGroupBox">
        <property name="title">
-        <string>SAM</string>
+        <string/>
        </property>
        <property name="alignment">
         <set>Qt::AlignmentFlag::AlignCenter</set>

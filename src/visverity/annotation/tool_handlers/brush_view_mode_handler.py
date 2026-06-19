@@ -44,11 +44,11 @@ class BrushModeHandler(ToolModeHandler):
 
         source_mask: np.ndarray | None = None
         if isinstance(annotation_key, str):
-            cropped = view._overlay_renderer.mask_overlay_array(annotation_key)
+            cropped = view.overlay_renderer.mask_overlay_array(annotation_key)
             if isinstance(cropped, np.ndarray):
                 source_mask = view._mask_with_origin_to_canvas(
                     cropped,
-                    view._overlay_renderer.mask_overlay_origin(annotation_key),
+                    view.overlay_renderer.mask_overlay_origin(annotation_key),
                 )
 
         if source_mask is None:
@@ -137,12 +137,12 @@ class BrushModeHandler(ToolModeHandler):
         if dirty:
             _ = self._owner.request_apply_mask_brush(key if isinstance(key, str) else None, before, after)
         elif isinstance(key, str):
-            cropped = view._overlay_renderer.mask_overlay_array(key)
+            cropped = view.overlay_renderer.mask_overlay_array(key)
             if isinstance(cropped, np.ndarray):
                 view._render_mask_overlay(
                     key,
                     cropped,
-                    view._overlay_renderer.mask_overlay_origin(key) or (0.0, 0.0),
+                    view.overlay_renderer.mask_overlay_origin(key) or (0.0, 0.0),
                 )
 
         self._reset_runtime_state()
@@ -165,7 +165,7 @@ class BrushModeHandler(ToolModeHandler):
             event.accept()
             return True
 
-        selected_key = view._overlay_renderer.selected_mask_annotation_key
+        selected_key = view.overlay_renderer.selected_mask_annotation_key
         if not self._ensure_session(view, selected_key if isinstance(selected_key, str) else None):
             event.accept()
             return True

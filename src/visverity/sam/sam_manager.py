@@ -45,6 +45,7 @@ from visverity.ui.dialogs import LicenseAgreementDialog
 
 
 # Constants
+LINUX_SAM_ONNXRUNTIME_GPU_SPEC = "onnxruntime-gpu==1.21.0"
 SAM_MODEL_NO_SELECTION = "No model selected"
 SAM_MODEL_OPTIONS = (SAM_MODEL_NO_SELECTION, *(model.display_name for model in MODEL_REGISTRY))
 SAM_MODELS_BY_DISPLAY_NAME = {model.display_name: model for model in MODEL_REGISTRY}
@@ -139,11 +140,11 @@ def _ensure_linux_sam_runtime_dependencies(
     if marker_file.exists():
         return
 
-    _status("Installing onnxruntime-gpu…")
+    _status(f"Installing {LINUX_SAM_ONNXRUNTIME_GPU_SPEC}…")
     _raise_if_canceled()
     install_python_packages_to_target(
         extra_packages_dir,
-        ["onnxruntime-gpu"],
+        [LINUX_SAM_ONNXRUNTIME_GPU_SPEC],
         should_cancel=should_cancel,
     )
     _status("Installing NVIDIA CUDA runtime libraries…")
@@ -266,7 +267,7 @@ class _CheckpointDownloadWorker(QObject):
         try:
             self._target_path.parent.mkdir(parents=True, exist_ok=True)
             resume_from = temp_path.stat().st_size if temp_path.exists() else 0
-            request_headers = {"User-Agent": "Visverity/0.1"}
+            request_headers = {"User-Agent": "VisVerity/0.1"}
             if resume_from > 0:
                 request_headers["Range"] = f"bytes={resume_from}-"
 
@@ -279,7 +280,7 @@ class _CheckpointDownloadWorker(QObject):
                 response.close()
                 temp_path.unlink(missing_ok=True)
                 resume_from = 0
-                request = Request(self._url, headers={"User-Agent": "Visverity/0.1"})
+                request = Request(self._url, headers={"User-Agent": "VisVerity/0.1"})
                 response = urlopen(request, timeout=120)
                 response_status = int(getattr(response, "status", 200) or 200)
 
@@ -1050,6 +1051,7 @@ class SAMManager(QObject):
 
             @Slot(str)
             def on_failed(inner_self, error_msg: str) -> None:
+                _debug_trace(f"model init failed error={error_msg}")
                 self._teardown_controller(controller, reason="init_failed")
                 self._current_controller = None
                 self._loaded_model_id = None
@@ -1058,6 +1060,7 @@ class SAMManager(QObject):
                 progress_dialog.close()
                 self._load_progress_dialog = None
                 window.statusBar().showMessage("SAM model loading failed.", 4000)
+                QMessageBox.critical(window, "SAM Model Load Error", error_msg)
                 thread.quit()
                 self.model_failed.emit(error_msg)
                 inner_self.deleteLater()
