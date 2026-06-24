@@ -284,6 +284,7 @@ def _wire_sam_dock_controls(
             model_combo.setCurrentText(app_state.sam.sam_model)
             model_combo.blockSignals(False)
         _enforce_sam3_input_mode_constraints()
+        _sync_input_mode_controls(app_state.sam.sam_input_mode)
         _sync_prompt_enabled_state()
 
     def _on_point_button_clicked(checked: bool) -> None:
@@ -325,6 +326,7 @@ def _wire_sam_dock_controls(
         model_combo.setCurrentText(model_name)
         model_combo.blockSignals(False)
         _enforce_sam3_input_mode_constraints()
+        _sync_input_mode_controls(app_state.sam.sam_input_mode)
         _sync_prompt_enabled_state()
 
     def _sync_input_mode_controls(mode_name: str) -> None:

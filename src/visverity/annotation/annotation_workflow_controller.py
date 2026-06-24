@@ -77,7 +77,7 @@ class AnnotationWorkflowController:
         self._on_tool_mode_changed = on_tool_mode_changed
         self._annotation_io_controller = annotation_io_controller or AnnotationIOController()
         self._request_add_sam_point_handler: Callable[[float, float, str], None] | None = None
-        self._request_add_sam_box_handler: Callable[[float, float, float, float], None] | None = None
+        self._request_add_sam_box_handler: Callable[[float, float, float, float, str], None] | None = None
         self._request_reset_sam_preview_handler: Callable[[], None] | None = None
 
     def _annotation_dicts(self) -> list[dict[str, Any]]:
@@ -127,7 +127,7 @@ class AnnotationWorkflowController:
         self,
         *,
         on_request_add_sam_point: Callable[[float, float, str], None] | None = None,
-        on_request_add_sam_box: Callable[[float, float, float, float], None] | None = None,
+        on_request_add_sam_box: Callable[[float, float, float, float, str], None] | None = None,
         on_request_reset_sam_preview: Callable[[], None] | None = None,
     ) -> None:
         self._request_add_sam_point_handler = on_request_add_sam_point
@@ -662,10 +662,10 @@ class AnnotationWorkflowController:
             return
         self._request_add_sam_point_handler(x, y, label)
 
-    def on_request_add_sam_box(self, x0: float, y0: float, x1: float, y1: float) -> None:
+    def on_request_add_sam_box(self, x0: float, y0: float, x1: float, y1: float, label: str) -> None:
         if self._request_add_sam_box_handler is None:
             return
-        self._request_add_sam_box_handler(x0, y0, x1, y1)
+        self._request_add_sam_box_handler(x0, y0, x1, y1, label)
 
     def on_request_reset_sam_preview(self) -> None:
         if self._request_reset_sam_preview_handler is None:

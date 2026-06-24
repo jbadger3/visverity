@@ -85,6 +85,18 @@ def test_build_decoder_box_inputs_keeps_dynamic_box_count() -> None:
     )
 
 
+def test_build_decoder_box_inputs_maps_negative_box_label_to_zero() -> None:
+    controller = _make_controller()
+    controller.current_image = np.zeros((100, 200, 3), dtype=np.uint8)
+    controller.add_box_prompt((10.0, 10.0, 40.0, 40.0), "neg")
+
+    input_boxes, input_boxes_labels = controller._build_decoder_box_inputs()
+
+    assert input_boxes.shape == (1, 1, 4)
+    assert input_boxes_labels.shape == (1, 1)
+    assert np.array_equal(input_boxes_labels, np.asarray([[0]], dtype=np.int64))
+
+
 def test_build_decoder_box_inputs_can_cap_to_single_recent_prompt() -> None:
     controller = _make_controller()
     controller.current_image = np.zeros((100, 200, 3), dtype=np.uint8)

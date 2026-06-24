@@ -83,7 +83,7 @@ class SamModeHandler(ToolModeHandler):
             return False
         box = self._finish_box_drag(view)
         if box is not None:
-            self._owner.request_add_sam_box_prompt(*box)
+            self._owner.request_add_sam_box_prompt(*box, self._point_label)
         event.accept()
         return True
 

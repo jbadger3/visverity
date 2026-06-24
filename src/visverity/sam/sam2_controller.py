@@ -228,7 +228,10 @@ class SAM2Controller:
         self.point_prompts.clear()
         self.point_prompt_labels.clear()
 
-    def add_box_prompt(self, box: BoxPrompt) -> None:
+    def add_box_prompt(self, box: BoxPrompt, label: str | None = None) -> None:
+        # SAM2 does not support positive/negative box labels in this ONNX path.
+        del label
+        self.clear_box_prompts()
         self.box_prompts.append(box)
 
     def clear_box_prompts(self) -> None:

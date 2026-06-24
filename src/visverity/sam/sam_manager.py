@@ -623,11 +623,12 @@ class SAMManager(QObject):
         # Prepare image and run inference
         self._run_inference_with_current_state(controller, error_context="add_point_prompt")
 
-    def add_box_prompt(self, x0: float, y0: float, x1: float, y1: float) -> None:
+    def add_box_prompt(self, x0: float, y0: float, x1: float, y1: float, label: str) -> None:
         """Add a box prompt and run SAM inference, updating SAMState reactively.
         
         Args:
             x0, y0, x1, y1: Coordinates of box.
+            label: Box label ("pos" or "neg").
         """
         if self._app_state.selection.selected_image_path is None:
             return
@@ -640,10 +641,10 @@ class SAMManager(QObject):
             return
         
         box_prompt = (float(x0), float(y0), float(x1), float(y1))
+        normalized_label = "neg" if label == "neg" else "pos"
         
         try:
-            controller.clear_box_prompts()
-            controller.add_box_prompt(box_prompt)
+            controller.add_box_prompt(box_prompt, normalized_label)
         except Exception:
             return
         

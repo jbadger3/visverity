@@ -41,7 +41,7 @@ class AnnotationViewController(QObject):
     request_update_bbox_geometry = Signal(str, object, object)
     request_update_polygon_geometry = Signal(str, object, object)
     request_add_sam_point = Signal(float, float, str)
-    request_add_sam_box = Signal(float, float, float, float)
+    request_add_sam_box = Signal(float, float, float, float, str)
     request_reset_sam_preview = Signal()
 
     def __init__(self, annotation_view: AnnotationView) -> None:
@@ -194,8 +194,9 @@ class AnnotationViewController(QObject):
         y0: float,
         x1: float,
         y1: float,
+        label: str,
     ) -> None:
-        self.request_add_sam_box.emit(float(x0), float(y0), float(x1), float(y1))
+        self.request_add_sam_box.emit(float(x0), float(y0), float(x1), float(y1), str(label))
 
     def request_reset_sam_preview_state(self) -> None:
         self.request_reset_sam_preview.emit()

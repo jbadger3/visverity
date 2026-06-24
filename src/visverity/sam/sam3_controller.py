@@ -12,6 +12,9 @@ from visverity.app_support.debug_trace import is_enabled as is_debug_trace_enabl
 from visverity.app_support.paths import get_extra_packages_dir
 from visverity.sam.text_tokenizer import SimpleTokenizer
 
+BoxPrompt = tuple[float, float, float, float]
+BoxPromptWithLabel = tuple[BoxPrompt, str]
+
 
 _DEBUG_TRACE_COUNTER = 0
 
@@ -100,7 +103,7 @@ class SAM3Controller:
 
         self.current_image: np.ndarray | None = None
         self._image_coder_outputs: dict[str, np.ndarray] | None = None
-        self.box_prompts: list[tuple[float, float, float, float]] = []
+        self.box_prompts: list[BoxPromptWithLabel] = []
         self.text_prompt: str = ""
         self._ENCODER_IMAGE_SIZE: int = 1008
         self._LANGUAGE_TOKEN_LENGTH: int = 32
@@ -232,8 +235,10 @@ class SAM3Controller:
             f"point=({float(point[0]):.3f},{float(point[1]):.3f}) label={label!r}"
         )
 
-    def add_box_prompt(self, box: tuple[float, float, float, float]) -> None:
-        self.box_prompts.append((float(box[0]), float(box[1]), float(box[2]), float(box[3])))
+    def add_box_prompt(self, box: tuple[float, float, float, float], label: str | None = None) -> None:
+        normalized_label = "neg" if str(label or "").strip().lower() == "neg" else "pos"
+        normalized_box = (float(box[0]), float(box[1]), float(box[2]), float(box[3]))
+        self.box_prompts.append((normalized_box, normalized_label))
 
     def set_current_image(self, image: np.ndarray) -> None:
         self.current_image = image
@@ -461,30 +466,30 @@ class SAM3Controller:
         image_height = int(self.current_image.shape[0])
         image_width = int(self.current_image.shape[1])
 
-        box_prompts = self.box_prompts
-        if max_boxes is not None and max_boxes > 0 and len(box_prompts) > max_boxes:
-            box_prompts = box_prompts[-max_boxes:]
+        box_prompt_items = self.box_prompts
+        if max_boxes is not None and max_boxes > 0 and len(box_prompt_items) > max_boxes:
+            box_prompt_items = box_prompt_items[-max_boxes:]
 
-        if box_prompts:
+        if box_prompt_items:
             box_coords_list = [
                 self._normalize_xyxy_box(
                     prompt,
                     image_width=image_width,
                     image_height=image_height,
                 )
-                for prompt in box_prompts
+                for prompt, _label in box_prompt_items
             ]
-            box_labels_list = [1] * len(box_coords_list)
-            if max_boxes is not None and len(self.box_prompts) > len(box_prompts):
+            box_labels_list = [0 if label == "neg" else 1 for _prompt, label in box_prompt_items]
+            if max_boxes is not None and len(self.box_prompts) > len(box_prompt_items):
                 _debug_trace(
                     "decoder_prompt_capped "
-                    f"box_count={len(self.box_prompts)} used={len(box_prompts)}"
+                    f"box_count={len(self.box_prompts)} used={len(box_prompt_items)}"
                 )
         else:
             box_coords_list = []
             box_labels_list = []
 
-        if box_prompts:
+        if box_prompt_items:
             input_boxes = np.asarray(box_coords_list, dtype=np.float32).reshape(1, -1, 4)
             input_boxes_labels = np.asarray(box_labels_list, dtype=np.int64).reshape(1, -1)
         else:

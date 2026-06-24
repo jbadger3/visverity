@@ -26,7 +26,7 @@ class SamController(Protocol):
     def add_point_prompt(self, point: tuple[float, float], label: str) -> None:
         """Add a point prompt with a model-specific label."""
 
-    def add_box_prompt(self, box: tuple[float, float, float, float]) -> None:
+    def add_box_prompt(self, box: tuple[float, float, float, float], label: str | None = None) -> None:
         """Add a box prompt."""
 
     def set_current_image(self, image: np.ndarray) -> None:

@@ -49,6 +49,11 @@ class _ExtractAwareController(_PromptAwareController):
         )
 
 
+class _BoxAwareController(_PromptAwareController):
+    def add_box_prompt(self, box: tuple[float, float, float, float], label: str | None = None) -> None:
+        self.calls.append(("add_box_prompt", (box, label)))
+
+
 def test_sam2_model_url_supports_decoder_fallback() -> None:
     model_config = {"onnx_url": "https://example.com/decoder.onnx"}
     assert _sam2_model_url(model_config, "onnx_decoder_url") == "https://example.com/decoder.onnx"
@@ -287,6 +292,26 @@ def test_submit_text_prompt_prefers_controller_owned_mask_extraction(monkeypatch
         app_state.sam.sam_current_masks,
         np.array([[[0, 1], [0, 0]]], dtype=np.uint8),
     )
+
+
+def test_add_box_prompt_passes_current_ui_label_to_controller(monkeypatch, tmp_path) -> None:
+    app_state = AppState()
+    image_path = tmp_path / "image.png"
+    image_path.write_bytes(b"not-a-real-png")
+    app_state.selection.selected_image_path = image_path
+    manager = SAMManager(app_state)
+    controller = _BoxAwareController()
+    manager._current_controller = controller
+
+    monkeypatch.setattr(manager, "is_model_ready", lambda: True)
+    monkeypatch.setattr(manager, "_qimage_to_rgb_array", lambda _image: np.ones((2, 2, 3), dtype=np.uint8))
+
+    manager.add_box_prompt(1.0, 2.0, 3.0, 4.0, "neg")
+
+    assert controller.calls[0] == ("add_box_prompt", ((1.0, 2.0, 3.0, 4.0), "neg"))
+    assert controller.calls[1] == ("set_text_prompt", "")
+    assert controller.calls[2] == ("set_current_image", (2, 2, 3))
+    assert controller.calls[3] == ("perform_inference", None)
 
 
 def test_select_model_tears_down_previous_controller(monkeypatch) -> None:
