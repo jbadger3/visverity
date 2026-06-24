@@ -1,10 +1,45 @@
 from __future__ import annotations
 
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 
 from visverity.sam.sam3_controller import SAM3Controller
+
+
+class _FakeTextEncoderSession:
+    def __init__(self) -> None:
+        self.last_feed: dict[str, np.ndarray] | None = None
+
+    def get_outputs(self) -> list[SimpleNamespace]:
+        return [
+            SimpleNamespace(name="text_features"),
+            SimpleNamespace(name="text_mask"),
+        ]
+
+    def run(self, _outputs: None, feed: dict[str, np.ndarray]) -> list[np.ndarray]:
+        self.last_feed = dict(feed)
+        return [
+            np.asarray([[[1.0, 2.0], [3.0, 4.0]]], dtype=np.float32),
+            np.asarray([[True, False]], dtype=bool),
+        ]
+
+
+class _FakeDecoderSession:
+    def __init__(self, input_names: list[str]) -> None:
+        self._input_names = list(input_names)
+        self.last_feed: dict[str, np.ndarray] | None = None
+
+    def get_inputs(self) -> list[SimpleNamespace]:
+        return [SimpleNamespace(name=name) for name in self._input_names]
+
+    def get_outputs(self) -> list[SimpleNamespace]:
+        return [SimpleNamespace(name="pred_masks")]
+
+    def run(self, _outputs: None, feed: dict[str, np.ndarray]) -> list[np.ndarray]:
+        self.last_feed = dict(feed)
+        return [np.zeros((1, 1, 4, 4), dtype=np.float32)]
 
 
 def _make_controller() -> SAM3Controller:
@@ -21,71 +56,33 @@ def _make_controller() -> SAM3Controller:
     )
 
 
-def test_build_decoder_box_inputs_allows_text_only_prompting() -> None:
+def test_build_decoder_box_inputs_uses_no_box_token_when_no_prompts() -> None:
     controller = _make_controller()
     controller.current_image = np.zeros((64, 128, 3), dtype=np.uint8)
-    controller.set_text_prompt("foreground tree")
 
-    box_coords, box_labels, box_masks = controller._build_decoder_box_inputs()
+    input_boxes, input_boxes_labels = controller._build_decoder_box_inputs()
 
-    assert box_coords.shape == (10, 1, 4)
-    assert box_labels.shape == (10, 1)
-    assert box_masks.shape == (1, 10)
-    assert np.array_equal(box_coords, np.zeros((10, 1, 4), dtype=np.float32))
-    assert np.array_equal(box_labels, np.ones((10, 1), dtype=np.int64))
-    assert np.array_equal(box_masks, np.ones((1, 10), dtype=bool))
+    assert input_boxes.shape == (1, 1, 4)
+    assert input_boxes_labels.shape == (1, 1)
+    assert np.array_equal(input_boxes, np.zeros((1, 1, 4), dtype=np.float32))
+    assert np.array_equal(input_boxes_labels, np.asarray([[-10]], dtype=np.int64))
 
 
-def test_build_decoder_point_inputs_allows_text_only_prompting() -> None:
-    controller = _make_controller()
-    controller.current_image = np.zeros((64, 128, 3), dtype=np.uint8)
-    controller.set_text_prompt("foreground tree")
-
-    point_coords, point_labels, point_masks = controller._build_decoder_point_inputs()
-
-    assert point_coords.shape == (20, 1, 2)
-    assert point_labels.shape == (20, 1)
-    assert point_masks.shape == (1, 20)
-    assert np.array_equal(point_coords, np.zeros((20, 1, 2), dtype=np.float32))
-    assert np.array_equal(point_labels, np.zeros((20, 1), dtype=np.int64))
-    assert np.array_equal(point_masks, np.ones((1, 20), dtype=bool))
-
-
-def test_build_decoder_point_inputs_maps_pos_and_neg_labels() -> None:
+def test_build_decoder_box_inputs_keeps_dynamic_box_count() -> None:
     controller = _make_controller()
     controller.current_image = np.zeros((100, 200, 3), dtype=np.uint8)
-    controller.add_point_prompt((100.0, 50.0), "pos")
-    controller.add_point_prompt((0.0, 0.0), "negative")
+    controller.add_box_prompt((0.0, 0.0, 20.0, 20.0))
+    controller.add_box_prompt((50.0, 25.0, 150.0, 75.0))
 
-    point_coords, point_labels, point_masks = controller._build_decoder_point_inputs()
+    input_boxes, input_boxes_labels = controller._build_decoder_box_inputs()
 
-    assert point_coords.shape == (20, 1, 2)
-    assert point_labels.shape == (20, 1)
-    assert point_masks.shape == (1, 20)
-    assert np.allclose(point_coords[0, 0], np.asarray([0.5, 0.5], dtype=np.float32))
-    assert np.allclose(point_coords[1, 0], np.asarray([0.0, 0.0], dtype=np.float32))
-    assert np.array_equal(point_labels[0:2], np.asarray([[1], [0]], dtype=np.int64))
-    assert np.array_equal(point_labels[2:], np.zeros((18, 1), dtype=np.int64))
-    assert np.array_equal(point_masks[:, 0:2], np.zeros((1, 2), dtype=bool))
-    assert np.array_equal(point_masks[:, 2:], np.ones((1, 18), dtype=bool))
-
-
-def test_build_decoder_point_inputs_can_cap_to_single_recent_prompt() -> None:
-    controller = _make_controller()
-    controller.current_image = np.zeros((100, 200, 3), dtype=np.uint8)
-    controller.add_point_prompt((10.0, 10.0), "pos")
-    controller.add_point_prompt((40.0, 20.0), "neg")
-
-    point_coords, point_labels, point_masks = controller._build_decoder_point_inputs(max_points=1)
-
-    assert point_coords.shape == (20, 1, 2)
-    assert point_labels.shape == (20, 1)
-    assert point_masks.shape == (1, 20)
-    assert np.allclose(point_coords[0, 0], np.asarray([0.2, 0.2], dtype=np.float32))
-    assert np.array_equal(point_labels[0:1], np.asarray([[0]], dtype=np.int64))
-    assert np.array_equal(point_labels[1:], np.zeros((19, 1), dtype=np.int64))
-    assert np.array_equal(point_masks[:, 0:1], np.zeros((1, 1), dtype=bool))
-    assert np.array_equal(point_masks[:, 1:], np.ones((1, 19), dtype=bool))
+    assert input_boxes.shape == (1, 2, 4)
+    assert input_boxes_labels.shape == (1, 2)
+    assert np.array_equal(input_boxes_labels, np.asarray([[1, 1]], dtype=np.int64))
+    assert np.allclose(
+        input_boxes[0, 1],
+        np.asarray([0.5, 0.5, 0.5, 0.5], dtype=np.float32),
+    )
 
 
 def test_build_decoder_box_inputs_can_cap_to_single_recent_prompt() -> None:
@@ -94,48 +91,75 @@ def test_build_decoder_box_inputs_can_cap_to_single_recent_prompt() -> None:
     controller.add_box_prompt((0.0, 0.0, 20.0, 20.0))
     controller.add_box_prompt((50.0, 25.0, 150.0, 75.0))
 
-    box_coords, box_labels, box_masks = controller._build_decoder_box_inputs(max_boxes=1)
+    input_boxes, input_boxes_labels = controller._build_decoder_box_inputs(max_boxes=1)
 
-    assert box_coords.shape == (10, 1, 4)
-    assert box_labels.shape == (10, 1)
-    assert box_masks.shape == (1, 10)
+    assert input_boxes.shape == (1, 1, 4)
+    assert input_boxes_labels.shape == (1, 1)
+    assert np.array_equal(input_boxes_labels, np.asarray([[1]], dtype=np.int64))
     assert np.allclose(
-        box_coords[0, 0],
+        input_boxes[0, 0],
         np.asarray([0.5, 0.5, 0.5, 0.5], dtype=np.float32),
     )
-    assert np.array_equal(box_labels, np.ones((10, 1), dtype=np.int64))
-    assert np.array_equal(box_masks[:, 0:1], np.zeros((1, 1), dtype=bool))
-    assert np.array_equal(box_masks[:, 1:], np.ones((1, 9), dtype=bool))
 
 
-def test_build_decoder_point_inputs_can_pad_to_fixed_budget() -> None:
+def test_run_language_encoder_transforms_text_prompt_into_input_ids_and_mask() -> None:
     controller = _make_controller()
-    controller.current_image = np.zeros((100, 200, 3), dtype=np.uint8)
-    controller.add_point_prompt((100.0, 50.0), "pos")
+    fake_session = _FakeTextEncoderSession()
+    controller.language_encoder_model = fake_session
+    controller.set_text_prompt("foreground tree")
 
-    point_coords, point_labels, point_masks = controller._build_decoder_point_inputs(fixed_points=3)
+    outputs = controller._run_language_encoder()
 
-    assert point_coords.shape == (3, 1, 2)
-    assert point_labels.shape == (3, 1)
-    assert point_masks.shape == (1, 3)
-    assert np.allclose(point_coords[0, 0], np.asarray([0.5, 0.5], dtype=np.float32))
-    assert np.array_equal(point_coords[1:, 0], np.zeros((2, 2), dtype=np.float32))
-    assert np.array_equal(point_labels, np.asarray([[1], [0], [0]], dtype=np.int64))
-    assert np.array_equal(point_masks, np.asarray([[False, True, True]], dtype=bool))
+    assert fake_session.last_feed is not None
+    assert "input_ids" in fake_session.last_feed
+    assert "attention_mask" in fake_session.last_feed
+    assert fake_session.last_feed["input_ids"].shape == (1, 32)
+    assert fake_session.last_feed["input_ids"].dtype == np.int64
+    assert fake_session.last_feed["attention_mask"].shape == (1, 32)
+    assert fake_session.last_feed["attention_mask"].dtype == np.int64
+    assert set(outputs.keys()) == {"text_features", "text_mask"}
 
 
-def test_build_decoder_box_inputs_can_pad_to_fixed_budget() -> None:
+def test_run_decoder_passes_text_and_box_inputs_to_decoder() -> None:
     controller = _make_controller()
-    controller.current_image = np.zeros((100, 200, 3), dtype=np.uint8)
+    controller.current_image = np.zeros((64, 128, 3), dtype=np.uint8)
+    decoder = _FakeDecoderSession(
+        [
+            "fpn_feat_0",
+            "fpn_feat_1",
+            "fpn_feat_2",
+            "fpn_pos_2",
+            "text_features",
+            "text_mask",
+            "input_boxes",
+            "input_boxes_labels",
+        ]
+    )
+    controller.decoder_model = decoder
 
-    box_coords, box_labels, box_masks = controller._build_decoder_box_inputs(fixed_boxes=1)
+    image_outputs = {
+        "fpn_feat_0": np.zeros((1, 256, 288, 288), dtype=np.float64),
+        "fpn_feat_1": np.zeros((1, 256, 144, 144), dtype=np.float64),
+        "fpn_feat_2": np.zeros((1, 256, 72, 72), dtype=np.float64),
+        "fpn_pos_2": np.zeros((1, 256, 72, 72), dtype=np.float64),
+    }
+    language_outputs = {
+        "text_features": np.asarray([[[1.0, 2.0], [3.0, 4.0]]], dtype=np.float64),
+        "text_mask": np.asarray([[1, 0]], dtype=np.int64),
+    }
 
-    assert box_coords.shape == (1, 1, 4)
-    assert box_labels.shape == (1, 1)
-    assert box_masks.shape == (1, 1)
-    assert np.array_equal(box_coords, np.zeros((1, 1, 4), dtype=np.float32))
-    assert np.array_equal(box_labels, np.ones((1, 1), dtype=np.int64))
-    assert np.array_equal(box_masks, np.ones((1, 1), dtype=bool))
+    controller._run_decoder(image_outputs, language_outputs)
+
+    assert decoder.last_feed is not None
+    assert "input_boxes" in decoder.last_feed
+    assert "input_boxes_labels" in decoder.last_feed
+    assert "text_features" in decoder.last_feed
+    assert "text_mask" in decoder.last_feed
+    assert decoder.last_feed["input_boxes"].shape == (1, 1, 4)
+    assert decoder.last_feed["input_boxes_labels"].shape == (1, 1)
+    assert decoder.last_feed["input_boxes_labels"][0, 0] == -10
+    assert decoder.last_feed["text_features"].dtype == np.float32
+    assert decoder.last_feed["text_mask"].dtype == bool
 
 
 def test_normalize_decoder_masks_to_original_keeps_original_shape() -> None:
@@ -169,3 +193,52 @@ def test_normalize_decoder_masks_to_original_handles_letterboxed_encoder_shape()
     assert normalized.shape == (1, 100, 200)
     assert normalized.dtype == bool
     assert np.array_equal(normalized[0], np.ones((100, 200), dtype=bool))
+
+
+def test_extract_masks_from_prediction_applies_sigmoid_and_presence_score() -> None:
+    controller = _make_controller()
+    controller.current_image = np.zeros((8, 12, 3), dtype=np.uint8)
+    controller._POSTPROCESS_CONF_THRESHOLD = 0.6
+
+    prediction = {
+        "pred_masks": np.asarray(
+            [
+                [
+                    [[2.0, -2.0], [-2.0, 2.0]],
+                    [[-2.0, -2.0], [-2.0, -2.0]],
+                ]
+            ],
+            dtype=np.float32,
+        ),
+        "pred_logits": np.asarray([[2.0, -4.0]], dtype=np.float32),
+        "presence_logits": np.asarray([[2.0]], dtype=np.float32),
+    }
+
+    masks, scores = controller.extract_masks_from_prediction(prediction)
+
+    assert masks is not None
+    assert scores is not None
+    assert masks.shape == (1, 8, 12)
+    assert masks.dtype == np.uint8
+    assert scores.shape == (1,)
+    assert float(scores[0]) > 0.6
+    assert int(masks.sum()) > 0
+
+
+def test_perform_inference_skips_runtime_when_no_box_or_text_prompts(monkeypatch) -> None:
+    controller = _make_controller()
+    controller.current_image = np.zeros((8, 12, 3), dtype=np.uint8)
+    controller.image_encoder_model = object()
+    controller.language_encoder_model = object()
+    controller.decoder_model = object()
+
+    monkeypatch.setattr(controller, "_run_image_encoder", lambda: (_ for _ in ()).throw(RuntimeError("encoder should not run")))
+    monkeypatch.setattr(controller, "_run_language_encoder", lambda: (_ for _ in ()).throw(RuntimeError("text encoder should not run")))
+    monkeypatch.setattr(controller, "_run_decoder", lambda _img, _txt: (_ for _ in ()).throw(RuntimeError("decoder should not run")))
+
+    prediction = controller.perform_inference()
+
+    assert isinstance(prediction, dict)
+    assert np.asarray(prediction["pred_masks"]).shape == (1, 0, 8, 12)
+    assert np.asarray(prediction["pred_boxes"]).shape == (1, 0, 4)
+    assert np.asarray(prediction["pred_logits"]).shape == (1, 0)

@@ -239,6 +239,20 @@ def test_change_category_shows_message_when_no_categories(monkeypatch) -> None:
     assert services.undo_manager.commands == []
 
 
+def test_on_request_add_sam_point_ignored_for_sam3_model() -> None:
+    app_state = AppState()
+    app_state.sam.sam_model = "SAM3.1 (3.7 GB)"
+    controller, _counters, _services = _build_controller(app_state)
+    captured_calls: list[tuple[float, float, str]] = []
+    controller.configure_request_handlers(
+        on_request_add_sam_point=lambda x, y, label: captured_calls.append((x, y, label)),
+    )
+
+    controller.on_request_add_sam_point(10.0, 20.0, "pos")
+
+    assert captured_calls == []
+
+
 def test_change_category_updates_button_when_selected_annotation_missing(monkeypatch) -> None:
     app_state = AppState()
     app_state.selection.selected_annotation_key = "id:1"

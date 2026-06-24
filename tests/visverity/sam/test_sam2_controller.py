@@ -158,3 +158,21 @@ def test_perform_inference_returns_masks_scores_and_outputs(monkeypatch) -> None
     assert "masks" in result["outputs"]
     assert fake_decoder.inputs_received is not None
     assert "point_coords" in fake_decoder.inputs_received
+
+
+def test_extract_masks_from_prediction_normalizes_dict_payload() -> None:
+    controller = _new_controller()
+
+    masks, scores = controller.extract_masks_from_prediction(
+        {
+            "masks": np.asarray([[[1.0, -1.0], [0.5, -0.25]]], dtype=np.float32),
+            "scores": np.asarray([0.8], dtype=np.float32),
+        }
+    )
+
+    assert masks is not None
+    assert masks.shape == (1, 2, 2)
+    assert masks.dtype == np.uint8
+    assert np.array_equal(masks, np.asarray([[[1, 0], [1, 0]]], dtype=np.uint8))
+    assert scores is not None
+    assert np.array_equal(scores, np.asarray([0.8], dtype=np.float32))

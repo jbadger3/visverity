@@ -225,3 +225,59 @@ def test_sam_controls_wire_without_point_label_container_widget() -> None:
     box_button.click()
     assert box_button.isChecked() is True
     assert point_button.isChecked() is False
+
+
+def test_sam3_forces_box_mode_and_disables_point_mode_button() -> None:
+    app = QApplication.instance()
+    if app is None:
+        app = QApplication([])
+
+    window = QMainWindow()
+    group_box = QGroupBox(window)
+    group_box.setObjectName("samGroupBox")
+    layout = QVBoxLayout(group_box)
+    model_label = QLabel(group_box)
+    model_label.setObjectName("samModelLabel")
+    model_combo = QComboBox(group_box)
+    model_combo.setObjectName("samModelComboBox")
+    point_button = QToolButton(group_box)
+    point_button.setObjectName("samPointModeButton")
+    point_button.setCheckable(True)
+    box_button = QToolButton(group_box)
+    box_button.setObjectName("samBoxModeButton")
+    box_button.setCheckable(True)
+    point_label_widget = QWidget(group_box)
+    point_label_widget.setObjectName("samPointLabelWidget")
+    point_pos = QRadioButton(point_label_widget)
+    point_pos.setObjectName("samPointPosRadio")
+    point_neg = QRadioButton(point_label_widget)
+    point_neg.setObjectName("samPointNegRadio")
+    prompt_edit = QLineEdit(group_box)
+    prompt_edit.setObjectName("samPromptLineEdit")
+    layout.addWidget(model_label)
+    layout.addWidget(model_combo)
+    layout.addWidget(point_button)
+    layout.addWidget(box_button)
+    layout.addWidget(point_label_widget)
+    layout.addWidget(prompt_edit)
+    window.setCentralWidget(group_box)
+
+    app_state = AppState()
+    app_state.sam.sam_model = "SAM3.1 (3.7 GB)"
+    app_state.sam.sam_input_mode = "point"
+    toolbar_controller = ToolbarController(app_state.tool)
+
+    toolbar_module._wire_sam_controls(
+        window,
+        app_state,
+        toolbar_controller=toolbar_controller,
+        on_sam_prompt_submitted=None,
+        apply_sam_model=lambda _model_name: True,
+        sam_model_options=("SAM 2", "SAM3.1 (3.7 GB)"),
+    )
+
+    assert app_state.sam.sam_input_mode == "box"
+    assert point_button.isEnabled() is False
+    assert box_button.isChecked() is True
+    assert point_button.isChecked() is False
+    assert point_label_widget.isEnabled() is True

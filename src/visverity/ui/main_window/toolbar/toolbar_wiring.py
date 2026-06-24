@@ -21,6 +21,7 @@ from PySide6.QtWidgets import (
 )
 
 from visverity.state.app_state import AppState
+from visverity.sam.sam_manager import SAM_MODELS_BY_DISPLAY_NAME
 from visverity.ui.main_window.toolbar.toolbar_controller import ToolbarController
 
 
@@ -233,6 +234,11 @@ def _wire_sam_dock_controls(
     if model_combo is None:
         return
 
+    if point_button is not None:
+        point_button.setCheckable(True)
+    if box_button is not None:
+        box_button.setCheckable(True)
+
     model_combo.blockSignals(True)
     model_combo.clear()
     model_combo.addItems(list(sam_model_options))
@@ -245,10 +251,21 @@ def _wire_sam_dock_controls(
     if prompt_edit is not None:
         prompt_edit.setText(app_state.sam.sam_prompt)
 
+    def _is_sam3_model_selected() -> bool:
+        model_spec = SAM_MODELS_BY_DISPLAY_NAME.get(app_state.sam.sam_model.strip())
+        return model_spec is not None and model_spec.family == "sam3"
+
+    def _enforce_sam3_input_mode_constraints() -> None:
+        if _is_sam3_model_selected() and app_state.sam.sam_input_mode != "box":
+            toolbar_controller.apply_sam_input_mode(
+                app_state=app_state,
+                mode_name="box",
+            )
+
     def _sync_prompt_enabled_state() -> None:
         if prompt_edit is None:
             return
-        is_sam3 = app_state.sam.sam_model.strip().lower() == "sam 3"
+        is_sam3 = _is_sam3_model_selected()
         prompt_edit.setEnabled(is_sam3)
         if is_sam3:
             prompt_edit.setStatusTip("Text prompt used for SAM 3")
@@ -266,10 +283,17 @@ def _wire_sam_dock_controls(
             model_combo.blockSignals(True)
             model_combo.setCurrentText(app_state.sam.sam_model)
             model_combo.blockSignals(False)
+        _enforce_sam3_input_mode_constraints()
         _sync_prompt_enabled_state()
 
     def _on_point_button_clicked(checked: bool) -> None:
         if checked:
+            if _is_sam3_model_selected():
+                toolbar_controller.apply_sam_input_mode(
+                    app_state=app_state,
+                    mode_name="box",
+                )
+                return
             toolbar_controller.apply_sam_input_mode(
                 app_state=app_state,
                 mode_name="point",
@@ -300,15 +324,24 @@ def _wire_sam_dock_controls(
         model_combo.blockSignals(True)
         model_combo.setCurrentText(model_name)
         model_combo.blockSignals(False)
+        _enforce_sam3_input_mode_constraints()
         _sync_prompt_enabled_state()
 
     def _sync_input_mode_controls(mode_name: str) -> None:
+        is_sam3 = _is_sam3_model_selected()
+        if is_sam3 and mode_name != "box":
+            toolbar_controller.apply_sam_input_mode(
+                app_state=app_state,
+                mode_name="box",
+            )
+            mode_name = "box"
         if point_button is not None:
+            point_button.setEnabled(not is_sam3)
             point_button.setChecked(mode_name == "point")
         if box_button is not None:
             box_button.setChecked(mode_name == "box")
         if point_label_widget is not None:
-            point_label_widget.setEnabled(mode_name == "point")
+            point_label_widget.setEnabled(mode_name == "point" or is_sam3)
 
     def _sync_point_label_controls(label_name: str) -> None:
         if point_pos_radio is not None:
@@ -357,6 +390,26 @@ def _wire_sam_dock_controls(
     if prompt_edit is not None:
         _sync_prompt_text(app_state.sam.sam_prompt)
     _sync_prompt_enabled_state()
+
+
+def _wire_sam_controls(
+    window: QMainWindow,
+    app_state: AppState,
+    *,
+    toolbar_controller: ToolbarController,
+    on_sam_prompt_submitted: Callable[[str], None] | None = None,
+    apply_sam_model: Callable[[str], bool],
+    sam_model_options: tuple[str, ...],
+) -> None:
+    """Backward-compatible alias for tests that wire only SAM dock controls."""
+    _wire_sam_dock_controls(
+        window,
+        app_state,
+        toolbar_controller=toolbar_controller,
+        on_sam_prompt_submitted=on_sam_prompt_submitted,
+        apply_sam_model=apply_sam_model,
+        sam_model_options=sam_model_options,
+    )
 
 def apply_toolbar_icons(window: QMainWindow) -> None:
     style = window.style()

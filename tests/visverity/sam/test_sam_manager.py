@@ -37,6 +37,18 @@ class _PromptAwareController:
         }
 
 
+class _ExtractAwareController(_PromptAwareController):
+    def extract_masks_from_prediction(
+        self,
+        _prediction: object,
+    ) -> tuple[np.ndarray | None, np.ndarray | None]:
+        self.calls.append(("extract_masks_from_prediction", None))
+        return (
+            np.array([[[0, 1], [0, 0]]], dtype=np.uint8),
+            np.array([0.7], dtype=np.float32),
+        )
+
+
 def test_sam2_model_url_supports_decoder_fallback() -> None:
     model_config = {"onnx_url": "https://example.com/decoder.onnx"}
     assert _sam2_model_url(model_config, "onnx_decoder_url") == "https://example.com/decoder.onnx"
@@ -172,13 +184,13 @@ def test_build_controller_supports_sam3_without_data_companions(tmp_path) -> Non
     sam3_spec = next(spec for spec in MODEL_REGISTRY if spec.family == "sam3")
 
     config_path = tmp_path / "config.yaml"
-    image_encoder_path = tmp_path / "sam3_image_encoder.onnx"
-    language_encoder_path = tmp_path / "sam3_language_encoder.onnx"
-    decoder_path = tmp_path / "sam3_decoder.onnx"
+    image_encoder_path = tmp_path / "sam3_image_encoder_mixed.onnx"
+    text_encoder_path = tmp_path / "sam3_text_encoder_mixed.onnx"
+    decoder_path = tmp_path / "sam3_decoder_mixed.onnx"
 
     config_path.write_text("model: sam3\n", encoding="utf-8")
     image_encoder_path.write_bytes(b"onnx")
-    language_encoder_path.write_bytes(b"onnx")
+    text_encoder_path.write_bytes(b"onnx")
     decoder_path.write_bytes(b"onnx")
 
     controller = manager._build_controller(
@@ -186,7 +198,7 @@ def test_build_controller_supports_sam3_without_data_companions(tmp_path) -> Non
         {
             "config": config_path,
             "image_encoder": image_encoder_path,
-            "language_encoder": language_encoder_path,
+            "text_encoder": text_encoder_path,
             "decoder": decoder_path,
         },
     )
@@ -252,6 +264,28 @@ def test_submit_text_prompt_runs_inference_without_geometric_prompts(monkeypatch
     assert np.array_equal(
         app_state.sam.sam_current_masks,
         np.array([[[1, 0], [0, 0]]], dtype=np.uint8),
+    )
+
+
+def test_submit_text_prompt_prefers_controller_owned_mask_extraction(monkeypatch, tmp_path) -> None:
+    app_state = AppState()
+    image_path = tmp_path / "image.png"
+    image_path.write_bytes(b"not-a-real-png")
+    app_state.selection.selected_image_path = image_path
+    manager = SAMManager(app_state)
+    controller = _ExtractAwareController()
+    manager._current_controller = controller
+
+    monkeypatch.setattr(manager, "is_model_ready", lambda: True)
+    monkeypatch.setattr(manager, "_qimage_to_rgb_array", lambda _image: np.ones((2, 2, 3), dtype=np.uint8))
+
+    manager.submit_text_prompt("foreground tree")
+
+    assert ("extract_masks_from_prediction", None) in controller.calls
+    assert app_state.sam.sam_current_score == pytest.approx(0.7)
+    assert np.array_equal(
+        app_state.sam.sam_current_masks,
+        np.array([[[0, 1], [0, 0]]], dtype=np.uint8),
     )
 
 

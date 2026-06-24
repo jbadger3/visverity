@@ -594,6 +594,57 @@ class SAM2Controller:
             _debug_trace(traceback.format_exc().rstrip())
             raise
 
+    def extract_masks_from_prediction(self, prediction: Any) -> tuple[np.ndarray | None, np.ndarray | None]:
+        """Extract preview masks and optional scores from a SAM2 prediction payload."""
+        masks: Any = None
+        scores: Any = None
+
+        _debug_trace(_describe_debug_value("prediction", prediction))
+
+        if isinstance(prediction, dict):
+            masks = prediction.get("masks")
+            scores = prediction.get("scores")
+            if scores is None:
+                scores = prediction.get("iou_predictions")
+        elif isinstance(prediction, (tuple, list)) and prediction:
+            masks = prediction[0]
+            if len(prediction) > 1:
+                scores = prediction[1]
+        else:
+            masks = prediction
+
+        if masks is None:
+            _debug_trace("extract_masks_from_prediction masks=None")
+            return (None, None)
+
+        masks_array = np.asarray(masks)
+        _debug_trace(_describe_debug_value("masks_array", masks_array))
+        if masks_array.ndim == 4 and masks_array.shape[1] == 1:
+            masks_array = masks_array[:, 0]
+            _debug_trace(_describe_debug_value("masks_array_channel_squeezed", masks_array))
+        if masks_array.ndim == 2:
+            masks_array = masks_array.reshape(1, masks_array.shape[0], masks_array.shape[1])
+            _debug_trace(_describe_debug_value("masks_array_single_expanded", masks_array))
+        if masks_array.ndim != 3:
+            _debug_trace(f"extract_masks_from_prediction unsupported_ndim={masks_array.ndim}")
+            return (None, None)
+
+        masks_result = np.array(masks_array > 0, dtype=np.uint8, copy=True)
+        score_array: np.ndarray | None = None
+        if scores is not None:
+            score_array = np.asarray(scores).reshape(-1)
+            _debug_trace(_describe_debug_value("score_array", score_array))
+            if score_array.size >= masks_result.shape[0]:
+                score_array = score_array[: masks_result.shape[0]]
+            elif score_array.size == 0:
+                score_array = None
+            else:
+                # Keep score alignment strict; partial score vectors are ignored.
+                score_array = None
+
+        _debug_trace(_describe_debug_value("masks_result", masks_result))
+        return (masks_result, score_array)
+
     def _select_preview_masks(
         self,
         *,

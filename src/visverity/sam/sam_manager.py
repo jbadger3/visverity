@@ -695,7 +695,11 @@ class SAMManager(QObject):
             QMessageBox.critical(None, "SAM Inference Error", str(e))
             return
 
-        masks_array, scores_array = self._extract_masks_from_prediction(prediction)
+        extract_masks_fn = getattr(controller, "extract_masks_from_prediction", None)
+        if callable(extract_masks_fn):
+            masks_array, scores_array = extract_masks_fn(prediction)
+        else:
+            masks_array, scores_array = self._extract_masks_from_prediction(prediction)
         if masks_array is None or masks_array.ndim != 3 or masks_array.shape[0] == 0:
             self._app_state.sam.sam_current_masks = None
             self._app_state.sam.sam_current_score = None
@@ -973,15 +977,15 @@ class SAMManager(QObject):
             config_path = artifact_paths.get("config")
             image_encoder_path = artifact_paths.get("image_encoder")
             image_encoder_data_path = artifact_paths.get("image_encoder_data")
-            language_encoder_path = artifact_paths.get("language_encoder")
-            language_encoder_data_path = artifact_paths.get("language_encoder_data")
+            text_encoder_path = artifact_paths.get("text_encoder") or artifact_paths.get("language_encoder")
+            text_encoder_data_path = artifact_paths.get("text_encoder_data") or artifact_paths.get("language_encoder_data")
             decoder_path = artifact_paths.get("decoder")
             decoder_data_path = artifact_paths.get("decoder_data")
 
             if (
                 config_path is None
                 or image_encoder_path is None
-                or language_encoder_path is None
+                or text_encoder_path is None
                 or decoder_path is None
             ):
                 return None
@@ -990,8 +994,8 @@ class SAMManager(QObject):
                 config_path=config_path,
                 image_encoder_checkpoint_path=image_encoder_path,
                 image_encoder_data_path=image_encoder_data_path,
-                language_encoder_checkpoint_path=language_encoder_path,
-                language_encoder_data_path=language_encoder_data_path,
+                language_encoder_checkpoint_path=text_encoder_path,
+                language_encoder_data_path=text_encoder_data_path,
                 decoder_checkpoint_path=decoder_path,
                 decoder_data_path=decoder_data_path,
             )
