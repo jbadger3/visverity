@@ -55,30 +55,38 @@ class AnnotationWorkflowController:
         *,
         categories_tableview_controller: Callable[[], Any],
         annotations_tableview_controller: Callable[[], Any],
-        coerce_sam_score: Callable[[Any], float | None],
         update_change_annotation_category_button_state: Callable[[], None],
         push_undo_command: Callable[[Any], None],
         sam2_controller_getter: Callable[[], Any],
         annotation_sync_service: AnnotationSyncService,
         annotation_view_controller: AnnotationViewController,
-        on_tool_mode_changed: Callable[[str], None] | None = None,
         annotation_io_controller: AnnotationIOController | None = None,
     ) -> None:
         self._window = window
         self._app_state = app_state
         self._categories_tableview_controller = categories_tableview_controller
         self._annotations_tableview_controller = annotations_tableview_controller
-        self._coerce_sam_score = coerce_sam_score
         self._update_change_annotation_category_button_state = update_change_annotation_category_button_state
         self._push_undo_command = push_undo_command
         self._sam2_controller_getter = sam2_controller_getter
         self._annotation_sync_service = annotation_sync_service
         self._annotation_view_controller = annotation_view_controller
-        self._on_tool_mode_changed = on_tool_mode_changed
         self._annotation_io_controller = annotation_io_controller or AnnotationIOController()
         self._request_add_sam_point_handler: Callable[[float, float, str], None] | None = None
         self._request_add_sam_box_handler: Callable[[float, float, float, float, str], None] | None = None
         self._request_reset_sam_preview_handler: Callable[[], None] | None = None
+
+    @staticmethod
+    def _coerce_sam_score(value: Any) -> float | None:
+        if isinstance(value, bool):
+            return None
+        try:
+            score = float(value)
+        except (TypeError, ValueError):
+            return None
+        if not np.isfinite(score):
+            return None
+        return score
 
     def _annotation_dicts(self) -> list[dict[str, Any]]:
         return [
@@ -116,13 +124,14 @@ class AnnotationWorkflowController:
         image_path_text = str(image_path) if isinstance(image_path, Path) else None
         return (project_path, image_path_text, annotation_key)
 
-    def on_tool_mode_state_changed(self, mode_name: str) -> None:
+    def on_toolModeChanged(self, mode_name: str) -> None:
+        """
+        Handles the `toolModeChanged` signal from ToolState send when the
+        user selects a new tool from the toolbar.
+        """
         self._annotation_view_controller.set_tool_mode(mode_name)
-
-        handler = self._on_tool_mode_changed
-        if handler is not None:
-            handler(mode_name)
-
+        self._annotation_sync_service.on_tool_mode_changed(mode_name)
+    
     def configure_request_handlers(
         self,
         *,
@@ -902,6 +911,7 @@ class AnnotationWorkflowController:
                 )
 
         sam_preview_masks = self._app_state.sam.sam_current_masks
+        preview_scores = self._app_state.sam.sam_current_scores
         if isinstance(sam_preview_masks, np.ndarray) and sam_preview_masks.ndim == 3:
             preview_color = QColor("#00FF00")
             preview_color.setAlpha(min(255, int(marker_alpha * 1.15)))
@@ -914,8 +924,11 @@ class AnnotationWorkflowController:
                 anchor: tuple[float, float] | None = None
                 if ys.size > 0 and xs.size > 0:
                     anchor = (float(np.mean(xs)), float(np.mean(ys)))
+                preview_score: float | None = None
+                if mask_index < len(preview_scores):
+                    preview_score = self._coerce_sam_score(preview_scores[mask_index])
                 preview_label = (
-                    self._sam_label_with_score(self._coerce_sam_score(self._app_state.sam.sam_current_score))
+                    self._sam_label_with_score(preview_score)
                     if mask_index == 0
                     else "SAM"
                 )
@@ -960,7 +973,8 @@ class AnnotationWorkflowController:
         self._app_state.sam.sam_point_prompts = []
         self._app_state.sam.sam_box_prompt = None
         self._app_state.sam.sam_current_masks = None
-        self._app_state.sam.sam_current_score = None
+        self._app_state.sam.sam_current_scores = []
+        self._app_state.sam.sam_review_selection = []
 
         self.render_selected_image(image_path)
         refresh_annotation_visibility()
@@ -1074,19 +1088,42 @@ class AnnotationWorkflowController:
         )
         self._push_undo_command(command)
 
-    def commit_sam_preview_annotation(self) -> None:
+    def commit_sam_preview_annotations(self) -> None:
         preview_masks = self._app_state.sam.sam_current_masks
-        preview_score = self._coerce_sam_score(self._app_state.sam.sam_current_score)
-        preview_mask: np.ndarray | None = None
-        if isinstance(preview_masks, np.ndarray):
-            if preview_masks.ndim == 2 and np.any(preview_masks > 0):
-                preview_mask = np.array(preview_masks, dtype=np.uint8, copy=True)
-            elif preview_masks.ndim == 3:
-                for mask_candidate in preview_masks:
-                    if isinstance(mask_candidate, np.ndarray) and mask_candidate.ndim == 2 and np.any(mask_candidate > 0):
-                        preview_mask = np.array(mask_candidate, dtype=np.uint8, copy=True)
-                        break
-        if preview_mask is None:
+        preview_masks_with_scores: list[tuple[np.ndarray, float | None]] = []
+        preview_scores = self._app_state.sam.sam_current_scores
+        if isinstance(preview_masks, np.ndarray) and preview_masks.ndim == 3:
+            for mask_index, mask_candidate in enumerate(preview_masks):
+                if not isinstance(mask_candidate, np.ndarray) or mask_candidate.ndim != 2:
+                    continue
+                if not np.any(mask_candidate > 0):
+                    continue
+                score_value: float | None = None
+                if mask_index < len(preview_scores):
+                    score_value = self._coerce_sam_score(preview_scores[mask_index])
+                preview_masks_with_scores.append(
+                    (np.array(mask_candidate, dtype=np.uint8, copy=True), score_value)
+                )
+
+        if not preview_masks_with_scores:
+            return
+
+        review_selection = self._app_state.sam.sam_review_selection
+        if len(review_selection) != len(preview_masks_with_scores):
+            QMessageBox.information(
+                self._window,
+                "SAM",
+                "SAM review selection is out of sync. Please review selections and try again.",
+            )
+            return
+
+        selected_preview_masks = [
+            item
+            for item, is_selected in zip(preview_masks_with_scores, review_selection)
+            if bool(is_selected)
+        ]
+
+        if not selected_preview_masks:
             return
 
         selected_category_id = self._categories_tableview_controller().selected_category_id()
@@ -1103,45 +1140,54 @@ class AnnotationWorkflowController:
             for annotation in (self._app_state.project.selected_image_annotations or [])
             if isinstance(annotation, dict)
         ]
-        segmentation = mask_array_to_coco_rle(preview_mask)
-        try:
-            bbox = coco_mask.toBbox(segmentation)
-        except Exception:
-            bbox = None
-        try:
-            area = coco_mask.area(segmentation)
-        except Exception:
-            area = 0.0
-        if isinstance(area, np.ndarray):
-            area = float(area.item()) if area.size else 0.0
-
-        new_id = next_annotation_id(annotations)
-        sam_annotation: dict[str, Any] = {
-            "id": new_id,
-            "category_id": int(selected_category_id),
-            "segmentation": segmentation,
-            "iscrowd": 1,
-            "area": float(area),
-            "score": preview_score,
-            "source_type": "sam_annotation",
-        }
-        if bbox is not None and len(bbox) == 4:
-            sam_annotation["bbox"] = [
-                float(bbox[0]),
-                float(bbox[1]),
-                float(bbox[2]),
-                float(bbox[3]),
-            ]
+        old_annotations = [dict(annotation) for annotation in annotations]
+        old_selected_key = self._app_state.selection.selected_annotation_key
+        new_annotations = list(old_annotations)
 
         selected_image_info = self._app_state.project.selected_image_info or {}
         image_id = selected_image_info.get("asset_id")
-        if isinstance(image_id, int):
-            sam_annotation["image_id"] = image_id
 
-        old_annotations = [dict(annotation) for annotation in annotations]
-        old_selected_key = self._app_state.selection.selected_annotation_key
-        new_annotations = old_annotations + [sam_annotation]
-        new_selected_key = annotation_visibility_key(sam_annotation, len(new_annotations))
+        last_added_annotation: dict[str, Any] | None = None
+        next_id = next_annotation_id(annotations)
+        for preview_mask, preview_score in selected_preview_masks:
+            segmentation = mask_array_to_coco_rle(preview_mask)
+            try:
+                bbox = coco_mask.toBbox(segmentation)
+            except Exception:
+                bbox = None
+            try:
+                area = coco_mask.area(segmentation)
+            except Exception:
+                area = 0.0
+            if isinstance(area, np.ndarray):
+                area = float(area.item()) if area.size else 0.0
+
+            sam_annotation: dict[str, Any] = {
+                "id": int(next_id),
+                "category_id": int(selected_category_id),
+                "segmentation": segmentation,
+                "iscrowd": 1,
+                "area": float(area),
+                "score": preview_score,
+                "source_type": "sam_annotation",
+            }
+            if bbox is not None and len(bbox) == 4:
+                sam_annotation["bbox"] = [
+                    float(bbox[0]),
+                    float(bbox[1]),
+                    float(bbox[2]),
+                    float(bbox[3]),
+                ]
+            if isinstance(image_id, int):
+                sam_annotation["image_id"] = image_id
+
+            new_annotations.append(sam_annotation)
+            last_added_annotation = sam_annotation
+            next_id += 1
+
+        new_selected_key = old_selected_key
+        if isinstance(last_added_annotation, dict):
+            new_selected_key = annotation_visibility_key(last_added_annotation, len(new_annotations))
 
         controller = self._sam2_controller_getter()
         if isinstance(controller, SAM2Controller):
@@ -1149,7 +1195,8 @@ class AnnotationWorkflowController:
         self._app_state.sam.sam_point_prompts = []
         self._app_state.sam.sam_box_prompt = None
         self._app_state.sam.sam_current_masks = None
-        self._app_state.sam.sam_current_score = None
+        self._app_state.sam.sam_current_scores = []
+        self._app_state.sam.sam_review_selection = []
 
         command = ReplaceImageAnnotationsCommand(
             old_annotations,

@@ -104,6 +104,9 @@ class _FakeWorkflowController:
     def on_tool_mode_state_changed(self, *_args: Any, **_kwargs: Any) -> None:
         return None
 
+    def on_toolModeChanged(self, *_args: Any, **_kwargs: Any) -> None:
+        return None
+
     def on_request_start_polygon_draw(self) -> bool:
         return True
 
@@ -138,7 +141,7 @@ class _FakeWorkflowController:
     def change_selected_annotation_category(self) -> None:
         return None
 
-    def commit_sam_preview_annotation(self) -> None:
+    def commit_sam_preview_annotations(self) -> None:
         return None
 
     def delete_selected_annotations(self) -> None:

@@ -166,11 +166,6 @@ def _build_controller(
     def _annotations_list_controller() -> _FakeAnnotationsListController:
         return _FakeAnnotationsListController(selected_keys or [])
 
-    def _coerce_sam_score(value: Any) -> float | None:
-        if value is None:
-            return None
-        return float(value)
-
     def _update_change_annotation_category_button_state() -> None:
         counters["update_category_button"] += 1
 
@@ -188,7 +183,6 @@ def _build_controller(
         app_state,
         categories_tableview_controller=_categories_list_controller,
         annotations_tableview_controller=_annotations_list_controller,
-        coerce_sam_score=_coerce_sam_score,
         update_change_annotation_category_button_state=_update_change_annotation_category_button_state,
         push_undo_command=services.undo_manager.push_command,
         sam2_controller_getter=lambda: services.runtime.sam2_controller,
@@ -649,7 +643,8 @@ def test_update_selected_image_resets_state_and_calls_render_refresh_load_and_qu
     app_state.sam.sam_point_prompts = [(1.0, 2.0, "pos")]
     app_state.sam.sam_box_prompt = (0.0, 0.0, 1.0, 1.0)
     app_state.sam.sam_current_masks = np.array([[[1]]], dtype=np.uint8)
-    app_state.sam.sam_current_score = 0.5
+    app_state.sam.sam_current_scores = [0.5]
+    app_state.sam.sam_review_selection = [True]
 
     image_path = Path("/tmp/frame.png")
     annotation_view = _FakeAnnotationView()
@@ -707,7 +702,8 @@ def test_update_selected_image_resets_state_and_calls_render_refresh_load_and_qu
     assert app_state.sam.sam_point_prompts == []
     assert app_state.sam.sam_box_prompt is None
     assert app_state.sam.sam_current_masks is None
-    assert app_state.sam.sam_current_score is None
+    assert app_state.sam.sam_current_scores == []
+    assert app_state.sam.sam_review_selection == []
     assert annotation_view.images == ["pixmap-1"]
     assert fake_io.image_calls == [image_path]
     assert refresh_calls == ["refresh"]
@@ -764,13 +760,13 @@ def test_commit_sam_preview_returns_for_invalid_mask_shapes(monkeypatch) -> None
     controller, _, services = _build_controller(app_state)
 
     app_state.sam.sam_current_masks = None
-    controller.commit_sam_preview_annotation()
+    controller.commit_sam_preview_annotations()
 
     app_state.sam.sam_current_masks = np.zeros((2, 2, 1), dtype=np.uint8)
-    controller.commit_sam_preview_annotation()
+    controller.commit_sam_preview_annotations()
 
     app_state.sam.sam_current_masks = np.zeros((2, 2), dtype=np.uint8)
-    controller.commit_sam_preview_annotation()
+    controller.commit_sam_preview_annotations()
 
     assert services.undo_manager.commands == []
 
@@ -778,7 +774,8 @@ def test_commit_sam_preview_returns_for_invalid_mask_shapes(monkeypatch) -> None
 def test_commit_sam_preview_shows_message_when_category_missing(monkeypatch) -> None:
     app_state = AppState()
     app_state.sam.sam_current_masks = np.array([[[0, 1], [1, 1]]], dtype=np.uint8)
-    app_state.sam.sam_current_score = 0.85
+    app_state.sam.sam_current_scores = [0.85]
+    app_state.sam.sam_review_selection = [True]
     controller, _, services = _build_controller(app_state, categories_selected_id=None)
     info_calls: list[tuple[str, str]] = []
 
@@ -788,7 +785,7 @@ def test_commit_sam_preview_shows_message_when_category_missing(monkeypatch) -> 
         lambda _window, title, message: info_calls.append((title, message)),
     )
 
-    controller.commit_sam_preview_annotation()
+    controller.commit_sam_preview_annotations()
 
     assert info_calls == [("SAM", "Please select a category for this annotation.")]
     assert services.undo_manager.commands == []
@@ -801,7 +798,8 @@ def test_commit_sam_preview_pushes_replace_command_and_resets_state(monkeypatch)
     app_state.project.selected_image_annotations = [{"id": 7, "category_id": 1}]
     app_state.project.selected_image_info = {"asset_id": 42}
     app_state.sam.sam_current_masks = np.array([[[0, 1], [1, 1]]], dtype=np.uint8)
-    app_state.sam.sam_current_score = 0.75
+    app_state.sam.sam_current_scores = [0.75]
+    app_state.sam.sam_review_selection = [True]
     app_state.sam.sam_point_prompts = [(1.0, 2.0, "pos")]
     app_state.sam.sam_box_prompt = (0.0, 0.0, 1.0, 1.0)
 
@@ -818,13 +816,14 @@ def test_commit_sam_preview_pushes_replace_command_and_resets_state(monkeypatch)
     controller, _, services = _build_controller(app_state, categories_selected_id=3)
     services.runtime.sam2_controller = fake_controller
 
-    controller.commit_sam_preview_annotation()
+    controller.commit_sam_preview_annotations()
 
     assert fake_controller.clear_prompts_calls == 1
     assert app_state.sam.sam_point_prompts == []
     assert app_state.sam.sam_box_prompt is None
     assert app_state.sam.sam_current_masks is None
-    assert app_state.sam.sam_current_score is None
+    assert app_state.sam.sam_current_scores == []
+    assert app_state.sam.sam_review_selection == []
 
     assert len(services.undo_manager.commands) == 1
     command = services.undo_manager.commands[0]
@@ -843,11 +842,40 @@ def test_commit_sam_preview_pushes_replace_command_and_resets_state(monkeypatch)
     assert isinstance(new_annotation["segmentation"], dict)
 
 
+def test_commit_sam_preview_commits_all_selected_annotations(monkeypatch) -> None:
+    app_state = AppState()
+    app_state.project.selected_image_annotations = [{"id": 2, "category_id": 1}]
+    app_state.sam.sam_current_masks = np.array(
+        [
+            [[0, 1], [1, 1]],
+            [[1, 0], [0, 0]],
+            [[0, 0], [1, 0]],
+        ],
+        dtype=np.uint8,
+    )
+    app_state.sam.sam_current_scores = [0.9, 0.1, 0.7]
+    app_state.sam.sam_review_selection = [True, False, True]
+
+    controller, _, services = _build_controller(app_state, categories_selected_id=5)
+    services.runtime.sam2_controller = object()
+
+    controller.commit_sam_preview_annotations()
+
+    assert len(services.undo_manager.commands) == 1
+    command = services.undo_manager.commands[0]
+    assert isinstance(command, ReplaceImageAnnotationsCommand)
+    assert len(command.new_annotations) == 3
+    added_annotations = command.new_annotations[-2:]
+    assert all(annotation["category_id"] == 5 for annotation in added_annotations)
+    assert [annotation.get("score") for annotation in added_annotations] == [0.9, 0.7]
+
+
 def test_commit_sam_preview_handles_bbox_and_area_failures(monkeypatch) -> None:
     app_state = AppState()
     app_state.project.selected_image_annotations = []
     app_state.sam.sam_current_masks = np.array([[[0, 1], [1, 1]]], dtype=np.uint8)
-    app_state.sam.sam_current_score = 0.25
+    app_state.sam.sam_current_scores = [0.25]
+    app_state.sam.sam_review_selection = [True]
 
     monkeypatch.setattr(workflow_module.coco_mask, "toBbox", lambda _seg: (_ for _ in ()).throw(ValueError()))
     monkeypatch.setattr(workflow_module.coco_mask, "area", lambda _seg: (_ for _ in ()).throw(ValueError()))
@@ -855,7 +883,7 @@ def test_commit_sam_preview_handles_bbox_and_area_failures(monkeypatch) -> None:
     controller, _, services = _build_controller(app_state, categories_selected_id=5)
     services.runtime.sam2_controller = object()
 
-    controller.commit_sam_preview_annotation()
+    controller.commit_sam_preview_annotations()
 
     assert len(services.undo_manager.commands) == 1
     command = services.undo_manager.commands[0]
@@ -863,6 +891,41 @@ def test_commit_sam_preview_handles_bbox_and_area_failures(monkeypatch) -> None:
     new_annotation = command.new_annotations[-1]
     assert "bbox" not in new_annotation
     assert new_annotation["area"] == 0.0
+
+
+def test_commit_sam_preview_warns_and_aborts_when_selection_out_of_sync(monkeypatch) -> None:
+    app_state = AppState()
+    app_state.project.selected_image_annotations = [{"id": 2, "category_id": 1}]
+    app_state.sam.sam_current_masks = np.array(
+        [
+            [[0, 1], [1, 1]],
+            [[1, 0], [0, 0]],
+        ],
+        dtype=np.uint8,
+    )
+    app_state.sam.sam_current_scores = [0.9, 0.1]
+    app_state.sam.sam_review_selection = [True]
+
+    controller, _, services = _build_controller(app_state, categories_selected_id=5)
+    services.runtime.sam2_controller = object()
+    info_calls: list[tuple[str, str]] = []
+
+    monkeypatch.setattr(
+        workflow_module.QMessageBox,
+        "information",
+        lambda _window, title, message: info_calls.append((title, message)),
+    )
+
+    controller.commit_sam_preview_annotations()
+
+    assert info_calls == [
+        (
+            "SAM",
+            "SAM review selection is out of sync. Please review selections and try again.",
+        )
+    ]
+    assert services.undo_manager.commands == []
+    assert isinstance(app_state.sam.sam_current_masks, np.ndarray)
 
 
 # -----------------------------------------------------------------------------

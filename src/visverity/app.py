@@ -90,13 +90,11 @@ def _initialize_services(
             app_state,
             categories_tableview_controller=services.categories_tableview_controller,
             annotations_tableview_controller=services.annotations_tableview_controller,
-            coerce_sam_score=SAMManager._coerce_sam_score,
             update_change_annotation_category_button_state=services.category_controller.update_change_annotation_category_button_state,
             push_undo_command=lambda command: services.undo_manager.push_command(command),
             sam2_controller_getter=lambda: services.runtime.sam2_controller,
             annotation_sync_service=services.annotation_sync,
             annotation_view_controller=annotation_view_controller,
-            on_tool_mode_changed=services.annotation_sync.on_tool_mode_changed,
             annotation_io_controller=annotation_io_controller,
         )
     )
@@ -130,6 +128,12 @@ def _wire_main_window_actions(
     services.settings_controller.save_setting(
         settings_module.SettingKeys.sam_model,
         str(app_state.sam.sam_model),
+    )
+    main_window_wiring_module.wire_sam_review_widgets_visibility(window, app_state)
+    main_window_wiring_module.wire_sam_review_table(
+        window,
+        app_state,
+        annotation_workflow_controller,
     )
     main_window_wiring_module.wire_sam_commit_shortcuts(window, annotation_workflow_controller)
     main_window_wiring_module.wire_annotation_delete_shortcuts(window, annotation_workflow_controller)
@@ -190,7 +194,7 @@ def _wire_annotation_view(
         can_edit_mask=can_edit_mask,
         on_request_apply_mask_brush=annotation_workflow_controller.on_request_apply_mask_brush,
         on_request_apply_mask_erase=annotation_workflow_controller.on_request_apply_mask_erase,
-        on_request_commit_sam=annotation_workflow_controller.commit_sam_preview_annotation,
+        on_request_commit_sam=annotation_workflow_controller.commit_sam_preview_annotations,
     )
 
 
@@ -269,7 +273,7 @@ def _wire_application(
 
     sam_manager = services.sam_manager
     annotation_workflow_controller = services.annotation_workflow_controller
-    app_state.tool.currentToolModeChanged.connect(annotation_workflow_controller.on_tool_mode_state_changed)
+    app_state.tool.toolModeChanged.connect(annotation_workflow_controller.on_toolModeChanged)
 
     _wire_main_window_actions(
         app,
@@ -297,7 +301,7 @@ def _wire_application(
                 services=ServicesExtensionFacade(services),
             )
         )
-    annotation_workflow_controller.on_tool_mode_state_changed(app_state.tool.current_tool_mode)
+    annotation_workflow_controller.on_toolModeChanged(app_state.tool.current_tool_mode)
 
     settings_module.wire_display_settings_bindings(
         window,

@@ -115,7 +115,6 @@ def _build_workflow_controller(window: Any, app_state: AppState) -> AnnotationWo
         app_state,
         categories_tableview_controller=lambda: SimpleNamespace(selected_category_id=lambda: 1),
         annotations_tableview_controller=lambda: SimpleNamespace(selected_annotation_keys=lambda: []),
-        coerce_sam_score=lambda value: value,
         update_change_annotation_category_button_state=lambda: None,
         push_undo_command=lambda command: pushed_commands.append(command),
         sam2_controller_getter=lambda: None,
