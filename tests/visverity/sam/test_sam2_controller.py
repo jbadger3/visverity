@@ -67,10 +67,15 @@ def test_set_model_returns_none_when_config_and_paths_are_unchanged() -> None:
     assert result is None
 
 
-def test_build_decoder_inputs_includes_points_and_latest_box() -> None:
+def test_build_decoder_inputs_includes_points_and_latest_box(monkeypatch, tmp_path) -> None:
     controller = _new_controller()
     controller.decoder_model = object()
-    controller.set_current_image(np.zeros((16, 32, 3), dtype=np.uint8))
+    monkeypatch.setattr(
+        controller,
+        "load_image_from_path",
+        lambda _image_path: np.zeros((16, 32, 3), dtype=np.uint8),
+    )
+    controller.set_current_image(str(tmp_path / "frame.png"))
     controller._preprocess_scale = 2.0
     controller._preprocess_pad_x = 3
     controller._preprocess_pad_y = 5
@@ -112,19 +117,24 @@ def test_select_decoder_output_prefers_exact_name() -> None:
     assert selected is output_by_name["iou_predictions"]
 
 
-def test_perform_inference_requires_image_and_prompts() -> None:
+def test_perform_inference_requires_image_and_prompts(monkeypatch, tmp_path) -> None:
     controller = _new_controller()
     controller.decoder_model = object()
 
     with pytest.raises(RuntimeError, match="No current image"):
         controller.perform_inference()
 
-    controller.set_current_image(np.zeros((10, 10, 3), dtype=np.uint8))
+    monkeypatch.setattr(
+        controller,
+        "load_image_from_path",
+        lambda _image_path: np.zeros((10, 10, 3), dtype=np.uint8),
+    )
+    controller.set_current_image(str(tmp_path / "frame.png"))
     with pytest.raises(ValueError, match="At least one point or box prompt"):
         controller.perform_inference()
 
 
-def test_perform_inference_returns_masks_scores_and_outputs(monkeypatch) -> None:
+def test_perform_inference_returns_masks_scores_and_outputs(monkeypatch, tmp_path) -> None:
     controller = _new_controller()
 
     fake_decoder = _FakeDecoderSession(
@@ -136,7 +146,12 @@ def test_perform_inference_returns_masks_scores_and_outputs(monkeypatch) -> None
     )
     controller.decoder_model = fake_decoder
 
-    controller.set_current_image(np.zeros((10, 10, 3), dtype=np.uint8))
+    monkeypatch.setattr(
+        controller,
+        "load_image_from_path",
+        lambda _image_path: np.zeros((10, 10, 3), dtype=np.uint8),
+    )
+    controller.set_current_image(str(tmp_path / "frame.png"))
     controller.add_point_prompt((1.0, 2.0), "pos")
 
     monkeypatch.setattr(

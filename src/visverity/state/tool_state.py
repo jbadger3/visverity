@@ -8,7 +8,7 @@ from PySide6.QtCore import QObject, Signal
 class ToolState(QObject):
     """Reactive tool state with Qt signals for state changes."""
 
-    currentToolModeChanged = Signal(str)
+    toolModeChanged = Signal(str)
     brushSizeChanged = Signal(int)
     eraserSizeChanged = Signal(int)
     changed = Signal(str)
@@ -36,7 +36,7 @@ class ToolState(QObject):
         if normalized == self._current_tool_mode:
             return
         self._current_tool_mode = normalized
-        self.currentToolModeChanged.emit(normalized)
+        self.toolModeChanged.emit(normalized)
         self.changed.emit("current_tool_mode")
 
     @property

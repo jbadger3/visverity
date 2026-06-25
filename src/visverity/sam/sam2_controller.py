@@ -10,7 +10,7 @@ import numpy as np
 
 from visverity.app_support.paths import get_extra_packages_dir
 from visverity.app_support.debug_trace import is_enabled as is_debug_trace_enabled
-
+from visverity.sam.sam_controller import SamController
 
 PointPrompt = tuple[float, float]
 BoxPrompt = tuple[float, float, float, float]
@@ -102,7 +102,7 @@ def _preload_ort_gpu_libraries(ort: Any) -> None:
     preload_fn(cuda=False, cudnn=True, msvc=False, directory=cudnn_path)
 
 
-class SAM2Controller:
+class SAM2Controller(SamController):
     _IMAGENET_MEAN = np.array([0.485, 0.456, 0.406], dtype=np.float32)
     _IMAGENET_STD = np.array([0.229, 0.224, 0.225], dtype=np.float32)
 
@@ -115,10 +115,15 @@ class SAM2Controller:
         # Backward-compatible alias used by app-level readiness checks.
         self.model: Any | None = None
         self.current_image: np.ndarray | None = None
+        self._current_image_path: str | None = None
         self._encoder_outputs: dict[str, np.ndarray] | None = None
         self.point_prompts: list[PointPrompt] = []
         self.point_prompt_labels: list[PointLabel] = []
         self.box_prompts: list[BoxPrompt] = []
+
+    @property
+    def current_image_path(self) -> str | None:
+        return self._current_image_path
 
     def set_model(
         self,
@@ -244,9 +249,14 @@ class SAM2Controller:
     def set_text_prompt(self, prompt: str) -> None:
         # SAM2 ONNX runtime path currently ignores text prompts.
         del prompt
+    
 
-    def set_current_image(self, image: np.ndarray) -> None:
-        self.current_image = image
+    def set_current_image(self, image_path: str) -> None:
+        if self._current_image_path == image_path:
+            return
+        self._current_image_path = image_path
+
+        self.current_image = self.load_image_from_path(image_path)
         self._encoder_outputs = None
         self._original_image_height: int = 0
         self._original_image_width: int = 0
@@ -583,13 +593,20 @@ class SAM2Controller:
             _debug_trace(_describe_debug_value("masks_processed", masks_raw))
             # Resize mask logits back to original image dimensions if needed.
             masks = self._resize_masks_to_original(masks_raw)
-            selected_masks, selected_scores = self._select_preview_masks(
-                masks=masks,
-                scores=scores,
-            )
+            masks_array: Any = masks
+            if masks_array is not None:
+                masks_array = np.asarray(masks_array)
+                # Convert [batch, candidates, H, W] to [candidates, H, W].
+                if masks_array.ndim == 4 and masks_array.shape[0] >= 1:
+                    masks_array = masks_array[0]
+
+            scores_array: Any = scores
+            if scores_array is not None:
+                scores_array = np.asarray(scores_array).reshape(-1)
+
             return {
-                "masks": selected_masks,
-                "scores": selected_scores,
+                "masks": masks_array,
+                "scores": scores_array,
                 "outputs": output_by_name,
             }
         except Exception as exc:
@@ -647,41 +664,6 @@ class SAM2Controller:
 
         _debug_trace(_describe_debug_value("masks_result", masks_result))
         return (masks_result, score_array)
-
-    def _select_preview_masks(
-        self,
-        *,
-        masks: Any,
-        scores: Any,
-    ) -> tuple[np.ndarray | None, np.ndarray | None]:
-        if masks is None:
-            return (None, None)
-
-        masks_array = np.asarray(masks)
-        if masks_array.ndim == 4 and masks_array.shape[0] >= 1:
-            masks_array = masks_array[0]
-        if masks_array.ndim == 2:
-            masks_array = masks_array.reshape(1, masks_array.shape[0], masks_array.shape[1])
-        if masks_array.ndim != 3 or masks_array.shape[0] == 0:
-            return (None, None)
-
-        scores_array: np.ndarray | None = None
-        if scores is not None:
-            score_values = np.asarray(scores).reshape(-1)
-            if score_values.size >= masks_array.shape[0]:
-                scores_array = score_values[: masks_array.shape[0]].astype(np.float32, copy=False)
-
-        best_index = 0
-        if isinstance(scores_array, np.ndarray) and scores_array.size > 0:
-            best_index = int(np.argmax(scores_array))
-        selected = np.array(masks_array[best_index] > self._MASK_THRESHOLD, dtype=bool, copy=True)
-        selected_masks = selected.reshape(1, selected.shape[0], selected.shape[1])
-        if isinstance(scores_array, np.ndarray) and scores_array.size > best_index:
-            selected_scores = np.asarray([scores_array[best_index]], dtype=np.float32)
-        else:
-            selected_scores = None
-
-        return (selected_masks, selected_scores)
 
     def _resize_masks_to_original(self, masks_raw: Any) -> Any:
         if masks_raw is None:

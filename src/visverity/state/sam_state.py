@@ -17,7 +17,8 @@ class SAMState(QObject):
     pointPromptsChanged = Signal(list)
     boxPromptChanged = Signal(object)
     currentMasksChanged = Signal(object)
-    currentScoreChanged = Signal(object)
+    currentScoresChanged = Signal(object)
+    reviewSelectionChanged = Signal(object)
     promptChanged = Signal(str)
     changed = Signal(str)
 
@@ -29,7 +30,8 @@ class SAMState(QObject):
         sam_point_prompts: list[tuple[float, float, str]] | None = None,
         sam_box_prompt: tuple[float, float, float, float] | None = None,
         sam_current_masks: Any | None = None,
-        sam_current_score: float | None = None,
+        sam_current_scores: list[float] | None = None,
+        sam_review_selection: list[bool] | None = None,
         sam_prompt: str = "",
         parent: QObject | None = None,
     ) -> None:
@@ -40,7 +42,8 @@ class SAMState(QObject):
         self._sam_point_prompts = list(sam_point_prompts or [])
         self._sam_box_prompt = sam_box_prompt
         self._sam_current_masks = sam_current_masks
-        self._sam_current_score = sam_current_score
+        self._sam_current_scores = list(sam_current_scores or [])
+        self._sam_review_selection = [bool(selected) for selected in (sam_review_selection or [])]
         self._sam_prompt = str(sam_prompt)
 
     @property
@@ -116,16 +119,26 @@ class SAMState(QObject):
         self.changed.emit("sam_current_masks")
 
     @property
-    def sam_current_score(self) -> float | None:
-        return self._sam_current_score
+    def sam_current_scores(self) -> list[float]:
+        return list(self._sam_current_scores)
 
-    @sam_current_score.setter
-    def sam_current_score(self, value: float | None) -> None:
-        if value == self._sam_current_score:
-            return
-        self._sam_current_score = value
-        self.currentScoreChanged.emit(value)
-        self.changed.emit("sam_current_score")
+    @sam_current_scores.setter
+    def sam_current_scores(self, value: list[float] | None) -> None:
+        normalized = [float(score) for score in (value or [])]
+        self._sam_current_scores = normalized
+        self.currentScoresChanged.emit(list(normalized))
+        self.changed.emit("sam_current_scores")
+
+    @property
+    def sam_review_selection(self) -> list[bool]:
+        return list(self._sam_review_selection)
+
+    @sam_review_selection.setter
+    def sam_review_selection(self, value: list[bool] | None) -> None:
+        normalized = [bool(selected) for selected in (value or [])]
+        self._sam_review_selection = normalized
+        self.reviewSelectionChanged.emit(list(normalized))
+        self.changed.emit("sam_review_selection")
 
     @property
     def sam_prompt(self) -> str:

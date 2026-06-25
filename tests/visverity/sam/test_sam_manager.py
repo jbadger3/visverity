@@ -26,8 +26,8 @@ class _PromptAwareController:
     def set_text_prompt(self, prompt: str) -> None:
         self.calls.append(("set_text_prompt", prompt))
 
-    def set_current_image(self, image: np.ndarray) -> None:
-        self.calls.append(("set_current_image", image.shape))
+    def set_current_image(self, image: object) -> None:
+        self.calls.append(("set_current_image", image))
 
     def perform_inference(self) -> dict[str, np.ndarray]:
         self.calls.append(("perform_inference", None))
@@ -223,7 +223,12 @@ def test_submit_text_prompt_updates_controller_before_inference(monkeypatch, tmp
     manager._current_controller = controller
 
     monkeypatch.setattr(manager, "is_model_ready", lambda: True)
-    monkeypatch.setattr(manager, "_qimage_to_rgb_array", lambda _image: np.ones((2, 2, 3), dtype=np.uint8))
+    monkeypatch.setattr(
+        manager,
+        "_qimage_to_rgb_array",
+        lambda _image: np.ones((2, 2, 3), dtype=np.uint8),
+        raising=False,
+    )
     critical_calls: list[tuple[str, str]] = []
     monkeypatch.setattr(
         sam_manager_module.QMessageBox,
@@ -236,10 +241,10 @@ def test_submit_text_prompt_updates_controller_before_inference(monkeypatch, tmp
     assert app_state.sam.sam_prompt == "foreground tree"
     assert controller.calls[0] == ("set_text_prompt", "foreground tree")
     assert controller.calls[1] == ("set_text_prompt", "foreground tree")
-    assert controller.calls[2] == ("set_current_image", (2, 2, 3))
+    assert controller.calls[2] == ("set_current_image", image_path)
     assert controller.calls[3] == ("perform_inference", None)
     assert critical_calls == []
-    assert app_state.sam.sam_current_score == pytest.approx(0.9)
+    assert app_state.sam.sam_current_scores == pytest.approx([0.9])
     assert np.array_equal(
         app_state.sam.sam_current_masks,
         np.array([[[1, 0], [0, 0]]], dtype=np.uint8),
@@ -256,16 +261,21 @@ def test_submit_text_prompt_runs_inference_without_geometric_prompts(monkeypatch
     manager._current_controller = controller
 
     monkeypatch.setattr(manager, "is_model_ready", lambda: True)
-    monkeypatch.setattr(manager, "_qimage_to_rgb_array", lambda _image: np.ones((2, 2, 3), dtype=np.uint8))
+    monkeypatch.setattr(
+        manager,
+        "_qimage_to_rgb_array",
+        lambda _image: np.ones((2, 2, 3), dtype=np.uint8),
+        raising=False,
+    )
 
     manager.submit_text_prompt("foreground tree")
 
     assert app_state.sam.sam_prompt == "foreground tree"
     assert controller.calls[0] == ("set_text_prompt", "foreground tree")
     assert controller.calls[1] == ("set_text_prompt", "foreground tree")
-    assert controller.calls[2] == ("set_current_image", (2, 2, 3))
+    assert controller.calls[2] == ("set_current_image", image_path)
     assert controller.calls[3] == ("perform_inference", None)
-    assert app_state.sam.sam_current_score == pytest.approx(0.9)
+    assert app_state.sam.sam_current_scores == pytest.approx([0.9])
     assert np.array_equal(
         app_state.sam.sam_current_masks,
         np.array([[[1, 0], [0, 0]]], dtype=np.uint8),
@@ -282,12 +292,17 @@ def test_submit_text_prompt_prefers_controller_owned_mask_extraction(monkeypatch
     manager._current_controller = controller
 
     monkeypatch.setattr(manager, "is_model_ready", lambda: True)
-    monkeypatch.setattr(manager, "_qimage_to_rgb_array", lambda _image: np.ones((2, 2, 3), dtype=np.uint8))
+    monkeypatch.setattr(
+        manager,
+        "_qimage_to_rgb_array",
+        lambda _image: np.ones((2, 2, 3), dtype=np.uint8),
+        raising=False,
+    )
 
     manager.submit_text_prompt("foreground tree")
 
     assert ("extract_masks_from_prediction", None) in controller.calls
-    assert app_state.sam.sam_current_score == pytest.approx(0.7)
+    assert app_state.sam.sam_current_scores == pytest.approx([0.7])
     assert np.array_equal(
         app_state.sam.sam_current_masks,
         np.array([[[0, 1], [0, 0]]], dtype=np.uint8),
@@ -304,13 +319,18 @@ def test_add_box_prompt_passes_current_ui_label_to_controller(monkeypatch, tmp_p
     manager._current_controller = controller
 
     monkeypatch.setattr(manager, "is_model_ready", lambda: True)
-    monkeypatch.setattr(manager, "_qimage_to_rgb_array", lambda _image: np.ones((2, 2, 3), dtype=np.uint8))
+    monkeypatch.setattr(
+        manager,
+        "_qimage_to_rgb_array",
+        lambda _image: np.ones((2, 2, 3), dtype=np.uint8),
+        raising=False,
+    )
 
     manager.add_box_prompt(1.0, 2.0, 3.0, 4.0, "neg")
 
     assert controller.calls[0] == ("add_box_prompt", ((1.0, 2.0, 3.0, 4.0), "neg"))
     assert controller.calls[1] == ("set_text_prompt", "")
-    assert controller.calls[2] == ("set_current_image", (2, 2, 3))
+    assert controller.calls[2] == ("set_current_image", image_path)
     assert controller.calls[3] == ("perform_inference", None)
 
 

@@ -13,7 +13,8 @@ def test_sam_state_initializes_with_expected_defaults() -> None:
     assert state.sam_point_prompts == []
     assert state.sam_box_prompt is None
     assert state.sam_current_masks is None
-    assert state.sam_current_score is None
+    assert state.sam_current_scores == []
+    assert state.sam_review_selection == []
     assert state.sam_prompt == ""
 
 def test_sam_model_setter_emits_signal_and_changed() -> None:
@@ -161,7 +162,7 @@ def test_sam_box_prompt_setter_overwrites_previous_box() -> None:
 def test_sam_current_masks_setter_emits_signal_and_changed() -> None:
     state = SAMState()
     current_mask_changed_emitted = False
-    test_mask = np.array([[0, 1], [1, 0]], dtype=np.uint8)
+    test_mask = np.array([[[0, 1], [1, 0]]], dtype=np.uint8)
     changed_emitted = False
 
     def on_current_masks_changed(value: np.ndarray | None) -> None:
@@ -184,8 +185,8 @@ def test_sam_current_masks_setter_emits_signal_and_changed() -> None:
 
 def test_sam_current_masks_setter_overwrites_previous_mask() -> None:
     state = SAMState()
-    test_mask_1 = np.array([[0, 1], [1, 0]], dtype=np.uint8)
-    test_mask_2 = np.array([[1, 1], [0, 0]], dtype=np.uint8)
+    test_mask_1 = np.array([[[0, 1], [1, 0]]], dtype=np.uint8)
+    test_mask_2 = np.array([[[1, 1], [0, 0]]], dtype=np.uint8)
 
     state.sam_current_masks = test_mask_1
     assert np.array_equal(state.sam_current_masks, test_mask_1)
@@ -193,40 +194,78 @@ def test_sam_current_masks_setter_overwrites_previous_mask() -> None:
     state.sam_current_masks = test_mask_2
     assert np.array_equal(state.sam_current_masks, test_mask_2)
 
-def test_sam_current_score_setter_emits_signal_and_changed() -> None:
+def test_sam_current_scores_setter_emits_signal_and_changed() -> None:
     state = SAMState()
-    current_score_changed_emitted = False
-    test_score = 0.85
+    current_scores_changed_emitted = False
+    test_scores = [0.75, 0.25]
     changed_emitted = False
 
-    def on_current_score_changed(value: float | None) -> None:
-        nonlocal current_score_changed_emitted
-        current_score_changed_emitted = True
-        assert value == test_score
+    def on_current_scores_changed(value: list[float]) -> None:
+        nonlocal current_scores_changed_emitted
+        current_scores_changed_emitted = True
+        assert value == test_scores
 
     def on_changed(key: str) -> None:
         nonlocal changed_emitted
         changed_emitted = True
-        assert key == "sam_current_score"
+        assert key == "sam_current_scores"
 
-    state.currentScoreChanged.connect(on_current_score_changed)
+    state.currentScoresChanged.connect(on_current_scores_changed)
     state.changed.connect(on_changed)
 
-    state.sam_current_score = test_score
+    state.sam_current_scores = test_scores
 
-    assert current_score_changed_emitted
+    assert current_scores_changed_emitted
     assert changed_emitted
 
-def test_sam_current_score_setter_overwrites_previous_score() -> None:
+
+def test_sam_current_scores_setter_overwrites_previous_scores() -> None:
     state = SAMState()
-    test_score_1 = 0.85
-    test_score_2 = 0.90
+    test_scores_1 = [0.85]
+    test_scores_2 = [0.95, 0.65]
 
-    state.sam_current_score = test_score_1
-    assert state.sam_current_score == test_score_1
+    state.sam_current_scores = test_scores_1
+    assert state.sam_current_scores == test_scores_1
 
-    state.sam_current_score = test_score_2
-    assert state.sam_current_score == test_score_2
+    state.sam_current_scores = test_scores_2
+    assert state.sam_current_scores == test_scores_2
+
+
+def test_sam_review_selection_setter_emits_signal_and_changed() -> None:
+    state = SAMState()
+    review_selection_changed_emitted = False
+    test_selection = [True, False, True]
+    changed_emitted = False
+
+    def on_review_selection_changed(value: list[bool]) -> None:
+        nonlocal review_selection_changed_emitted
+        review_selection_changed_emitted = True
+        assert value == test_selection
+
+    def on_changed(key: str) -> None:
+        nonlocal changed_emitted
+        changed_emitted = True
+        assert key == "sam_review_selection"
+
+    state.reviewSelectionChanged.connect(on_review_selection_changed)
+    state.changed.connect(on_changed)
+
+    state.sam_review_selection = test_selection
+
+    assert review_selection_changed_emitted
+    assert changed_emitted
+
+
+def test_sam_review_selection_setter_overwrites_previous_values() -> None:
+    state = SAMState()
+    selection_1 = [True]
+    selection_2 = [False, True]
+
+    state.sam_review_selection = selection_1
+    assert state.sam_review_selection == selection_1
+
+    state.sam_review_selection = selection_2
+    assert state.sam_review_selection == selection_2
 
 def test_sam_prompt_emits_signal_and_changed() -> None:
     state = SAMState()

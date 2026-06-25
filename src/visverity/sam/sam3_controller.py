@@ -11,6 +11,7 @@ import numpy as np
 from visverity.app_support.debug_trace import is_enabled as is_debug_trace_enabled
 from visverity.app_support.paths import get_extra_packages_dir
 from visverity.sam.text_tokenizer import SimpleTokenizer
+from visverity.sam.sam_controller import SamController
 
 BoxPrompt = tuple[float, float, float, float]
 BoxPromptWithLabel = tuple[BoxPrompt, str]
@@ -70,7 +71,7 @@ def _format_ort_tensor_info(info: Any) -> str:
     return f"{name} shape={shape} type={dtype}"
 
 
-class SAM3Controller:
+class SAM3Controller(SamController):
     """SAM3 runtime controller focused on model loading and session startup.
 
     Inference and prompt behavior are intentionally stubbed for a later pass.
@@ -102,6 +103,7 @@ class SAM3Controller:
         self.model: Any | None = None
 
         self.current_image: np.ndarray | None = None
+        self._current_image_path: str | None = None
         self._image_coder_outputs: dict[str, np.ndarray] | None = None
         self.box_prompts: list[BoxPromptWithLabel] = []
         self.text_prompt: str = ""
@@ -114,6 +116,10 @@ class SAM3Controller:
             Path(__file__).resolve().parent / "bpe_simple_vocab_16e6.txt.gz",
             context_length=self._LANGUAGE_TOKEN_LENGTH,
         )
+    @property
+    def current_image_path(self) -> str | None:
+        """Get the current image path used for inference, if any."""
+        return self._current_image_path
 
     def _validate_required_files(self) -> None:
         required_paths = [
@@ -240,8 +246,12 @@ class SAM3Controller:
         normalized_box = (float(box[0]), float(box[1]), float(box[2]), float(box[3]))
         self.box_prompts.append((normalized_box, normalized_label))
 
-    def set_current_image(self, image: np.ndarray) -> None:
-        self.current_image = image
+    def set_current_image(self, image_path: str) -> None:
+        if self.current_image_path == image_path:
+            return
+        self._current_image_path = image_path
+
+        self.current_image = self.load_image_from_path(image_path)
         self._image_coder_outputs = None
         self._original_image_height: int = 0
         self._original_image_width: int = 0
@@ -720,6 +730,7 @@ class SAM3Controller:
         prediction: Any,
     ) -> tuple[np.ndarray | None, np.ndarray | None]:
         """Controller-owned SAM3 postprocessing and mask extraction."""
+        #TODO Clean this function up...many of these checks are redundant or unnecessary.
         if not isinstance(prediction, dict):
             return (None, None)
 
@@ -735,7 +746,7 @@ class SAM3Controller:
             return (None, None)
 
         pred_masks = np.asarray(pred_masks[0], dtype=np.float32)
-        query_count = int(pred_masks.shape[0]) if pred_masks.ndim == 3 else 0
+        query_count = int(pred_masks.shape[0]) # From DETR style model is always 200?
         if query_count <= 0:
             return (None, None)
 

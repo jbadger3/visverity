@@ -534,7 +534,8 @@ class SAMManager(QObject):
 
         self.clear_prompts()
         self._app_state.sam.sam_current_masks = None
-        self._app_state.sam.sam_current_score = None
+        self._app_state.sam.sam_current_scores = []
+        self._app_state.sam.sam_review_selection = []
         self._app_state.sam.sam_point_prompts = []
         self._app_state.sam.sam_box_prompt = None
         return True
@@ -656,40 +657,17 @@ class SAMManager(QObject):
 
     # Private methods
 
-    @staticmethod
-    def _qimage_to_rgb_array(image: QImage) -> np.ndarray | None:
-        """Convert QImage to RGB numpy array."""
-        if image.isNull():
-            return None
-        
-        rgb_image = image.convertToFormat(QImage.Format.Format_RGB888)
-        width = rgb_image.width()
-        height = rgb_image.height()
-        if width <= 0 or height <= 0:
-            return None
-        
-        row_stride = rgb_image.bytesPerLine()
-        raw = rgb_image.bits().tobytes()
-        array = np.frombuffer(raw, dtype=np.uint8)
-        if array.size < row_stride * height:
-            return None
-        array = array.reshape((height, row_stride))
-        return np.array(array[:, : width * 3].reshape((height, width, 3)), dtype=np.uint8, copy=True)
 
+
+    
     def _run_inference_with_current_state(self, controller: SamController, *, error_context: str) -> None:
         selected_image_path = self._app_state.selection.selected_image_path
         if selected_image_path is None:
             return
-
-        image = QImage(str(selected_image_path))
-        image_array = self._qimage_to_rgb_array(image)
-        if image_array is None:
-            return
-
+        
         try:
             controller.set_text_prompt(self._app_state.sam.sam_prompt)
-            _debug_trace(_describe_debug_value("sam_image_array", image_array))
-            controller.set_current_image(image_array)
+            controller.set_current_image(selected_image_path)
             prediction = controller.perform_inference()
         except Exception as e:
             _debug_trace(f"SAM inference exception in {error_context} {e!r}")
@@ -703,14 +681,21 @@ class SAMManager(QObject):
             masks_array, scores_array = self._extract_masks_from_prediction(prediction)
         if masks_array is None or masks_array.ndim != 3 or masks_array.shape[0] == 0:
             self._app_state.sam.sam_current_masks = None
-            self._app_state.sam.sam_current_score = None
+            self._app_state.sam.sam_current_scores = []
+            self._app_state.sam.sam_review_selection = []
             return
 
         self._app_state.sam.sam_current_masks = np.array(masks_array, dtype=np.uint8, copy=True)
-        first_score: float | None = None
+        all_scores: list[float] = []
         if isinstance(scores_array, np.ndarray) and scores_array.size > 0:
-            first_score = self._coerce_sam_score(scores_array[0])
-        self._app_state.sam.sam_current_score = first_score
+            all_scores = [
+                coerced
+                for coerced in (self._coerce_sam_score(score) for score in scores_array)
+                if coerced is not None
+            ]
+        self._app_state.sam.sam_current_scores = all_scores
+        # UI layer computes family-specific defaults and persists checkbox state.
+        self._app_state.sam.sam_review_selection = []
 
     @staticmethod
     def _coerce_sam_score(value: Any) -> float | None:
