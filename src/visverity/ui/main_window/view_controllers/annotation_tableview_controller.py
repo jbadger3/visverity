@@ -270,6 +270,10 @@ class AnnotationTableViewController:
                 proxy_index,
                 QItemSelectionModel.SelectionFlag.Select | QItemSelectionModel.SelectionFlag.Rows,
             )
+            self._table_view.scrollTo(
+                proxy_index,
+                QAbstractItemView.ScrollHint.PositionAtTop,
+            )
             return
 
         if has_ctrl and annotation_key in selected_keys:
@@ -284,4 +288,8 @@ class AnnotationTableViewController:
         selection_model.select(
             proxy_index,
             QItemSelectionModel.SelectionFlag.Select | QItemSelectionModel.SelectionFlag.Rows,
+        )
+        self._table_view.scrollTo(
+            proxy_index,
+            QAbstractItemView.ScrollHint.PositionAtTop,
         )

@@ -5,7 +5,7 @@ from types import SimpleNamespace
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor
-from PySide6.QtWidgets import QListView, QMainWindow, QTableView, QWidget
+from PySide6.QtWidgets import QListView, QMainWindow, QTableView, QWidget, QAbstractItemView
 
 import visverity.ui.main_window.view_controllers.category_tableview_controller as category_controller_module
 import visverity.ui.main_window.view_controllers.view_controllers_wiring as wiring_module
@@ -145,6 +145,35 @@ def test_annotation_tableview_controller_updates_visibility_and_selection() -> N
     assert visibility_events == [("id:2", True)]
     assert controller.selected_annotation_keys() == ["id:2"]
     assert selection_events[-1] == "id:2"
+
+
+def test_annotation_tableview_controller_scrolls_selected_row_to_top() -> None:
+    _ensure_app()
+
+    class _RecordingTableView(QTableView):
+        def __init__(self) -> None:
+            super().__init__()
+            self.scroll_calls: list[tuple[object, QAbstractItemView.ScrollHint]] = []
+
+        def scrollTo(self, index, hint=QAbstractItemView.ScrollHint.EnsureVisible) -> None:  # type: ignore[override]
+            self.scroll_calls.append((index, hint))
+
+    table_view = _RecordingTableView()
+    controller = AnnotationTableViewController(table_view)
+
+    controller.set_rows(
+        [
+            ("id:1", True, "1", "Cat", "bbox"),
+            ("id:2", True, "2", "Dog", "segmentation"),
+        ]
+    )
+
+    controller.apply_click_selection("id:2", Qt.KeyboardModifier.NoModifier)
+
+    assert len(table_view.scroll_calls) == 1
+    scrolled_index, scroll_hint = table_view.scroll_calls[0]
+    assert scroll_hint == QAbstractItemView.ScrollHint.PositionAtTop
+    assert scrolled_index.isValid()
 
 
 def test_list_wiring_creates_controllers_from_window() -> None:
