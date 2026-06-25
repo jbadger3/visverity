@@ -15,6 +15,7 @@ def test_sam_state_initializes_with_expected_defaults() -> None:
     assert state.sam_current_masks is None
     assert state.sam_current_scores == []
     assert state.sam_review_selection == []
+    assert state.sam_review_active_mask_index is None
     assert state.sam_prompt == ""
 
 def test_sam_model_setter_emits_signal_and_changed() -> None:
@@ -266,6 +267,39 @@ def test_sam_review_selection_setter_overwrites_previous_values() -> None:
 
     state.sam_review_selection = selection_2
     assert state.sam_review_selection == selection_2
+
+
+def test_sam_review_active_mask_index_setter_emits_signal_and_changed() -> None:
+    state = SAMState()
+    active_mask_changed_emitted = False
+    changed_emitted = False
+
+    def on_active_mask_changed(value: int | None) -> None:
+        nonlocal active_mask_changed_emitted
+        active_mask_changed_emitted = True
+        assert value == 3
+
+    def on_changed(key: str) -> None:
+        nonlocal changed_emitted
+        changed_emitted = True
+        assert key == "sam_review_active_mask_index"
+
+    state.reviewActiveMaskIndexChanged.connect(on_active_mask_changed)
+    state.changed.connect(on_changed)
+
+    state.sam_review_active_mask_index = 3
+
+    assert state.sam_review_active_mask_index == 3
+    assert active_mask_changed_emitted
+    assert changed_emitted
+
+
+def test_sam_review_active_mask_index_setter_normalizes_non_int_to_none() -> None:
+    state = SAMState(sam_review_active_mask_index=5)
+    assert state.sam_review_active_mask_index == 5
+
+    state.sam_review_active_mask_index = None
+    assert state.sam_review_active_mask_index is None
 
 def test_sam_prompt_emits_signal_and_changed() -> None:
     state = SAMState()

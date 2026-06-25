@@ -912,6 +912,9 @@ class AnnotationWorkflowController:
 
         sam_preview_masks = self._app_state.sam.sam_current_masks
         preview_scores = self._app_state.sam.sam_current_scores
+        review_selection = self._app_state.sam.sam_review_selection
+        active_mask_index = self._app_state.sam.sam_review_active_mask_index
+        review_row_index = 0
         if isinstance(sam_preview_masks, np.ndarray) and sam_preview_masks.ndim == 3:
             preview_color = QColor("#00FF00")
             preview_color.setAlpha(min(255, int(marker_alpha * 1.15)))
@@ -919,6 +922,12 @@ class AnnotationWorkflowController:
                 if not isinstance(sam_preview_mask, np.ndarray) or sam_preview_mask.ndim != 2:
                     continue
                 if not np.any(sam_preview_mask > 0):
+                    continue
+                is_visible = True
+                if review_row_index < len(review_selection):
+                    is_visible = bool(review_selection[review_row_index])
+                review_row_index += 1
+                if not is_visible:
                     continue
                 ys, xs = np.nonzero(sam_preview_mask)
                 anchor: tuple[float, float] | None = None
@@ -941,7 +950,7 @@ class AnnotationWorkflowController:
                         preview_label,
                         preview_color,
                         "",
-                        False,
+                        bool(active_mask_index == mask_index),
                         f"sam_preview:{mask_index}",
                     )
                 )
@@ -975,6 +984,7 @@ class AnnotationWorkflowController:
         self._app_state.sam.sam_current_masks = None
         self._app_state.sam.sam_current_scores = []
         self._app_state.sam.sam_review_selection = []
+        self._app_state.sam.sam_review_active_mask_index = None
 
         self.render_selected_image(image_path)
         refresh_annotation_visibility()
@@ -1197,6 +1207,7 @@ class AnnotationWorkflowController:
         self._app_state.sam.sam_current_masks = None
         self._app_state.sam.sam_current_scores = []
         self._app_state.sam.sam_review_selection = []
+        self._app_state.sam.sam_review_active_mask_index = None
 
         command = ReplaceImageAnnotationsCommand(
             old_annotations,

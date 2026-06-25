@@ -536,6 +536,7 @@ class SAMManager(QObject):
         self._app_state.sam.sam_current_masks = None
         self._app_state.sam.sam_current_scores = []
         self._app_state.sam.sam_review_selection = []
+        self._app_state.sam.sam_review_active_mask_index = None
         self._app_state.sam.sam_point_prompts = []
         self._app_state.sam.sam_box_prompt = None
         return True
@@ -683,10 +684,12 @@ class SAMManager(QObject):
             self._app_state.sam.sam_current_masks = None
             self._app_state.sam.sam_current_scores = []
             self._app_state.sam.sam_review_selection = []
+            self._app_state.sam.sam_review_active_mask_index = None
             return
 
         # Reset selection first so UI sync repopulates it from the latest rows.
         self._app_state.sam.sam_review_selection = []
+        self._app_state.sam.sam_review_active_mask_index = None
         self._app_state.sam.sam_current_masks = np.array(masks_array, dtype=np.uint8, copy=True)
         all_scores: list[float] = []
         if isinstance(scores_array, np.ndarray) and scores_array.size > 0:

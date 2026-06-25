@@ -19,6 +19,7 @@ class SAMState(QObject):
     currentMasksChanged = Signal(object)
     currentScoresChanged = Signal(object)
     reviewSelectionChanged = Signal(object)
+    reviewActiveMaskIndexChanged = Signal(object)
     promptChanged = Signal(str)
     changed = Signal(str)
 
@@ -32,6 +33,7 @@ class SAMState(QObject):
         sam_current_masks: Any | None = None,
         sam_current_scores: list[float] | None = None,
         sam_review_selection: list[bool] | None = None,
+        sam_review_active_mask_index: int | None = None,
         sam_prompt: str = "",
         parent: QObject | None = None,
     ) -> None:
@@ -44,6 +46,11 @@ class SAMState(QObject):
         self._sam_current_masks = sam_current_masks
         self._sam_current_scores = list(sam_current_scores or [])
         self._sam_review_selection = [bool(selected) for selected in (sam_review_selection or [])]
+        self._sam_review_active_mask_index = (
+            int(sam_review_active_mask_index)
+            if isinstance(sam_review_active_mask_index, int)
+            else None
+        )
         self._sam_prompt = str(sam_prompt)
 
     @property
@@ -139,6 +146,19 @@ class SAMState(QObject):
         self._sam_review_selection = normalized
         self.reviewSelectionChanged.emit(list(normalized))
         self.changed.emit("sam_review_selection")
+
+    @property
+    def sam_review_active_mask_index(self) -> int | None:
+        return self._sam_review_active_mask_index
+
+    @sam_review_active_mask_index.setter
+    def sam_review_active_mask_index(self, value: int | None) -> None:
+        normalized = int(value) if isinstance(value, int) else None
+        if normalized == self._sam_review_active_mask_index:
+            return
+        self._sam_review_active_mask_index = normalized
+        self.reviewActiveMaskIndexChanged.emit(normalized)
+        self.changed.emit("sam_review_active_mask_index")
 
     @property
     def sam_prompt(self) -> str:

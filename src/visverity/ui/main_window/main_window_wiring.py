@@ -134,9 +134,14 @@ def wire_sam_review_table(
     if sam_table is None:
         return
 
+    mask_index_role = int(Qt.ItemDataRole.UserRole) + 1
+    sort_role = int(Qt.ItemDataRole.UserRole) + 2
+
     model = QStandardItemModel(0, 3, sam_table)
     model.setHorizontalHeaderLabels(["accept", "sam annotation id", "score"])
+    model.setSortRole(sort_role)
     sam_table.setModel(model)
+    sam_table.setSortingEnabled(True)
 
     header = sam_table.horizontalHeader()
     if isinstance(header, QHeaderView):
@@ -188,25 +193,74 @@ def wire_sam_review_table(
                 best_index = mask_index
         return best_index
 
+    def _mask_index_for_row(row_index: int) -> int | None:
+        item = model.item(row_index, 0)
+        if item is None:
+            return None
+        value = item.data(mask_index_role)
+        return int(value) if isinstance(value, int) else None
+
+    def _sync_review_selection_from_rows(mask_indices: list[int]) -> None:
+        checked_by_mask_index: dict[int, bool] = {}
+        for row_index in range(model.rowCount()):
+            mask_index = _mask_index_for_row(row_index)
+            item = model.item(row_index, 0)
+            if mask_index is None or item is None:
+                continue
+            checked_by_mask_index[mask_index] = bool(item.checkState() == Qt.CheckState.Checked)
+        app_state.sam.sam_review_selection = [
+            checked_by_mask_index.get(mask_index, False)
+            for mask_index in mask_indices
+        ]
+
+    def _sync_active_mask_index_from_selection() -> None:
+        index = sam_table.currentIndex()
+        if not index.isValid():
+            app_state.sam.sam_review_active_mask_index = None
+            return
+        app_state.sam.sam_review_active_mask_index = _mask_index_for_row(index.row())
+
+    def _restore_active_row(active_mask_index: int | None) -> None:
+        if not isinstance(active_mask_index, int):
+            sam_table.clearSelection()
+            app_state.sam.sam_review_active_mask_index = None
+            return
+        for row_index in range(model.rowCount()):
+            if _mask_index_for_row(row_index) != active_mask_index:
+                continue
+            target_index = model.index(row_index, 0)
+            if target_index.isValid():
+                sam_table.setCurrentIndex(target_index)
+            return
+        sam_table.clearSelection()
+        app_state.sam.sam_review_active_mask_index = None
+
     def _sync_rows(*_args: object) -> None:
         mask_indices = _current_mask_indices()
         prior_selection = app_state.sam.sam_review_selection
+        prior_active_mask_index = app_state.sam.sam_review_active_mask_index
         model.removeRows(0, model.rowCount())
         syncing_rows["active"] = True
         if not mask_indices:
             app_state.sam.sam_review_selection = []
+            app_state.sam.sam_review_active_mask_index = None
             syncing_rows["active"] = False
             return
 
         use_all_default_checked = _is_sam3_model_selected()
         best_sam2_index = _best_score_mask_index(mask_indices)
+        prior_selection_by_mask_index = {
+            mask_index: bool(prior_selection[position])
+            for position, mask_index in enumerate(mask_indices)
+            if position < len(prior_selection)
+        }
 
         for row_index, mask_index in enumerate(mask_indices):
             accept_item = QStandardItem("")
             accept_item.setCheckable(True)
             accept_item.setEditable(False)
             if len(prior_selection) == len(mask_indices):
-                is_checked = bool(prior_selection[row_index])
+                is_checked = prior_selection_by_mask_index.get(mask_index, False)
                 accept_item.setCheckState(
                     Qt.CheckState.Checked if is_checked else Qt.CheckState.Unchecked
                 )
@@ -221,34 +275,43 @@ def wire_sam_review_table(
                 accept_item.setCheckState(
                     Qt.CheckState.Checked if default_checked else Qt.CheckState.Unchecked
                 )
+            accept_item.setData(mask_index, mask_index_role)
+            accept_item.setData(
+                1 if accept_item.checkState() == Qt.CheckState.Checked else 0,
+                sort_role,
+            )
 
             annotation_id_item = QStandardItem(str(mask_index + 1))
             annotation_id_item.setEditable(False)
+            annotation_id_item.setData(mask_index, mask_index_role)
+            annotation_id_item.setData(mask_index + 1, sort_role)
 
             score_value = _score_for_index(mask_index)
             score_text = "" if score_value is None else f"{score_value:.4f}"
             score_item = QStandardItem(score_text)
             score_item.setEditable(False)
+            score_item.setData(mask_index, mask_index_role)
+            score_item.setData(score_value if score_value is not None else float("-inf"), sort_role)
 
             model.appendRow([accept_item, annotation_id_item, score_item])
 
-        app_state.sam.sam_review_selection = [
-            bool(model.item(row_index, 0).checkState() == Qt.CheckState.Checked)
-            for row_index in range(model.rowCount())
-            if model.item(row_index, 0) is not None
-        ]
+        _sync_review_selection_from_rows(mask_indices)
+        _restore_active_row(prior_active_mask_index)
         syncing_rows["active"] = False
+        if not sam_table.isSortingEnabled():
+            sam_table.setSortingEnabled(True)
+        sam_table.sortByColumn(1, Qt.SortOrder.AscendingOrder)
 
     def _on_model_item_changed(item: QStandardItem) -> None:
         if syncing_rows["active"]:
             return
         if item.column() != 0:
             return
-        app_state.sam.sam_review_selection = [
-            bool(model.item(row_index, 0).checkState() == Qt.CheckState.Checked)
-            for row_index in range(model.rowCount())
-            if model.item(row_index, 0) is not None
-        ]
+        item.setData(
+            1 if item.checkState() == Qt.CheckState.Checked else 0,
+            sort_role,
+        )
+        _sync_review_selection_from_rows(_current_mask_indices())
 
     def _set_all_checked(checked: bool) -> None:
         syncing_rows["active"] = True
@@ -258,8 +321,14 @@ def wire_sam_review_table(
             if item is None:
                 continue
             item.setCheckState(target_state)
+            item.setData(1 if checked else 0, sort_role)
         syncing_rows["active"] = False
-        app_state.sam.sam_review_selection = [checked for _ in range(model.rowCount())]
+        _sync_review_selection_from_rows(_current_mask_indices())
+
+    def _on_row_selection_changed(*_args: object) -> None:
+        if syncing_rows["active"]:
+            return
+        _sync_active_mask_index_from_selection()
 
     if accept_button is not None:
         accept_button.clicked.connect(workflow_controller.commit_sam_preview_annotations)
@@ -269,6 +338,10 @@ def wire_sam_review_table(
         deselect_all_button.clicked.connect(lambda: _set_all_checked(False))
 
     model.itemChanged.connect(_on_model_item_changed)
+    selection_model = sam_table.selectionModel()
+    if selection_model is not None:
+        selection_model.selectionChanged.connect(_on_row_selection_changed)
+        selection_model.currentRowChanged.connect(lambda *_args: _on_row_selection_changed())
     app_state.sam.currentMasksChanged.connect(_sync_rows)
     app_state.sam.currentScoresChanged.connect(_sync_rows)
     app_state.sam.modelChanged.connect(_sync_rows)
@@ -315,3 +388,5 @@ def wire_reactive_state_bindings(
     app_state.sam.boxPromptChanged.connect(_on_overlay_relevant_state_changed)
     app_state.sam.currentMasksChanged.connect(_on_overlay_relevant_state_changed)
     app_state.sam.currentScoresChanged.connect(_on_overlay_relevant_state_changed)
+    app_state.sam.reviewSelectionChanged.connect(_on_overlay_relevant_state_changed)
+    app_state.sam.reviewActiveMaskIndexChanged.connect(_on_overlay_relevant_state_changed)

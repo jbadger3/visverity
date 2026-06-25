@@ -704,6 +704,7 @@ def test_update_selected_image_resets_state_and_calls_render_refresh_load_and_qu
     assert app_state.sam.sam_current_masks is None
     assert app_state.sam.sam_current_scores == []
     assert app_state.sam.sam_review_selection == []
+    assert app_state.sam.sam_review_active_mask_index is None
     assert annotation_view.images == ["pixmap-1"]
     assert fake_io.image_calls == [image_path]
     assert refresh_calls == ["refresh"]
@@ -824,6 +825,7 @@ def test_commit_sam_preview_pushes_replace_command_and_resets_state(monkeypatch)
     assert app_state.sam.sam_current_masks is None
     assert app_state.sam.sam_current_scores == []
     assert app_state.sam.sam_review_selection == []
+    assert app_state.sam.sam_review_active_mask_index is None
 
     assert len(services.undo_manager.commands) == 1
     command = services.undo_manager.commands[0]
