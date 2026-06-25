@@ -685,6 +685,8 @@ class SAMManager(QObject):
             self._app_state.sam.sam_review_selection = []
             return
 
+        # Reset selection first so UI sync repopulates it from the latest rows.
+        self._app_state.sam.sam_review_selection = []
         self._app_state.sam.sam_current_masks = np.array(masks_array, dtype=np.uint8, copy=True)
         all_scores: list[float] = []
         if isinstance(scores_array, np.ndarray) and scores_array.size > 0:
@@ -694,8 +696,6 @@ class SAMManager(QObject):
                 if coerced is not None
             ]
         self._app_state.sam.sam_current_scores = all_scores
-        # UI layer computes family-specific defaults and persists checkbox state.
-        self._app_state.sam.sam_review_selection = []
 
     @staticmethod
     def _coerce_sam_score(value: Any) -> float | None:
