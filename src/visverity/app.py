@@ -22,7 +22,7 @@ from visverity.extensions import (
     ExtensionHost,
     QtUIExtensionAPI,
 )
-from visverity.projects import project_controller as project_controller_module
+from visverity.projects.project_controller import ProjectController
 from visverity.sam import SAMManager, SAM_MODEL_OPTIONS
 from visverity.ui.main_window.annotation_view.annotation_view import AnnotationView
 from visverity.ui.dialogs import NewProjectDialog
@@ -114,7 +114,7 @@ def _wire_main_window_actions(
         change_annotation_category_button=window.findChild(QPushButton, "changeAnnotationCategoryButton"),
     )
     services.clear_all_tableview_controllers()
-    project_controller_module.wire_actions(services, app)
+    ProjectController(services).wire_actions(app)
     main_window_toolbar_module.wire(
         window,
         app_state,

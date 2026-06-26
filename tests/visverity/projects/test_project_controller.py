@@ -1,0 +1,232 @@
+from __future__ import annotations
+
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+
+from visverity.projects.project_controller import ProjectController
+from visverity.state.app_state import AppState
+
+
+class _FakeSignal:
+    def __init__(self) -> None:
+        self._callbacks: list[Any] = []
+
+    def connect(self, callback: Any) -> None:
+        self._callbacks.append(callback)
+
+    def emit(self, *args: Any, **kwargs: Any) -> None:
+        for callback in list(self._callbacks):
+            callback(*args, **kwargs)
+
+
+class _FakeAction:
+    def __init__(self) -> None:
+        self.triggered = _FakeSignal()
+        self.enabled = True
+        self.tooltip = ""
+
+    def setEnabled(self, enabled: bool) -> None:
+        self.enabled = bool(enabled)
+
+    def setToolTip(self, tooltip: str) -> None:
+        self.tooltip = str(tooltip)
+
+
+class _FakeMenu:
+    def __init__(self) -> None:
+        self.actions: list[Any] = []
+
+    def clear(self) -> None:
+        self.actions.clear()
+
+    def addAction(self, _label: str) -> _FakeAction:
+        action = _FakeAction()
+        self.actions.append(action)
+        return action
+
+    def addSeparator(self) -> None:
+        self.actions.append("separator")
+
+
+class _FakeStatusBar:
+    def __init__(self) -> None:
+        self.messages: list[tuple[str, int]] = []
+
+    def showMessage(self, message: str, timeout_ms: int) -> None:
+        self.messages.append((str(message), int(timeout_ms)))
+
+
+class _FakeWindow:
+    def __init__(self) -> None:
+        self._status_bar = _FakeStatusBar()
+        self.title = ""
+        self.children: dict[str, Any] = {}
+
+    def setWindowTitle(self, title: str) -> None:
+        self.title = str(title)
+
+    def statusBar(self) -> _FakeStatusBar:
+        return self._status_bar
+
+    def findChild(self, _child_type: Any, object_name: str) -> Any:
+        return self.children.get(object_name)
+
+
+class _FakeIndex:
+    def __init__(self) -> None:
+        self.closed = False
+
+    def counts_by_status(self) -> dict[str, int]:
+        return {"unstarted": 3, "done": 2}
+
+    def total_assets(self) -> int:
+        return 5
+
+    def close(self) -> None:
+        self.closed = True
+
+
+class _FakeProject:
+    def __init__(self, path: Path, *, name: str = "Demo") -> None:
+        self.path = path
+        self.name = name
+        self.categories = [{"id": 1, "name": "A"}]
+        self._index = _FakeIndex()
+
+    def get_index(self) -> _FakeIndex:
+        return self._index
+
+
+def _build_services() -> tuple[Any, _FakeWindow, AppState, Any, Any, Any]:
+    app_state = AppState()
+    window = _FakeWindow()
+
+    media_controller = SimpleNamespace(
+        set_project_calls=[],
+        clear_calls=0,
+    )
+
+    def _set_project(project: Any) -> None:
+        media_controller.set_project_calls.append(project)
+
+    def _clear_media() -> None:
+        media_controller.clear_calls += 1
+
+    media_controller.set_project = _set_project
+    media_controller.clear = _clear_media
+
+    annotations_controller = SimpleNamespace(clear_calls=0)
+
+    def _clear_annotations() -> None:
+        annotations_controller.clear_calls += 1
+
+    annotations_controller.clear = _clear_annotations
+
+    trace = SimpleNamespace(
+        cache_clears=0,
+        render_selected_image_calls=[],
+        categories_sets=[],
+        hotkeys_refreshes=0,
+        undo_clears=0,
+    )
+
+    services = SimpleNamespace(
+        window=window,
+        app_state=app_state,
+        recent_projects=SimpleNamespace(add_project_calls=[], add_project=lambda path: services.recent_projects.add_project_calls.append(path)),
+        annotation_sync=SimpleNamespace(
+            clear_annotation_render_cache=lambda: setattr(trace, "cache_clears", trace.cache_clears + 1)
+        ),
+        render_selected_image=lambda image_path: trace.render_selected_image_calls.append(image_path),
+        category_controller=SimpleNamespace(
+            set_categories_in_state=lambda categories: trace.categories_sets.append(categories)
+        ),
+        annotations_tableview_controller=lambda: annotations_controller,
+        media_listview_controller=lambda: media_controller,
+        refresh_category_hotkeys=lambda: setattr(trace, "hotkeys_refreshes", trace.hotkeys_refreshes + 1),
+        undo_manager=SimpleNamespace(clear=lambda: setattr(trace, "undo_clears", trace.undo_clears + 1)),
+        job_registry=object(),
+    )
+    return services, window, app_state, media_controller, annotations_controller, trace
+
+
+def test_set_active_project_updates_state_and_ui() -> None:
+    services, window, app_state, media_controller, annotations_controller, trace = _build_services()
+    controller = ProjectController(services)
+    project = _FakeProject(Path("/tmp/demo.slproj"), name="Demo")
+
+    app_state.selection.selected_image_path = Path("/tmp/old.png")
+    app_state.selection.selected_annotation_key = "id:1"
+    app_state.project.selected_image_annotations = [{"id": 9}]
+    app_state.project.annotation_visibility = {"id:1": True}
+    app_state.project.is_dirty = True
+
+    controller.set_active_project(project)
+
+    assert app_state.project.current_project is project
+    assert app_state.selection.selected_image_path is None
+    assert app_state.selection.selected_annotation_key is None
+    assert app_state.project.selected_image_annotations == []
+    assert app_state.project.annotation_visibility == {}
+    assert app_state.project.is_dirty is False
+    assert trace.cache_clears == 1
+    assert trace.render_selected_image_calls == [None]
+    assert annotations_controller.clear_calls == 1
+    assert media_controller.set_project_calls == [project]
+    assert trace.hotkeys_refreshes == 1
+    assert window.title == "VisVerity - Demo"
+    assert "Opened project" in window.statusBar().messages[0][0]
+
+
+def test_close_active_project_clears_state_and_controllers() -> None:
+    services, window, app_state, media_controller, annotations_controller, trace = _build_services()
+    controller = ProjectController(services)
+    app_state.project.current_project = SimpleNamespace(path=Path("/tmp/demo.slproj"))
+    app_state.project.is_dirty = True
+
+    controller.close_active_project()
+
+    assert app_state.project.current_project is None
+    assert app_state.selection.selected_image_path is None
+    assert app_state.project.is_dirty is False
+    assert annotations_controller.clear_calls == 1
+    assert media_controller.clear_calls == 1
+    assert trace.undo_clears == 1
+    assert window.title == "VisVerity"
+    assert "Closed project" in window.statusBar().messages[0][0]
+
+
+def test_open_project_path_rejects_non_project_folder(monkeypatch) -> None:
+    from visverity.projects import project_controller as project_controller_module
+
+    services, _window, _app_state, _media_controller, _annotations_controller, _trace = _build_services()
+    controller = ProjectController(services)
+    warnings: list[tuple[str, str]] = []
+
+    monkeypatch.setattr(
+        project_controller_module.QMessageBox,
+        "warning",
+        lambda _window, title, text: warnings.append((title, text)),
+    )
+
+    controller.open_project_path(Path("/tmp/not-a-project"))
+
+    assert len(warnings) == 1
+    assert warnings[0][0] == "Open Project"
+
+
+def test_wire_actions_connects_open_action() -> None:
+    services, window, _app_state, _media_controller, _annotations_controller, _trace = _build_services()
+    controller = ProjectController(services)
+
+    action_open = _FakeAction()
+    window.children["actionOpen"] = action_open
+
+    calls: list[str] = []
+    controller.open_project = lambda: calls.append("open")
+
+    controller.wire_actions(SimpleNamespace(quit=lambda: None))
+    action_open.triggered.emit()
+
+    assert calls == ["open"]

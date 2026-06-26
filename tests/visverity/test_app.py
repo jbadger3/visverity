@@ -348,7 +348,14 @@ def test_wire_application_initializes_services_and_bootstrap_wiring(monkeypatch)
         "restore_application_settings": [],
     }
 
-    monkeypatch.setattr(app_module.project_controller_module, "wire_actions", lambda *args: calls["wire_actions"].append(args))
+    class _FakeProjectController:
+        def __init__(self, services: Any) -> None:
+            self._services = services
+
+        def wire_actions(self, app: Any) -> None:
+            calls["wire_actions"].append((self._services, app))
+
+    monkeypatch.setattr(app_module, "ProjectController", _FakeProjectController)
     monkeypatch.setattr(app_module, "ToolbarController", _FakeToolbarController)
     monkeypatch.setattr(app_module.main_window_toolbar_module, "wire", lambda *args, **kwargs: calls["toolbar_wire"].append(args))
     monkeypatch.setattr(app_module.main_window_wiring_module, "wire_sam_commit_shortcuts", lambda *args: calls["wire_sam_commit_shortcuts"].append(args))
@@ -413,7 +420,14 @@ def test_wire_application_initializes_extension_host(monkeypatch) -> None:
     monkeypatch.setattr(app_module, "AnnotationWorkflowController", lambda *_args, **_kwargs: _FakeWorkflowController())
     monkeypatch.setattr(app_module, "NewProjectDialog", object())
     monkeypatch.setattr(app_module.SAMManager, "_coerce_sam_score", staticmethod(lambda value: value))
-    monkeypatch.setattr(app_module.project_controller_module, "wire_actions", lambda *args: None)
+    class _FakeProjectController:
+        def __init__(self, _services: Any) -> None:
+            return None
+
+        def wire_actions(self, _app: Any) -> None:
+            return None
+
+    monkeypatch.setattr(app_module, "ProjectController", _FakeProjectController)
     monkeypatch.setattr(app_module, "ToolbarController", _FakeToolbarController)
     monkeypatch.setattr(app_module.main_window_toolbar_module, "wire", lambda *args, **kwargs: None)
     monkeypatch.setattr(app_module.main_window_wiring_module, "wire_sam_commit_shortcuts", lambda *args: None)
