@@ -226,11 +226,11 @@ class Ui_MainWindow(object):
         self.annotationsGroupBox.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.verticalLayout_5 = QVBoxLayout(self.annotationsGroupBox)
         self.verticalLayout_5.setObjectName(u"verticalLayout_5")
-        self.annotationsTableView = AnnotationTableViewController(self.annotationsGroupBox)
-        self.annotationsTableView.setObjectName(u"annotationsTableView")
-        self.annotationsTableView.horizontalHeader().setCascadingSectionResizes(False)
+        self.annotationsTableViewController = AnnotationTableViewController(self.annotationsGroupBox)
+        self.annotationsTableViewController.setObjectName(u"annotationsTableViewController")
+        self.annotationsTableViewController.horizontalHeader().setCascadingSectionResizes(False)
 
-        self.verticalLayout_5.addWidget(self.annotationsTableView)
+        self.verticalLayout_5.addWidget(self.annotationsTableViewController)
 
         self.showCategoryNamesCheckBox = QCheckBox(self.annotationsGroupBox)
         self.showCategoryNamesCheckBox.setObjectName(u"showCategoryNamesCheckBox")
@@ -293,10 +293,10 @@ class Ui_MainWindow(object):
         self.categoriesGroupBox.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.verticalLayout_2 = QVBoxLayout(self.categoriesGroupBox)
         self.verticalLayout_2.setObjectName(u"verticalLayout_2")
-        self.categoriesTableView = CategoryTableViewController(self.categoriesGroupBox)
-        self.categoriesTableView.setObjectName(u"categoriesTableView")
+        self.categoriesTableViewController = CategoryTableViewController(self.categoriesGroupBox)
+        self.categoriesTableViewController.setObjectName(u"categoriesTableViewController")
 
-        self.verticalLayout_2.addWidget(self.categoriesTableView)
+        self.verticalLayout_2.addWidget(self.categoriesTableViewController)
 
         self.categoriesButtonsLayout = QHBoxLayout()
         self.categoriesButtonsLayout.setObjectName(u"categoriesButtonsLayout")
@@ -333,11 +333,11 @@ class Ui_MainWindow(object):
         self.mediaGroupBox.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.verticalLayout_3 = QVBoxLayout(self.mediaGroupBox)
         self.verticalLayout_3.setObjectName(u"verticalLayout_3")
-        self.mediaListView = MediaListViewController(self.mediaGroupBox)
-        self.mediaListView.setObjectName(u"mediaListView")
-        self.mediaListView.setAlternatingRowColors(True)
+        self.mediaListViewController = MediaListViewController(self.mediaGroupBox)
+        self.mediaListViewController.setObjectName(u"mediaListViewController")
+        self.mediaListViewController.setAlternatingRowColors(True)
 
-        self.verticalLayout_3.addWidget(self.mediaListView)
+        self.verticalLayout_3.addWidget(self.mediaListViewController)
 
 
         self.verticalLayout_8.addWidget(self.mediaGroupBox)
@@ -432,10 +432,10 @@ class Ui_MainWindow(object):
 
         self.verticalLayout_9.addWidget(self.samPromptLineEdit)
 
-        self.samTableView = QTableView(self.samGroupBox)
-        self.samTableView.setObjectName(u"samTableView")
+        self.samTableViewController = QTableView(self.samGroupBox)
+        self.samTableViewController.setObjectName(u"samTableViewController")
 
-        self.verticalLayout_9.addWidget(self.samTableView)
+        self.verticalLayout_9.addWidget(self.samTableViewController)
 
         self.horizontalLayout = QHBoxLayout()
         self.horizontalLayout.setObjectName(u"horizontalLayout")

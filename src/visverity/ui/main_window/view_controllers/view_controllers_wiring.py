@@ -13,7 +13,7 @@ from visverity.ui.main_window.view_controllers.media_listview_controller import 
 def create_media_listview_controller(
     window: QMainWindow,
 ) -> MediaListViewController:
-    list_view = window.findChild(MediaListViewController, "mediaListView")
+    list_view = window.findChild(MediaListViewController, "mediaListViewController")
     if list_view is None:
         raise RuntimeError("mediaListView not found in main window UI")
     return list_view
@@ -22,7 +22,7 @@ def create_media_listview_controller(
 def create_categories_tableview_controller(
     window: QMainWindow,
 ) -> CategoryTableViewController:
-    table_view = window.findChild(CategoryTableViewController, "categoriesTableView")
+    table_view = window.findChild(CategoryTableViewController, "categoriesTableViewController")
     if table_view is None:
         raise RuntimeError("categoriesTableView not found in main window UI")
     return table_view
@@ -31,7 +31,7 @@ def create_categories_tableview_controller(
 def create_annotations_tableview_controller(
     window: QMainWindow,
 ) -> AnnotationTableViewController:
-    table_view = window.findChild(AnnotationTableViewController, "annotationsTableView")
+    table_view = window.findChild(AnnotationTableViewController, "annotationsTableViewController")
     if table_view is None:
         raise RuntimeError("annotationsTableView not found in main window UI")
     return table_view

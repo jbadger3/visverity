@@ -27,30 +27,7 @@ if TYPE_CHECKING:
     from visverity.services.app_services import AppServices
 
 
-def create_main_window(annotation_view_type: type) -> QMainWindow:
-    ui_path = Path(__file__).resolve().parent / "main_window.ui"
-    loader = QUiLoader()
-    loader.registerCustomWidget(annotation_view_type)
-    loader.registerCustomWidget(MediaListViewController)
-    loader.registerCustomWidget(AnnotationTableViewController)
-    loader.registerCustomWidget(CategoryTableViewController)
-    ui_file = QFile(str(ui_path))
 
-    if not ui_file.open(QIODevice.ReadOnly):
-        raise RuntimeError(f"Unable to open UI file: {ui_path}")
-
-    try:
-        window = loader.load(ui_file)
-    finally:
-        ui_file.close()
-
-    if window is None:
-        raise RuntimeError(f"Unable to load UI file: {ui_path}")
-
-    if not isinstance(window, QMainWindow):
-        raise TypeError("Loaded UI root widget is not a QMainWindow")
-
-    return window
 
 
 def wire_annotation_buttons(

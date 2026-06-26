@@ -227,7 +227,7 @@ QAbstractItemView:focus {
        </property>
        <layout class="QVBoxLayout" name="verticalLayout_5">
         <item>
-         <widget class="AnnotationTableViewController" name="annotationsTableView">
+         <widget class="AnnotationTableViewController" name="annotationsTableViewController">
           <attribute name="horizontalHeaderCascadingSectionResizes">
            <bool>false</bool>
           </attribute>
@@ -323,7 +323,7 @@ QAbstractItemView:focus {
        </property>
        <layout class="QVBoxLayout" name="verticalLayout_2">
         <item>
-         <widget class="CategoryTableViewController" name="categoriesTableView"/>
+         <widget class="CategoryTableViewController" name="categoriesTableViewController"/>
         </item>
         <item>
          <layout class="QHBoxLayout" name="categoriesButtonsLayout">
@@ -381,7 +381,7 @@ QAbstractItemView:focus {
        </property>
        <layout class="QVBoxLayout" name="verticalLayout_3">
         <item>
-         <widget class="MediaListViewController" name="mediaListView">
+         <widget class="MediaListViewController" name="mediaListViewController">
           <property name="alternatingRowColors">
            <bool>true</bool>
           </property>
@@ -569,7 +569,7 @@ QAbstractItemView:focus {
          </widget>
         </item>
         <item>
-         <widget class="QTableView" name="samTableView"/>
+         <widget class="QTableView" name="samTableViewController"/>
         </item>
         <item>
          <layout class="QHBoxLayout" name="horizontalLayout">

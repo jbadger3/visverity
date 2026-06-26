@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from PySide6.QtCore import QModelIndex
+from PySide6.QtCore import QModelIndex, Qt, Signal
 from PySide6.QtGui import QStandardItem, QStandardItemModel
 from PySide6.QtWidgets import QListView, QWidget
 
@@ -14,6 +14,7 @@ from visverity.ui.main_window.view_controllers._shared import IMAGE_LIST_PAGE_SI
 
 class MediaListViewController(QListView):
     """Provides paginated media loading into the media list view."""
+    deleteSelectedImage = Signal(str)
 
     def __init__(
         self,
@@ -100,6 +101,17 @@ class MediaListViewController(QListView):
         self._offset += loaded_count
         self._has_more = loaded_count == self._page_size
         self._is_loading = False
+
+    def keyPressEvent(self, event) -> None:
+        super().keyPressEvent(event)
+        if event.key() == Qt.Key.Key_Delete:
+            current_index = self.currentIndex()
+            if not current_index.isValid():
+                return
+            path_value = self._model.data(current_index, IMAGE_PATH_ROLE)
+            if path_value is None:
+                return
+            self.deleteSelectedImage.emit(path_value)
 
     def _on_scroll(self, value: int) -> None:
         scrollbar = self.verticalScrollBar()
