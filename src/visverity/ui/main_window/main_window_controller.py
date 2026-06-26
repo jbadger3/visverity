@@ -5,7 +5,7 @@ from PySide6.QtWidgets import QMainWindow
 from visverity.state.app_state import AppState
 
 
-class MainWindowController:
+class MainWindowController(QMainWindow):
     """High-level main-window lifecycle and wiring coordinator.
 
     This starts as a small scaffold so we can migrate wiring from app.py in
@@ -14,10 +14,9 @@ class MainWindowController:
 
     def __init__(
         self,
-        window: QMainWindow,
         app_state: AppState,
     ) -> None:
-        self._window = window
+        super().__init__()
         self._app_state = app_state
         self._wired = False
 
@@ -33,6 +32,4 @@ class MainWindowController:
         """
         self._wired = True
 
-    def show_main_window(self) -> None:
-        self._window.show()
 

@@ -5,15 +5,14 @@ from types import SimpleNamespace
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor
-from PySide6.QtWidgets import QListView, QMainWindow, QTableView, QWidget, QAbstractItemView
+from PySide6.QtWidgets import QMainWindow, QTableView, QWidget, QAbstractItemView
 
 import visverity.ui.main_window.view_controllers.category_tableview_controller as category_controller_module
 import visverity.ui.main_window.view_controllers.view_controllers_wiring as wiring_module
-from visverity.state.selection_state import SelectionState
+from visverity.state.app_state import AppState
 from visverity.ui.main_window.view_controllers.annotation_tableview_controller import AnnotationTableViewController
 from visverity.ui.main_window.view_controllers.category_tableview_controller import CategoryTableViewController
 from visverity.ui.main_window.view_controllers.media_listview_controller import MediaListViewController
-from visverity.ui.main_window.view_controllers.modality_tableview_controller import ModalityTableViewController
 
 
 def _ensure_app() -> None:
@@ -49,18 +48,18 @@ def test_media_listview_controller_sets_project_and_updates_selection_state() ->
         def get_index(self) -> _FakeIndex:
             return self._index
 
-    list_view = QListView()
-    selection_state = SelectionState()
-    controller = MediaListViewController(list_view, selection_state=selection_state)
+    app_state = AppState()
+    app_state.selection.selected_image_path = None
+    controller = MediaListViewController()
 
     controller.set_project(_FakeProject())
 
     assert controller._model.rowCount() == 2
-    assert selection_state.selected_image_path == Path("/tmp/image-a.png")
+    assert app_state.selection.selected_image_path == Path("/tmp/image-a.png")
 
     controller.clear()
 
-    assert selection_state.selected_image_path is None
+    assert app_state.selection.selected_image_path is None
 
 
 def test_category_tableview_controller_sets_rows_and_updates_callbacks(monkeypatch) -> None:
@@ -101,45 +100,25 @@ def test_category_tableview_controller_sets_rows_and_updates_callbacks(monkeypat
     assert color_events == [(1, "#123456")]
 
 
-def test_modality_tableview_controller_updates_visibility_callbacks() -> None:
-    _ensure_app()
-
-    table_view = QTableView()
-    events: list[tuple[str, bool]] = []
-    controller = ModalityTableViewController(
-        table_view,
-        on_visibility_changed=lambda modality, visible: events.append((modality, visible)),
-    )
-
-    controller.set_modalities(["Segmentation (mask)"], {"Segmentation (mask)": False})
-
-    assert controller._model.rowCount() == 1
-
-    controller._model.item(0, 0).setCheckState(Qt.CheckState.Checked)
-
-    assert events == [("Segmentation (mask)", True)]
-
-
 def test_annotation_tableview_controller_updates_visibility_and_selection() -> None:
     _ensure_app()
 
-    table_view = QTableView()
     visibility_events: list[tuple[str, bool]] = []
     selection_events: list[str | None] = []
-    controller = AnnotationTableViewController(
-        table_view,
-        on_visibility_changed=lambda annotation_key, visible: visibility_events.append((annotation_key, visible)),
-        on_selection_changed=selection_events.append,
+    controller = AnnotationTableViewController()
+    controller.model.annotationVisibilityChanged.connect(
+        lambda annotation_key, visible: visibility_events.append((annotation_key, visible))
     )
+    controller.selectedAnnotationChanged.connect(selection_events.append)
 
-    controller.set_rows(
+    controller.model.set_rows(
         [
             ("id:1", True, "1", "Cat", "bbox"),
             ("id:2", False, "2", "Dog", "segmentation"),
         ]
     )
 
-    controller._model.item(1, 0).setCheckState(Qt.CheckState.Checked)
+    controller.model.item(1, 0).setCheckState(Qt.CheckState.Checked)
     controller.apply_click_selection("id:2", Qt.KeyboardModifier.NoModifier)
 
     assert visibility_events == [("id:2", True)]
@@ -150,7 +129,7 @@ def test_annotation_tableview_controller_updates_visibility_and_selection() -> N
 def test_annotation_tableview_controller_scrolls_selected_row_to_top() -> None:
     _ensure_app()
 
-    class _RecordingTableView(QTableView):
+    class _RecordingAnnotationTable(AnnotationTableViewController):
         def __init__(self) -> None:
             super().__init__()
             self.scroll_calls: list[tuple[object, QAbstractItemView.ScrollHint]] = []
@@ -158,10 +137,10 @@ def test_annotation_tableview_controller_scrolls_selected_row_to_top() -> None:
         def scrollTo(self, index, hint=QAbstractItemView.ScrollHint.EnsureVisible) -> None:  # type: ignore[override]
             self.scroll_calls.append((index, hint))
 
-    table_view = _RecordingTableView()
-    controller = AnnotationTableViewController(table_view)
+    table_view = _RecordingAnnotationTable()
+    controller = table_view
 
-    controller.set_rows(
+    controller.model.set_rows(
         [
             ("id:1", True, "1", "Cat", "bbox"),
             ("id:2", True, "2", "Dog", "segmentation"),
@@ -183,16 +162,15 @@ def test_list_wiring_creates_controllers_from_window() -> None:
     container = QWidget(window)
     window.setCentralWidget(container)
 
-    images = QListView(container)
+    images = MediaListViewController(container)
     images.setObjectName("mediaListView")
     categories = QTableView(container)
     categories.setObjectName("categoriesTableView")
-    annotations = QTableView(container)
+    annotations = AnnotationTableViewController(container)
     annotations.setObjectName("annotationsTableView")
-    selection_state = SelectionState()
 
     assert isinstance(
-        wiring_module.create_media_listview_controller(window, selection_state),
+        wiring_module.create_media_listview_controller(window),
         MediaListViewController,
     )
     assert isinstance(
@@ -200,6 +178,6 @@ def test_list_wiring_creates_controllers_from_window() -> None:
         CategoryTableViewController,
     )
     assert isinstance(
-        wiring_module.create_annotations_tableview_controller(window, lambda *_args: None, lambda *_args: None),
+        wiring_module.create_annotations_tableview_controller(window),
         AnnotationTableViewController,
     )

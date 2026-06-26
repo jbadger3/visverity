@@ -80,6 +80,12 @@ class _FakeAnnotationsListController(_Clearable):
     def __init__(self) -> None:
         super().__init__("annotations")
         self.apply_click_selection_calls: list[tuple[str | None, Qt.KeyboardModifier]] = []
+        self.visibility_connected: list[Any] = []
+        self.selection_connected: list[Any] = []
+        self.model = SimpleNamespace(
+            annotationVisibilityChanged=SimpleNamespace(connect=self.visibility_connected.append)
+        )
+        self.selectedAnnotationChanged = SimpleNamespace(connect=self.selection_connected.append)
 
     def apply_click_selection(
         self,
@@ -164,8 +170,8 @@ def test_initialize_tableview_controllers_creates_and_stores_all_controllers(mon
     monkeypatch.setattr(
         main_window_wiring_module,
         "create_media_listview_controller",
-        lambda window, selection_state: (
-            created.setdefault("media", (window, selection_state)),
+        lambda window: (
+            created.setdefault("media", (window,)),
             media_controller,
         )[1],
     )
@@ -191,12 +197,13 @@ def test_initialize_tableview_controllers_creates_and_stores_all_controllers(mon
     assert services.media_listview_controller() is media_controller
     assert services.categories_tableview_controller() is categories_controller
     assert services.annotations_tableview_controller() is annotations_controller
-    assert created["media"][1] is services.app_state.selection
+    assert created["media"][0] is services.window
     assert created["categories"][1]["on_visibility_changed"] == services.category_controller.on_category_visibility_changed
     assert created["categories"][1]["on_name_changed"] == services.category_controller.on_category_name_changed
     assert created["categories"][1]["on_color_changed"] == services.category_controller.on_category_color_changed
-    assert created["annotations"][1]["on_visibility_changed"] == services.annotation_sync.set_annotation_visibility
-    assert created["annotations"][1]["on_selection_changed"] == services.annotation_sync.handle_annotation_selected
+    assert created["annotations"][1] == {}
+    assert annotations_controller.visibility_connected == [services.annotation_sync.set_annotation_visibility]
+    assert annotations_controller.selection_connected == [services.annotation_sync.handle_annotation_selected]
 
 
 def test_overlay_click_selection_routes_to_annotations_tableview_controller() -> None:

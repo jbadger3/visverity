@@ -26,7 +26,6 @@ from visverity.projects import project_controller as project_controller_module
 from visverity.sam import SAMManager, SAM_MODEL_OPTIONS
 from visverity.ui.main_window.annotation_view.annotation_view import AnnotationView
 from visverity.ui.dialogs import NewProjectDialog
-from visverity.ui.main_window.main_window_controller import MainWindowController
 from visverity.ui.main_window.settings import settings_wiring as settings_module
 from visverity.ui.main_window.toolbar.toolbar_controller import ToolbarController
 from visverity.ui.main_window.toolbar import toolbar_wiring as main_window_toolbar_module
@@ -312,11 +311,7 @@ def _wire_application(
         refresh_annotation_visibility=services.refresh_annotation_visibility,
     )
     _connect_application_shutdown(app, window, app_state, services, sam_manager)
-    main_window_controller = MainWindowController(
-        window,
-        app_state,
-    )
-    main_window_controller.show_main_window()
+    window.show()
 
 
 def main(extension_host: ExtensionHost | None = None) -> int:

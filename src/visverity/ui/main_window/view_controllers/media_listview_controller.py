@@ -4,45 +4,48 @@ from pathlib import Path
 
 from PySide6.QtCore import QModelIndex
 from PySide6.QtGui import QStandardItem, QStandardItemModel
-from PySide6.QtWidgets import QListView
+from PySide6.QtWidgets import QListView, QWidget
 
 from visverity.projects.project import Project
+from visverity.state.app_state import AppState
 from visverity.state.selection_state import SelectionState
 from visverity.ui.main_window.view_controllers._shared import IMAGE_LIST_PAGE_SIZE, IMAGE_PATH_ROLE, _debug_trace
 
 
-class MediaListViewController:
+class MediaListViewController(QListView):
     """Provides paginated media loading into the media list view."""
 
     def __init__(
         self,
-        list_view: QListView,
-        selection_state: SelectionState,
+        parent: QWidget | None = None,
         page_size: int = IMAGE_LIST_PAGE_SIZE,
     ) -> None:
-        self._list_view = list_view
-        self._selection_state = selection_state
+        super().__init__(parent)
+        self._selection_state: SelectionState = AppState().selection
+    
         self._page_size = page_size
-        self._model = QStandardItemModel(self._list_view)
+        self._model = QStandardItemModel(self)
         self._project: Project | None = None
         self._offset = 0
         self._is_loading = False
         self._has_more = True
 
-        self._list_view.setModel(self._model)
-        scrollbar = self._list_view.verticalScrollBar()
+        self.setModel(self._model)
+        scrollbar = self.verticalScrollBar()
         scrollbar.valueChanged.connect(self._on_scroll)
-        self._list_view.selectionModel().currentChanged.connect(self._on_current_changed)
+        self.selectionModel().currentChanged.connect(self._on_current_changed)
+
 
     def clear(self) -> None:
         self._project = None
         self._offset = 0
         self._is_loading = False
         self._has_more = False
-        self._list_view.clearSelection()
-        self._list_view.setCurrentIndex(QModelIndex())
+        self.clearSelection()
+        self.setCurrentIndex(QModelIndex())
         self._model.clear()
-        self._selection_state.selected_image_path = None
+        if self._selection_state is not None:
+            self._selection_state.selected_image_path = None
 
     def set_project(self, project: Project | None) -> None:
         if project is None:
@@ -60,7 +63,7 @@ class MediaListViewController:
         first_index = self._model.index(0, 0)
         if not first_index.isValid():
             return
-        self._list_view.setCurrentIndex(first_index)
+        self.setCurrentIndex(first_index)
 
     def load_next_page(self) -> None:
         if self._project is None or not self._has_more or self._is_loading:
@@ -99,7 +102,7 @@ class MediaListViewController:
         self._is_loading = False
 
     def _on_scroll(self, value: int) -> None:
-        scrollbar = self._list_view.verticalScrollBar()
+        scrollbar = self.verticalScrollBar()
         threshold = max(0, scrollbar.maximum() - 2)
         if value >= threshold:
             self.load_next_page()
@@ -111,11 +114,14 @@ class MediaListViewController:
         )
 
         if not current.isValid():
-            self._selection_state.selected_image_path = None
+            if self._selection_state is not None:
+                self._selection_state.selected_image_path = None
             return
 
         path_value = self._model.data(current, IMAGE_PATH_ROLE)
         _debug_trace(f"MediaListViewController._on_current_changed path_value={path_value!s}")
+        if self._selection_state is None:
+            return
         if path_value:
             self._selection_state.selected_image_path = Path(path_value)
             return

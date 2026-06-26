@@ -208,8 +208,16 @@ class AnnotationSyncService:
             f"previous={self._app_state.selection.selected_annotation_key!s} incoming={annotation_key!s}"
         )
         previous_key = self._app_state.selection.selected_annotation_key
+        if previous_key == annotation_key:
+            self._debug_trace("_on_annotation_selected no-op (selection unchanged)")
+            callback = self._update_change_annotation_category_button_state
+            if callback is not None:
+                callback()
+            self._debug_trace("_on_annotation_selected end")
+            return
+
         annotation_view_controller = self._annotation_view_controller
-        if annotation_view_controller is not None and previous_key != annotation_key:
+        if annotation_view_controller is not None:
             if (
                 self._app_state.tool.current_tool_mode == "brush"
                 and annotation_view_controller.is_brush_drag_active()

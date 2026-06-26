@@ -266,7 +266,6 @@ class AppServices:
         self._media_listview_controller = (
             main_window_wiring_module.create_media_listview_controller(
                 self.window,
-                selection_state=self.app_state.selection,
             )
         )
         self._categories_tableview_controller = (
@@ -279,11 +278,13 @@ class AppServices:
         )
         self._annotations_tableview_controller = (
             main_window_wiring_module.create_annotations_tableview_controller(
-                self.window,
-                on_visibility_changed=self._annotation_sync.set_annotation_visibility,
-                on_selection_changed=self._annotation_sync.handle_annotation_selected,
+                self.window
             )
         )
+        self._annotations_tableview_controller.model.annotationVisibilityChanged.connect(
+            self._annotation_sync.set_annotation_visibility
+        )
+        self._annotations_tableview_controller.selectedAnnotationChanged.connect(self._annotation_sync.handle_annotation_selected)
 
     def media_listview_controller(self) -> MediaListViewController:
         controller = self._media_listview_controller

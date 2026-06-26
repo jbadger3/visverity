@@ -13,6 +13,8 @@ from PySide6.QtWidgets import QDockWidget, QGroupBox, QMainWindow, QPushButton, 
 from visverity.annotation.annotation_workflow_controller import AnnotationWorkflowController
 from visverity.sam.sam_manager import SAM_MODELS_BY_DISPLAY_NAME
 from visverity.state.app_state import AppState
+from visverity.ui.main_window.view_controllers.annotation_tableview_controller import AnnotationTableViewController
+from visverity.ui.main_window.view_controllers.media_listview_controller import MediaListViewController
 from visverity.ui.main_window.view_controllers.view_controllers_wiring import (
     create_annotations_tableview_controller,
     create_categories_tableview_controller,
@@ -28,6 +30,8 @@ def create_main_window(annotation_view_type: type) -> QMainWindow:
     ui_path = Path(__file__).resolve().parent / "main_window.ui"
     loader = QUiLoader()
     loader.registerCustomWidget(annotation_view_type)
+    loader.registerCustomWidget(MediaListViewController)
+    loader.registerCustomWidget(AnnotationTableViewController)
     ui_file = QFile(str(ui_path))
 
     if not ui_file.open(QIODevice.ReadOnly):

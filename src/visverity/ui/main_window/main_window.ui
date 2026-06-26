@@ -78,6 +78,16 @@ QPushButton:hover {
 
 QPushButton:pressed {
     background-color: #94a3b8;
+}
+
+*:focus {
+    border: 2px solid #FF5500;
+    background-color: #FFF8F5;
+}
+
+QAbstractItemView:focus {
+    border: 2px solid #FF5500;
+    background-color: transparent;
 }</string>
   </property>
   <property name="dockOptions">
@@ -217,7 +227,7 @@ QPushButton:pressed {
        </property>
        <layout class="QVBoxLayout" name="verticalLayout_5">
         <item>
-         <widget class="QTableView" name="annotationsTableView">
+         <widget class="AnnotationTableViewController" name="annotationsTableView">
           <attribute name="horizontalHeaderCascadingSectionResizes">
            <bool>false</bool>
           </attribute>
@@ -371,7 +381,7 @@ QPushButton:pressed {
        </property>
        <layout class="QVBoxLayout" name="verticalLayout_3">
         <item>
-         <widget class="QListView" name="mediaListView">
+         <widget class="MediaListViewController" name="mediaListView">
           <property name="alternatingRowColors">
            <bool>true</bool>
           </property>
@@ -583,6 +593,19 @@ QPushButton:pressed {
              <string>Deselect all</string>
             </property>
            </widget>
+          </item>
+          <item>
+           <spacer name="horizontalSpacer_4">
+            <property name="orientation">
+             <enum>Qt::Orientation::Horizontal</enum>
+            </property>
+            <property name="sizeHint" stdset="0">
+             <size>
+              <width>40</width>
+              <height>20</height>
+             </size>
+            </property>
+           </spacer>
           </item>
          </layout>
         </item>
@@ -803,6 +826,16 @@ QPushButton:pressed {
    <extends>QGraphicsView</extends>
    <header location="global">visverity.app</header>
   </customwidget>
+    <customwidget>
+     <class>AnnotationTableViewController</class>
+     <extends>QTableView</extends>
+     <header location="global">visverity.ui.main_window.view_controllers.annotation_tableview_controller</header>
+    </customwidget>
+    <customwidget>
+     <class>MediaListViewController</class>
+     <extends>QListView</extends>
+     <header location="global">visverity.ui.main_window.view_controllers.media_listview_controller</header>
+    </customwidget>
  </customwidgets>
  <resources/>
  <connections>
