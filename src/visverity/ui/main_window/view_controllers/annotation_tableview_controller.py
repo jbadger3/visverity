@@ -117,7 +117,7 @@ class AnnotationTableViewController(QTableView):
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
-        self.model = AnnotationTableModel(self)
+        self.annotation_table_model = AnnotationTableModel(self)
         self._proxy_model = _AnnotationSortProxyModel(self)
         self._suppress_selection_changes = False
         self._pressed_selected_keys: list[str] = []
@@ -126,7 +126,7 @@ class AnnotationTableViewController(QTableView):
         self._last_emitted_selected_key: str | None = None
         self._sort_section = 1
         self._sort_order = Qt.SortOrder.AscendingOrder
-        self._proxy_model.setSourceModel(self.model)
+        self._proxy_model.setSourceModel(self.annotation_table_model)
         self._proxy_model.setDynamicSortFilter(True)
         self.setModel(self._proxy_model)
         self.setAlternatingRowColors(True)
@@ -151,7 +151,14 @@ class AnnotationTableViewController(QTableView):
             header.setSectionResizeMode(3, QHeaderView.ResizeMode.ResizeToContents)
             header.sectionClicked.connect(self._on_header_clicked)
 
-        self.model.rowsReplaced.connect(self._sync_view_after_rows_replaced)
+        self.annotation_table_model.rowsReplaced.connect(self._sync_view_after_rows_replaced)
+
+    def set_annotations(
+        self,
+        rows: list[tuple[str, bool, str, str, str]],
+        selected_annotation_keys: list[str] | None = None,
+    ) -> None:
+        self.annotation_table_model.set_rows(rows, selected_annotation_keys)
 
     def _clear_selection_model_state(self) -> None:
         selection_model = self.selectionModel()
@@ -159,14 +166,14 @@ class AnnotationTableViewController(QTableView):
             selection_model.clear()
 
     def clear(self) -> None:
-        if self.model.rowCount() <= 0:
+        if self.annotation_table_model.rowCount() <= 0:
             return
 
         previous_suppression = self._suppress_selection_changes
         self._suppress_selection_changes = True
         try:
             self._clear_selection_model_state()
-            self.model.removeRows(0, self.model.rowCount())
+            self.annotation_table_model.removeRows(0, self.annotation_table_model.rowCount())
         finally:
             self._suppress_selection_changes = previous_suppression
 
@@ -181,9 +188,9 @@ class AnnotationTableViewController(QTableView):
             requested_keys = [key for key in (selected_annotation_keys or []) if isinstance(key, str)]
             if requested_keys:
                 requested_key_set = set(requested_keys)
-                for row in range(self.model.rowCount()):
-                    source_index = self.model.index(row, 0)
-                    row_key = self.model.annotation_key_for_source_index(source_index)
+                for row in range(self.annotation_table_model.rowCount()):
+                    source_index = self.annotation_table_model.index(row, 0)
+                    row_key = self.annotation_table_model.annotation_key_for_source_index(source_index)
                     if row_key not in requested_key_set:
                         continue
                     proxy_index = self._proxy_model.mapFromSource(source_index)
@@ -251,7 +258,7 @@ class AnnotationTableViewController(QTableView):
             source_index = self._proxy_model.mapToSource(proxy_index)
             if not source_index.isValid():
                 continue
-            annotation_key = self.model.annotation_key_for_source_index(source_index)
+            annotation_key = self.annotation_table_model.annotation_key_for_source_index(source_index)
             if annotation_key is not None:
                 keys.append(annotation_key)
         return keys
@@ -268,7 +275,7 @@ class AnnotationTableViewController(QTableView):
         source_index = self._proxy_model.mapToSource(index)
         if not source_index.isValid():
             return
-        key_value = self.model.annotation_key_for_source_index(source_index)
+        key_value = self.annotation_table_model.annotation_key_for_source_index(source_index)
         if isinstance(key_value, str):
             self._pressed_clicked_key = key_value
         _debug_trace(
@@ -283,9 +290,9 @@ class AnnotationTableViewController(QTableView):
         self.apply_click_selection(clicked_key, self._pressed_modifiers)
 
     def _proxy_index_for_annotation_key(self, annotation_key: str) -> QModelIndex:
-        source_row = self.model.source_row_for_annotation_key(annotation_key)
+        source_row = self.annotation_table_model.source_row_for_annotation_key(annotation_key)
         if source_row is not None:
-            source_index = self.model.index(source_row, 0)
+            source_index = self.annotation_table_model.index(source_row, 0)
             proxy_index = self._proxy_model.mapFromSource(source_index)
             if proxy_index.isValid():
                 return proxy_index

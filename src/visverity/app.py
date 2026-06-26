@@ -38,7 +38,7 @@ from visverity.ui.main_window.category_hotkeys.category_hotkeys_wiring import (
     refresh_category_hotkeys,
     wire_category_hotkeys,
 )
-
+from visverity.ui.main_window.main_window_controller import MainWindowController
 
 IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".bmp", ".tif", ".tiff", ".webp"}
 _DEBUG_TRACE_COUNTER = 0
@@ -333,7 +333,8 @@ def main(extension_host: ExtensionHost | None = None) -> int:
     app.setProperty("app_state", app_state)
     recent_projects = RecentProjectsController()
 
-    window = main_window_wiring_module.create_main_window(AnnotationView)
+    #window = main_window_wiring_module.create_main_window(AnnotationView)
+    window = MainWindowController(app_state)
     main_window_toolbar_module.apply_toolbar_icons(window)
 
     _wire_application(app, window, app_state, recent_projects, extension_host=extension_host)

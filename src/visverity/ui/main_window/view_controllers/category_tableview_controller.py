@@ -2,51 +2,53 @@ from __future__ import annotations
 
 from typing import Any, Callable
 
-from PySide6.QtCore import QItemSelectionModel, QModelIndex, Qt
+from PySide6.QtCore import QItemSelectionModel, QModelIndex, Qt, Signal
 from PySide6.QtGui import QColor, QStandardItem, QStandardItemModel
-from PySide6.QtWidgets import QAbstractItemView, QColorDialog, QHeaderView, QTableView
+from PySide6.QtWidgets import QAbstractItemView, QColorDialog, QHeaderView, QTableView, QWidget
 
 from visverity.annotation.shared.category_colors import default_category_color, normalize_category_color
 from visverity.annotation.shared.category_helpers import category_id_value, category_label
 from visverity.ui.main_window.view_controllers._shared import CATEGORY_COLOR_ROLE, CATEGORY_ID_ROLE, _CategorySortProxyModel
 
 
-class CategoryTableViewController:
+class CategoryTableModel(QStandardItemModel):
+    def __init__(self, parent: Any = None) -> None:
+        super().__init__(0, 4, parent)
+        self.setHorizontalHeaderLabels(["Visibility", "ID", "Name", "Color"])
+
+
+class CategoryTableViewController(QTableView):
+    categoryNameChanged = Signal(int, str)
+    categoryColorChanged = Signal(int, str)
+    categoryVisibilityChanged = Signal(int, bool)
     """Renders categories as a table and emits visibility/color changes."""
 
     def __init__(
         self,
-        table_view: QTableView,
-        on_visibility_changed: Callable[[int, bool], None] | None = None,
-        on_name_changed: Callable[[int, str], None] | None = None,
-        on_color_changed: Callable[[int, str], None] | None = None,
+        parent: QWidget | None = None,
     ) -> None:
-        self._table_view = table_view
-        self._model = QStandardItemModel(0, 4, self._table_view)
-        self._proxy_model = _CategorySortProxyModel(self._table_view)
-        self._on_visibility_changed = on_visibility_changed
-        self._on_name_changed = on_name_changed
-        self._on_color_changed = on_color_changed
+        super().__init__(parent)
+        self.category_table_model = CategoryTableModel(self)
+        self._proxy_model = _CategorySortProxyModel(self)
         self._suppress_changes = False
         self._sort_section = 1
         self._sort_order = Qt.SortOrder.AscendingOrder
 
-        self._model.setHorizontalHeaderLabels(["Visibility", "ID", "Name", "Color"])
-        self._proxy_model.setSourceModel(self._model)
+        self._proxy_model.setSourceModel(self.category_table_model)
         self._proxy_model.setDynamicSortFilter(True)
-        self._table_view.setModel(self._proxy_model)
-        self._table_view.setAlternatingRowColors(True)
-        self._table_view.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
-        self._table_view.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
-        self._table_view.setEditTriggers(
+        self.setModel(self._proxy_model)
+        self.setAlternatingRowColors(True)
+        self.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+        self.setEditTriggers(
             QAbstractItemView.EditTrigger.DoubleClicked
             | QAbstractItemView.EditTrigger.EditKeyPressed
             | QAbstractItemView.EditTrigger.SelectedClicked
         )
-        self._table_view.verticalHeader().setVisible(False)
-        self._table_view.setWordWrap(False)
+        self.verticalHeader().setVisible(False)
+        self.setWordWrap(False)
 
-        header = self._table_view.horizontalHeader()
+        header = self.horizontalHeader()
         if header is not None:
             header.setHighlightSections(False)
             header.setSectionsClickable(True)
@@ -58,12 +60,12 @@ class CategoryTableViewController:
             header.setSectionResizeMode(3, QHeaderView.ResizeMode.ResizeToContents)
             header.sectionClicked.connect(self._on_header_clicked)
 
-        self._model.itemChanged.connect(self._on_item_changed)
-        self._table_view.doubleClicked.connect(self._on_index_double_clicked)
+        self.category_table_model.itemChanged.connect(self._on_item_changed)
+        self.doubleClicked.connect(self._on_index_double_clicked)
 
     def clear(self) -> None:
-        if self._model.rowCount() > 0:
-            self._model.removeRows(0, self._model.rowCount())
+        if self.category_table_model.rowCount() > 0:
+            self.category_table_model.removeRows(0, self.category_table_model.rowCount())
 
     def set_categories(
         self,
@@ -102,10 +104,10 @@ class CategoryTableViewController:
             for item in (visible_item, id_item, name_item, color_item):
                 item.setData(category_id, CATEGORY_ID_ROLE)
 
-            self._model.appendRow([visible_item, id_item, name_item, color_item])
+            self.category_table_model.appendRow([visible_item, id_item, name_item, color_item])
 
         self._suppress_changes = False
-        self._table_view.sortByColumn(self._sort_section, self._sort_order)
+        self.sortByColumn(self._sort_section, self._sort_order)
 
     def _on_item_changed(self, item: QStandardItem) -> None:
         if self._suppress_changes:
@@ -117,8 +119,7 @@ class CategoryTableViewController:
 
         if item.column() == 0:
             visible = item.checkState() == Qt.CheckState.Checked
-            if self._on_visibility_changed is not None:
-                self._on_visibility_changed(category_id, visible)
+            self.categoryVisibilityChanged.emit(category_id, visible)
             return
 
         if item.column() == 2:
@@ -128,8 +129,7 @@ class CategoryTableViewController:
                 self._suppress_changes = True
                 item.setText(cleaned_name)
                 self._suppress_changes = False
-            if self._on_name_changed is not None:
-                self._on_name_changed(category_id, cleaned_name)
+            self.categoryNameChanged.emit(category_id, cleaned_name)
 
     def _on_index_double_clicked(self, index: QModelIndex) -> None:
         if not index.isValid() or index.column() != 3:
@@ -143,7 +143,7 @@ class CategoryTableViewController:
         if category_id is None:
             return
 
-        color_item = self._model.item(source_index.row(), 3)
+        color_item = self.category_table_model.item(source_index.row(), 3)
         if color_item is None:
             return
 
@@ -153,7 +153,7 @@ class CategoryTableViewController:
 
         selected = QColorDialog.getColor(
             current_color,
-            self._table_view.window(),
+            self.window(),
             "Select Category Color",
         )
         if not selected.isValid():
@@ -166,11 +166,10 @@ class CategoryTableViewController:
         self._apply_color_item_style(color_item, color_hex)
         self._suppress_changes = False
 
-        if self._on_color_changed is not None:
-            self._on_color_changed(category_id, color_hex)
+        self.categoryColorChanged.emit(category_id, color_hex)
 
     def _category_id_for_row(self, row: int) -> int | None:
-        item = self._model.item(row, 0)
+        item = self.category_table_model.item(row, 0)
         if item is None:
             return None
         category_id = item.data(CATEGORY_ID_ROLE)
@@ -179,7 +178,7 @@ class CategoryTableViewController:
         return None
 
     def selected_category_id(self) -> int | None:
-        selection_model = self._table_view.selectionModel()
+        selection_model = self.selectionModel()
         if selection_model is None:
             return None
 
@@ -195,7 +194,7 @@ class CategoryTableViewController:
 
     def select_category_id(self, category_id: int) -> bool:
         source_row = -1
-        for row in range(self._model.rowCount()):
+        for row in range(self.category_table_model.rowCount()):
             if self._category_id_for_row(row) == category_id:
                 source_row = row
                 break
@@ -203,7 +202,7 @@ class CategoryTableViewController:
         if source_row < 0:
             return False
 
-        source_index = self._model.index(source_row, 0)
+        source_index = self.category_table_model.index(source_row, 0)
         if not source_index.isValid():
             return False
 
@@ -211,19 +210,19 @@ class CategoryTableViewController:
         if not proxy_index.isValid():
             return False
 
-        selection_model = self._table_view.selectionModel()
+        selection_model = self.selectionModel()
         if selection_model is None:
             return False
 
-        self._table_view.setFocus(Qt.FocusReason.ShortcutFocusReason)
+        self.setFocus(Qt.FocusReason.ShortcutFocusReason)
         selection_model.setCurrentIndex(
             proxy_index,
             QItemSelectionModel.SelectionFlag.ClearAndSelect
             | QItemSelectionModel.SelectionFlag.Rows
             | QItemSelectionModel.SelectionFlag.Current,
         )
-        self._table_view.selectRow(proxy_index.row())
-        self._table_view.scrollTo(proxy_index)
+        self.selectRow(proxy_index.row())
+        self.scrollTo(proxy_index)
         return True
 
     def _on_header_clicked(self, section: int) -> None:
@@ -240,11 +239,11 @@ class CategoryTableViewController:
             self._sort_section = section
             self._sort_order = Qt.SortOrder.AscendingOrder
 
-        header = self._table_view.horizontalHeader()
+        header = self.horizontalHeader()
         if header is not None:
             header.setSortIndicator(self._sort_section, self._sort_order)
 
-        self._table_view.sortByColumn(self._sort_section, self._sort_order)
+        self.sortByColumn(self._sort_section, self._sort_order)
 
     def _apply_color_item_style(self, item: QStandardItem, color_hex: str) -> None:
         color = QColor(color_hex)

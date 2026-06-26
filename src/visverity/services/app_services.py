@@ -271,9 +271,6 @@ class AppServices:
         self._categories_tableview_controller = (
             main_window_wiring_module.create_categories_tableview_controller(
                 self.window,
-                on_visibility_changed=self.category_controller.on_category_visibility_changed,
-                on_name_changed=self.category_controller.on_category_name_changed,
-                on_color_changed=self.category_controller.on_category_color_changed,
             )
         )
         self._annotations_tableview_controller = (
@@ -281,7 +278,7 @@ class AppServices:
                 self.window
             )
         )
-        self._annotations_tableview_controller.model.annotationVisibilityChanged.connect(
+        self._annotations_tableview_controller.annotation_table_model.annotationVisibilityChanged.connect(
             self._annotation_sync.set_annotation_visibility
         )
         self._annotations_tableview_controller.selectedAnnotationChanged.connect(self._annotation_sync.handle_annotation_selected)
@@ -305,7 +302,7 @@ class AppServices:
             controller = CategoryController(
                 self.window,
                 self.app_state,
-                categories_tableview_controller=self.categories_tableview_controller,
+                categories_tableview_controller=self.categories_tableview_controller(),
                 refresh_annotation_visibility=self.refresh_annotation_visibility,
                 refresh_category_hotkeys=self.refresh_category_hotkeys,
                 push_undo_command=lambda command: self.undo_manager.push_command(command),

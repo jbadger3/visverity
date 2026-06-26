@@ -5,7 +5,7 @@ from types import SimpleNamespace
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor
-from PySide6.QtWidgets import QMainWindow, QTableView, QWidget, QAbstractItemView
+from PySide6.QtWidgets import QAbstractItemView, QMainWindow, QWidget
 
 import visverity.ui.main_window.view_controllers.category_tableview_controller as category_controller_module
 import visverity.ui.main_window.view_controllers.view_controllers_wiring as wiring_module
@@ -65,12 +65,10 @@ def test_media_listview_controller_sets_project_and_updates_selection_state() ->
 def test_category_tableview_controller_sets_rows_and_updates_callbacks(monkeypatch) -> None:
     _ensure_app()
 
-    table_view = QTableView()
     visibility_events: list[tuple[int, bool]] = []
     name_events: list[tuple[int, str]] = []
     color_events: list[tuple[int, str]] = []
     controller = CategoryTableViewController(
-        table_view,
         on_visibility_changed=lambda category_id, visible: visibility_events.append((category_id, visible)),
         on_name_changed=lambda category_id, name: name_events.append((category_id, name)),
         on_color_changed=lambda category_id, color_hex: color_events.append((category_id, color_hex)),
@@ -85,8 +83,8 @@ def test_category_tableview_controller_sets_rows_and_updates_callbacks(monkeypat
     assert controller.select_category_id(1) is True
     assert controller.selected_category_id() == 1
 
-    controller._model.item(0, 0).setCheckState(Qt.CheckState.Unchecked)
-    controller._model.item(0, 2).setText("Updated Cat")
+    controller.model.item(0, 0).setCheckState(Qt.CheckState.Unchecked)
+    controller.model.item(0, 2).setText("Updated Cat")
 
     monkeypatch.setattr(
         category_controller_module.QColorDialog,
@@ -164,7 +162,7 @@ def test_list_wiring_creates_controllers_from_window() -> None:
 
     images = MediaListViewController(container)
     images.setObjectName("mediaListView")
-    categories = QTableView(container)
+    categories = CategoryTableViewController(container)
     categories.setObjectName("categoriesTableView")
     annotations = AnnotationTableViewController(container)
     annotations.setObjectName("annotationsTableView")

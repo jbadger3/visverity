@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Callable
 
-from PySide6.QtWidgets import QMainWindow, QTableView
+from PySide6.QtWidgets import QMainWindow
 
 from visverity.annotation.annotation_workflow_controller import AnnotationWorkflowController
 from visverity.ui.main_window.view_controllers.annotation_tableview_controller import AnnotationTableViewController
@@ -21,20 +21,11 @@ def create_media_listview_controller(
 
 def create_categories_tableview_controller(
     window: QMainWindow,
-    on_visibility_changed: Callable[[int, bool], None],
-    on_name_changed: Callable[[int, str], None],
-    on_color_changed: Callable[[int, str], None],
 ) -> CategoryTableViewController:
-    table_view = window.findChild(QTableView, "categoriesTableView")
+    table_view = window.findChild(CategoryTableViewController, "categoriesTableView")
     if table_view is None:
         raise RuntimeError("categoriesTableView not found in main window UI")
-
-    return CategoryTableViewController(
-        table_view,
-        on_visibility_changed=on_visibility_changed,
-        on_name_changed=on_name_changed,
-        on_color_changed=on_color_changed,
-    )
+    return table_view
 
 
 def create_annotations_tableview_controller(

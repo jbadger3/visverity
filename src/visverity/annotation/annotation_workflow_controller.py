@@ -889,7 +889,7 @@ class AnnotationWorkflowController:
 
         self._app_state.project.annotation_visibility = annotation_visibility
 
-        annotations_controller.model.set_rows(rows, selected_annotation_keys)
+        annotations_controller.set_annotations(rows, selected_annotation_keys)
 
         sam_box_prompt = self._app_state.sam.sam_box_prompt
         if isinstance(sam_box_prompt, tuple) and len(sam_box_prompt) == 4:

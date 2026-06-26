@@ -8,7 +8,7 @@ from visverity.annotation.shared.category_colors import normalize_category_color
 from visverity.annotation.shared.category_helpers import category_id_value
 from visverity.state.app_state import AppState
 from visverity.services.undo.undo_commands import AddCategoryCommand, RemoveCategoryCommand
-
+from visverity.ui.main_window.view_controllers.category_tableview_controller import CategoryTableViewController
 
 class CategoryController:
     """Owns category state/view interactions for the categories panel."""
@@ -18,7 +18,7 @@ class CategoryController:
         window: QMainWindow,
         app_state: AppState,
         *,
-        categories_tableview_controller: Callable[[], Any],
+        categories_tableview_controller: CategoryTableViewController,
         add_button: QPushButton | None = None,
         remove_button: QPushButton | None = None,
         change_annotation_category_button: QPushButton | None = None,
@@ -29,6 +29,9 @@ class CategoryController:
         self._window = window
         self._app_state = app_state
         self._categories_tableview_controller = categories_tableview_controller
+        self._categories_tableview_controller.categoryNameChanged.connect(self.on_category_name_changed)
+        self._categories_tableview_controller.categoryColorChanged.connect(self.on_category_color_changed)
+        self._categories_tableview_controller.categoryVisibilityChanged.connect(self.on_category_visibility_changed)
         self._add_button = add_button
         self._remove_button = remove_button
         self._change_annotation_category_button = change_annotation_category_button
@@ -98,7 +101,7 @@ class CategoryController:
             project.categories = [dict(category) for category in normalized_categories]
             project.save_metadata()
 
-        self._categories_tableview_controller().set_categories(
+        self._categories_tableview_controller.set_categories(
             normalized_categories,
             visibility,
             colors,
@@ -182,7 +185,7 @@ class CategoryController:
             QMessageBox.information(self._window, "Categories", "Open or create a project first.")
             return
 
-        selected_id = self._categories_tableview_controller().selected_category_id()
+        selected_id = self._categories_tableview_controller.selected_category_id()
         if selected_id is None:
             QMessageBox.information(self._window, "Categories", "Select a category to remove.")
             return
@@ -198,7 +201,7 @@ class CategoryController:
         if self._remove_button is None:
             return
 
-        selected_id = self._categories_tableview_controller().selected_category_id()
+        selected_id = self._categories_tableview_controller.selected_category_id()
         self._remove_button.setEnabled(selected_id is not None)
 
     def update_change_annotation_category_button_state(self) -> None:

@@ -3,6 +3,7 @@ from __future__ import annotations
 from PySide6.QtWidgets import QMainWindow
 
 from visverity.state.app_state import AppState
+from visverity.ui.main_window.main_window import Ui_MainWindow
 
 
 class MainWindowController(QMainWindow):
@@ -18,6 +19,8 @@ class MainWindowController(QMainWindow):
     ) -> None:
         super().__init__()
         self._app_state = app_state
+        self.ui = Ui_MainWindow()
+        self.ui.setupUi(self)
         self._wired = False
 
     @property
