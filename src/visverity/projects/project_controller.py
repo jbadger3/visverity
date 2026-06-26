@@ -7,7 +7,7 @@ from PySide6.QtWidgets import QApplication, QDialog, QFileDialog, QMainWindow, Q
 
 from visverity.services.app_services import AppServices
 from visverity.exporters.export_wizard import run_export_wizard
-from visverity.importers.import_wizard import run_import_wizard
+#from visverity.importers.import_wizard import run_import_wizard
 from visverity.projects.project import Project
 from visverity.projects.recent_projects_controller import RecentProjectsController
 
@@ -241,18 +241,18 @@ def wire_actions(
 
         action_close_project.triggered.connect(_on_close_project_triggered)
 
-    action_import = window.findChild(QAction, "actionImport")
-    if action_import is not None:
-        action_import.triggered.connect(
-            lambda: run_import_wizard(
-                window,
-                app_state,
-                job_registry=services.job_registry,
-                set_categories_in_state=services.category_controller.set_categories_in_state,
-                media_listview_controller=services.media_listview_controller,
-                refresh_annotation_visibility=services.refresh_annotation_visibility,
-            )
-        )
+    # action_import = window.findChild(QAction, "actionImport")
+    # if action_import is not None:
+    #     action_import.triggered.connect(
+    #         lambda: run_import_wizard(
+    #             window,
+    #             app_state,
+    #             job_registry=services.job_registry,
+    #             set_categories_in_state=services.category_controller.set_categories_in_state,
+    #             media_listview_controller=services.media_listview_controller,
+    #             refresh_annotation_visibility=services.refresh_annotation_visibility,
+    #         )
+    #     )
 
     action_export = window.findChild(QAction, "actionExport")
     if action_export is not None:

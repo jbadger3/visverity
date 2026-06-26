@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
 
 from PySide6.QtWidgets import (
     QCheckBox,
@@ -15,12 +15,13 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
+from PySide6.QtCore import QObject, Signal
 
 from visverity.importers.coco import CocoImportWorker
 from visverity.importers.import_controller import run_import_worker
 from visverity.importers.raw import RawImportWorker
+from visverity.services.app_services import AppServices
 from visverity.state.app_state import AppState
-from visverity.services.runtime_jobs import JobRegistry
 
 
 class ImportWizardDialog(QDialog):
@@ -101,211 +102,100 @@ class DirectorySelectionDialog(QDialog):
     def should_copy_images(self) -> bool:
         return self._copy_checkbox.isChecked() if self._copy_checkbox else False
 
+class ImportWizard(QObject):
+    importCompleted = Signal(object)
+    
+    def __init__(
+        self,
+        window: QMainWindow,
+    ) -> None:
+        super().__init__()
+        self._window = window
+        self._job_registry = AppServices().job_registry
+        self._import_type = None
 
-def _on_raw_import_finished(
-    window: QMainWindow,
-    app_state: AppState,
-    payload: dict[str, Any],
-    media_listview_controller: Callable[[], Any],
-    refresh_annotation_visibility: Callable[[], None],
-) -> None:
-    project = app_state.project.current_project
-    if project is None:
-        return
+    def on_job_completed(self, payload: dict[str, Any]) -> None:
+        payload["import_type"] = self._import_type
+        self.importCompleted.emit(payload)
 
-    counts = payload.get("counts", {})
-    total_assets = int(payload.get("total_assets", 0))
-    imported_count = int(payload.get("imported_count", 0))
-    copied_count = int(payload.get("copied_count", 0))
-    referenced_count = int(payload.get("referenced_count", 0))
-    canceled = bool(payload.get("canceled", False))
-    prefix = "Import canceled. " if canceled else "Import complete. "
+    def run_import_wizard(self) -> None:
+        dialog = ImportWizardDialog(self._window)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
 
-    window.statusBar().showMessage(
-        (
-            f"{prefix}Processed {imported_count} images "
-            f"({referenced_count} referenced, {copied_count} copied). "
-            f"Total assets: {total_assets}, Unstarted: {counts.get('unstarted', 0)}, "
-            f"Done: {counts.get('done', 0)}"
-        ),
-        12000,
-    )
+        copy_images = dialog.should_copy_images
 
-    media_listview_controller().set_project(project)
-    refresh_annotation_visibility()
+        if dialog.import_type == "coco":
+            self._import_coco_dataset(copy_images)
+            return
+        self._import_raw_images(copy_images)
 
+    def _import_raw_images(self, copy_images: bool,) -> None:
+        self._import_type = "raw_images"
+        project = AppState().project.current_project
+        if project is None:
+            QMessageBox.information(self._window, "Import", "Open or create a project first.")
+            return
 
-def _on_coco_import_finished(
-    window: QMainWindow,
-    app_state: AppState,
-    payload: dict[str, Any],
-    set_categories_in_state: Callable[[list[dict[str, Any]]], None],
-    media_listview_controller: Callable[[], Any],
-    refresh_annotation_visibility: Callable[[], None],
-) -> None:
-    project = app_state.project.current_project
-    if project is None:
-        return
-
-    project.load_metadata()
-
-    imported_categories = payload.get("categories", [])
-    if isinstance(imported_categories, list):
-        project.categories = [item for item in imported_categories if isinstance(item, dict)]
-        set_categories_in_state(project.categories)
-
-    counts = payload.get("counts", {})
-    total_assets = int(payload.get("total_assets", 0))
-    imported_count = int(payload.get("imported_count", 0))
-    copied_count = int(payload.get("copied_count", 0))
-    referenced_count = int(payload.get("referenced_count", 0))
-    missing_count = int(payload.get("missing_count", 0))
-    canceled = bool(payload.get("canceled", False))
-    prefix = "Import canceled. " if canceled else "Import complete. "
-
-    window.statusBar().showMessage(
-        (
-            f"{prefix}Processed COCO images: {imported_count} "
-            f"({referenced_count} referenced, {copied_count} copied, {missing_count} missing). "
-            f"Total assets: {total_assets}, Unstarted: {counts.get('unstarted', 0)}, "
-            f"Done: {counts.get('done', 0)}"
-        ),
-        12000,
-    )
-
-    media_listview_controller().set_project(project)
-    refresh_annotation_visibility()
-
-
-def _import_raw_images(
-    window: QMainWindow,
-    app_state: AppState,
-    job_registry: JobRegistry,
-    copy_images: bool,
-    media_listview_controller: Callable[[], Any],
-    refresh_annotation_visibility: Callable[[], None],
-) -> None:
-    project = app_state.project.current_project
-    if project is None:
-        QMessageBox.information(window, "Import", "Open or create a project first.")
-        return
-
-    dialog = DirectorySelectionDialog(
-        window,
-        title="Select Image Folder to Import",
-        initial_dir=str(Path.home()),
-    )
-    if dialog.exec() != QDialog.DialogCode.Accepted:
-        return
-
-    source_dir = dialog.selected_directory()
-    if not source_dir:
-        return
-
-    source_root = Path(source_dir)
-
-    worker = RawImportWorker(project.path, source_root, copy_images)
-    run_import_worker(
-        window,
-        job_registry,
-        worker,
-        lambda payload: _on_raw_import_finished(
-            window,
-            app_state,
-            payload,
-            media_listview_controller,
-            refresh_annotation_visibility,
-        ),
-    )
-
-
-def _import_coco_dataset(
-    window: QMainWindow,
-    app_state: AppState,
-    job_registry: JobRegistry,
-    copy_images: bool,
-    set_categories_in_state: Callable[[list[dict[str, Any]]], None],
-    media_listview_controller: Callable[[], Any],
-    refresh_annotation_visibility: Callable[[], None],
-) -> None:
-    project = app_state.project.current_project
-    if project is None:
-        QMessageBox.information(window, "Import", "Open or create a project first.")
-        return
-
-    annotation_path, _ = QFileDialog.getOpenFileName(
-        window,
-        "Select COCO Annotations JSON",
-        str(Path.home()),
-        "JSON Files (*.json)",
-    )
-    if not annotation_path:
-        return
-
-    coco_json_path = Path(annotation_path)
-
-    dialog = DirectorySelectionDialog(
-        window,
-        title="Select COCO Images Root",
-        initial_dir=str(coco_json_path.parent),
-    )
-    if dialog.exec() != QDialog.DialogCode.Accepted:
-        return
-
-    selected_images_root = dialog.selected_directory()
-    if not selected_images_root:
-        return
-
-    images_root = Path(selected_images_root)
-
-    worker = CocoImportWorker(project.path, coco_json_path, images_root, copy_images)
-    run_import_worker(
-        window,
-        job_registry,
-        worker,
-        lambda payload: _on_coco_import_finished(
-            window,
-            app_state,
-            payload,
-            set_categories_in_state,
-            media_listview_controller,
-            refresh_annotation_visibility,
-        ),
-    )
-
-
-def run_import_wizard(
-    window: QMainWindow,
-    app_state: AppState,
-    *,
-    job_registry: JobRegistry,
-    set_categories_in_state: Callable[[list[dict[str, Any]]], None],
-    media_listview_controller: Callable[[], Any],
-    refresh_annotation_visibility: Callable[[], None],
-) -> None:
-    dialog = ImportWizardDialog(window)
-    if dialog.exec() != QDialog.DialogCode.Accepted:
-        return
-
-    copy_images = dialog.should_copy_images
-
-    if dialog.import_type == "coco":
-        _import_coco_dataset(
-            window,
-            app_state,
-            job_registry,
-            copy_images,
-            set_categories_in_state,
-            media_listview_controller,
-            refresh_annotation_visibility,
+        dialog = DirectorySelectionDialog(
+            self._window,
+            title="Select Image Folder to Import",
+            initial_dir=str(Path.home()),
         )
-        return
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
 
-    _import_raw_images(
-        window,
-        app_state,
-        job_registry,
-        copy_images,
-        media_listview_controller,
-        refresh_annotation_visibility,
-    )
+        source_dir = dialog.selected_directory()
+        if not source_dir:
+            return
+
+        source_root = Path(source_dir)
+
+        worker = RawImportWorker(project.path, source_root, copy_images)
+        run_import_worker(
+            self._window,
+            self._job_registry,
+            worker,
+            self.on_job_completed,
+        )
+
+
+    def _import_coco_dataset(self, copy_images: bool) -> None:
+        self._import_type = "coco"
+        project = AppState().project.current_project
+        if project is None:
+            QMessageBox.information(self._window, "Import", "Open or create a project first.")
+            return
+
+        annotation_path, _ = QFileDialog.getOpenFileName(
+            self._window,
+            "Select COCO Annotations JSON",
+            str(Path.home()),
+            "JSON Files (*.json)",
+        )
+        if not annotation_path:
+            return
+
+        coco_json_path = Path(annotation_path)
+
+        dialog = DirectorySelectionDialog(
+            self._window,
+            title="Select COCO Images Root",
+            initial_dir=str(coco_json_path.parent),
+        )
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+
+        selected_images_root = dialog.selected_directory()
+        if not selected_images_root:
+            return
+
+        images_root = Path(selected_images_root)
+
+        worker = CocoImportWorker(project.path, coco_json_path, images_root, copy_images)
+        run_import_worker(
+            self._window,
+            self._job_registry,
+            worker,
+            self.on_job_completed    
+        )
