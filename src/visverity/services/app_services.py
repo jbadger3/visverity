@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, ClassVar
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
@@ -56,9 +56,12 @@ def app_runtime(window: QMainWindow) -> RuntimeDependencies:
     return require_app_services(window).runtime
 
 
-@dataclass(slots=True, weakref_slot=True)
+@dataclass(slots=True, weakref_slot=True, init=False)
 class AppServices:
     """Owns long-lived app services and exposes typed accessors."""
+
+    _instance: ClassVar[AppServices | None] = None
+    _initialized: ClassVar[bool] = False
 
     window: QMainWindow
     app_state: AppState
@@ -86,6 +89,53 @@ class AppServices:
     _debug_trace_callback: Callable[[str], None] | None = field(default=None, init=False, repr=False)
     _refresh_category_hotkeys_callback: Callable[[], None] | None = field(default=None, init=False, repr=False)
     _category_controller: CategoryController | None = field(default=None, init=False, repr=False)
+
+    def __new__(cls, *args: Any, **kwargs: Any) -> AppServices:
+        if cls._instance is None:
+            cls._instance = object.__new__(cls)
+        return cls._instance
+
+    def __init__(
+        self,
+        window: QMainWindow | None = None,
+        app_state: AppState | None = None,
+        recent_projects: RecentProjectsController | None = None,
+        new_project_dialog_factory: Callable[[QMainWindow], Any] | None = None,
+    ) -> None:
+        if type(self)._initialized:
+            return
+
+        if (
+            window is None
+            or app_state is None
+            or recent_projects is None
+            or new_project_dialog_factory is None
+        ):
+            raise RuntimeError(
+                "AppServices singleton is not initialized. "
+                "First construction must provide window, app_state, recent_projects, "
+                "and new_project_dialog_factory."
+            )
+
+        self.window = window
+        self.app_state = app_state
+        self.recent_projects = recent_projects
+        self.new_project_dialog_factory = new_project_dialog_factory
+        self._undo_manager = None
+        self._sam_manager = None
+        self._annotation_workflow_controller = None
+        self._runtime = RuntimeDependencies()
+        self._media_listview_controller = None
+        self._categories_tableview_controller = None
+        self._annotations_tableview_controller = None
+        self._settings_controller = SettingsController()
+        self._view_controller = None
+        self._debug_trace_callback = None
+        self._refresh_category_hotkeys_callback = None
+        self._category_controller = None
+
+        self.__post_init__()
+        type(self)._initialized = True
 
     def __post_init__(self) -> None:
         self._annotation_sync = AnnotationSyncService(
@@ -181,6 +231,11 @@ class AppServices:
     @property
     def annotation_sync(self) -> AnnotationSyncService:
         return self._annotation_sync
+
+    @property
+    def annotation_visibility(self) -> AppServices:
+        """Compatibility alias for call sites that still reference annotation_visibility."""
+        return self
 
     @property
     def view_controller(self) -> AnnotationViewController:
@@ -309,6 +364,11 @@ class AppServices:
             )
             self._category_controller = controller
         return controller
+
+    @property
+    def categories(self) -> CategoryController:
+        """Compatibility alias for call sites that still reference categories."""
+        return self.category_controller
 
     def annotations_tableview_controller(self) -> AnnotationTableViewController:
         controller = self._annotations_tableview_controller
