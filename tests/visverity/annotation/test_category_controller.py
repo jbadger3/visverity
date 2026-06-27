@@ -4,12 +4,12 @@ from dataclasses import dataclass
 from typing import Any
 
 import pytest
+from PySide6.QtCore import QObject
 
 from visverity.annotation import category_controller as category_controller_module
 from visverity.annotation.category_controller import CategoryController
 from visverity.annotation.shared.category_colors import normalize_category_color
-from visverity.state.app_state import AppState
-
+from visverity.state.app_state import AppState, app_state
 
 class _FakeSignal:
     def __init__(self) -> None:
@@ -45,7 +45,7 @@ class _FakeTableView:
         return self._selection_model
 
 
-class _FakeWindow:
+class _FakeWindow(QObject):
     def __init__(
         self,
         *,
@@ -53,6 +53,7 @@ class _FakeWindow:
         remove_button: _FakeButton | None = None,
         categories_table: _FakeTableView | None = None,
     ) -> None:
+        super().__init__()
         self._add_button = add_button
         self._remove_button = remove_button
         self._categories_table = categories_table
@@ -70,6 +71,9 @@ class _FakeWindow:
 class _FakeCategoriesTableController:
     def __init__(self, selected_id: int | None = None) -> None:
         self._selected_id = selected_id
+        self.categoryNameChanged = _FakeSignal()
+        self.categoryColorChanged = _FakeSignal()
+        self.categoryVisibilityChanged = _FakeSignal()
         self.set_categories_calls: list[tuple[list[dict[str, Any]], dict[int, bool], dict[int, str]]] = []
 
     def selected_category_id(self) -> int | None:
@@ -96,6 +100,24 @@ class _FakeProject:
         self.save_calls += 1
 
 
+class _FakeUndoManager:
+    def __init__(self, pushed: list[Any]) -> None:
+        self._pushed = pushed
+
+    def push_command(self, command: Any) -> None:
+        self._pushed.append(command)
+
+
+class _FakeServices:
+    def __init__(self, pushed: list[Any] | None = None) -> None:
+        self.pushed = pushed if pushed is not None else []
+        self.undo_manager = _FakeUndoManager(self.pushed)
+        self.refresh_calls = 0
+
+    def refresh_annotation_visibility(self) -> None:
+        self.refresh_calls += 1
+
+
 def _controller(
     app_state: AppState,
     categories_controller: _FakeCategoriesTableController,
@@ -104,22 +126,21 @@ def _controller(
     add_button: _FakeButton | None = None,
     remove_button: _FakeButton | None = None,
     change_button: _FakeButton | None = None,
-    push_undo_command: Any | None = None,
+    app_services: _FakeServices | None = None,
 ) -> CategoryController:
     target_window = window or _FakeWindow(add_button=add_button, remove_button=remove_button)
     return CategoryController(
         target_window,
         app_state,
-        categories_tableview_controller=lambda: categories_controller,
+        app_services=app_services,
+        category_tableview_controller=categories_controller,
         add_button=add_button,
         remove_button=remove_button,
         change_annotation_category_button=change_button,
-        push_undo_command=push_undo_command,
     )
 
 
 def test_set_categories_in_state_normalizes_and_syncs_project_metadata() -> None:
-    app_state = AppState()
     app_state.project.category_visibility = {2: False, 99: True}
     app_state.project.category_colors = {2: "#112233", 77: "#445566"}
     project = _FakeProject(categories=[])
@@ -127,7 +148,13 @@ def test_set_categories_in_state_normalizes_and_syncs_project_metadata() -> None
 
     categories_controller = _FakeCategoriesTableController(selected_id=None)
     remove_button = _FakeButton()
-    controller = _controller(app_state, categories_controller, remove_button=remove_button)
+    services = _FakeServices()
+    controller = _controller(
+        app_state,
+        categories_controller,
+        remove_button=remove_button,
+        app_services=services,
+    )
 
     controller.set_categories_in_state(
         [
@@ -148,16 +175,17 @@ def test_set_categories_in_state_normalizes_and_syncs_project_metadata() -> None
     assert project.save_calls == 1
     assert len(categories_controller.set_categories_calls) == 1
     assert remove_button.enabled is False
+    assert services.refresh_calls == 1
 
 
 def test_on_category_color_and_name_changed_updates_state_and_project() -> None:
-    app_state = AppState()
     app_state.project.categories = [{"id": 4, "name": "Old", "color": "#101010"}]
     project = _FakeProject(categories=[{"id": 4, "name": "Old", "color": "#101010"}])
     app_state.project.current_project = project
 
     categories_controller = _FakeCategoriesTableController()
-    controller = _controller(app_state, categories_controller)
+    services = _FakeServices()
+    controller = _controller(app_state, categories_controller, app_services=services)
 
     controller.on_category_color_changed(4, "#A1B2C3")
     controller.on_category_name_changed(4, "New Name")
@@ -169,15 +197,16 @@ def test_on_category_color_and_name_changed_updates_state_and_project() -> None:
     assert project.categories[0]["color"] == "#A1B2C3"
     assert project.categories[0]["name"] == "New Name"
     assert project.save_calls == 2
+    assert services.refresh_calls == 2
 
 
 def test_add_category_pushes_add_command_with_fallback_name(monkeypatch) -> None:
-    app_state = AppState()
     app_state.project.categories = [{"id": 3, "name": "Existing"}]
     app_state.project.current_project = _FakeProject(categories=[])
 
     categories_controller = _FakeCategoriesTableController()
-    controller = _controller(app_state, categories_controller)
+    services = _FakeServices()
+    controller = _controller(app_state, categories_controller, app_services=services)
 
     monkeypatch.setattr(
         category_controller_module.QInputDialog,
@@ -196,10 +225,11 @@ def test_add_category_pushes_add_command_with_fallback_name(monkeypatch) -> None
     monkeypatch.setattr(category_controller_module, "AddCategoryCommand", _FakeAddCategoryCommand)
 
     pushed: list[Any] = []
+    services = _FakeServices(pushed)
     controller = _controller(
         app_state,
         categories_controller,
-        push_undo_command=lambda command: pushed.append(command),
+        app_services=services,
     )
 
     controller.add_category()
@@ -211,11 +241,11 @@ def test_add_category_pushes_add_command_with_fallback_name(monkeypatch) -> None
 
 
 def test_add_category_shows_message_when_no_project(monkeypatch) -> None:
-    app_state = AppState()
     app_state.project.current_project = None
 
     categories_controller = _FakeCategoriesTableController()
-    controller = _controller(app_state, categories_controller)
+    services = _FakeServices()
+    controller = _controller(app_state, categories_controller, app_services=services)
 
     info_calls: list[tuple[str, str]] = []
     monkeypatch.setattr(
@@ -225,11 +255,7 @@ def test_add_category_shows_message_when_no_project(monkeypatch) -> None:
     )
 
     pushed: list[Any] = []
-    controller = _controller(
-        app_state,
-        categories_controller,
-        push_undo_command=lambda command: pushed.append(command),
-    )
+    controller = _controller(app_state, categories_controller, app_services=_FakeServices(pushed))
 
     controller.add_category()
 
@@ -238,12 +264,12 @@ def test_add_category_shows_message_when_no_project(monkeypatch) -> None:
 
 
 def test_remove_selected_category_pushes_remove_command(monkeypatch) -> None:
-    app_state = AppState()
     app_state.project.current_project = _FakeProject(categories=[])
     app_state.project.categories = [{"id": 1, "name": "A"}, {"id": 2, "name": "B"}]
 
     categories_controller = _FakeCategoriesTableController(selected_id=2)
-    controller = _controller(app_state, categories_controller)
+    services = _FakeServices()
+    controller = _controller(app_state, categories_controller, app_services=services)
 
     captured: dict[str, Any] = {}
 
@@ -256,10 +282,11 @@ def test_remove_selected_category_pushes_remove_command(monkeypatch) -> None:
     monkeypatch.setattr(category_controller_module, "RemoveCategoryCommand", _FakeRemoveCategoryCommand)
 
     pushed: list[Any] = []
+    services = _FakeServices(pushed)
     controller = _controller(
         app_state,
         categories_controller,
-        push_undo_command=lambda command: pushed.append(command),
+        app_services=services,
     )
 
     controller.remove_selected_category()
@@ -271,11 +298,11 @@ def test_remove_selected_category_pushes_remove_command(monkeypatch) -> None:
 
 
 def test_remove_selected_category_shows_message_when_no_selection(monkeypatch) -> None:
-    app_state = AppState()
     app_state.project.current_project = _FakeProject(categories=[])
 
     categories_controller = _FakeCategoriesTableController(selected_id=None)
-    controller = _controller(app_state, categories_controller)
+    services = _FakeServices()
+    controller = _controller(app_state, categories_controller, app_services=services)
 
     info_calls: list[tuple[str, str]] = []
     monkeypatch.setattr(
@@ -285,11 +312,7 @@ def test_remove_selected_category_shows_message_when_no_selection(monkeypatch) -
     )
 
     pushed: list[Any] = []
-    controller = _controller(
-        app_state,
-        categories_controller,
-        push_undo_command=lambda command: pushed.append(command),
-    )
+    controller = _controller(app_state, categories_controller, app_services=_FakeServices(pushed))
 
     controller.remove_selected_category()
 
@@ -298,7 +321,6 @@ def test_remove_selected_category_shows_message_when_no_selection(monkeypatch) -
 
 
 def test_wire_category_buttons_connects_signals_and_updates_remove_state() -> None:
-    app_state = AppState()
     categories_controller = _FakeCategoriesTableController(selected_id=None)
     add_button = _FakeButton()
     remove_button = _FakeButton()
@@ -316,7 +338,7 @@ def test_wire_category_buttons_connects_signals_and_updates_remove_state() -> No
         window=window,
         add_button=add_button,
         remove_button=remove_button,
-        push_undo_command=lambda _command: None,
+        app_services=_FakeServices(),
     )
 
     controller.add_category = lambda: calls.__setitem__("add", calls["add"] + 1)
@@ -335,9 +357,13 @@ def test_wire_category_buttons_connects_signals_and_updates_remove_state() -> No
 
 
 def test_update_remove_category_button_state_no_remove_button_is_noop() -> None:
-    app_state = AppState()
     categories_controller = _FakeCategoriesTableController(selected_id=5)
-    controller = _controller(app_state, categories_controller, remove_button=None)
+    controller = _controller(
+        app_state,
+        categories_controller,
+        remove_button=None,
+        app_services=_FakeServices(),
+    )
 
     # Should not raise.
     controller.update_remove_category_button_state()
@@ -351,10 +377,11 @@ def test_update_remove_category_button_state_no_remove_button_is_noop() -> None:
     ],
 )
 def test_on_category_visibility_changed_updates_state(category_id: int, visible: bool) -> None:
-    app_state = AppState()
     categories_controller = _FakeCategoriesTableController()
-    controller = _controller(app_state, categories_controller)
+    services = _FakeServices()
+    controller = _controller(app_state, categories_controller, app_services=services)
 
     controller.on_category_visibility_changed(category_id, visible)
 
     assert app_state.project.category_visibility[category_id] is visible
+    assert services.refresh_calls == 1

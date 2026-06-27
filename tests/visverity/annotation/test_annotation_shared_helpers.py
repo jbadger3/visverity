@@ -4,8 +4,7 @@ from visverity.annotation.shared import annotation_identity
 from visverity.annotation.shared import annotation_modalities
 from visverity.annotation.shared import category_colors
 from visverity.annotation.shared import category_helpers
-from visverity.state.app_state import AppState
-
+from visverity.state.app_state import app_state
 
 def test_identity_helpers_match_facade_behavior() -> None:
     payload_numeric = {"id": 42}
@@ -51,7 +50,6 @@ def test_modality_helpers_match_facade_behavior() -> None:
 
 
 def test_category_color_helpers_match_facade_behavior() -> None:
-    app_state = AppState()
     app_state.project.category_colors = {3: "#12AB34"}
 
     default_hex = category_colors.default_category_color(3).name().upper()

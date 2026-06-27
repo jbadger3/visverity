@@ -8,8 +8,7 @@ import visverity.ui.main_window.settings.settings_wiring as settings_module
 import visverity.ui.main_window.settings.settings_controller as settings_controller_module
 from visverity.ui.main_window.toolbar.toolbar_controller import ToolbarController
 from visverity.ui.main_window.settings.settings_controller import SettingsController
-from visverity.state.app_state import AppState
-
+from visverity.state.app_state import app_state
 
 def test_get_setting_reads_value_from_qsettings(monkeypatch) -> None:
     class _FakeQSettings:
@@ -208,7 +207,6 @@ def test_wire_display_settings_bindings_persists_sam_selection_signals(monkeypat
 
     monkeypatch.setattr(settings_module, "QTimer", _FakeTimer)
 
-    app_state = AppState()
     toolbar_controller = ToolbarController(app_state)
     window = _FakeWindow()
     settings_controller = SimpleNamespace(

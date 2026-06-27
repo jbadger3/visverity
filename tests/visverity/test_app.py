@@ -12,7 +12,7 @@ from types import SimpleNamespace
 from typing import Any
 
 from visverity import app as app_module
-from visverity.state.app_state import AppState
+from visverity.state.app_state import AppState, app_state
 from visverity.ui.main_window.settings.settings_controller import SettingsController
 
 
@@ -194,18 +194,17 @@ class _FakeToolbarController:
 class _FakeAppServices:
     latest: "_FakeAppServices | None" = None
     category_wire_calls: list[tuple[Any, Any]] = []
+    project_controller_factory: Any = None
 
     def __init__(
         self,
         window: Any,
         app_state: AppState,
         recent_projects: Any,
-        new_project_dialog_factory: Any,
     ) -> None:
         self.window = window
         self.app_state = app_state
         self.recent_projects = recent_projects
-        self.new_project_dialog_factory = new_project_dialog_factory
         self.dispatcher_instance: Any = None
         self.image_selection_callback: Any = None
         self.utility_functions: dict[str, Any] = {}
@@ -225,7 +224,7 @@ class _FakeAppServices:
         self._annotations_list_controller = SimpleNamespace(selected_annotation_keys=lambda: [], clear=lambda: None)
         self.set_categories_in_state = lambda *_args, **_kwargs: None
         self.undo_manager = SimpleNamespace(push_command=lambda *_args, **_kwargs: None, clear=lambda: None)
-        self.runtime = SimpleNamespace(sam2_controller=None)
+        self.runtime = SimpleNamespace(sam_controller=None)
         self.annotation_sync = SimpleNamespace(
             on_tool_mode_changed=lambda *_args, **_kwargs: None,
             update_selected_image=lambda *_args, **_kwargs: None,
@@ -235,6 +234,11 @@ class _FakeAppServices:
         self._sam_manager = _FakeSAMManager()
         self._annotation_workflow_controller: Any = None
         self._view_controller: Any = None
+        project_controller_factory = _FakeAppServices.project_controller_factory
+        if callable(project_controller_factory):
+            self._project_controller = project_controller_factory(self)
+        else:
+            self._project_controller = SimpleNamespace(wire_actions=lambda _app: None)
         self.category_controller = SimpleNamespace(
             bind_buttons=lambda **kwargs: _FakeAppServices.category_bind_calls.append(kwargs),
             wire_category_buttons=lambda: _FakeAppServices.category_wire_calls.append(("wired",)),
@@ -320,6 +324,10 @@ class _FakeAppServices:
     def annotation_workflow_controller(self) -> Any:
         return self._annotation_workflow_controller
 
+    @property
+    def project_controller(self) -> Any:
+        return self._project_controller
+
     def cancel_tracked_runners(self) -> None:
         return None
 
@@ -327,7 +335,6 @@ def test_wire_application_initializes_services_and_bootstrap_wiring(monkeypatch)
     annotation_view = _FakeAnnotationView()
     window = _FakeWindow(annotation_view=annotation_view)
     app = _FakeApp()
-    app_state = AppState()
     recent_projects = object()
 
     monkeypatch.setattr(app_module, "AppServices", _FakeAppServices)
@@ -348,14 +355,11 @@ def test_wire_application_initializes_services_and_bootstrap_wiring(monkeypatch)
         "restore_application_settings": [],
     }
 
-    class _FakeProjectController:
-        def __init__(self, services: Any) -> None:
-            self._services = services
-
-        def wire_actions(self, app: Any) -> None:
-            calls["wire_actions"].append((self._services, app))
-
-    monkeypatch.setattr(app_module, "ProjectController", _FakeProjectController)
+    _FakeAppServices.project_controller_factory = (
+        lambda services: SimpleNamespace(
+            wire_actions=lambda app: calls["wire_actions"].append((services, app))
+        )
+    )
     monkeypatch.setattr(app_module, "ToolbarController", _FakeToolbarController)
     monkeypatch.setattr(app_module.main_window_toolbar_module, "wire", lambda *args, **kwargs: calls["toolbar_wire"].append(args))
     monkeypatch.setattr(app_module.main_window_wiring_module, "wire_sam_commit_shortcuts", lambda *args: calls["wire_sam_commit_shortcuts"].append(args))
@@ -369,6 +373,7 @@ def test_wire_application_initializes_services_and_bootstrap_wiring(monkeypatch)
     _FakeAppServices.category_bind_calls = []
     _FakeAppServices.category_wire_calls = []
     app_module._wire_application(app, window, app_state, recent_projects)
+    _FakeAppServices.project_controller_factory = None
 
     services = _FakeAppServices.latest
     assert services is not None
@@ -413,21 +418,15 @@ def test_wire_application_initializes_extension_host(monkeypatch) -> None:
     annotation_view = _FakeAnnotationView()
     window = _FakeWindow(annotation_view=annotation_view)
     app = _FakeApp()
-    app_state = AppState()
     recent_projects = object()
 
     monkeypatch.setattr(app_module, "AppServices", _FakeAppServices)
     monkeypatch.setattr(app_module, "AnnotationWorkflowController", lambda *_args, **_kwargs: _FakeWorkflowController())
     monkeypatch.setattr(app_module, "NewProjectDialog", object())
     monkeypatch.setattr(app_module.SAMManager, "_coerce_sam_score", staticmethod(lambda value: value))
-    class _FakeProjectController:
-        def __init__(self, _services: Any) -> None:
-            return None
-
-        def wire_actions(self, _app: Any) -> None:
-            return None
-
-    monkeypatch.setattr(app_module, "ProjectController", _FakeProjectController)
+    _FakeAppServices.project_controller_factory = (
+        lambda _services: SimpleNamespace(wire_actions=lambda _app: None)
+    )
     monkeypatch.setattr(app_module, "ToolbarController", _FakeToolbarController)
     monkeypatch.setattr(app_module.main_window_toolbar_module, "wire", lambda *args, **kwargs: None)
     monkeypatch.setattr(app_module.main_window_wiring_module, "wire_sam_commit_shortcuts", lambda *args: None)
@@ -448,6 +447,7 @@ def test_wire_application_initializes_extension_host(monkeypatch) -> None:
     extension_host = _FakeExtensionHost()
 
     app_module._wire_application(app, window, app_state, recent_projects, extension_host=extension_host)
+    _FakeAppServices.project_controller_factory = None
 
     assert len(extension_host.calls) == 1
     context = extension_host.calls[0]

@@ -3,7 +3,7 @@ from __future__ import annotations
 from PySide6.QtWidgets import QApplication, QComboBox, QGroupBox, QLabel, QLineEdit, QMainWindow, QRadioButton, QToolButton, QVBoxLayout, QWidget
 
 import visverity.ui.main_window.toolbar.toolbar_wiring as toolbar_module
-from visverity.state.app_state import AppState
+from visverity.state.app_state import app_state
 from visverity.ui.main_window.toolbar.toolbar_controller import ToolbarController
 
 
@@ -40,7 +40,6 @@ def test_sam_model_dropdown_rejection_rolls_back_and_does_not_emit_model_change(
     layout.addWidget(prompt_edit)
     window.setCentralWidget(group_box)
 
-    app_state = AppState()
     app_state.sam.sam_model = "SAM 2"
     toolbar_controller = ToolbarController(app_state)
     saved_models: list[str] = []
@@ -99,7 +98,6 @@ def test_sam3_prompt_field_enabled_for_sam3_display_name() -> None:
     layout.addWidget(prompt_edit)
     window.setCentralWidget(group_box)
 
-    app_state = AppState()
     app_state.sam.sam_model = "SAM3.1 (3.7 GB)"
     toolbar_controller = ToolbarController(app_state)
 
@@ -150,7 +148,6 @@ def test_sam_prompt_enter_updates_state_then_submits() -> None:
     layout.addWidget(prompt_edit)
     window.setCentralWidget(group_box)
 
-    app_state = AppState()
     app_state.sam.sam_model = "SAM3.1 (3.7 GB)"
     toolbar_controller = ToolbarController(app_state)
     submitted_prompts: list[tuple[str, str]] = []
@@ -208,7 +205,6 @@ def test_sam_controls_wire_without_point_label_container_widget() -> None:
     layout.addWidget(prompt_edit)
     window.setCentralWidget(group_box)
 
-    app_state = AppState()
     toolbar_controller = ToolbarController(app_state)
 
     toolbar_module._wire_sam_controls(
@@ -262,7 +258,6 @@ def test_sam3_forces_box_mode_and_disables_point_mode_button() -> None:
     layout.addWidget(prompt_edit)
     window.setCentralWidget(group_box)
 
-    app_state = AppState()
     app_state.sam.sam_model = "SAM3.1 (3.7 GB)"
     app_state.sam.sam_input_mode = "point"
     toolbar_controller = ToolbarController(app_state.tool)
@@ -315,7 +310,6 @@ def test_switching_from_sam3_to_sam2_reenables_point_mode_button() -> None:
     layout.addWidget(prompt_edit)
     window.setCentralWidget(group_box)
 
-    app_state = AppState()
     app_state.sam.sam_model = "SAM3.1 (3.7 GB)"
     app_state.sam.sam_input_mode = "box"
     toolbar_controller = ToolbarController(app_state.tool)

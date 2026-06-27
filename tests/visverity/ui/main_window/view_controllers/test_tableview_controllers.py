@@ -9,7 +9,7 @@ from PySide6.QtWidgets import QAbstractItemView, QMainWindow, QWidget
 
 import visverity.ui.main_window.view_controllers.category_tableview_controller as category_controller_module
 import visverity.ui.main_window.view_controllers.view_controllers_wiring as wiring_module
-from visverity.state.app_state import AppState
+from visverity.state.app_state import app_state
 from visverity.ui.main_window.view_controllers.annotation_tableview_controller import AnnotationTableViewController
 from visverity.ui.main_window.view_controllers.category_tableview_controller import CategoryTableViewController
 from visverity.ui.main_window.view_controllers.media_listview_controller import MediaListViewController
@@ -48,7 +48,6 @@ def test_media_listview_controller_sets_project_and_updates_selection_state() ->
         def get_index(self) -> _FakeIndex:
             return self._index
 
-    app_state = AppState()
     app_state.selection.selected_image_path = None
     controller = MediaListViewController()
 

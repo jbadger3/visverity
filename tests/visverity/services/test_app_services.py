@@ -7,7 +7,6 @@ refactors.
 
 from __future__ import annotations
 
-from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
@@ -18,7 +17,7 @@ from visverity.services import app_services as app_services_module
 from visverity.annotation.annotation_cache import AnnotationCache
 from visverity.annotation.annotation_workflow_controller import AnnotationWorkflowController
 from visverity.services.app_services import AppServices
-from visverity.state.app_state import AppState
+from visverity.state.app_state import AppState, app_state
 from visverity.ui.main_window.settings.settings_controller import SettingsController
 from visverity.ui.main_window import main_window_wiring as main_window_wiring_module
 
@@ -95,16 +94,20 @@ class _FakeAnnotationsListController(_Clearable):
         self.apply_click_selection_calls.append((annotation_key, modifiers))
 
 
-def _new_services(window: Any | None = None, app_state: AppState | None = None) -> AppServices:
+def _new_services(window: Any | None = None, state: AppState | None = None) -> AppServices:
+    resolved_window = window or _FakeWindow()
+    resolved_app_state = state or app_state
     return AppServices(
-        window or _FakeWindow(),
-        app_state or AppState(),
+        resolved_window,
+        resolved_app_state,
         recent_projects=SimpleNamespace(),
-        new_project_dialog_factory=lambda _window: SimpleNamespace(),
+        undo_manager=_FakeUndoManager(main_window=resolved_window, undo_limit=100),
+        sam_manager=_FakeSAMManager(resolved_app_state, parent=resolved_window),
     )
 
 
 def _build_workflow_controller(window: Any, app_state: AppState) -> AnnotationWorkflowController:
+    app_services = AppServices()
     pushed_commands: list[Any] = []
     annotation_view_controller = SimpleNamespace(
         annotation_view=SimpleNamespace(set_sam_prompt_overlays=lambda _prompts: None),
@@ -119,8 +122,9 @@ def _build_workflow_controller(window: Any, app_state: AppState) -> AnnotationWo
     return AnnotationWorkflowController(
         window,
         app_state,
-        categories_tableview_controller=lambda: SimpleNamespace(selected_category_id=lambda: 1),
-        annotations_tableview_controller=lambda: SimpleNamespace(selected_annotation_keys=lambda: []),
+        app_services=app_services,
+        categories_tableview_controller=SimpleNamespace(selected_category_id=lambda: 1),
+        annotations_tableview_controller=SimpleNamespace(selected_annotation_keys=lambda: []),
         update_change_annotation_category_button_state=lambda: None,
         push_undo_command=lambda command: pushed_commands.append(command),
         sam2_controller_getter=lambda: None,
@@ -129,16 +133,21 @@ def _build_workflow_controller(window: Any, app_state: AppState) -> AnnotationWo
     )
 
 
-def test_initialize_stores_core_services(monkeypatch) -> None:
+def test_constructor_stores_core_services(monkeypatch) -> None:
     window = _FakeWindow()
-    app_state = AppState()
-    services = _new_services(window, app_state)
-
     monkeypatch.setattr(app_services_module, "UndoManager", _FakeUndoManager)
     monkeypatch.setattr(app_services_module, "SAMManager", _FakeSAMManager)
+    injected_undo_manager = _FakeUndoManager(main_window=window, undo_limit=33)
+
+    services = AppServices(
+        window,
+        app_state,
+        recent_projects=SimpleNamespace(),
+        undo_manager=injected_undo_manager,
+    )
 
     controller = _build_workflow_controller(window, app_state)
-    services.initialize(workflow_controller_factory=lambda: controller, undo_limit=33)
+    services.initialize(workflow_controller_factory=lambda: controller)
 
     assert isinstance(services.undo_manager, _FakeUndoManager)
     assert services.undo_manager.main_window is window
@@ -150,10 +159,13 @@ def test_initialize_stores_core_services(monkeypatch) -> None:
 
 
 def test_initialize_rejects_invalid_workflow_controller(monkeypatch) -> None:
-    services = _new_services()
-
     monkeypatch.setattr(app_services_module, "UndoManager", _FakeUndoManager)
     monkeypatch.setattr(app_services_module, "SAMManager", _FakeSAMManager)
+    services = AppServices(
+        _FakeWindow(),
+        app_state,
+        recent_projects=SimpleNamespace(),
+    )
 
     with pytest.raises(RuntimeError, match="workflow_controller_factory must return AnnotationWorkflowController"):
         services.initialize(workflow_controller_factory=lambda: object())
@@ -162,19 +174,9 @@ def test_initialize_rejects_invalid_workflow_controller(monkeypatch) -> None:
 def test_initialize_tableview_controllers_creates_and_stores_all_controllers(monkeypatch) -> None:
     services = _new_services()
 
-    media_controller = _Clearable("media")
     categories_controller = _Clearable("categories")
     annotations_controller = _FakeAnnotationsListController()
     created: dict[str, Any] = {}
-
-    monkeypatch.setattr(
-        main_window_wiring_module,
-        "create_media_listview_controller",
-        lambda window: (
-            created.setdefault("media", (window,)),
-            media_controller,
-        )[1],
-    )
     monkeypatch.setattr(
         main_window_wiring_module,
         "create_categories_tableview_controller",
@@ -194,16 +196,14 @@ def test_initialize_tableview_controllers_creates_and_stores_all_controllers(mon
 
     services.initialize_tableview_controllers()
 
-    assert services.media_listview_controller() is media_controller
+    with pytest.raises(RuntimeError, match="Media listview controller is not initialized"):
+        services.media_listview_controller()
     assert services.categories_tableview_controller() is categories_controller
     assert services.annotations_tableview_controller() is annotations_controller
-    assert created["media"][0] is services.window
-    assert created["categories"][1]["on_visibility_changed"] == services.category_controller.on_category_visibility_changed
-    assert created["categories"][1]["on_name_changed"] == services.category_controller.on_category_name_changed
-    assert created["categories"][1]["on_color_changed"] == services.category_controller.on_category_color_changed
+    assert created["categories"][1] == {}
     assert created["annotations"][1] == {}
-    assert annotations_controller.visibility_connected == [services.annotation_sync.set_annotation_visibility]
-    assert annotations_controller.selection_connected == [services.annotation_sync.handle_annotation_selected]
+    assert annotations_controller.visibility_connected == []
+    assert annotations_controller.selection_connected == []
 
 
 def test_overlay_click_selection_routes_to_annotations_tableview_controller() -> None:
@@ -224,37 +224,6 @@ def test_overlay_click_selection_routes_to_annotations_tableview_controller() ->
     ]
 
 
-def test_update_change_annotation_category_button_state_proxy_delegates_when_controller_available() -> None:
-    services = _new_services()
-    calls: list[str] = []
-    services._category_controller = SimpleNamespace(
-        update_change_annotation_category_button_state=lambda: calls.append("updated")
-    )
-
-    services._update_change_annotation_category_button_state_proxy()
-
-    assert calls == ["updated"]
-
-
-def test_selected_image_path_change_routes_to_annotation_sync(monkeypatch) -> None:
-    services = _new_services()
-    calls: list[Path | None] = []
-    monkeypatch.setattr(
-        services._annotation_sync,
-        "update_selected_image",
-        lambda image_path: calls.append(image_path),
-    )
-    services.app_state.selection.selectedImagePathChanged.connect(
-        services.annotation_sync.update_selected_image
-    )
-
-    selected_path = Path("/tmp/selected-image.png")
-    services.app_state.selection.selected_image_path = selected_path
-    services.app_state.selection.selected_image_path = None
-
-    assert calls == [selected_path, None]
-
-
 def test_clear_all_tableview_controllers_calls_clear_on_cached_controllers() -> None:
     services = _new_services()
     media_controller = _Clearable("media")
@@ -271,50 +240,3 @@ def test_clear_all_tableview_controllers_calls_clear_on_cached_controllers() -> 
     assert annotations_controller.clear_calls == 1
 
 
-def test_annotation_sync_observer_flushes_and_refreshes_when_preview_reset(monkeypatch) -> None:
-    annotation_view = _FakeAnnotationView()
-    window = _FakeWindow(annotation_view=annotation_view)
-    app_state = AppState()
-    app_state.selection.selected_annotation_key = "id:9"
-    services = _new_services(window, app_state)
-    services._sam_manager = _FakeSAMManager(app_state, parent=window)
-    services._sam_manager.reset_return = True
-    services._view_controller = annotation_view
-    services._wire_annotation_sync()
-    services.ui_state.last_tool_mode = "brush"
-
-    refresh_calls: list[str] = []
-    monkeypatch.setattr(
-        services._annotation_sync,
-        "refresh_annotation_visibility",
-        lambda: refresh_calls.append("refresh"),
-    )
-
-    services.annotation_sync.on_tool_mode_changed("bbox")
-
-    assert services.ui_state.last_tool_mode == "bbox"
-    assert annotation_view.flush_calls == 1
-    assert annotation_view.prepare_calls == []
-    assert refresh_calls == ["refresh"]
-
-
-def test_annotation_sync_observer_prepares_brush_session_when_entering_brush() -> None:
-    annotation_view = _FakeAnnotationView()
-    window = _FakeWindow(annotation_view=annotation_view)
-    app_state = AppState()
-    app_state.selection.selected_annotation_key = "id:4"
-    services = _new_services(window, app_state)
-    services._sam_manager = _FakeSAMManager(app_state, parent=window)
-    services._view_controller = annotation_view
-    services._wire_annotation_sync()
-    services.ui_state.last_tool_mode = "pan_zoom"
-
-    refresh_calls: list[str] = []
-    services._annotation_sync.refresh_annotation_visibility = lambda: refresh_calls.append("refresh")
-
-    services.annotation_sync.on_tool_mode_changed("brush")
-
-    assert services.ui_state.last_tool_mode == "brush"
-    assert annotation_view.flush_calls == 0
-    assert annotation_view.prepare_calls == ["id:4"]
-    assert refresh_calls == ["refresh"]

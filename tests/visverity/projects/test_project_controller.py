@@ -5,8 +5,7 @@ from types import SimpleNamespace
 from typing import Any
 
 from visverity.projects.project_controller import ProjectController
-from visverity.state.app_state import AppState
-
+from visverity.state.app_state import AppState, app_state
 
 class _FakeSignal:
     def __init__(self) -> None:
@@ -99,7 +98,6 @@ class _FakeProject:
 
 
 def _build_services() -> tuple[Any, _FakeWindow, AppState, Any, Any, Any]:
-    app_state = AppState()
     window = _FakeWindow()
 
     media_controller = SimpleNamespace(

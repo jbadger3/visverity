@@ -7,14 +7,12 @@ from visverity.app_state import AppState
 
 
 def test_selected_tool_is_none_by_default() -> None:
-    app_state = AppState()
     controller = ToolbarController(app_state.tool)
 
     assert controller.selected_tool is None
 
 
 def test_select_tool_updates_selected_tool() -> None:
-    app_state = AppState()
     controller = ToolbarController(app_state.tool)
 
     controller.select_tool("brush")
@@ -23,7 +21,6 @@ def test_select_tool_updates_selected_tool() -> None:
 
 
 def test_select_tool_sets_selected_tool() -> None:
-    app_state = AppState()
     controller = ToolbarController(app_state.tool)
 
     controller.select_tool("brush")
@@ -32,7 +29,6 @@ def test_select_tool_sets_selected_tool() -> None:
 
 
 def test_select_tool_is_stable_when_tool_unchanged() -> None:
-    app_state = AppState()
     controller = ToolbarController(app_state.tool)
 
     controller.select_tool("brush")
@@ -42,7 +38,6 @@ def test_select_tool_is_stable_when_tool_unchanged() -> None:
 
 
 def test_mode_metadata_is_controller_owned() -> None:
-    app_state = AppState()
     controller = ToolbarController(app_state.tool)
 
     assert controller.mode_shortcuts["actionModeBrush"] == "B"
@@ -55,7 +50,6 @@ def test_tool_size_limits_are_controller_owned() -> None:
 
 
 def test_apply_eraser_size_updates_state_and_ui() -> None:
-    app_state = AppState()
     controller = ToolbarController(app_state.tool)
     state_emitted: list[int] = []
     app_state.tool.eraserSizeChanged.connect(state_emitted.append)
@@ -79,7 +73,6 @@ def test_apply_eraser_size_updates_state_and_ui() -> None:
 
 
 def test_apply_brush_size_updates_state_and_ui() -> None:
-    app_state = AppState()
     controller = ToolbarController(app_state.tool)
     state_emitted: list[int] = []
     app_state.tool.brushSizeChanged.connect(state_emitted.append)
@@ -103,7 +96,6 @@ def test_apply_brush_size_updates_state_and_ui() -> None:
 
 
 def test_apply_sam_model_updates_state_and_emits_when_accepted() -> None:
-    app_state = AppState()
     controller = ToolbarController(app_state.tool)
     app_state.sam.sam_model = "SAM 2"
     state_emitted: list[str] = []
@@ -122,7 +114,6 @@ def test_apply_sam_model_updates_state_and_emits_when_accepted() -> None:
 
 
 def test_apply_sam_model_rejects_and_preserves_existing_state() -> None:
-    app_state = AppState()
     controller = ToolbarController(app_state.tool)
     app_state.sam.sam_model = "SAM 2"
     state_emitted: list[str] = []
@@ -141,7 +132,6 @@ def test_apply_sam_model_rejects_and_preserves_existing_state() -> None:
 
 
 def test_apply_sam_input_mode_updates_state_view_and_emits() -> None:
-    app_state = AppState()
     controller = ToolbarController(app_state.tool)
     state_emitted: list[str] = []
     app_state.sam.inputModeChanged.connect(state_emitted.append)
@@ -156,7 +146,6 @@ def test_apply_sam_input_mode_updates_state_view_and_emits() -> None:
 
 
 def test_apply_sam_point_label_updates_state_view_and_emits() -> None:
-    app_state = AppState()
     controller = ToolbarController(app_state.tool)
     state_emitted: list[str] = []
     app_state.sam.pointLabelChanged.connect(state_emitted.append)
@@ -171,7 +160,6 @@ def test_apply_sam_point_label_updates_state_view_and_emits() -> None:
 
 
 def test_apply_sam_prompt_updates_state_and_emits() -> None:
-    app_state = AppState()
     controller = ToolbarController(app_state.tool)
     state_emitted: list[str] = []
     app_state.sam.promptChanged.connect(state_emitted.append)
@@ -186,7 +174,6 @@ def test_apply_sam_prompt_updates_state_and_emits() -> None:
 
 
 def test_initialize_default_mode_selects_given_action_name() -> None:
-    app_state = AppState()
     controller = ToolbarController(app_state.tool)
 
     controller.initialize_default_mode(
@@ -198,7 +185,6 @@ def test_initialize_default_mode_selects_given_action_name() -> None:
 
 
 def test_initialize_default_mode_keeps_pan_zoom_without_selected_action() -> None:
-    app_state = AppState()
     controller = ToolbarController(app_state.tool)
 
     controller.initialize_default_mode(

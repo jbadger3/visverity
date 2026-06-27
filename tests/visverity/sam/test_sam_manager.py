@@ -15,8 +15,7 @@ from visverity.sam.sam_manager import (
     _sam2_model_url,
     _sam2_onnx_path,
 )
-from visverity.state.app_state import AppState
-
+from visverity.state.app_state import app_state
 
 class _PromptAwareController:
     def __init__(self) -> None:
@@ -77,7 +76,6 @@ def test_coerce_sam_score_filters_invalid_values() -> None:
 
 
 def test_select_no_model_clears_runtime_selection() -> None:
-    app_state = AppState()
     app_state.sam.sam_model = "SAM2.1 Hiera Tiny (126 MB)"
     manager = SAMManager(app_state)
     manager._current_controller = SimpleNamespace(model=object())
@@ -90,7 +88,6 @@ def test_select_no_model_clears_runtime_selection() -> None:
 
 
 def test_is_model_already_loaded_validates_controller_and_paths(monkeypatch) -> None:
-    app_state = AppState()
     manager = SAMManager(app_state)
 
     model_spec = MODEL_REGISTRY[0]
@@ -104,7 +101,6 @@ def test_is_model_already_loaded_validates_controller_and_paths(monkeypatch) -> 
 
 
 def test_ensure_selected_model_ready_warns_when_no_model_selected(monkeypatch) -> None:
-    app_state = AppState()
     manager = SAMManager(app_state)
     app_state.sam.sam_model = SAM_MODEL_NO_SELECTION
 
@@ -122,7 +118,6 @@ def test_ensure_selected_model_ready_warns_when_no_model_selected(monkeypatch) -
 
 
 def test_select_model_hands_off_to_async_init_with_resolved_artifacts(monkeypatch) -> None:
-    app_state = AppState()
     manager = SAMManager(app_state)
 
     model_name = next(iter(SAM_MODELS_BY_DISPLAY_NAME.keys()))
@@ -169,7 +164,6 @@ def test_select_model_hands_off_to_async_init_with_resolved_artifacts(monkeypatc
 
 
 def test_select_model_aborts_when_required_onnx_files_unavailable(monkeypatch) -> None:
-    app_state = AppState()
     manager = SAMManager(app_state)
     model_name = next(iter(SAM_MODELS_BY_DISPLAY_NAME.keys()))
 
@@ -183,7 +177,6 @@ def test_select_model_aborts_when_required_onnx_files_unavailable(monkeypatch) -
 
 
 def test_build_controller_supports_sam3_without_data_companions(tmp_path) -> None:
-    app_state = AppState()
     manager = SAMManager(app_state)
 
     sam3_spec = next(spec for spec in MODEL_REGISTRY if spec.family == "sam3")
@@ -212,7 +205,6 @@ def test_build_controller_supports_sam3_without_data_companions(tmp_path) -> Non
 
 
 def test_submit_text_prompt_updates_controller_before_inference(monkeypatch, tmp_path) -> None:
-    app_state = AppState()
     image_path = tmp_path / "image.png"
     image_path.write_bytes(b"not-a-real-png")
     app_state.selection.selected_image_path = image_path
@@ -252,7 +244,6 @@ def test_submit_text_prompt_updates_controller_before_inference(monkeypatch, tmp
 
 
 def test_submit_text_prompt_runs_inference_without_geometric_prompts(monkeypatch, tmp_path) -> None:
-    app_state = AppState()
     image_path = tmp_path / "image.png"
     image_path.write_bytes(b"not-a-real-png")
     app_state.selection.selected_image_path = image_path
@@ -283,7 +274,6 @@ def test_submit_text_prompt_runs_inference_without_geometric_prompts(monkeypatch
 
 
 def test_submit_text_prompt_prefers_controller_owned_mask_extraction(monkeypatch, tmp_path) -> None:
-    app_state = AppState()
     image_path = tmp_path / "image.png"
     image_path.write_bytes(b"not-a-real-png")
     app_state.selection.selected_image_path = image_path
@@ -310,7 +300,6 @@ def test_submit_text_prompt_prefers_controller_owned_mask_extraction(monkeypatch
 
 
 def test_add_box_prompt_passes_current_ui_label_to_controller(monkeypatch, tmp_path) -> None:
-    app_state = AppState()
     image_path = tmp_path / "image.png"
     image_path.write_bytes(b"not-a-real-png")
     app_state.selection.selected_image_path = image_path
@@ -347,7 +336,6 @@ def test_select_model_tears_down_previous_controller(monkeypatch) -> None:
         def __init__(self) -> None:
             self.model = None
 
-    app_state = AppState()
     manager = SAMManager(app_state)
     old_controller = _TeardownController()
     manager._current_controller = old_controller
@@ -381,7 +369,6 @@ def test_shutdown_tears_down_current_controller() -> None:
         def teardown(self) -> None:
             self.teardown_calls += 1
 
-    app_state = AppState()
     manager = SAMManager(app_state)
     controller = _TeardownController()
     manager._current_controller = controller
