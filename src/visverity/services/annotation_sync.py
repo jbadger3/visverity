@@ -2,8 +2,7 @@ from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
-from pathlib import Path
-from typing import TYPE_CHECKING, Any, Callable
+from typing import Any, Callable
 
 from PySide6.QtCore import QObject, QTimer, Signal
 from PySide6.QtWidgets import QMainWindow
@@ -14,10 +13,6 @@ from visverity.annotation.annotation_cache import (
 from visverity.annotation.shared.transform_utils import build_annotation_render_cache_from_annotations
 from visverity.annotation.shared.annotation_identity import annotation_visibility_key
 from visverity.state.app_state import AppState
-from visverity.sam.sam_manager import SAMManager
-
-if TYPE_CHECKING:
-    from visverity.annotation.shared.annotation_view_controller import AnnotationViewController
 
 
 @dataclass(slots=True)
@@ -36,7 +31,7 @@ class _AnnotationCacheBridge(QObject):
 
 
 class AnnotationSyncService:
-    """Coordinates annotation visibility refresh and selected image updates."""
+    """Coordinates annotation visibility refresh and cache rebuild plumbing."""
 
     def __init__(
         self,
@@ -44,15 +39,10 @@ class AnnotationSyncService:
         window: QMainWindow,
         app_state: AppState,
         debug_trace: Callable[[str], None],
-        update_change_annotation_category_button_state: Callable[[], None] | None = None,
     ) -> None:
         self._window = window
         self._app_state = app_state
-        self._annotation_workflow_controller: Any | None = None
-        self._annotation_view_controller: AnnotationViewController | None = None
-        self._runtime_sam2_controller: Any | None = None
-        self._sam_manager: SAMManager | None = None
-        self._update_change_annotation_category_button_state = update_change_annotation_category_button_state
+        self._render_annotation_visibility_callback: Callable[[], None] | None = None
         self._debug_trace = debug_trace
         self._state = UIRuntimeState()
         self._annotation_cache = AnnotationCache()
@@ -60,15 +50,9 @@ class AnnotationSyncService:
     def wire_runtime(
         self,
         *,
-        workflow_controller: Any | None,
-        sam_manager: SAMManager | None,
-        view_controller: AnnotationViewController | None = None,
-        runtime_sam2_controller: Any | None = None,
+        render_annotation_visibility: Callable[[], None] | None,
     ) -> None:
-        self._annotation_workflow_controller = workflow_controller
-        self._sam_manager = sam_manager
-        self._annotation_view_controller = view_controller
-        self._runtime_sam2_controller = runtime_sam2_controller
+        self._render_annotation_visibility_callback = render_annotation_visibility
 
     @property
     def state(self) -> UIRuntimeState:
@@ -82,9 +66,10 @@ class AnnotationSyncService:
         self._annotation_cache.clear()
 
     def _ensure_annotation_cache_bridge(self) -> _AnnotationCacheBridge:
-        from visverity.services.app_services import app_runtime
+        from visverity.services.app_services import AppServices
 
-        runtime_cache = app_runtime(self._window).cache
+        app_services = AppServices()
+        runtime_cache = app_services.runtime.cache
         if isinstance(runtime_cache.bridge, _AnnotationCacheBridge):
             return runtime_cache.bridge
 
@@ -92,9 +77,9 @@ class AnnotationSyncService:
         return runtime_cache.bridge
 
     def _ensure_annotation_cache_executor(self) -> ThreadPoolExecutor:
-        from visverity.services.app_services import app_runtime
+        from visverity.services.app_services import AppServices
 
-        runtime_cache = app_runtime(self._window).cache
+        runtime_cache = AppServices().runtime.cache
         if isinstance(runtime_cache.executor, ThreadPoolExecutor):
             return runtime_cache.executor
 
@@ -102,9 +87,9 @@ class AnnotationSyncService:
         return runtime_cache.executor
 
     def queue_annotation_render_cache_rebuild(self) -> None:
-        from visverity.services.app_services import app_runtime
+        from visverity.services.app_services import AppServices
 
-        runtime_cache = app_runtime(self._window).cache
+        runtime_cache = AppServices().runtime.cache
         runtime_cache.request_id += 1
 
         annotations = [
@@ -140,9 +125,9 @@ class AnnotationSyncService:
         entries: object,
         index_map: object,
     ) -> None:
-        from visverity.services.app_services import app_runtime
+        from visverity.services.app_services import AppServices
 
-        runtime_cache = app_runtime(self._window).cache
+        runtime_cache = AppServices().runtime.cache
         if request_id != runtime_cache.request_id:
             return
         if not isinstance(entries, list) or not isinstance(index_map, dict):
@@ -152,36 +137,15 @@ class AnnotationSyncService:
         self.refresh_annotation_visibility()
 
     def shutdown_annotation_cache_executor(self) -> None:
-        from visverity.services.app_services import app_runtime
+        from visverity.services.app_services import AppServices
 
-        runtime_cache = app_runtime(self._window).cache
+        runtime_cache = AppServices().runtime.cache
         if isinstance(runtime_cache.executor, ThreadPoolExecutor):
             try:
                 runtime_cache.executor.shutdown(wait=False, cancel_futures=True)
             except Exception:
                 pass
             runtime_cache.executor = None
-
-    def on_tool_mode_changed(self, mode_name: str) -> None:
-        """Handle tool mode transitions that affect brush sessions and SAM preview."""
-        previous_mode = self._state.last_tool_mode
-        self._state.last_tool_mode = mode_name
-
-        view_controller = self._annotation_view_controller
-        if view_controller is not None:
-            if previous_mode == "brush" and mode_name not in {"brush", "pan_zoom"}:
-                view_controller.flush_brush_session()
-            elif mode_name == "brush":
-                view_controller.prepare_brush_session(
-                    self._app_state.selection.selected_annotation_key
-                )
-
-        if mode_name not in {"sam", "pan_zoom"}:
-            sam_manager = self._sam_manager
-            if sam_manager is not None:
-                sam_manager.reset_pending_preview()
-
-        self.refresh_annotation_visibility()
 
     def set_annotation_visibility(self, annotation_key: str, visible: bool) -> None:
         annotation_visibility = self._app_state.project.annotation_visibility or {}
@@ -202,50 +166,6 @@ class AnnotationSyncService:
         self._app_state.project.annotation_visibility = annotation_visibility
         self.refresh_annotation_visibility()
 
-    def handle_annotation_selected(self, annotation_key: str | None) -> None:
-        self._debug_trace(
-            "_on_annotation_selected start "
-            f"previous={self._app_state.selection.selected_annotation_key!s} incoming={annotation_key!s}"
-        )
-        previous_key = self._app_state.selection.selected_annotation_key
-        if previous_key == annotation_key:
-            self._debug_trace("_on_annotation_selected no-op (selection unchanged)")
-            callback = self._update_change_annotation_category_button_state
-            if callback is not None:
-                callback()
-            self._debug_trace("_on_annotation_selected end")
-            return
-
-        annotation_view_controller = self._annotation_view_controller
-        if annotation_view_controller is not None:
-            if (
-                self._app_state.tool.current_tool_mode == "brush"
-                and annotation_view_controller.is_brush_drag_active()
-            ):
-                self._debug_trace("_on_annotation_selected skipping brush flush during active brush drag")
-            else:
-                self._debug_trace("_on_annotation_selected flushing brush session due to selection change")
-                annotation_view_controller.flush_brush_session()
-
-        self._app_state.selection.selected_annotation_key = annotation_key
-        self.refresh_annotation_visibility()
-        self._debug_trace(
-            "_on_annotation_selected applied state "
-            f"selected_annotation={self._app_state.selection.selected_annotation_key!s}"
-        )
-
-        if (
-            annotation_view_controller is not None
-            and self._app_state.tool.current_tool_mode == "brush"
-        ):
-            self._debug_trace("_on_annotation_selected preparing brush session")
-            annotation_view_controller.prepare_brush_session(annotation_key)
-
-        callback = self._update_change_annotation_category_button_state
-        if callback is not None:
-            callback()
-        self._debug_trace("_on_annotation_selected end")
-
     def refresh_annotation_visibility(self) -> None:
         if self._state.refresh_annotation_visibility_in_progress:
             self._debug_trace(
@@ -262,10 +182,10 @@ class AnnotationSyncService:
             f"selected_annotation={self._app_state.selection.selected_annotation_key!s}"
         )
         try:
-            workflow_controller = self._annotation_workflow_controller
-            if workflow_controller is None:
-                raise RuntimeError("Annotation workflow controller must be initialized before refreshing visibility")
-            workflow_controller.render_annotation_visibility()
+            callback = self._render_annotation_visibility_callback
+            if callback is None:
+                raise RuntimeError("Annotation render callback must be initialized before refreshing visibility")
+            callback()
         finally:
             self._state.refresh_annotation_visibility_in_progress = False
             self._debug_trace("_refresh_annotation_visibility end")
@@ -277,60 +197,3 @@ class AnnotationSyncService:
             self._state.refresh_annotation_visibility_pending = False
             QTimer.singleShot(0, self.refresh_annotation_visibility)
 
-    def update_selected_image(self, image_path: Path | None) -> None:
-        self._debug_trace(
-            f"_update_selected_image requested image_path={image_path!s} "
-            f"prev_selected={self._app_state.selection.selected_image_path!s}"
-        )
-        generation = self._state.image_update_generation + 1
-        self._state.image_update_generation = generation
-        self._debug_trace(f"_update_selected_image queued generation={generation}")
-
-        def _apply_selected_image_update(
-            expected_generation: int = generation,
-            selected_path: Path | None = image_path,
-        ) -> None:
-            current_generation = self._state.image_update_generation
-            if current_generation != expected_generation:
-                self._debug_trace(
-                    "_apply_selected_image_update skipped stale "
-                    f"expected={expected_generation} current={current_generation}"
-                )
-                return
-
-            self._debug_trace(
-                "_apply_selected_image_update start "
-                f"generation={expected_generation} selected_path={selected_path!s}"
-            )
-            view_controller = self._annotation_view_controller
-            if view_controller is not None:
-                self._debug_trace(
-                    "_apply_selected_image_update flushing brush session"
-                )
-                view_controller.flush_brush_session()
-
-            workflow_controller = self._annotation_workflow_controller
-            if workflow_controller is None:
-                raise RuntimeError("Annotation workflow controller must be initialized before image updates")
-
-            self._debug_trace(
-                "_apply_selected_image_update calling workflow controller update_selected_image"
-            )
-            workflow_controller.update_selected_image(
-                selected_path,
-                refresh_annotation_visibility=self.refresh_annotation_visibility,
-                queue_render_cache_rebuild=self.queue_annotation_render_cache_rebuild,
-            )
-            self._debug_trace(
-                "_apply_selected_image_update finished workflow controller update_selected_image"
-            )
-
-            controller = self._runtime_sam2_controller
-            clear_prompts = getattr(controller, "clear_prompts", None)
-            if callable(clear_prompts):
-                self._debug_trace("_apply_selected_image_update clearing SAM prompts")
-                clear_prompts()
-
-            self._debug_trace("_apply_selected_image_update done")
-
-        QTimer.singleShot(0, _apply_selected_image_update)

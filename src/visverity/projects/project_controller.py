@@ -4,17 +4,22 @@ from pathlib import Path
 
 from PySide6.QtGui import QAction
 from PySide6.QtWidgets import QApplication, QDialog, QFileDialog, QMainWindow, QMenu, QMessageBox
+from PySide6.QtCore import QObject, Signal
 
 from visverity.services.app_services import AppServices
 from visverity.exporters.export_wizard import run_export_wizard
 from visverity.projects.project import Project
 from visverity.projects.recent_projects_controller import RecentProjectsController
+from visverity.ui.dialogs import NewProjectDialog
 
 
-class ProjectController:
+
+class ProjectController(QObject):
+    activeProjectChanged = Signal(object) # Project | None
     """Coordinates project lifecycle actions for the main window."""
 
     def __init__(self, services: AppServices) -> None:
+        super().__init__()
         self._services = services
 
     @property
@@ -35,8 +40,7 @@ class ProjectController:
         services.annotation_sync.clear_annotation_render_cache()
         app_state.project.is_dirty = False
         services.render_selected_image(None)
-        services.category_controller.set_categories_in_state(project.categories)
-        services.annotations_tableview_controller().clear()
+        
 
         index = project.get_index()
         counts = index.counts_by_status()
@@ -51,9 +55,7 @@ class ProjectController:
             ),
             7000,
         )
-
-        services.media_listview_controller().set_project(project)
-        services.refresh_category_hotkeys()
+        self.activeProjectChanged.emit(project)
 
     def populate_open_recent_menu(self, menu: QMenu) -> None:
         recent_projects = self._services.recent_projects
@@ -134,7 +136,7 @@ class ProjectController:
         services = self._services
         window = services.window
         recent_projects = services.recent_projects
-        dialog = services.new_project_dialog_factory(window)
+        dialog = NewProjectDialog(window)
         if dialog.exec() != QDialog.DialogCode.Accepted:
             return
 
@@ -173,13 +175,10 @@ class ProjectController:
 
         # Clearing selection drives image/sam cleanup through state signal orchestration.
         app_state.selection.selected_image_path = None
-        services.category_controller.set_categories_in_state([])
-        services.annotations_tableview_controller().clear()
-        services.media_listview_controller().clear()
         app_state.project.is_dirty = False
 
         services.undo_manager.clear()
-
+        self.activeProjectChanged.emit(None)
         window.setWindowTitle("VisVerity")
         window.statusBar().showMessage(f"Closed project: {closed_project_path}", 5000)
 
@@ -221,8 +220,3 @@ class ProjectController:
                     job_registry=services.job_registry,
                 )
             )
-
-
-def wire_actions(services: AppServices, app: QApplication) -> None:
-    """Compatibility wrapper while call sites migrate to ProjectController."""
-    ProjectController(services).wire_actions(app)

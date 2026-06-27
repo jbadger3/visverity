@@ -20,9 +20,8 @@ from PySide6.QtCore import QObject, Signal
 from visverity.importers.coco import CocoImportWorker
 from visverity.importers.import_controller import run_import_worker
 from visverity.importers.raw import RawImportWorker
-from visverity.services.app_services import AppServices
-from visverity.state.app_state import AppState
-
+from visverity.services.runtime_jobs import JobRegistry
+from visverity.state.app_state import app_state
 
 class ImportWizardDialog(QDialog):
     """Choose what kind of data source to import into the current project."""
@@ -99,24 +98,26 @@ class DirectorySelectionDialog(QDialog):
     def selected_directory(self) -> str:
         return self._selected_directory
 
-    def should_copy_images(self) -> bool:
-        return self._copy_checkbox.isChecked() if self._copy_checkbox else False
-
 class ImportWizard(QObject):
     importCompleted = Signal(object)
+    importFailed = Signal(str)
     
     def __init__(
         self,
         window: QMainWindow,
+        job_registry: JobRegistry,
     ) -> None:
         super().__init__()
         self._window = window
-        self._job_registry = AppServices().job_registry
+        self._job_registry = job_registry
         self._import_type = None
 
     def on_job_completed(self, payload: dict[str, Any]) -> None:
         payload["import_type"] = self._import_type
         self.importCompleted.emit(payload)
+
+    def on_job_failed(self, message: str) -> None:
+        self.importFailed.emit(message)
 
     def run_import_wizard(self) -> None:
         dialog = ImportWizardDialog(self._window)
@@ -132,7 +133,7 @@ class ImportWizard(QObject):
 
     def _import_raw_images(self, copy_images: bool,) -> None:
         self._import_type = "raw_images"
-        project = AppState().project.current_project
+        project = app_state.project.current_project
         if project is None:
             QMessageBox.information(self._window, "Import", "Open or create a project first.")
             return
@@ -157,12 +158,13 @@ class ImportWizard(QObject):
             self._job_registry,
             worker,
             self.on_job_completed,
+            self.on_job_failed,
         )
 
 
     def _import_coco_dataset(self, copy_images: bool) -> None:
         self._import_type = "coco"
-        project = AppState().project.current_project
+        project = app_state.project.current_project
         if project is None:
             QMessageBox.information(self._window, "Import", "Open or create a project first.")
             return
@@ -197,5 +199,6 @@ class ImportWizard(QObject):
             self._window,
             self._job_registry,
             worker,
-            self.on_job_completed    
+            self.on_job_completed,
+            self.on_job_failed,
         )

@@ -2,22 +2,10 @@ from __future__ import annotations
 
 from typing import Any, Callable
 
-from PySide6.QtCore import QObject, QThread, Slot, Qt
-from PySide6.QtWidgets import QMainWindow, QMessageBox, QProgressDialog
+from PySide6.QtWidgets import QMainWindow, QMessageBox
 
-from visverity.services.runtime_jobs import JobRegistry, WorkerRunner
+from visverity.services.runtime_jobs import JobRegistry, run_tracked_worker_with_progress
 from visverity.exporters.base import ExportWorkerBase
-
-
-def _track_export_runner(job_registry: JobRegistry, runner: WorkerRunner) -> None:
-    job_registry.active_export_runners.append(runner)
-
-
-def _untrack_export_runner(job_registry: JobRegistry, runner: WorkerRunner) -> None:
-    active = job_registry.active_export_runners
-    if runner in active:
-        active.remove(runner)
-
 
 def run_export_worker(
     window: QMainWindow,
@@ -25,78 +13,16 @@ def run_export_worker(
     worker: ExportWorkerBase,
     on_finished: Callable[[dict[str, Any]], None],
 ) -> None:
-    thread = QThread(window)
-    worker.moveToThread(thread)
+    def on_failed(message: str) -> None:
+        QMessageBox.critical(window, "Export", message)
 
-    progress_dialog = QProgressDialog("Preparing export...", "Cancel", 0, 0, window)
-    progress_dialog.setWindowTitle("Export")
-    progress_dialog.setWindowModality(Qt.WindowModality.WindowModal)
-    progress_dialog.setAutoClose(False)
-    progress_dialog.setAutoReset(False)
-    progress_dialog.setMinimumDuration(0)
-    progress_dialog.setValue(0)
-
-    runner = WorkerRunner(
-        thread=thread,
+    run_tracked_worker_with_progress(
+        window=window,
+        active_runners=job_registry.active_export_runners,
         worker=worker,
-        progress_dialog=progress_dialog,
+        on_finished=on_finished,
+        on_failed=on_failed,
+        title="Export",
+        preparing_message="Preparing export...",
+        canceling_message="Canceling export...",
     )
-    _track_export_runner(job_registry, runner)
-
-    state = {"done": False, "cancel_requested": False}
-
-    class _ExportUiBridge(QObject):
-        @Slot(int, int, str)
-        def on_progress(self, value: int, total: int, message: str) -> None:
-            if state["cancel_requested"]:
-                progress_dialog.setLabelText("Canceling export...")
-                return
-            if total > 0:
-                if progress_dialog.maximum() != total:
-                    progress_dialog.setRange(0, total)
-                progress_dialog.setValue(max(0, min(value, total)))
-            else:
-                progress_dialog.setRange(0, 0)
-            progress_dialog.setLabelText(message)
-
-        @Slot()
-        def on_cancel_requested(self) -> None:
-            state["cancel_requested"] = True
-            progress_dialog.setLabelText("Canceling export...")
-            progress_dialog.setCancelButtonText("Canceling...")
-            worker.request_cancel()
-
-        @Slot(str)
-        def on_failed(self, message: str) -> None:
-            cleanup()
-            QMessageBox.critical(window, "Export", message)
-
-        @Slot(dict)
-        def on_worker_finished(self, payload: dict[str, Any]) -> None:
-            cleanup()
-            on_finished(payload)
-
-    bridge = _ExportUiBridge(window)
-
-    def cleanup() -> None:
-        if state["done"]:
-            return
-        state["done"] = True
-        progress_dialog.close()
-        thread.quit()
-        progress_dialog.deleteLater()
-
-    def on_thread_finished() -> None:
-        _untrack_export_runner(job_registry, runner)
-        worker.deleteLater()
-        thread.deleteLater()
-
-    thread.started.connect(worker.run)  # type: ignore[attr-defined]
-    thread.finished.connect(on_thread_finished)
-    progress_dialog.canceled.connect(bridge.on_cancel_requested)
-    worker.progress.connect(bridge.on_progress)
-    worker.failed.connect(bridge.on_failed)
-    worker.finished.connect(bridge.on_worker_finished)
-
-    thread.start()
-    progress_dialog.show()

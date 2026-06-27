@@ -1,8 +1,9 @@
 from __future__ import annotations
 
-from typing import Any, Callable
+from typing import Any, TYPE_CHECKING
 
 from PySide6.QtWidgets import QInputDialog, QMainWindow, QMessageBox, QPushButton, QTableView
+from PySide6.QtCore import QObject
 
 from visverity.annotation.shared.category_colors import normalize_category_color
 from visverity.annotation.shared.category_helpers import category_id_value
@@ -10,35 +11,40 @@ from visverity.state.app_state import AppState
 from visverity.services.undo.undo_commands import AddCategoryCommand, RemoveCategoryCommand
 from visverity.ui.main_window.view_controllers.category_tableview_controller import CategoryTableViewController
 
-class CategoryController:
+if TYPE_CHECKING:
+    from visverity.services.app_services import AppServices
+
+class CategoryController(QObject):
     """Owns category state/view interactions for the categories panel."""
 
     def __init__(
         self,
         window: QMainWindow,
         app_state: AppState,
+        app_services: AppServices | None = None,
         *,
-        categories_tableview_controller: CategoryTableViewController,
+        category_tableview_controller: CategoryTableViewController,
         add_button: QPushButton | None = None,
         remove_button: QPushButton | None = None,
         change_annotation_category_button: QPushButton | None = None,
-        refresh_annotation_visibility: Callable[[], None] | None = None,
-        refresh_category_hotkeys: Callable[[], None] | None = None,
-        push_undo_command: Callable[[Any], None] | None = None,
     ) -> None:
+        super().__init__(window)
         self._window = window
         self._app_state = app_state
-        self._categories_tableview_controller = categories_tableview_controller
-        self._categories_tableview_controller.categoryNameChanged.connect(self.on_category_name_changed)
-        self._categories_tableview_controller.categoryColorChanged.connect(self.on_category_color_changed)
-        self._categories_tableview_controller.categoryVisibilityChanged.connect(self.on_category_visibility_changed)
+        self._app_services = app_services
+        self._category_tableview_controller = category_tableview_controller
+        self._category_tableview_controller.categoryNameChanged.connect(self.on_category_name_changed)
+        self._category_tableview_controller.categoryColorChanged.connect(self.on_category_color_changed)
+        self._category_tableview_controller.categoryVisibilityChanged.connect(self.on_category_visibility_changed)
         self._add_button = add_button
         self._remove_button = remove_button
         self._change_annotation_category_button = change_annotation_category_button
-        self._refresh_annotation_visibility = refresh_annotation_visibility
-        self._refresh_category_hotkeys = refresh_category_hotkeys
-        self._push_undo_command = push_undo_command
 
+        self._app_state.selection.selectedAnnotationKeyChanged.connect(self.update_change_annotation_category_button_state)
+
+    def set_services(self, app_services: AppServices) -> None:
+        self._app_services = app_services
+    
     def bind_buttons(
         self,
         *,
@@ -50,21 +56,17 @@ class CategoryController:
         self._remove_button = remove_button
         self._change_annotation_category_button = change_annotation_category_button
 
-    def _refresh_annotation_visibility_if_available(self) -> None:
-        callback = self._refresh_annotation_visibility
-        if callback is not None:
-            callback()
-
-    def _refresh_category_hotkeys_if_available(self) -> None:
-        callback = self._refresh_category_hotkeys
-        if callback is not None:
-            callback()
+    def _require_services(self) -> AppServices:
+        app_services = self._app_services
+        if app_services is None:
+            raise RuntimeError("App services are not bound on CategoryController")
+        return app_services
 
     def _push_undo_command_or_raise(self, command: Any) -> None:
-        callback = self._push_undo_command
-        if callback is None:
-            raise RuntimeError("Undo manager callback is not available on CategoryController")
-        callback(command)
+        self._require_services().undo_manager.push_command(command)
+
+    def _refresh_annotation_visibility(self) -> None:
+        self._require_services().refresh_annotation_visibility()
 
     def set_categories_in_state(self, categories: list[dict[str, Any]]) -> None:
         existing_visibility = self._app_state.project.category_visibility or {}
@@ -101,20 +103,19 @@ class CategoryController:
             project.categories = [dict(category) for category in normalized_categories]
             project.save_metadata()
 
-        self._categories_tableview_controller.set_categories(
+        self._category_tableview_controller.set_categories(
             normalized_categories,
             visibility,
             colors,
         )
         self.update_remove_category_button_state()
-        self._refresh_category_hotkeys_if_available()
-        self._refresh_annotation_visibility_if_available()
+        self._refresh_annotation_visibility()
 
     def on_category_visibility_changed(self, category_id: int, visible: bool) -> None:
         visibility = self._app_state.project.category_visibility or {}
         visibility[category_id] = visible
         self._app_state.project.category_visibility = visibility
-        self._refresh_annotation_visibility_if_available()
+        self._refresh_annotation_visibility()
 
     def on_category_color_changed(self, category_id: int, color_hex: str) -> None:
         color_map = self._app_state.project.category_colors or {}
@@ -133,7 +134,7 @@ class CategoryController:
                     category["id"] = category_id
                     category["color"] = color_hex
             project.save_metadata()
-        self._refresh_annotation_visibility_if_available()
+        self._refresh_annotation_visibility()
 
     def on_category_name_changed(self, category_id: int, name: str) -> None:
         categories = self._app_state.project.categories or []
@@ -148,7 +149,7 @@ class CategoryController:
                     category["id"] = category_id
                     category["name"] = name
             project.save_metadata()
-        self._refresh_annotation_visibility_if_available()
+        self._refresh_annotation_visibility()
 
     def add_category(self) -> None:
         project = self._app_state.project.current_project
@@ -185,7 +186,7 @@ class CategoryController:
             QMessageBox.information(self._window, "Categories", "Open or create a project first.")
             return
 
-        selected_id = self._categories_tableview_controller.selected_category_id()
+        selected_id = self._category_tableview_controller.selected_category_id()
         if selected_id is None:
             QMessageBox.information(self._window, "Categories", "Select a category to remove.")
             return
@@ -201,10 +202,13 @@ class CategoryController:
         if self._remove_button is None:
             return
 
-        selected_id = self._categories_tableview_controller.selected_category_id()
+        selected_id = self._category_tableview_controller.selected_category_id()
         self._remove_button.setEnabled(selected_id is not None)
 
     def update_change_annotation_category_button_state(self) -> None:
+        """
+        Updates the enabled state of the 'Change Category' button based on whether an annotation is selected."
+        """
         button = self._change_annotation_category_button
         if button is None:
             return
