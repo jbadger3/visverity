@@ -34,6 +34,7 @@ def wire_annotation_buttons(
     window: QMainWindow,
     services: AppServices,
     workflow_controller: AnnotationWorkflowController,
+    update_change_annotation_category_button_state: Callable[[], None] | None = None,
 ) -> None:
     show_all_button = window.findChild(QPushButton, "showAllAnnotationsButton")
     if show_all_button is not None:
@@ -47,7 +48,8 @@ def wire_annotation_buttons(
     if change_category_button is not None:
         change_category_button.clicked.connect(workflow_controller.change_selected_annotation_category)
 
-    services.category_controller.update_change_annotation_category_button_state()
+    if update_change_annotation_category_button_state is not None:
+        update_change_annotation_category_button_state()
 
 
 def wire_sam_review_widgets_visibility(
@@ -57,6 +59,8 @@ def wire_sam_review_widgets_visibility(
     sam_dock_widget = window.findChild(QDockWidget, "samDockWidget")
     sam_group_box = window.findChild(QGroupBox, "samGroupBox")
     sam_table = window.findChild(QTableView, "samTableView")
+    if sam_table is None:
+        sam_table = window.findChild(QTableView, "samTableViewController")
     accept_button = window.findChild(QPushButton, "acceptSamPushButton")
     select_all_button = window.findChild(QPushButton, "selectAllSamPushButton")
     deselect_all_button = window.findChild(QPushButton, "deselectAllSamPushButton")
@@ -111,6 +115,8 @@ def wire_sam_review_table(
     workflow_controller: AnnotationWorkflowController,
 ) -> None:
     sam_table = window.findChild(QTableView, "samTableView")
+    if sam_table is None:
+        sam_table = window.findChild(QTableView, "samTableViewController")
     accept_button = window.findChild(QPushButton, "acceptSamPushButton")
     select_all_button = window.findChild(QPushButton, "selectAllSamPushButton")
     deselect_all_button = window.findChild(QPushButton, "deselectAllSamPushButton")

@@ -22,20 +22,17 @@ from visverity.extensions import (
     ExtensionHost,
     QtUIExtensionAPI,
 )
-from visverity.projects.project_controller import ProjectController
 from visverity.sam import SAMManager, SAM_MODEL_OPTIONS
 from visverity.ui.main_window.annotation_view.annotation_view import AnnotationView
-from visverity.ui.dialogs import NewProjectDialog
 from visverity.ui.main_window.settings import settings_wiring as settings_module
 from visverity.ui.main_window.toolbar.toolbar_controller import ToolbarController
 from visverity.ui.main_window.toolbar import toolbar_wiring as main_window_toolbar_module
 from visverity.ui.main_window import main_window_wiring as main_window_wiring_module
 from visverity.projects.recent_projects_controller import RecentProjectsController
 import visverity.resources.resources_rc  # noqa: F401  registers bundled Qt resources
-from visverity.state.app_state import AppState
+from visverity.state.app_state import AppState, app_state
 from visverity.app_support.debug_trace import configure_from_argv, is_enabled as is_debug_trace_enabled
 from visverity.ui.main_window.category_hotkeys.category_hotkeys_wiring import (
-    refresh_category_hotkeys,
     wire_category_hotkeys,
 )
 from visverity.ui.main_window.main_window_controller import MainWindowController
@@ -59,24 +56,21 @@ def _create_services(
     app_state: AppState,
     recent_projects: RecentProjectsController,
 ) -> AppServices:
-    
+    del app
+
     services = AppServices(
         window,
         app_state,
         recent_projects=recent_projects,
-        new_project_dialog_factory=NewProjectDialog,
     )
     services.set_utility_functions(
         debug_trace=_debug_trace,
-        refresh_category_hotkeys=partial(refresh_category_hotkeys, window),
     )
-    app.setProperty("app_services", services)
-    services.initialize_tableview_controllers()
     return services
 
 
 def _initialize_services(
-    window: QMainWindow,
+    window: MainWindowController,
     app_state: AppState,
     services: AppServices,
     annotation_view_controller: AnnotationViewController,
@@ -87,11 +81,12 @@ def _initialize_services(
         workflow_controller_factory=lambda: AnnotationWorkflowController(
             window,
             app_state,
-            categories_tableview_controller=services.categories_tableview_controller,
-            annotations_tableview_controller=services.annotations_tableview_controller,
-            update_change_annotation_category_button_state=services.category_controller.update_change_annotation_category_button_state,
+            app_services=services,
+            categories_tableview_controller=window.categories_tableview_controller,
+            annotations_tableview_controller=window.annotations_tableview_controller,
+            update_change_annotation_category_button_state=window.category_controller.update_change_annotation_category_button_state,
             push_undo_command=lambda command: services.undo_manager.push_command(command),
-            sam2_controller_getter=lambda: services.runtime.sam2_controller,
+            sam2_controller_getter=lambda: services.runtime.sam_controller,
             annotation_sync_service=services.annotation_sync,
             annotation_view_controller=annotation_view_controller,
             annotation_io_controller=annotation_io_controller,
@@ -108,13 +103,7 @@ def _wire_main_window_actions(
     annotation_workflow_controller: AnnotationWorkflowController,
     sam_manager: SAMManager,
 ) -> None:
-    services.category_controller.bind_buttons(
-        add_button=window.findChild(QPushButton, "addCategoryButton"),
-        remove_button=window.findChild(QPushButton, "removeCategoryButton"),
-        change_annotation_category_button=window.findChild(QPushButton, "changeAnnotationCategoryButton"),
-    )
-    services.clear_all_tableview_controllers()
-    ProjectController(services).wire_actions(app)
+    services.project_controller.wire_actions(app)
     main_window_toolbar_module.wire(
         window,
         app_state,
@@ -136,17 +125,23 @@ def _wire_main_window_actions(
     )
     main_window_wiring_module.wire_sam_commit_shortcuts(window, annotation_workflow_controller)
     main_window_wiring_module.wire_annotation_delete_shortcuts(window, annotation_workflow_controller)
-    main_window_wiring_module.wire_annotation_buttons(window, services, annotation_workflow_controller)
-    services.category_controller.wire_category_buttons()
+    main_window_wiring_module.wire_annotation_buttons(
+        window,
+        services,
+        annotation_workflow_controller,
+        update_change_annotation_category_button_state=window.category_controller.update_change_annotation_category_button_state,
+    )
+    window.category_controller.wire_category_buttons()
     wire_category_hotkeys(
         app,
         window,
         app_state,
-        services.categories_tableview_controller,
+        lambda: window.categories_tableview_controller,
     )
 
 
 def _wire_annotation_view(
+    window: MainWindowController,
     app_state: AppState,
     services: AppServices,
     view_controller: AnnotationViewController,
@@ -160,6 +155,7 @@ def _wire_annotation_view(
         if sam_manager.reset_pending_preview():
             services.refresh_annotation_visibility()
 
+    #? setting inital state after loading from settings?
     view_controller.set_brush_size(app_state.tool.brush_size_px)
     view_controller.set_eraser_size(app_state.tool.eraser_size_px)
     view_controller.set_sam_input_mode(app_state.sam.sam_input_mode)
@@ -178,7 +174,7 @@ def _wire_annotation_view(
     )
     view_controller.request_add_bbox.connect(annotation_workflow_controller.on_request_add_bbox)
     view_controller.request_add_polygon.connect(annotation_workflow_controller.on_request_add_polygon)
-    view_controller.request_overlay_selected.connect(services.on_overlay_annotation_clicked)
+    view_controller.request_overlay_selected.connect(window.on_overlay_annotation_clicked)
     view_controller.request_update_bbox_geometry.connect(annotation_workflow_controller.on_request_update_bbox_geometry)
     view_controller.request_update_polygon_geometry.connect(annotation_workflow_controller.on_request_update_polygon_geometry)
     view_controller.request_add_sam_point.connect(annotation_workflow_controller.on_request_add_sam_point)
@@ -196,11 +192,6 @@ def _wire_annotation_view(
         on_request_commit_sam=annotation_workflow_controller.commit_sam_preview_annotations,
     )
 
-
-def _wire_state_orchestration(app_state: AppState, services: AppServices) -> None:
-    app_state.selection.selectedImagePathChanged.connect(
-        services.annotation_sync.update_selected_image
-    )
 
 
 def _connect_application_shutdown(
@@ -256,17 +247,16 @@ def _connect_application_shutdown(
 
 def _wire_application(
     app: QApplication,
-    window: QMainWindow,
+    window: MainWindowController,
     app_state: AppState,
     recent_projects: RecentProjectsController,
     extension_host: ExtensionHost | None = None,
 ) -> None:
     services = _create_services(app, window, app_state, recent_projects)
-    annotation_view = window.findChild(AnnotationView, "annotationView")
-    if annotation_view is None:
-        raise RuntimeError("Annotation view is not available")
-    annotation_view_controller = services.bind_annotation_view(annotation_view)
-    settings_module.restore_application_settings(window, app_state)
+    if isinstance(window, MainWindowController):
+        window.inject_runtime_dependencies(services)
+    annotation_view_controller = window.annotation_view_controller
+    
     _initialize_services(window, app_state, services, annotation_view_controller)
     toolbar_controller = ToolbarController(app_state.tool)
 
@@ -284,6 +274,7 @@ def _wire_application(
         sam_manager,
     )
     _wire_annotation_view(
+        window,
         app_state,
         services,
         annotation_view_controller,
@@ -291,7 +282,7 @@ def _wire_application(
         annotation_workflow_controller,
         sam_manager,
     )
-    _wire_state_orchestration(app_state, services)
+
     if extension_host is not None:
         extension_host.initialize_all(
             ExtensionContext(
@@ -329,12 +320,12 @@ def main(extension_host: ExtensionHost | None = None) -> int:
     app.setOrganizationName("DabblingBadgerLLC")
     app.setApplicationName("VisVerity")
 
-    app_state = AppState()
-    app.setProperty("app_state", app_state)
     recent_projects = RecentProjectsController()
 
-    #window = main_window_wiring_module.create_main_window(AnnotationView)
     window = MainWindowController(app_state)
+    settings_module.restore_application_settings(window, app_state)
+   
+
     main_window_toolbar_module.apply_toolbar_icons(window)
 
     _wire_application(app, window, app_state, recent_projects, extension_host=extension_host)

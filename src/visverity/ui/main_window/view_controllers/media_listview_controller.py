@@ -7,7 +7,7 @@ from PySide6.QtGui import QStandardItem, QStandardItemModel
 from PySide6.QtWidgets import QListView, QWidget
 
 from visverity.projects.project import Project
-from visverity.state.app_state import AppState
+from visverity.state.app_state import app_state
 from visverity.state.selection_state import SelectionState
 from visverity.ui.main_window.view_controllers._shared import IMAGE_LIST_PAGE_SIZE, IMAGE_PATH_ROLE, _debug_trace
 
@@ -22,7 +22,7 @@ class MediaListViewController(QListView):
         page_size: int = IMAGE_LIST_PAGE_SIZE,
     ) -> None:
         super().__init__(parent)
-        self._selection_state: SelectionState = AppState().selection
+        self._selection_state: SelectionState = app_state.selection
     
         self._page_size = page_size
         self._model = QStandardItemModel(self)

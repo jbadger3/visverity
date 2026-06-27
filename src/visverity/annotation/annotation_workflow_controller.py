@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, TYPE_CHECKING
 
 import numpy as np
 from pycocotools import mask as coco_mask
@@ -26,6 +26,8 @@ from visverity.annotation.shared.transform_utils import (
 from visverity.annotation.shared.category_helpers import category_id_value, category_label
 from visverity.annotation.shared.annotation_view_controller import AnnotationViewController
 from visverity.annotation.annotation_io_controller import AnnotationIOController
+if TYPE_CHECKING:
+    from visverity.services.app_services import AppServices
 from visverity.state.app_state import AppState
 from visverity.sam.sam_manager import SAM_MODELS_BY_DISPLAY_NAME
 from visverity.sam.sam2_controller import SAM2Controller
@@ -37,6 +39,8 @@ from visverity.services.undo.undo_commands import (
     DeleteImageAnnotationsCommand,
     ReplaceImageAnnotationsCommand,
 )
+from visverity.ui.main_window.view_controllers.annotation_tableview_controller import AnnotationTableViewController
+from visverity.ui.main_window.view_controllers.category_tableview_controller import CategoryTableViewController
 
 
 class AnnotationWorkflowController:
@@ -53,8 +57,9 @@ class AnnotationWorkflowController:
         window: QMainWindow,
         app_state: AppState,
         *,
-        categories_tableview_controller: Callable[[], Any],
-        annotations_tableview_controller: Callable[[], Any],
+        app_services: AppServices,
+        categories_tableview_controller: CategoryTableViewController,
+        annotations_tableview_controller: AnnotationTableViewController,
         update_change_annotation_category_button_state: Callable[[], None],
         push_undo_command: Callable[[Any], None],
         sam2_controller_getter: Callable[[], Any],
@@ -64,11 +69,11 @@ class AnnotationWorkflowController:
     ) -> None:
         self._window = window
         self._app_state = app_state
+        self._app_services = app_services
         self._categories_tableview_controller = categories_tableview_controller
         self._annotations_tableview_controller = annotations_tableview_controller
         self._update_change_annotation_category_button_state = update_change_annotation_category_button_state
-        self._push_undo_command = push_undo_command
-        self._sam2_controller_getter = sam2_controller_getter
+        #self._sam2_controller_getter = sam2_controller_getter
         self._annotation_sync_service = annotation_sync_service
         self._annotation_view_controller = annotation_view_controller
         self._annotation_io_controller = annotation_io_controller or AnnotationIOController()
@@ -129,8 +134,22 @@ class AnnotationWorkflowController:
         Handles the `toolModeChanged` signal from ToolState send when the
         user selects a new tool from the toolbar.
         """
+        previous_mode = self._annotation_sync_service.state.last_tool_mode
+        self._annotation_sync_service.state.last_tool_mode = mode_name
+
         self._annotation_view_controller.set_tool_mode(mode_name)
-        self._annotation_sync_service.on_tool_mode_changed(mode_name)
+
+        if previous_mode == "brush" and mode_name not in {"brush", "pan_zoom"}:
+            self._annotation_view_controller.flush_brush_session()
+        elif mode_name == "brush":
+            self._annotation_view_controller.prepare_brush_session(
+                self._app_state.selection.selected_annotation_key
+            )
+
+        if mode_name not in {"sam", "pan_zoom"}:
+            self._app_services.sam_manager.reset_pending_preview()
+
+        self._annotation_sync_service.refresh_annotation_visibility()
     
     def configure_request_handlers(
         self,
@@ -147,7 +166,7 @@ class AnnotationWorkflowController:
         if self._app_state.selection.selected_image_path is None:
             return
 
-        selected_category_id = self._categories_tableview_controller().selected_category_id()
+        selected_category_id = self._categories_tableview_controller.selected_category_id()
         if selected_category_id is None:
             QMessageBox.information(
                 self._window,
@@ -194,13 +213,14 @@ class AnnotationWorkflowController:
             self._apply_annotations_snapshot,
             description="Add Bounding Box",
         )
-        self._push_undo_command(command)
+        self._app_services.undo_manager.push_command(command)
+        #self._push_undo_command(command)
 
     def on_request_start_polygon_draw(self) -> bool:
         if self._app_state.selection.selected_image_path is None:
             return False
 
-        selected_category_id = self._categories_tableview_controller().selected_category_id()
+        selected_category_id = self._categories_tableview_controller.selected_category_id()
         if selected_category_id is None:
             QMessageBox.information(
                 self._window,
@@ -218,7 +238,7 @@ class AnnotationWorkflowController:
         if len(points) < 3:
             return
 
-        selected_category_id = self._categories_tableview_controller().selected_category_id()
+        selected_category_id = self._categories_tableview_controller.selected_category_id()
         if selected_category_id is None:
             return
 
@@ -262,10 +282,10 @@ class AnnotationWorkflowController:
             self._apply_annotations_snapshot,
             description="Add Polygon",
         )
-        self._push_undo_command(command)
+        self._app_services.undo_manager.push_command(command)
 
     def allow_mask_tool_action(self, show_popup: bool = True) -> bool:
-        controller = self._annotations_tableview_controller()
+        controller = self._annotations_tableview_controller
         selected_keys = controller.selected_annotation_keys()
         if len(selected_keys) <= 1:
             return True
@@ -518,7 +538,7 @@ class AnnotationWorkflowController:
             new_segmentation,
             self.apply_annotation_mask_change,
         )
-        self._push_undo_command(command)
+        self._app_services.undo_manager.push_command(command)
 
     def on_request_update_bbox_geometry(
         self,
@@ -536,7 +556,7 @@ class AnnotationWorkflowController:
             self.apply_annotation_bbox_change,
             merge_context=self._undo_merge_context(annotation_key),
         )
-        self._push_undo_command(command)
+        self._app_services.undo_manager.push_command(command)
 
     def on_request_update_polygon_geometry(
         self,
@@ -554,7 +574,7 @@ class AnnotationWorkflowController:
             self.apply_annotation_polygon_change,
             merge_context=self._undo_merge_context(annotation_key),
         )
-        self._push_undo_command(command)
+        self._app_services.undo_manager.push_command(command)
 
     def on_request_apply_mask_erase(
         self,
@@ -602,7 +622,7 @@ class AnnotationWorkflowController:
         if not np.any(after_mask > 0):
             return None
 
-        selected_category_id = self._categories_tableview_controller().selected_category_id()
+        selected_category_id = self._categories_tableview_controller.selected_category_id()
         if selected_category_id is None:
             return None
 
@@ -660,7 +680,7 @@ class AnnotationWorkflowController:
             self._apply_annotations_snapshot,
             description="Add Mask Annotation",
         )
-        self._push_undo_command(command)
+        self._app_services.undo_manager.push_command(command)
         return new_selected_key
 
     def on_request_add_sam_point(self, x: float, y: float, label: str) -> None:
@@ -723,7 +743,7 @@ class AnnotationWorkflowController:
         return visible_annotations
 
     def render_annotation_visibility(self) -> None:
-        annotations_controller = self._annotations_tableview_controller()
+        annotations_controller = self._annotations_tableview_controller
         if self._app_state.selection.selected_image_path is None:
             annotations_controller.clear()
             self._annotation_view_controller.clear_overlays()
@@ -1096,7 +1116,7 @@ class AnnotationWorkflowController:
             self._apply_annotations_snapshot,
             description="Change Annotation Category",
         )
-        self._push_undo_command(command)
+        self._app_services.undo_manager.push_command(command)
 
     def commit_sam_preview_annotations(self) -> None:
         preview_masks = self._app_state.sam.sam_current_masks
@@ -1136,7 +1156,7 @@ class AnnotationWorkflowController:
         if not selected_preview_masks:
             return
 
-        selected_category_id = self._categories_tableview_controller().selected_category_id()
+        selected_category_id = self._categories_tableview_controller.selected_category_id()
         if selected_category_id is None:
             QMessageBox.information(
                 self._window,
@@ -1199,9 +1219,13 @@ class AnnotationWorkflowController:
         if isinstance(last_added_annotation, dict):
             new_selected_key = annotation_visibility_key(last_added_annotation, len(new_annotations))
 
-        controller = self._sam2_controller_getter()
-        if isinstance(controller, SAM2Controller):
-            controller.clear_prompts()
+        #controller = self._sam2_controller_getter()
+        sam_manager = self._app_services.sam_manager
+        sam_manager.clear_prompts()
+        
+
+        #if isinstance(controller, SAM2Controller):
+        #    controller.clear_prompts()
         self._app_state.sam.sam_point_prompts = []
         self._app_state.sam.sam_box_prompt = None
         self._app_state.sam.sam_current_masks = None
@@ -1217,10 +1241,10 @@ class AnnotationWorkflowController:
             self._apply_annotations_snapshot,
             description="Add SAM Annotation",
         )
-        self._push_undo_command(command)
+        self._app_services.undo_manager.push_command(command)
 
     def delete_selected_annotations(self) -> None:
-        controller = self._annotations_tableview_controller()
+        controller = self._annotations_tableview_controller
         selected_keys = [
             key
             for key in controller.selected_annotation_keys()
@@ -1267,4 +1291,4 @@ class AnnotationWorkflowController:
             self._apply_deleted_annotations,
             description=description,
         )
-        self._push_undo_command(command)
+        self._app_services.undo_manager.push_command(command)
