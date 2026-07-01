@@ -227,13 +227,14 @@ class MainWindowController(QMainWindow):
         # Annotation selection changes already trigger refresh through AnnotationSyncService.
         services = self._require_services()
         refresh_annotation_visibility = services.annotation_sync.refresh_annotation_visibility
+        request_overlay_refresh = services.annotation_sync.request_overlay_refresh
         self._app_state.selection.selectedImagePathChanged.connect(refresh_annotation_visibility)
-        self._app_state.sam.pointPromptsChanged.connect(refresh_annotation_visibility)
-        self._app_state.sam.boxPromptChanged.connect(refresh_annotation_visibility)
-        self._app_state.sam.currentMasksChanged.connect(refresh_annotation_visibility)
-        self._app_state.sam.currentScoresChanged.connect(refresh_annotation_visibility)
-        self._app_state.sam.reviewSelectionChanged.connect(refresh_annotation_visibility)
-        self._app_state.sam.reviewActiveMaskIndexChanged.connect(refresh_annotation_visibility)
+        self._app_state.sam.pointPromptsChanged.connect(request_overlay_refresh)
+        self._app_state.sam.boxPromptChanged.connect(request_overlay_refresh)
+        self._app_state.sam.currentMasksChanged.connect(request_overlay_refresh)
+        self._app_state.sam.currentScoresChanged.connect(request_overlay_refresh)
+        self._app_state.sam.reviewSelectionChanged.connect(request_overlay_refresh)
+        self._app_state.sam.reviewActiveMaskIndexChanged.connect(request_overlay_refresh)
 
 
     
