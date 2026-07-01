@@ -2,8 +2,7 @@
 
 from __future__ import annotations
 
-from PySide6.QtGui import QAction, QUndoCommand, QUndoStack
-from PySide6.QtWidgets import QMainWindow
+from PySide6.QtGui import QUndoCommand, QUndoStack
 
 
 class UndoManager:
@@ -13,65 +12,15 @@ class UndoManager:
     push commands and manage undo/redo state.
     """
 
-    def __init__(self, main_window: QMainWindow | None = None, undo_limit: int = 100):
+    def __init__(self, undo_limit: int = 100):
         """Initialize the undo manager.
         
         Args:
-            main_window: Optional reference to the main window.
             undo_limit: Maximum number of commands to keep in the stack.
         """
-        self.main_window = main_window
         self.undo_stack = QUndoStack()
         self.undo_stack.setUndoLimit(undo_limit)
-        
-        # Connect signals if main window is provided
-        if main_window:
-            self._setup_main_window()
 
-    def _setup_main_window(self) -> None:
-        """Set up undo/redo actions in the main window.
-
-        Wires up existing UI actions to the undo stack.
-        """
-        if not self.main_window:
-            return
-
-        # Wire up existing toolbar UI actions (keep text simple)
-        undo_action = self.main_window.findChild(QAction, "actionUndo")
-        if undo_action is None:
-            # Create new action if not found in UI
-            undo_action = QAction("Undo", self.main_window)
-            undo_action.setObjectName("actionUndo")
-        
-        redo_action = self.main_window.findChild(QAction, "actionRedo")
-        if redo_action is None:
-            # Create new action if not found in UI
-            redo_action = QAction("Redo", self.main_window)
-            redo_action.setObjectName("actionRedo")
-        
-        # Connect toolbar actions to undo stack (no text updates for toolbar)
-        if undo_action:
-            undo_action.triggered.connect(self.undo_stack.undo)
-        
-        if redo_action:
-            redo_action.triggered.connect(self.undo_stack.redo)
-
-        def _safe_set_enabled(action: QAction | None, enabled: bool) -> None:
-            if action is None:
-                return
-            try:
-                action.setEnabled(enabled)
-            except RuntimeError:
-                # Action C++ object may already be destroyed during shutdown.
-                return
-        
-        # Update enabled states based on undo stack
-        self.undo_stack.canUndoChanged.connect(
-            lambda can, action=undo_action: _safe_set_enabled(action, can)
-        )
-        self.undo_stack.canRedoChanged.connect(
-            lambda can, action=redo_action: _safe_set_enabled(action, can)
-        )
 
     def push_command(self, command: QUndoCommand) -> None:
         """Push a command onto the undo stack.
