@@ -2,12 +2,10 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from PySide6.QtGui import QAction
-from PySide6.QtWidgets import QApplication, QDialog, QFileDialog, QMainWindow, QMenu, QMessageBox
+from PySide6.QtWidgets import QDialog, QFileDialog, QMenu, QMessageBox
 from PySide6.QtCore import QObject, Signal
 
 from visverity.services.app_services import AppServices
-from visverity.exporters.export_wizard import run_export_wizard
 from visverity.projects.project import Project
 from visverity.projects.recent_projects_controller import RecentProjectsController
 from visverity.ui.dialogs import NewProjectDialog
@@ -39,7 +37,6 @@ class ProjectController(QObject):
         app_state.project.annotation_visibility = {}
         services.annotation_sync.clear_annotation_render_cache()
         app_state.project.is_dirty = False
-        services.render_selected_image(None)
         
 
         index = project.get_index()
@@ -181,42 +178,3 @@ class ProjectController(QObject):
         self.activeProjectChanged.emit(None)
         window.setWindowTitle("VisVerity")
         window.statusBar().showMessage(f"Closed project: {closed_project_path}", 5000)
-
-    def wire_actions(self, app: QApplication) -> None:
-        services = self._services
-        window = services.window
-        action_quit = window.findChild(QAction, "actionQuit")
-        if action_quit is not None:
-            action_quit.triggered.connect(app.quit)
-
-        action_open = window.findChild(QAction, "actionOpen")
-        if action_open is not None:
-            action_open.triggered.connect(self.open_project)
-
-        menu_file = window.findChild(QMenu, "menuFile")
-        action_open_recent_placeholder = window.findChild(QAction, "actionOpen_Recent")
-        if menu_file is not None and action_open_recent_placeholder is not None:
-            menu_open_recent = QMenu("Open Recent", window)
-            menu_file.insertMenu(action_open_recent_placeholder, menu_open_recent)
-            menu_file.removeAction(action_open_recent_placeholder)
-            menu_open_recent.aboutToShow.connect(
-                lambda: self.populate_open_recent_menu(menu_open_recent)
-            )
-
-        action_new_project = window.findChild(QAction, "actionNew")
-        if action_new_project is not None:
-            action_new_project.triggered.connect(self.create_new_project)
-
-        action_close_project = window.findChild(QAction, "actionClose_project")
-        if action_close_project is not None:
-            action_close_project.triggered.connect(self.close_active_project)
-
-        action_export = window.findChild(QAction, "actionExport")
-        if action_export is not None:
-            action_export.triggered.connect(
-                lambda: run_export_wizard(
-                    window,
-                    services.app_state,
-                    job_registry=services.job_registry,
-                )
-            )

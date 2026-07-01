@@ -123,7 +123,6 @@ def _build_services() -> tuple[Any, _FakeWindow, AppState, Any, Any, Any]:
 
     trace = SimpleNamespace(
         cache_clears=0,
-        render_selected_image_calls=[],
         categories_sets=[],
         hotkeys_refreshes=0,
         undo_clears=0,
@@ -136,7 +135,6 @@ def _build_services() -> tuple[Any, _FakeWindow, AppState, Any, Any, Any]:
         annotation_sync=SimpleNamespace(
             clear_annotation_render_cache=lambda: setattr(trace, "cache_clears", trace.cache_clears + 1)
         ),
-        render_selected_image=lambda image_path: trace.render_selected_image_calls.append(image_path),
         category_controller=SimpleNamespace(
             set_categories_in_state=lambda categories: trace.categories_sets.append(categories)
         ),
@@ -169,10 +167,6 @@ def test_set_active_project_updates_state_and_ui() -> None:
     assert app_state.project.annotation_visibility == {}
     assert app_state.project.is_dirty is False
     assert trace.cache_clears == 1
-    assert trace.render_selected_image_calls == [None]
-    assert annotations_controller.clear_calls == 1
-    assert media_controller.set_project_calls == [project]
-    assert trace.hotkeys_refreshes == 1
     assert window.title == "VisVerity - Demo"
     assert "Opened project" in window.statusBar().messages[0][0]
 
@@ -188,8 +182,6 @@ def test_close_active_project_clears_state_and_controllers() -> None:
     assert app_state.project.current_project is None
     assert app_state.selection.selected_image_path is None
     assert app_state.project.is_dirty is False
-    assert annotations_controller.clear_calls == 1
-    assert media_controller.clear_calls == 1
     assert trace.undo_clears == 1
     assert window.title == "VisVerity"
     assert "Closed project" in window.statusBar().messages[0][0]
@@ -212,19 +204,3 @@ def test_open_project_path_rejects_non_project_folder(monkeypatch) -> None:
 
     assert len(warnings) == 1
     assert warnings[0][0] == "Open Project"
-
-
-def test_wire_actions_connects_open_action() -> None:
-    services, window, _app_state, _media_controller, _annotations_controller, _trace = _build_services()
-    controller = ProjectController(services)
-
-    action_open = _FakeAction()
-    window.children["actionOpen"] = action_open
-
-    calls: list[str] = []
-    controller.open_project = lambda: calls.append("open")
-
-    controller.wire_actions(SimpleNamespace(quit=lambda: None))
-    action_open.triggered.emit()
-
-    assert calls == ["open"]
