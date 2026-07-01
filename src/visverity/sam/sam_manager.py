@@ -407,7 +407,46 @@ class SAMManager(QObject):
         self._load_status_bridge: QObject | None = None
         self._load_progress_dialog: QProgressDialog | None = None
         self._set_runtime_sam_state = set_runtime_sam_state
+        self._syncing_model_state = False
+        self._last_selected_model = str(self._app_state.sam.sam_model)
+        self._model_change_loading_enabled = True
 
+        #listen for sam prompt changes
+        self._app_state.sam.promptChanged.connect(self.submit_text_prompt)
+        # Listen for selected model changes from UI state.
+        self._app_state.sam.modelChanged.connect(self._on_selected_model_changed)
+
+    @Slot(str)
+    def _on_selected_model_changed(self, model_name: str) -> None:
+        if self._syncing_model_state:
+            return
+
+        if not self._model_change_loading_enabled:
+            self._last_selected_model = str(model_name)
+            return
+
+        window = self.parent()
+        if not isinstance(window, QMainWindow):
+            self._last_selected_model = str(model_name)
+            return
+
+        previous_model = self._last_selected_model
+        accepted = self.select_model(window, model_name)
+        if accepted:
+            self._last_selected_model = str(self._app_state.sam.sam_model)
+            return
+
+        if previous_model != model_name:
+            self._syncing_model_state = True
+            try:
+                self._app_state.sam.sam_model = previous_model
+            finally:
+                self._syncing_model_state = False
+
+    def set_model_change_loading_enabled(self, enabled: bool) -> None:
+        """Enable or disable auto-loading in response to modelChanged signals."""
+        self._model_change_loading_enabled = bool(enabled)
+        
     def _set_runtime_state(
         self,
         window: QMainWindow,
@@ -493,7 +532,12 @@ class SAMManager(QObject):
         self._current_controller = None
         self._loaded_model_id = None
         self._is_loading = True
-        self._app_state.sam.sam_model = model_name
+        self._syncing_model_state = True
+        try:
+            self._app_state.sam.sam_model = model_name
+        finally:
+            self._syncing_model_state = False
+        self._last_selected_model = str(model_name)
         self.model_loading.emit(model_name)
         self._start_init_async(window, controller, model_spec)
         return True
@@ -771,7 +815,12 @@ class SAMManager(QObject):
         self._current_controller = None
         self._loaded_model_id = None
         self._is_loading = False
-        self._app_state.sam.sam_model = SAM_MODEL_NO_SELECTION
+        self._syncing_model_state = True
+        try:
+            self._app_state.sam.sam_model = SAM_MODEL_NO_SELECTION
+        finally:
+            self._syncing_model_state = False
+        self._last_selected_model = SAM_MODEL_NO_SELECTION
         return True
 
     def _is_model_already_loaded(self, model_spec: ModelSpec) -> bool:
