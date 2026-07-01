@@ -5,10 +5,9 @@ from types import SimpleNamespace
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor
-from PySide6.QtWidgets import QAbstractItemView, QMainWindow, QWidget
+from PySide6.QtWidgets import QAbstractItemView
 
 import visverity.ui.main_window.view_controllers.category_tableview_controller as category_controller_module
-import visverity.ui.main_window.view_controllers.view_controllers_wiring as wiring_module
 from visverity.state.app_state import app_state
 from visverity.ui.main_window.view_controllers.annotation_tableview_controller import AnnotationTableViewController
 from visverity.ui.main_window.view_controllers.category_tableview_controller import CategoryTableViewController
@@ -152,29 +151,3 @@ def test_annotation_tableview_controller_scrolls_selected_row_to_top() -> None:
     assert scrolled_index.isValid()
 
 
-def test_list_wiring_creates_controllers_from_window() -> None:
-    _ensure_app()
-
-    window = QMainWindow()
-    container = QWidget(window)
-    window.setCentralWidget(container)
-
-    images = MediaListViewController(container)
-    images.setObjectName("mediaListView")
-    categories = CategoryTableViewController(container)
-    categories.setObjectName("categoriesTableView")
-    annotations = AnnotationTableViewController(container)
-    annotations.setObjectName("annotationsTableView")
-
-    assert isinstance(
-        wiring_module.create_media_listview_controller(window),
-        MediaListViewController,
-    )
-    assert isinstance(
-        wiring_module.create_categories_tableview_controller(window, lambda *_args: None, lambda *_args: None, lambda *_args: None),
-        CategoryTableViewController,
-    )
-    assert isinstance(
-        wiring_module.create_annotations_tableview_controller(window),
-        AnnotationTableViewController,
-    )

@@ -1,15 +1,14 @@
 from __future__ import annotations
 
-from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable, ClassVar
 
 from PySide6.QtWidgets import QMainWindow
 
-from visverity.annotation.annotation_workflow_controller import AnnotationWorkflowController
+from visverity.annotation.annotation_io_controller import AnnotationIOController
 from visverity.state.app_state import AppState
 from visverity.projects.recent_projects_controller import RecentProjectsController
 from visverity.sam import SAMManager
-from visverity.ui.main_window.settings.settings_controller import SettingsController
+from visverity.services.settings.settings_controller import SettingsController
 from visverity.services.annotation_sync import AnnotationSyncService, UIRuntimeState
 from visverity.services.runtime_jobs import (
     AnnotationCacheRuntime,
@@ -37,10 +36,10 @@ class AppServices:
     recent_projects: RecentProjectsController
     _undo_manager: UndoManager | None = None
     _sam_manager: SAMManager | None = None
-    _annotation_workflow_controller: AnnotationWorkflowController | None = None
     _runtime: RuntimeDependencies = RuntimeDependencies()
     _settings_controller: SettingsController = SettingsController()
     _annotation_sync: AnnotationSyncService = None
+    _annotation_io: AnnotationIOController = None
     _runtime_jobs: RuntimeJobsService = None
     _debug_trace_callback: Callable[[str], None] | None = None
     _project_controller: ProjectController | None = None
@@ -77,21 +76,19 @@ class AppServices:
         self.recent_projects = recent_projects
         self._undo_manager = None
         self._sam_manager = None
-        self._annotation_workflow_controller = None
         self._runtime = RuntimeDependencies()
         self._settings_controller = SettingsController()
         self._debug_trace_callback = None
         self._project_controller = None
 
+        self._annotation_io = AnnotationIOController()
 
         self._annotation_sync = AnnotationSyncService(
             window=self.window,
             app_state=self.app_state,
             debug_trace=self.debug_trace,
         )
-        self._undo_manager = undo_manager or UndoManager(
-            main_window=self.window,
-        )
+        self._undo_manager = undo_manager or UndoManager()
         self._sam_manager = sam_manager or SAMManager(
             self.app_state,
             parent=self.window,
@@ -102,14 +99,6 @@ class AppServices:
 
         self._project_controller = ProjectController(self)
         type(self)._initialized = True
-
-    def _wire_annotation_sync(self) -> None:
-        render_callback: Callable[[], None] | None = None
-        if self._annotation_workflow_controller is not None:
-            render_callback = self._annotation_workflow_controller.render_annotation_visibility
-        self._annotation_sync.wire_runtime(
-            render_annotation_visibility=render_callback,
-        )
 
     def set_utility_functions(
         self,
@@ -124,23 +113,6 @@ class AppServices:
         if callback is not None:
             callback(message)
 
-    def initialize(
-        self,
-        *,
-        workflow_controller_factory: Callable[[], AnnotationWorkflowController],
-    ) -> None:
-        """Create and wire the annotation workflow controller."""
-        if self._annotation_workflow_controller is not None:
-            raise RuntimeError("AppServices is already initialized")
-        annotation_workflow_controller = workflow_controller_factory()
-        if not isinstance(annotation_workflow_controller, AnnotationWorkflowController):
-            raise RuntimeError(
-                "workflow_controller_factory must return AnnotationWorkflowController"
-            )
-
-        self._annotation_workflow_controller = annotation_workflow_controller
-        self._wire_annotation_sync()
-
     @property
     def undo_manager(self) -> UndoManager:
         if self._undo_manager is None:
@@ -154,18 +126,16 @@ class AppServices:
         return self._sam_manager
 
     @property
-    def annotation_workflow_controller(self) -> AnnotationWorkflowController:
-        if self._annotation_workflow_controller is None:
-            raise RuntimeError("Annotation workflow controller is not initialized")
-        return self._annotation_workflow_controller
-
-    @property
     def ui_state(self) -> UIRuntimeState:
         return self._annotation_sync.state
 
     @property
     def annotation_sync(self) -> AnnotationSyncService:
         return self._annotation_sync
+
+    @property
+    def annotation_io(self) -> AnnotationIOController:
+        return self._annotation_io
 
     @property
     def runtime(self) -> RuntimeDependencies:
@@ -191,24 +161,9 @@ class AppServices:
     ) -> None:
         self.runtime.sam_controller = controller
         self.runtime.sam_controller_loading = bool(loading)
-        self._wire_annotation_sync()
 
     def cancel_tracked_runners(self) -> None:
         self._runtime_jobs.cancel_tracked_runners()
-
-    def refresh_annotation_visibility(
-        self,
-        window: QMainWindow | None = None,
-        app_state: AppState | None = None,
-    ) -> None:
-        del window, app_state
-        self._annotation_sync.refresh_annotation_visibility()
-
-    def render_selected_image(self, image_path: Path | None) -> None:
-        controller = self._annotation_workflow_controller
-        if controller is None:
-            raise RuntimeError("Annotation workflow controller is not initialized")
-        controller.render_selected_image(image_path)
 
     def show_all_annotations(self) -> None:
         self._annotation_sync.set_all_annotations_visibility(True)

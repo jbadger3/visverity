@@ -25,13 +25,11 @@ from visverity.annotation.shared.transform_utils import (
 )
 from visverity.annotation.shared.category_helpers import category_id_value, category_label
 from visverity.annotation.shared.annotation_view_controller import AnnotationViewController
-from visverity.annotation.annotation_io_controller import AnnotationIOController
 if TYPE_CHECKING:
     from visverity.services.app_services import AppServices
 from visverity.state.app_state import AppState
 from visverity.sam.sam_manager import SAM_MODELS_BY_DISPLAY_NAME
 from visverity.sam.sam2_controller import SAM2Controller
-from visverity.services.annotation_sync import AnnotationSyncService
 from visverity.services.undo.undo_commands import (
     UpdateAnnotationBBoxCommand,
     UpdateAnnotationMaskCommand,
@@ -60,27 +58,76 @@ class AnnotationWorkflowController:
         app_services: AppServices,
         categories_tableview_controller: CategoryTableViewController,
         annotations_tableview_controller: AnnotationTableViewController,
-        update_change_annotation_category_button_state: Callable[[], None],
-        push_undo_command: Callable[[Any], None],
-        sam2_controller_getter: Callable[[], Any],
-        annotation_sync_service: AnnotationSyncService,
         annotation_view_controller: AnnotationViewController,
-        annotation_io_controller: AnnotationIOController | None = None,
     ) -> None:
         self._window = window
         self._app_state = app_state
         self._app_services = app_services
         self._categories_tableview_controller = categories_tableview_controller
         self._annotations_tableview_controller = annotations_tableview_controller
-        self._update_change_annotation_category_button_state = update_change_annotation_category_button_state
-        #self._sam2_controller_getter = sam2_controller_getter
-        self._annotation_sync_service = annotation_sync_service
         self._annotation_view_controller = annotation_view_controller
-        self._annotation_io_controller = annotation_io_controller or AnnotationIOController()
-        self._request_add_sam_point_handler: Callable[[float, float, str], None] | None = None
-        self._request_add_sam_box_handler: Callable[[float, float, float, float, str], None] | None = None
-        self._request_reset_sam_preview_handler: Callable[[], None] | None = None
+       
+        self._wire()
+        self.on_toolModeChanged(app_state.tool.current_tool_mode)
 
+
+    def _wire(self) -> None:
+        self._app_state.tool.toolModeChanged.connect(self.on_toolModeChanged)
+        # Set up this controller to manage annotation render calls from annotation sync.
+        self._app_services.annotation_sync.set_render_annotation_visibility_callback(
+            self.render_annotation_visibility
+        )
+        self._annotation_view_controller.request_add_bbox.connect(self.on_request_add_bbox)
+        self._annotation_view_controller.request_add_polygon.connect(self.on_request_add_polygon)
+        self._annotation_view_controller.request_overlay_selected.connect(
+            self._window.on_overlay_annotation_clicked
+        )
+        self._annotation_view_controller.request_update_bbox_geometry.connect(
+            self.on_request_update_bbox_geometry
+        )
+        self._annotation_view_controller.request_update_polygon_geometry.connect(
+            self.on_request_update_polygon_geometry
+        )
+        self._annotation_view_controller.request_add_sam_point.connect(self.on_request_add_sam_point)
+        self._annotation_view_controller.request_add_sam_box.connect(self.on_request_add_sam_box)
+        self._annotation_view_controller.request_reset_sam_preview.connect(
+            self.on_request_reset_sam_preview
+        )
+        self._annotation_view_controller.set_polygon_draw_start_guard(
+            self.on_request_start_polygon_draw
+        )
+        self._annotation_view_controller.set_mask_edit_handlers(
+            can_edit_mask=lambda: self.allow_mask_tool_action(show_popup=True),
+            on_request_apply_mask_brush=self.on_request_apply_mask_brush,
+            on_request_apply_mask_erase=self.on_request_apply_mask_erase,
+            on_request_commit_sam=self.commit_sam_preview_annotations,
+        )
+
+    class _ActiveToolKeyProxy:
+        def __init__(self, handler: Any, annotation_view: Any) -> None:
+            self._handler = handler
+            self._annotation_view = annotation_view
+
+        def handle_key_press(self, event: Any) -> bool:
+            on_key_press = getattr(self._handler, "on_key_press", None)
+            if not callable(on_key_press):
+                return False
+            return bool(on_key_press(self._annotation_view, event))
+
+    def get_active_tool(self) -> Any | None:
+        mode_handler_getter = getattr(self._annotation_view_controller, "_mode_handler", None)
+        if not callable(mode_handler_getter):
+            return None
+        handler = mode_handler_getter()
+        if handler is None:
+            return None
+        return AnnotationWorkflowController._ActiveToolKeyProxy(
+            handler,
+            self._annotation_view_controller.annotation_view,
+        )
+
+    def get_categories_list_controller(self) -> CategoryTableViewController:
+        return self._categories_tableview_controller
     @staticmethod
     def _coerce_sam_score(value: Any) -> float | None:
         if isinstance(value, bool):
@@ -101,10 +148,10 @@ class AnnotationWorkflowController:
         ]
 
     def _rebuild_annotation_cache(self) -> list[dict[str, Any]]:
-        return self._annotation_sync_service.annotation_cache.rebuild(self._annotation_dicts())
+        return self._app_services.annotation_sync.annotation_cache.rebuild(self._annotation_dicts())
 
     def _ensure_annotation_cache(self, *, allow_rebuild: bool = True) -> list[dict[str, Any]]:
-        return self._annotation_sync_service.annotation_cache.ensure(
+        return self._app_services.annotation_sync.annotation_cache.ensure(
             self._annotation_dicts(),
             allow_rebuild=allow_rebuild,
         )
@@ -115,7 +162,7 @@ class AnnotationWorkflowController:
         annotation: dict[str, Any],
         index_1based: int,
     ) -> None:
-        self._annotation_sync_service.annotation_cache.update_entry(
+        self._app_services.annotation_sync.annotation_cache.update_entry(
             annotation_key=annotation_key,
             annotation=annotation,
             index_1based=index_1based,
@@ -134,8 +181,8 @@ class AnnotationWorkflowController:
         Handles the `toolModeChanged` signal from ToolState send when the
         user selects a new tool from the toolbar.
         """
-        previous_mode = self._annotation_sync_service.state.last_tool_mode
-        self._annotation_sync_service.state.last_tool_mode = mode_name
+        previous_mode = self._app_services.annotation_sync.state.last_tool_mode
+        self._app_services.annotation_sync.state.last_tool_mode = mode_name
 
         self._annotation_view_controller.set_tool_mode(mode_name)
 
@@ -149,18 +196,8 @@ class AnnotationWorkflowController:
         if mode_name not in {"sam", "pan_zoom"}:
             self._app_services.sam_manager.reset_pending_preview()
 
-        self._annotation_sync_service.refresh_annotation_visibility()
+        self._app_services.annotation_sync.refresh_annotation_visibility()
     
-    def configure_request_handlers(
-        self,
-        *,
-        on_request_add_sam_point: Callable[[float, float, str], None] | None = None,
-        on_request_add_sam_box: Callable[[float, float, float, float, str], None] | None = None,
-        on_request_reset_sam_preview: Callable[[], None] | None = None,
-    ) -> None:
-        self._request_add_sam_point_handler = on_request_add_sam_point
-        self._request_add_sam_box_handler = on_request_add_sam_box
-        self._request_reset_sam_preview_handler = on_request_reset_sam_preview
 
     def on_request_add_bbox(self, x0: float, y0: float, x1: float, y1: float) -> None:
         if self._app_state.selection.selected_image_path is None:
@@ -214,7 +251,6 @@ class AnnotationWorkflowController:
             description="Add Bounding Box",
         )
         self._app_services.undo_manager.push_command(command)
-        #self._push_undo_command(command)
 
     def on_request_start_polygon_draw(self) -> bool:
         if self._app_state.selection.selected_image_path is None:
@@ -303,7 +339,7 @@ class AnnotationWorkflowController:
         annotations = self._app_state.project.selected_image_annotations
         if annotation_path is None or annotations is None:
             return False
-        return self._annotation_io_controller.save_annotations(annotation_path, annotations).ok
+        return self._app_services.annotation_io.save_annotations(annotation_path, annotations).ok
 
     def _apply_annotations_snapshot(
         self,
@@ -687,22 +723,17 @@ class AnnotationWorkflowController:
         model_spec = SAM_MODELS_BY_DISPLAY_NAME.get(self._app_state.sam.sam_model.strip())
         if model_spec is not None and model_spec.family == "sam3":
             return
-        if self._request_add_sam_point_handler is None:
-            return
-        self._request_add_sam_point_handler(x, y, label)
+        self._app_services.sam_manager.add_point_prompt(x, y, label)
 
     def on_request_add_sam_box(self, x0: float, y0: float, x1: float, y1: float, label: str) -> None:
-        if self._request_add_sam_box_handler is None:
-            return
-        self._request_add_sam_box_handler(x0, y0, x1, y1, label)
-
+        self._app_services.sam_manager.add_box_prompt(x0, y0, x1, y1, label)
+    
     def on_request_reset_sam_preview(self) -> None:
-        if self._request_reset_sam_preview_handler is None:
-            return
-        self._request_reset_sam_preview_handler()
-
+        if self._app_services.sam_manager.reset_pending_preview():
+            self._app_services.annotation_sync.refresh_annotation_visibility()
+    
     def render_selected_image(self, image_path: Path | None) -> None:
-        result = self._annotation_io_controller.load_image(image_path)
+        result = self._app_services.annotation_io.load_image(image_path)
         if result.pixmap is None:
             self._annotation_view_controller.clear_image()
         else:
@@ -998,7 +1029,7 @@ class AnnotationWorkflowController:
         self._app_state.project.selected_image_annotations = []
         self._app_state.selection.selected_annotation_key = None
         self._app_state.project.annotation_visibility = {}
-        self._annotation_sync_service.annotation_cache.clear()
+        self._app_services.annotation_sync.annotation_cache.clear()
         self._app_state.sam.sam_point_prompts = []
         self._app_state.sam.sam_box_prompt = None
         self._app_state.sam.sam_current_masks = None
@@ -1020,14 +1051,14 @@ class AnnotationWorkflowController:
         if image_path is None or project is None:
             return
 
-        annotation_result = self._annotation_io_controller.load_annotations_for_image(project, image_path)
+        annotation_result = self._app_services.annotation_io.load_annotations_for_image(project, image_path)
         self._app_state.project.selected_annotation_path = annotation_result.annotation_path
         self._app_state.project.selected_image_annotations = list(annotation_result.annotations)
 
         if annotation_result.error is not None:
             self._window.statusBar().showMessage(annotation_result.error, 5000)
 
-        image_info_result = self._annotation_io_controller.load_image_info_for_image(project, image_path)
+        image_info_result = self._app_services.annotation_io.load_image_info_for_image(project, image_path)
         self._app_state.project.selected_image_info = image_info_result.payload
         if image_info_result.error is not None:
             self._window.statusBar().showMessage(image_info_result.error, 5000)
@@ -1035,7 +1066,6 @@ class AnnotationWorkflowController:
     def change_selected_annotation_category(self) -> None:
         selected_key = self._app_state.selection.selected_annotation_key
         if not isinstance(selected_key, str):
-            self._update_change_annotation_category_button_state()
             return
 
         categories = [
@@ -1061,7 +1091,6 @@ class AnnotationWorkflowController:
 
         annotation_index = self._find_selected_annotation_index(selected_key)
         if annotation_index is None:
-            self._update_change_annotation_category_button_state()
             return
 
         annotations = [

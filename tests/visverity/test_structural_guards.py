@@ -70,9 +70,9 @@ def test_window_private_state_usage_is_contained() -> None:
                 rel_path = path.relative_to(REPO_ROOT)
                 occurrences.append(f"{rel_path}:{line_no}")
 
-    assert occurrences == ["src/visverity/ui/main_window/category_hotkeys/category_hotkeys_wiring.py:30"], (
+    assert occurrences == ["src/visverity/app.py:82"], (
         "window private-state usage changed; expected single known occurrence in "
-        f"src/visverity/ui/main_window/category_hotkeys/category_hotkeys_wiring.py:30, got: {occurrences}"
+        f"src/visverity/app.py:82, got: {occurrences}"
     )
 
 
@@ -81,23 +81,27 @@ def test_window_private_state_usage_is_contained() -> None:
 # Keep a single canonical toolbar wiring module.
 # -----------------------------------------------------------------------------
 
-def test_toolbar_wiring_surface_is_single_canonical_module() -> None:
+def test_toolbar_icons_surface_is_single_canonical_module() -> None:
     toolbar_dir = SRC_ROOT / "ui" / "main_window" / "toolbar"
     legacy_toolbar_module = toolbar_dir / "toolbar.py"
     typo_toolbar_controller_module = toolbar_dir / "toollbar_controller.py"
     assert not legacy_toolbar_module.exists(), (
         "Legacy toolbar module reintroduced. Use "
-        "src/visverity/ui/main_window/toolbar/toolbar_wiring.py as canonical wiring surface."
+        "src/visverity/resources/toolbar_icons.py as canonical toolbar icon surface."
     )
     assert not typo_toolbar_controller_module.exists(), (
         "Typo toolbar controller module reintroduced. Use "
-        "src/visverity/ui/main_window/toolbar/toolbar_controller.py as canonical controller module."
+        "src/visverity/ui/main_window/toolbar_controller.py as canonical controller module."
     )
 
     disallowed_imports: list[str] = []
     pattern = re.compile(
         r"^\s*(from\s+visverity\.ui\.main_window\.toolbar\s+import\s+toolbar\b|"
         r"import\s+visverity\.ui\.main_window\.toolbar\.toolbar\b|"
+        r"from\s+visverity\.ui\.main_window\.toolbar\s+import\s+toolbar_wiring\b|"
+        r"import\s+visverity\.ui\.main_window\.toolbar\.toolbar_wiring\b|"
+        r"from\s+visverity\.ui\.main_window\.toolbar\.toolbar_controller\s+import\s+|"
+        r"import\s+visverity\.ui\.main_window\.toolbar\.toolbar_controller\b|"
         r"from\s+visverity\.ui\.main_window\.toolbar\.toollbar_controller\s+import\s+|"
         r"import\s+visverity\.ui\.main_window\.toolbar\.toollbar_controller\b)"
     )
@@ -109,6 +113,6 @@ def test_toolbar_wiring_surface_is_single_canonical_module() -> None:
 
     assert disallowed_imports == [], (
         "Disallowed imports of legacy toolbar module found; use "
-        "visverity.ui.main_window.toolbar.toolbar_wiring instead. "
+        "visverity.resources.toolbar_icons instead. "
         f"Found in: {disallowed_imports}"
     )

@@ -28,6 +28,56 @@ class _FakeImportWizard:
         self.run_calls += 1
 
 
+class _FakeRuntimeServices:
+    def __init__(self) -> None:
+        self.refresh_calls = 0
+        self.show_all_calls = 0
+        self.hide_all_calls = 0
+
+        def _refresh_annotation_visibility(*_args, **_kwargs) -> None:
+            self.refresh_calls += 1
+
+        def _show_all_annotations(*_args, **_kwargs) -> None:
+            self.show_all_calls += 1
+
+        def _hide_all_annotations(*_args, **_kwargs) -> None:
+            self.hide_all_calls += 1
+
+        self.job_registry = object()
+        self.annotation_sync = SimpleNamespace(
+            set_annotation_visibility=lambda *_args, **_kwargs: None,
+            refresh_annotation_visibility=_refresh_annotation_visibility,
+            queue_annotation_render_cache_rebuild=lambda *_args, **_kwargs: None,
+        )
+        self.project_controller = SimpleNamespace(
+            activeProjectChanged=_FakeSignal(),
+            create_new_project=lambda: None,
+            open_project=lambda: None,
+            populate_open_recent_menu=lambda _menu: None,
+            close_active_project=lambda: None,
+        )
+        self.settings_controller = SimpleNamespace(
+            wire_display_settings_bindings=lambda _app_state: None,
+        )
+        self.ui_state = SimpleNamespace(image_update_generation=0)
+        self.sam_manager = SimpleNamespace(clear_prompts=lambda: None)
+        self.runtime = SimpleNamespace(sam_controller=None)
+        self.show_all_annotations = _show_all_annotations
+        self.hide_all_annotations = _hide_all_annotations
+        self.undo_manager = SimpleNamespace(
+            push_command=lambda *_args, **_kwargs: None,
+            undo=lambda: None,
+            redo=lambda: None,
+            undo_stack=SimpleNamespace(
+                canUndoChanged=_FakeSignal(),
+                canRedoChanged=_FakeSignal(),
+            ),
+        )
+
+    def debug_trace(self, _message: str) -> None:
+        return None
+
+
 def _ensure_qapplication() -> QApplication:
     app = QApplication.instance()
     if app is None:
@@ -46,19 +96,22 @@ def test_is_unwired_by_default() -> None:
     assert controller.is_wired is False
 
 
-def test_wire_marks_controller_as_wired() -> None:
+def test_bind_and_wire_marks_controller_as_wired(monkeypatch) -> None:
     controller = _new_controller()
+    monkeypatch.setattr(mw_module, "ImportWizard", _FakeImportWizard)
 
-    controller.wire()
+    controller.bind_and_wire(_FakeRuntimeServices())
 
     assert controller.is_wired is True
 
 
-def test_wire_is_idempotent() -> None:
+def test_bind_and_wire_is_idempotent(monkeypatch) -> None:
     controller = _new_controller()
+    monkeypatch.setattr(mw_module, "ImportWizard", _FakeImportWizard)
+    services = _FakeRuntimeServices()
 
-    controller.wire()
-    controller.wire()
+    controller.bind_and_wire(services)
+    controller.bind_and_wire(services)
 
     assert controller.is_wired is True
 
@@ -78,11 +131,23 @@ def test_injected_import_wizard_runs_on_action(monkeypatch) -> None:
     controller = _new_controller()
     monkeypatch.setattr(mw_module, "ImportWizard", _FakeImportWizard)
 
-    services = SimpleNamespace(job_registry=object())
-    controller.inject_runtime_dependencies(services)
+    controller.bind_and_wire(_FakeRuntimeServices())
     controller.show_import_wizard_dialog()
 
     import_wizard = controller._import_wizard
     assert import_wizard is not None
     assert isinstance(import_wizard, _FakeImportWizard)
     assert import_wizard.run_calls == 1
+
+
+def test_sam_preview_state_change_triggers_overlay_refresh(monkeypatch) -> None:
+    controller = _new_controller()
+    monkeypatch.setattr(mw_module, "ImportWizard", _FakeImportWizard)
+    services = _FakeRuntimeServices()
+
+    controller.bind_and_wire(services)
+
+    initial_refresh_calls = services.refresh_calls
+    app_state.sam.sam_current_masks = object()
+
+    assert services.refresh_calls == initial_refresh_calls + 1

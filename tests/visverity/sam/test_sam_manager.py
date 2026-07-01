@@ -303,6 +303,7 @@ def test_add_box_prompt_passes_current_ui_label_to_controller(monkeypatch, tmp_p
     image_path = tmp_path / "image.png"
     image_path.write_bytes(b"not-a-real-png")
     app_state.selection.selected_image_path = image_path
+    app_state.sam.sam_prompt = ""
     manager = SAMManager(app_state)
     controller = _BoxAwareController()
     manager._current_controller = controller

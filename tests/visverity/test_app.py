@@ -13,7 +13,7 @@ from typing import Any
 
 from visverity import app as app_module
 from visverity.state.app_state import AppState, app_state
-from visverity.ui.main_window.settings.settings_controller import SettingsController
+from visverity.services.settings.settings_controller import SettingsController
 
 
 class _FakeSignal:
@@ -64,6 +64,46 @@ class _FakeWindow:
     def __init__(self, annotation_view: _FakeAnnotationView | None = None) -> None:
         self._annotation_view = annotation_view
         self.shown = False
+        self.injected_services: Any = None
+        self.shutdown_wired = False
+        self._annotation_workflow_controller = _FakeWorkflowController()
+        self.toolbar_controller = SimpleNamespace()
+        self.sam_dock_controller = SimpleNamespace()
+        self.categories_tableview_controller = SimpleNamespace(selected_category_id=lambda: 1)
+        self.annotations_tableview_controller = SimpleNamespace(selected_annotation_keys=lambda: [])
+        self.category_controller = SimpleNamespace(
+            wire_category_buttons=lambda: _FakeAppServices.category_wire_calls.append(("wired",)),
+        )
+        self.annotation_view_controller = SimpleNamespace(
+            annotation_view=annotation_view,
+            request_add_bbox=_FakeSignal(),
+            request_add_polygon=_FakeSignal(),
+            request_overlay_selected=_FakeSignal(),
+            request_update_bbox_geometry=_FakeSignal(),
+            request_update_polygon_geometry=_FakeSignal(),
+            request_add_sam_point=_FakeSignal(),
+            request_add_sam_box=_FakeSignal(),
+            request_reset_sam_preview=_FakeSignal(),
+            set_brush_size=lambda value: setattr(annotation_view, "brush_size", value),
+            set_eraser_size=lambda value: setattr(annotation_view, "eraser_size", value),
+            set_sam_input_mode=lambda value: setattr(annotation_view, "sam_input_mode", value),
+            set_sam_point_label=lambda value: setattr(annotation_view, "sam_point_label", value),
+            set_polygon_draw_start_guard=lambda _guard: None,
+            set_mask_edit_handlers=lambda **_kwargs: None,
+        )
+
+    def on_overlay_annotation_clicked(self, *_args: Any, **_kwargs: Any) -> None:
+        return None
+
+    def bind_and_wire(self, services: Any) -> None:
+        self.injected_services = services
+        self._wire_application_shutdown()
+
+    def _wire_application_shutdown(self) -> None:
+        self.shutdown_wired = True
+
+    def create_annotation_workflow_controller(self, _services: Any) -> _FakeWorkflowController:
+        return self._annotation_workflow_controller
 
     def findChild(self, _child_type: Any, object_name: str) -> Any:
         if object_name == "annotationView":
@@ -209,7 +249,6 @@ class _FakeAppServices:
         self.image_selection_callback: Any = None
         self.utility_functions: dict[str, Any] = {}
         self.initialize_tableview_controllers_called = 0
-        self.initialize_called = 0
         self.clear_all_tableview_controllers_called = 0
         self.settings_controller = SettingsController()
         self.ui_state = SimpleNamespace(overlay_refresh_timer=None)
@@ -228,11 +267,11 @@ class _FakeAppServices:
         self.annotation_sync = SimpleNamespace(
             on_tool_mode_changed=lambda *_args, **_kwargs: None,
             update_selected_image=lambda *_args, **_kwargs: None,
+            refresh_annotation_visibility=lambda *_args, **_kwargs: None,
             annotation_cache=SimpleNamespace(),
             shutdown_annotation_cache_executor=lambda: None,
         )
         self._sam_manager = _FakeSAMManager()
-        self._annotation_workflow_controller: Any = None
         self._view_controller: Any = None
         project_controller_factory = _FakeAppServices.project_controller_factory
         if callable(project_controller_factory):
@@ -242,7 +281,6 @@ class _FakeAppServices:
         self.category_controller = SimpleNamespace(
             bind_buttons=lambda **kwargs: _FakeAppServices.category_bind_calls.append(kwargs),
             wire_category_buttons=lambda: _FakeAppServices.category_wire_calls.append(("wired",)),
-            update_change_annotation_category_button_state=lambda: None,
         )
         _FakeAppServices.latest = self
 
@@ -311,18 +349,9 @@ class _FakeAppServices:
     def view_controller_or_none(self) -> Any:
         return self._view_controller
 
-    def initialize(self, *, workflow_controller_factory: Any, undo_limit: int = 100) -> None:
-        del undo_limit
-        self.initialize_called += 1
-        self._annotation_workflow_controller = workflow_controller_factory()
-
     @property
     def sam_manager(self) -> _FakeSAMManager:
         return self._sam_manager
-
-    @property
-    def annotation_workflow_controller(self) -> Any:
-        return self._annotation_workflow_controller
 
     @property
     def project_controller(self) -> Any:
@@ -338,80 +367,27 @@ def test_wire_application_initializes_services_and_bootstrap_wiring(monkeypatch)
     recent_projects = object()
 
     monkeypatch.setattr(app_module, "AppServices", _FakeAppServices)
-    monkeypatch.setattr(app_module, "AnnotationWorkflowController", lambda *_args, **_kwargs: _FakeWorkflowController())
-    monkeypatch.setattr(app_module, "NewProjectDialog", object())
     monkeypatch.setattr(app_module.SAMManager, "_coerce_sam_score", staticmethod(lambda value: value))
 
     calls: dict[str, list[tuple[Any, ...]]] = {
-        "wire_actions": [],
-        "toolbar_wire": [],
-        "wire_sam_commit_shortcuts": [],
-        "wire_annotation_delete_shortcuts": [],
-        "wire_annotation_buttons": [],
         "wire_category_buttons": [],
-        "wire_category_hotkeys": [],
-        "wire_reactive_state_bindings": [],
-        "wire_display_settings_bindings": [],
-        "restore_application_settings": [],
     }
 
     _FakeAppServices.project_controller_factory = (
-        lambda services: SimpleNamespace(
-            wire_actions=lambda app: calls["wire_actions"].append((services, app))
-        )
+        lambda _services: SimpleNamespace(wire_actions=lambda _app: None)
     )
-    monkeypatch.setattr(app_module, "ToolbarController", _FakeToolbarController)
-    monkeypatch.setattr(app_module.main_window_toolbar_module, "wire", lambda *args, **kwargs: calls["toolbar_wire"].append(args))
-    monkeypatch.setattr(app_module.main_window_wiring_module, "wire_sam_commit_shortcuts", lambda *args: calls["wire_sam_commit_shortcuts"].append(args))
-    monkeypatch.setattr(app_module.main_window_wiring_module, "wire_annotation_delete_shortcuts", lambda *args: calls["wire_annotation_delete_shortcuts"].append(args))
-    monkeypatch.setattr(app_module.main_window_wiring_module, "wire_annotation_buttons", lambda *args: calls["wire_annotation_buttons"].append(args))
-    monkeypatch.setattr(app_module, "wire_category_hotkeys", lambda *args: calls["wire_category_hotkeys"].append(args))
-    monkeypatch.setattr(app_module.main_window_wiring_module, "wire_reactive_state_bindings", lambda *args, **kwargs: calls["wire_reactive_state_bindings"].append(args))
-    monkeypatch.setattr(app_module.settings_module, "wire_display_settings_bindings", lambda *args, **kwargs: calls["wire_display_settings_bindings"].append(args))
-    monkeypatch.setattr(app_module.settings_module, "restore_application_settings", lambda *args: calls["restore_application_settings"].append(args))
 
     _FakeAppServices.category_bind_calls = []
     _FakeAppServices.category_wire_calls = []
-    app_module._wire_application(app, window, app_state, recent_projects)
+    services = _FakeAppServices(window, app_state, recent_projects)
+    app_module._wire_application(app, window, app_state, services)
     _FakeAppServices.project_controller_factory = None
 
     services = _FakeAppServices.latest
     assert services is not None
-    assert app.property("app_services") is services
-    assert services.initialize_tableview_controllers_called == 1
-    assert services.initialize_called == 1
-    assert services.clear_all_tableview_controllers_called == 1
-    assert isinstance(services.annotation_workflow_controller, _FakeWorkflowController)
     assert window.shown is True
 
-    assert annotation_view.brush_size == app_state.tool.brush_size_px
-    assert annotation_view.eraser_size == app_state.tool.eraser_size_px
-    assert annotation_view.sam_input_mode == app_state.sam.sam_input_mode
-    assert annotation_view.sam_point_label == app_state.sam.sam_point_label
-
-    assert len(calls["wire_actions"]) == 1
-    assert calls["wire_actions"][0][0] is services
-    assert calls["wire_actions"][0][1] is app
-    assert len(calls["wire_sam_commit_shortcuts"]) == 1
-    assert len(calls["wire_annotation_delete_shortcuts"]) == 1
-    assert len(calls["wire_annotation_buttons"]) == 1
-    assert len(_FakeAppServices.category_bind_calls) == 1
-    bound_buttons = _FakeAppServices.category_bind_calls[0]
-    assert set(bound_buttons.keys()) == {
-        "add_button",
-        "remove_button",
-        "change_annotation_category_button",
-    }
-    assert bound_buttons["add_button"] is None
-    assert bound_buttons["remove_button"] is None
-    assert bound_buttons["change_annotation_category_button"] is None
-    assert len(_FakeAppServices.category_wire_calls) == 1
-    assert len(calls["wire_category_hotkeys"]) == 1
-    assert len(calls["wire_reactive_state_bindings"]) == 1
-    assert len(calls["wire_display_settings_bindings"]) == 1
-    assert len(calls["restore_application_settings"]) == 1
-
-    assert len(app.aboutToQuit.callbacks) == 4
+    assert window.shutdown_wired is True
 
 
 def test_wire_application_initializes_extension_host(monkeypatch) -> None:
@@ -421,21 +397,15 @@ def test_wire_application_initializes_extension_host(monkeypatch) -> None:
     recent_projects = object()
 
     monkeypatch.setattr(app_module, "AppServices", _FakeAppServices)
-    monkeypatch.setattr(app_module, "AnnotationWorkflowController", lambda *_args, **_kwargs: _FakeWorkflowController())
-    monkeypatch.setattr(app_module, "NewProjectDialog", object())
     monkeypatch.setattr(app_module.SAMManager, "_coerce_sam_score", staticmethod(lambda value: value))
     _FakeAppServices.project_controller_factory = (
         lambda _services: SimpleNamespace(wire_actions=lambda _app: None)
     )
-    monkeypatch.setattr(app_module, "ToolbarController", _FakeToolbarController)
-    monkeypatch.setattr(app_module.main_window_toolbar_module, "wire", lambda *args, **kwargs: None)
-    monkeypatch.setattr(app_module.main_window_wiring_module, "wire_sam_commit_shortcuts", lambda *args: None)
-    monkeypatch.setattr(app_module.main_window_wiring_module, "wire_annotation_delete_shortcuts", lambda *args: None)
-    monkeypatch.setattr(app_module.main_window_wiring_module, "wire_annotation_buttons", lambda *args: None)
-    monkeypatch.setattr(app_module, "wire_category_hotkeys", lambda *args: None)
-    monkeypatch.setattr(app_module.main_window_wiring_module, "wire_reactive_state_bindings", lambda *args, **kwargs: None)
-    monkeypatch.setattr(app_module.settings_module, "wire_display_settings_bindings", lambda *args, **kwargs: None)
-    monkeypatch.setattr(app_module.settings_module, "restore_application_settings", lambda *args: None)
+    monkeypatch.setattr(
+        SettingsController,
+        "wire_display_settings_bindings",
+        lambda _self, _state: None,
+    )
 
     class _FakeExtensionHost:
         def __init__(self) -> None:
@@ -446,7 +416,8 @@ def test_wire_application_initializes_extension_host(monkeypatch) -> None:
 
     extension_host = _FakeExtensionHost()
 
-    app_module._wire_application(app, window, app_state, recent_projects, extension_host=extension_host)
+    services = _FakeAppServices(window, app_state, recent_projects)
+    app_module._wire_application(app, window, app_state, services, extension_host=extension_host)
     _FakeAppServices.project_controller_factory = None
 
     assert len(extension_host.calls) == 1

@@ -20,10 +20,14 @@ from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDockWidget,
     QGroupBox, QHBoxLayout, QHeaderView, QLabel,
     QLineEdit, QMainWindow, QMenu, QMenuBar,
     QPushButton, QRadioButton, QSizePolicy, QSlider,
-    QSpacerItem, QStatusBar, QTableView, QToolBar,
-    QToolButton, QVBoxLayout, QWidget)
+    QSpacerItem, QStatusBar, QToolButton, QVBoxLayout,
+    QWidget)
 
 from visverity.ui.main_window.annotation_view.annotation_view import AnnotationView
+from visverity.ui.main_window.annotations_dock_controller import AnnotationsDockController
+from visverity.ui.main_window.sam_dock_controller import SamDockController
+from visverity.ui.main_window.sam_tableview_controller import SamTableViewController
+from visverity.ui.main_window.toolbar_controller import ToolbarController
 from visverity.ui.main_window.view_controllers.annotation_tableview_controller import AnnotationTableViewController
 from visverity.ui.main_window.view_controllers.category_tableview_controller import CategoryTableViewController
 from visverity.ui.main_window.view_controllers.media_listview_controller import MediaListViewController
@@ -204,16 +208,16 @@ class Ui_MainWindow(object):
         self.statusbar = QStatusBar(MainWindow)
         self.statusbar.setObjectName(u"statusbar")
         MainWindow.setStatusBar(self.statusbar)
-        self.toolBar = QToolBar(MainWindow)
-        self.toolBar.setObjectName(u"toolBar")
-        self.toolBar.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextUnderIcon)
-        MainWindow.addToolBar(Qt.ToolBarArea.TopToolBarArea, self.toolBar)
-        self.annotationsDockWidget = QDockWidget(MainWindow)
-        self.annotationsDockWidget.setObjectName(u"annotationsDockWidget")
+        self.toolBarController = ToolbarController(MainWindow)
+        self.toolBarController.setObjectName(u"toolBarController")
+        self.toolBarController.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextUnderIcon)
+        MainWindow.addToolBar(Qt.ToolBarArea.TopToolBarArea, self.toolBarController)
+        self.annotationsDockController = AnnotationsDockController(MainWindow)
+        self.annotationsDockController.setObjectName(u"annotationsDockController")
         font = QFont()
         font.setWeight(QFont.Medium)
-        self.annotationsDockWidget.setFont(font)
-        self.annotationsDockWidget.setDockLocation(Qt.DockWidgetArea.RightDockWidgetArea)
+        self.annotationsDockController.setFont(font)
+        self.annotationsDockController.setDockLocation(Qt.DockWidgetArea.RightDockWidgetArea)
         self.dockWidgetContents = QWidget()
         self.dockWidgetContents.setObjectName(u"dockWidgetContents")
         self.verticalLayout_4 = QVBoxLayout(self.dockWidgetContents)
@@ -279,8 +283,8 @@ class Ui_MainWindow(object):
 
         self.verticalLayout_4.addWidget(self.annotationsGroupBox)
 
-        self.annotationsDockWidget.setWidget(self.dockWidgetContents)
-        MainWindow.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, self.annotationsDockWidget)
+        self.annotationsDockController.setWidget(self.dockWidgetContents)
+        MainWindow.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, self.annotationsDockController)
         self.categoriesDockWidget = QDockWidget(MainWindow)
         self.categoriesDockWidget.setObjectName(u"categoriesDockWidget")
         self.categoriesDockWidget.setDockLocation(Qt.DockWidgetArea.LeftDockWidgetArea)
@@ -344,8 +348,8 @@ class Ui_MainWindow(object):
 
         self.mediaDockWidget.setWidget(self.dockWidgetContents_3)
         MainWindow.addDockWidget(Qt.DockWidgetArea.LeftDockWidgetArea, self.mediaDockWidget)
-        self.samDockWidget = QDockWidget(MainWindow)
-        self.samDockWidget.setObjectName(u"samDockWidget")
+        self.samDockController = SamDockController(MainWindow)
+        self.samDockController.setObjectName(u"samDockController")
         self.dockWidgetContents_4 = QWidget()
         self.dockWidgetContents_4.setObjectName(u"dockWidgetContents_4")
         self.verticalLayout_6 = QVBoxLayout(self.dockWidgetContents_4)
@@ -432,7 +436,7 @@ class Ui_MainWindow(object):
 
         self.verticalLayout_9.addWidget(self.samPromptLineEdit)
 
-        self.samTableViewController = QTableView(self.samGroupBox)
+        self.samTableViewController = SamTableViewController(self.samGroupBox)
         self.samTableViewController.setObjectName(u"samTableViewController")
 
         self.verticalLayout_9.addWidget(self.samTableViewController)
@@ -464,8 +468,8 @@ class Ui_MainWindow(object):
 
         self.verticalLayout_6.addWidget(self.samGroupBox)
 
-        self.samDockWidget.setWidget(self.dockWidgetContents_4)
-        MainWindow.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, self.samDockWidget)
+        self.samDockController.setWidget(self.dockWidgetContents_4)
+        MainWindow.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, self.samDockController)
 
         self.menubar.addAction(self.menuFile.menuAction())
         self.menubar.addAction(self.menuEdit.menuAction())
@@ -486,29 +490,29 @@ class Ui_MainWindow(object):
         self.menuView.addAction(self.actionShowCategories)
         self.menuView.addAction(self.actionShowAnnotations)
         self.menuView.addAction(self.actionShowSAM)
-        self.toolBar.addAction(self.actionNew)
-        self.toolBar.addAction(self.actionOpen)
-        self.toolBar.addAction(self.actionUndo)
-        self.toolBar.addAction(self.actionRedo)
-        self.toolBar.addSeparator()
-        self.toolBar.addAction(self.actionModePan)
-        self.toolBar.addAction(self.actionModeSelect)
-        self.toolBar.addAction(self.actionModeBBox)
-        self.toolBar.addAction(self.actionModePoint)
-        self.toolBar.addAction(self.actionModePolygon)
-        self.toolBar.addAction(self.actionModeBrush)
-        self.toolBar.addAction(self.actionModeEraser)
-        self.toolBar.addAction(self.actionModeSAM)
+        self.toolBarController.addAction(self.actionNew)
+        self.toolBarController.addAction(self.actionOpen)
+        self.toolBarController.addAction(self.actionUndo)
+        self.toolBarController.addAction(self.actionRedo)
+        self.toolBarController.addSeparator()
+        self.toolBarController.addAction(self.actionModePan)
+        self.toolBarController.addAction(self.actionModeSelect)
+        self.toolBarController.addAction(self.actionModeBBox)
+        self.toolBarController.addAction(self.actionModePoint)
+        self.toolBarController.addAction(self.actionModePolygon)
+        self.toolBarController.addAction(self.actionModeBrush)
+        self.toolBarController.addAction(self.actionModeEraser)
+        self.toolBarController.addAction(self.actionModeSAM)
 
         self.retranslateUi(MainWindow)
-        self.actionShowAnnotations.toggled.connect(self.annotationsDockWidget.setVisible)
-        self.annotationsDockWidget.visibilityChanged.connect(self.actionShowAnnotations.setChecked)
+        self.actionShowAnnotations.toggled.connect(self.annotationsDockController.setVisible)
+        self.annotationsDockController.visibilityChanged.connect(self.actionShowAnnotations.setChecked)
         self.actionShowCategories.toggled.connect(self.categoriesDockWidget.setVisible)
         self.categoriesDockWidget.visibilityChanged.connect(self.actionShowCategories.setChecked)
         self.actionShowMedia.toggled.connect(self.mediaDockWidget.setVisible)
         self.mediaDockWidget.visibilityChanged.connect(self.actionShowMedia.setChecked)
-        self.actionShowSAM.toggled.connect(self.samDockWidget.setVisible)
-        self.samDockWidget.visibilityChanged.connect(self.actionShowSAM.setChecked)
+        self.actionShowSAM.toggled.connect(self.samDockController.setVisible)
+        self.samDockController.visibilityChanged.connect(self.actionShowSAM.setChecked)
 
         QMetaObject.connectSlotsByName(MainWindow)
     # setupUi
@@ -590,8 +594,8 @@ class Ui_MainWindow(object):
         self.menuTools.setTitle(QCoreApplication.translate("MainWindow", u"&Tools", None))
         self.menuView.setTitle(QCoreApplication.translate("MainWindow", u"&View", None))
         self.menuOxen.setTitle(QCoreApplication.translate("MainWindow", u"&Oxen", None))
-        self.toolBar.setWindowTitle(QCoreApplication.translate("MainWindow", u"toolBar", None))
-        self.annotationsDockWidget.setWindowTitle(QCoreApplication.translate("MainWindow", u"Annotations", None))
+        self.toolBarController.setWindowTitle(QCoreApplication.translate("MainWindow", u"toolBar", None))
+        self.annotationsDockController.setWindowTitle(QCoreApplication.translate("MainWindow", u"Annotations", None))
         self.annotationsGroupBox.setTitle("")
         self.showCategoryNamesCheckBox.setText(QCoreApplication.translate("MainWindow", u"Show category names", None))
         self.showAnnoIdsCheckBox.setText(QCoreApplication.translate("MainWindow", u"Show anno IDs", None))
@@ -605,7 +609,7 @@ class Ui_MainWindow(object):
         self.removeCategoryButton.setText(QCoreApplication.translate("MainWindow", u"-", None))
         self.mediaDockWidget.setWindowTitle(QCoreApplication.translate("MainWindow", u"Media", None))
         self.mediaGroupBox.setTitle("")
-        self.samDockWidget.setWindowTitle(QCoreApplication.translate("MainWindow", u"SAM", None))
+        self.samDockController.setWindowTitle(QCoreApplication.translate("MainWindow", u"SAM", None))
         self.samGroupBox.setTitle("")
         self.samModelLabel.setText(QCoreApplication.translate("MainWindow", u"Model:", None))
 #if QT_CONFIG(tooltip)

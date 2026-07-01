@@ -121,10 +121,40 @@ class _FakeRuntime:
 
 
 @dataclass
+class _FakeAnnotationSyncState:
+    last_tool_mode: str = ""
+
+
+@dataclass
+class _FakeAnnotationSyncService:
+    annotation_cache: AnnotationCache
+    state: _FakeAnnotationSyncState = field(default_factory=_FakeAnnotationSyncState)
+
+    def refresh_annotation_visibility(self) -> None:
+        return None
+
+
+class _FakeSAMManager:
+    def __init__(self, runtime: _FakeRuntime) -> None:
+        self._runtime = runtime
+
+    def clear_prompts(self) -> None:
+        controller = self._runtime.sam_controller
+        if hasattr(controller, "clear_prompts"):
+            controller.clear_prompts()
+
+    def reset_pending_preview(self) -> bool:
+        return False
+
+
+@dataclass
 class _FakeServices:
     undo_manager: _FakeUndoManager
     runtime: _FakeRuntime
     annotation_cache: AnnotationCache
+    annotation_sync: _FakeAnnotationSyncService
+    sam_manager: _FakeSAMManager
+    annotation_io: Any
 
 
 class _FakeCategoriesListController:
@@ -153,26 +183,32 @@ def _build_controller(
     view_controller: Any | None = None,
 ) -> tuple[
     AnnotationWorkflowController,
-    dict[str, int],
     _FakeServices,
 ]:
-    counters = {
-        "update_category_button": 0,
-    }
-
     def _categories_list_controller() -> _FakeCategoriesListController:
         return _FakeCategoriesListController(categories_selected_id)
 
     def _annotations_list_controller() -> _FakeAnnotationsListController:
         return _FakeAnnotationsListController(selected_keys or [])
 
-    def _update_change_annotation_category_button_state() -> None:
-        counters["update_category_button"] += 1
-
+    runtime = _FakeRuntime(sam_controller=None)
+    annotation_cache = AnnotationCache()
+    annotation_io = annotation_io_controller or _FakeSelectedImageIOController(
+        image_result=type("ImageLoadResult", (), {"pixmap": None, "error": None})(),
+        annotation_result=type(
+            "AnnotationLoadResult",
+            (),
+            {"annotation_path": Path("/tmp/unused.json"), "annotations": [], "error": None},
+        )(),
+        image_info_result=type("ImageInfoResult", (), {"payload": None, "error": None})(),
+    )
     services = _FakeServices(
         undo_manager=_FakeUndoManager(),
-        runtime=_FakeRuntime(sam_controller=None),
-        annotation_cache=AnnotationCache(),
+        runtime=runtime,
+        annotation_cache=annotation_cache,
+        annotation_sync=_FakeAnnotationSyncService(annotation_cache=annotation_cache),
+        sam_manager=_FakeSAMManager(runtime),
+        annotation_io=annotation_io,
     )
 
     target_window = window or _FakeWindow()
@@ -181,16 +217,12 @@ def _build_controller(
     controller = AnnotationWorkflowController(
         target_window,
         app_state,
-        categories_tableview_controller=_categories_list_controller,
-        annotations_tableview_controller=_annotations_list_controller,
-        update_change_annotation_category_button_state=_update_change_annotation_category_button_state,
-        push_undo_command=services.undo_manager.push_command,
-        sam2_controller_getter=lambda: services.runtime.sam_controller,
-        annotation_sync_service=SimpleNamespace(annotation_cache=services.annotation_cache),
+        app_services=services,
+        categories_tableview_controller=_categories_list_controller(),
+        annotations_tableview_controller=_annotations_list_controller(),
         annotation_view_controller=target_view_controller,
-        annotation_io_controller=annotation_io_controller,
     )
-    return controller, counters, services
+    return controller, services
 
 
 # -----------------------------------------------------------------------------
@@ -200,20 +232,19 @@ def _build_controller(
 # or no-op category choices.
 # -----------------------------------------------------------------------------
 
-def test_change_category_updates_button_when_selection_key_invalid(monkeypatch) -> None:
+def test_change_category_returns_when_selection_key_invalid(monkeypatch) -> None:
     app_state.selection.selected_annotation_key = None
-    controller, counters, services = _build_controller(app_state)
+    controller, services = _build_controller(app_state)
 
     controller.change_selected_annotation_category()
 
-    assert counters["update_category_button"] == 1
     assert services.undo_manager.commands == []
 
 
 def test_change_category_shows_message_when_no_categories(monkeypatch) -> None:
     app_state.selection.selected_annotation_key = "id:1"
     app_state.project.categories = []
-    controller, _, services = _build_controller(app_state)
+    controller, services = _build_controller(app_state)
     info_calls: list[tuple[Any, str, str]] = []
 
     monkeypatch.setattr(
@@ -233,7 +264,7 @@ def test_change_category_shows_message_when_no_categories(monkeypatch) -> None:
 
 def test_on_request_add_sam_point_ignored_for_sam3_model() -> None:
     app_state.sam.sam_model = "SAM3.1 (3.7 GB)"
-    controller, _counters, _services = _build_controller(app_state)
+    controller, _services = _build_controller(app_state)
     captured_calls: list[tuple[float, float, str]] = []
     controller.configure_request_handlers(
         on_request_add_sam_point=lambda x, y, label: captured_calls.append((x, y, label)),
@@ -244,27 +275,25 @@ def test_on_request_add_sam_point_ignored_for_sam3_model() -> None:
     assert captured_calls == []
 
 
-def test_change_category_updates_button_when_selected_annotation_missing(monkeypatch) -> None:
+def test_change_category_returns_when_selected_annotation_missing(monkeypatch) -> None:
     app_state.selection.selected_annotation_key = "id:1"
     app_state.project.categories = [{"id": 1, "name": "Cat"}]
-    controller, counters, services = _build_controller(app_state)
+    controller, services = _build_controller(app_state)
 
     controller.change_selected_annotation_category()
 
-    assert counters["update_category_button"] == 1
     assert services.undo_manager.commands == []
 
 
-def test_change_category_updates_button_when_selected_key_not_found() -> None:
+def test_change_category_returns_when_selected_key_not_found() -> None:
     app_state.selection.selected_annotation_key = "id:1"
     app_state.project.categories = [{"id": 1, "name": "Cat"}]
     app_state.project.selected_image_annotations = [{"id": 1, "category_id": 1}]
     app_state.selection.selected_annotation_key = "id:2"
-    controller, counters, services = _build_controller(app_state)
+    controller, services = _build_controller(app_state)
 
     controller.change_selected_annotation_category()
 
-    assert counters["update_category_button"] == 1
     assert services.undo_manager.commands == []
 
 
@@ -272,7 +301,7 @@ def test_change_category_returns_when_dialog_cancelled(monkeypatch) -> None:
     app_state.selection.selected_annotation_key = "id:1"
     app_state.project.categories = [{"id": 1, "name": "Cat"}, {"id": 2, "name": "Dog"}]
     app_state.project.selected_image_annotations = [{"id": 1, "category_id": 1}]
-    controller, _, services = _build_controller(app_state)
+    controller, services = _build_controller(app_state)
 
     monkeypatch.setattr(
         workflow_module.QInputDialog,
@@ -289,7 +318,7 @@ def test_change_category_returns_when_same_category_selected(monkeypatch) -> Non
     app_state.selection.selected_annotation_key = "id:1"
     app_state.project.categories = [{"id": 1, "name": "Cat"}, {"id": 2, "name": "Dog"}]
     app_state.project.selected_image_annotations = [{"id": 1, "category_id": 1}]
-    controller, _, services = _build_controller(app_state)
+    controller, services = _build_controller(app_state)
 
     monkeypatch.setattr(
         workflow_module.QInputDialog,
@@ -306,7 +335,7 @@ def test_change_category_pushes_replace_command_on_valid_selection(monkeypatch) 
     app_state.selection.selected_annotation_key = "id:1"
     app_state.project.categories = [{"id": 1, "name": "Cat"}, {"id": 2, "name": "Dog"}]
     app_state.project.selected_image_annotations = [{"id": 1, "category_id": 1}]
-    controller, _, services = _build_controller(app_state)
+    controller, services = _build_controller(app_state)
 
     monkeypatch.setattr(
         workflow_module.QInputDialog,
@@ -328,7 +357,7 @@ def test_change_category_pushes_replace_command_on_valid_selection(monkeypatch) 
 
 def test_on_request_add_bbox_shows_message_when_category_missing(monkeypatch) -> None:
     app_state.selection.selected_image_path = Path("/tmp/image.png")
-    controller, _, services = _build_controller(app_state, categories_selected_id=None)
+    controller, services = _build_controller(app_state, categories_selected_id=None)
     info_calls: list[tuple[str, str]] = []
 
     monkeypatch.setattr(
@@ -348,7 +377,7 @@ def test_on_request_add_bbox_pushes_replace_command_for_valid_box() -> None:
     app_state.selection.selected_annotation_key = "id:1"
     app_state.project.selected_image_info = {"asset_id": 99}
     app_state.project.selected_image_annotations = [{"id": 1, "category_id": 1}]
-    controller, _, services = _build_controller(app_state, categories_selected_id=5)
+    controller, services = _build_controller(app_state, categories_selected_id=5)
 
     controller.on_request_add_bbox(10.0, 20.0, 30.0, 50.0)
 
@@ -367,7 +396,7 @@ def test_on_request_add_bbox_pushes_replace_command_for_valid_box() -> None:
 
 def test_on_request_start_polygon_draw_returns_false_and_shows_message_when_category_missing(monkeypatch) -> None:
     app_state.selection.selected_image_path = Path("/tmp/image.png")
-    controller, _, _ = _build_controller(app_state, categories_selected_id=None)
+    controller, _ = _build_controller(app_state, categories_selected_id=None)
     info_calls: list[tuple[str, str]] = []
 
     monkeypatch.setattr(
@@ -387,7 +416,7 @@ def test_on_request_add_polygon_pushes_replace_command_for_valid_polygon() -> No
     app_state.selection.selected_annotation_key = "id:1"
     app_state.project.selected_image_info = {"asset_id": 7}
     app_state.project.selected_image_annotations = [{"id": 1, "category_id": 1}]
-    controller, _, services = _build_controller(app_state, categories_selected_id=4)
+    controller, services = _build_controller(app_state, categories_selected_id=4)
 
     controller.on_request_add_polygon([(0.0, 0.0), (10.0, 0.0), (10.0, 5.0)])
 
@@ -408,7 +437,7 @@ def test_on_request_add_polygon_pushes_replace_command_for_valid_polygon() -> No
 def test_on_request_update_bbox_geometry_pushes_mergeable_command_with_context_token() -> None:
     app_state.project.current_project = type("_Project", (), {"path": Path("/tmp/project.slproj")})()
     app_state.selection.selected_image_path = Path("/tmp/image.png")
-    controller, _, services = _build_controller(app_state)
+    controller, services = _build_controller(app_state)
 
     controller.on_request_update_bbox_geometry(
         "id:3",
@@ -425,7 +454,7 @@ def test_on_request_update_bbox_geometry_pushes_mergeable_command_with_context_t
 def test_on_request_update_polygon_geometry_pushes_mergeable_command_with_context_token() -> None:
     app_state.project.current_project = type("_Project", (), {"path": Path("/tmp/project.slproj")})()
     app_state.selection.selected_image_path = Path("/tmp/image.png")
-    controller, _, services = _build_controller(app_state)
+    controller, services = _build_controller(app_state)
 
     controller.on_request_update_polygon_geometry(
         "id:4",
@@ -446,7 +475,7 @@ def test_render_selected_image_sets_loaded_pixmap() -> None:
     fake_io = _FakeAnnotationIOController(
         result=type("ImageLoadResult", (), {"pixmap": "pixmap-1", "error": None})()
     )
-    controller, _, _ = _build_controller(
+    controller, _ = _build_controller(
         app_state,
         window=window,
         annotation_io_controller=fake_io,
@@ -473,7 +502,7 @@ def test_render_selected_image_clears_view_and_shows_load_error() -> None:
             {"pixmap": None, "error": "Unable to load image: /tmp/broken.png"},
         )()
     )
-    controller, _, _ = _build_controller(
+    controller, _ = _build_controller(
         app_state,
         window=window,
         annotation_io_controller=fake_io,
@@ -494,7 +523,7 @@ def test_render_selected_image_clears_view_for_none_selection() -> None:
     fake_io = _FakeAnnotationIOController(
         result=type("ImageLoadResult", (), {"pixmap": None, "error": None})()
     )
-    controller, _, _ = _build_controller(
+    controller, _ = _build_controller(
         app_state,
         window=window,
         annotation_io_controller=fake_io,
@@ -532,7 +561,7 @@ def test_load_selected_image_data_populates_state_from_io_results() -> None:
         )(),
     )
     window = _FakeWindow()
-    controller, _, _ = _build_controller(
+    controller, _ = _build_controller(
         app_state,
         window=window,
         annotation_io_controller=fake_io,
@@ -572,7 +601,7 @@ def test_load_selected_image_data_reports_errors_but_keeps_payloads() -> None:
         )(),
     )
     window = _FakeWindow()
-    controller, _, _ = _build_controller(
+    controller, _ = _build_controller(
         app_state,
         window=window,
         annotation_io_controller=fake_io,
@@ -598,7 +627,7 @@ def test_load_selected_image_data_returns_early_without_selection_or_project() -
         annotation_result=object(),
         image_info_result=object(),
     )
-    controller, _, _ = _build_controller(
+    controller, _ = _build_controller(
         app_state,
         annotation_io_controller=fake_io,
     )
@@ -652,7 +681,7 @@ def test_update_selected_image_resets_state_and_calls_render_refresh_load_and_qu
     refresh_calls: list[str] = []
     queue_calls: list[str] = []
 
-    controller, _, services = _build_controller(
+    controller, services = _build_controller(
         app_state,
         window=window,
         annotation_io_controller=fake_io,
@@ -706,7 +735,7 @@ def test_update_selected_image_clears_view_for_none_path_and_still_runs_callback
     refresh_calls: list[str] = []
     queue_calls: list[str] = []
 
-    controller, _, _ = _build_controller(
+    controller, _ = _build_controller(
         app_state,
         window=window,
         annotation_io_controller=fake_io,
@@ -735,7 +764,7 @@ def test_update_selected_image_clears_view_for_none_path_and_still_runs_callback
 # -----------------------------------------------------------------------------
 
 def test_commit_sam_preview_returns_for_invalid_mask_shapes(monkeypatch) -> None:
-    controller, _, services = _build_controller(app_state)
+    controller, services = _build_controller(app_state)
 
     app_state.sam.sam_current_masks = None
     controller.commit_sam_preview_annotations()
@@ -753,7 +782,7 @@ def test_commit_sam_preview_shows_message_when_category_missing(monkeypatch) -> 
     app_state.sam.sam_current_masks = np.array([[[0, 1], [1, 1]]], dtype=np.uint8)
     app_state.sam.sam_current_scores = [0.85]
     app_state.sam.sam_review_selection = [True]
-    controller, _, services = _build_controller(app_state, categories_selected_id=None)
+    controller, services = _build_controller(app_state, categories_selected_id=None)
     info_calls: list[tuple[str, str]] = []
 
     monkeypatch.setattr(
@@ -789,7 +818,7 @@ def test_commit_sam_preview_pushes_replace_command_and_resets_state(monkeypatch)
     fake_controller = _FakeSAM2Controller()
     monkeypatch.setattr(workflow_module, "SAM2Controller", _FakeSAM2Controller)
 
-    controller, _, services = _build_controller(app_state, categories_selected_id=3)
+    controller, services = _build_controller(app_state, categories_selected_id=3)
     services.runtime.sam_controller = fake_controller
 
     controller.commit_sam_preview_annotations()
@@ -832,7 +861,7 @@ def test_commit_sam_preview_commits_all_selected_annotations(monkeypatch) -> Non
     app_state.sam.sam_current_scores = [0.9, 0.1, 0.7]
     app_state.sam.sam_review_selection = [True, False, True]
 
-    controller, _, services = _build_controller(app_state, categories_selected_id=5)
+    controller, services = _build_controller(app_state, categories_selected_id=5)
     services.runtime.sam_controller = object()
 
     controller.commit_sam_preview_annotations()
@@ -855,7 +884,7 @@ def test_commit_sam_preview_handles_bbox_and_area_failures(monkeypatch) -> None:
     monkeypatch.setattr(workflow_module.coco_mask, "toBbox", lambda _seg: (_ for _ in ()).throw(ValueError()))
     monkeypatch.setattr(workflow_module.coco_mask, "area", lambda _seg: (_ for _ in ()).throw(ValueError()))
 
-    controller, _, services = _build_controller(app_state, categories_selected_id=5)
+    controller, services = _build_controller(app_state, categories_selected_id=5)
     services.runtime.sam_controller = object()
 
     controller.commit_sam_preview_annotations()
@@ -880,7 +909,7 @@ def test_commit_sam_preview_warns_and_aborts_when_selection_out_of_sync(monkeypa
     app_state.sam.sam_current_scores = [0.9, 0.1]
     app_state.sam.sam_review_selection = [True]
 
-    controller, _, services = _build_controller(app_state, categories_selected_id=5)
+    controller, services = _build_controller(app_state, categories_selected_id=5)
     services.runtime.sam_controller = object()
     info_calls: list[tuple[str, str]] = []
 
@@ -911,7 +940,7 @@ def test_commit_sam_preview_warns_and_aborts_when_selection_out_of_sync(monkeypa
 
 def test_delete_selected_annotations_returns_when_no_selected_keys(monkeypatch) -> None:
     app_state.project.selected_image_annotations = [{"id": 1}, {"id": 2}]
-    controller, _, services = _build_controller(app_state, selected_keys=[])
+    controller, services = _build_controller(app_state, selected_keys=[])
 
     controller.delete_selected_annotations()
 
@@ -919,7 +948,8 @@ def test_delete_selected_annotations_returns_when_no_selected_keys(monkeypatch) 
 
 
 def test_delete_selected_annotations_returns_when_no_annotations(monkeypatch) -> None:
-    controller, _, services = _build_controller(app_state, selected_keys=["id:1"])
+    app_state.project.selected_image_annotations = []
+    controller, services = _build_controller(app_state, selected_keys=["id:1"])
 
     controller.delete_selected_annotations()
 
@@ -929,7 +959,7 @@ def test_delete_selected_annotations_returns_when_no_annotations(monkeypatch) ->
 def test_delete_selected_annotations_returns_when_selection_does_not_match(monkeypatch) -> None:
     app_state.project.selected_image_annotations = [{"id": 1}, {"id": 2}]
     app_state.selection.selected_annotation_key = "id:2"
-    controller, _, services = _build_controller(app_state, selected_keys=["id:99"])
+    controller, services = _build_controller(app_state, selected_keys=["id:99"])
 
     controller.delete_selected_annotations()
 
@@ -939,7 +969,7 @@ def test_delete_selected_annotations_returns_when_selection_does_not_match(monke
 def test_delete_selected_annotations_pushes_singular_command_and_clears_selection(monkeypatch) -> None:
     app_state.project.selected_image_annotations = [{"id": 1}, {"id": 2}]
     app_state.selection.selected_annotation_key = "id:2"
-    controller, _, services = _build_controller(app_state, selected_keys=["id:2"])
+    controller, services = _build_controller(app_state, selected_keys=["id:2"])
 
     controller.delete_selected_annotations()
 
@@ -955,7 +985,7 @@ def test_delete_selected_annotations_pushes_singular_command_and_clears_selectio
 def test_delete_selected_annotations_pushes_plural_command_and_preserves_selection(monkeypatch) -> None:
     app_state.project.selected_image_annotations = [{"id": 1}, {"id": 2}, {"id": 3}]
     app_state.selection.selected_annotation_key = "id:3"
-    controller, _, services = _build_controller(app_state, selected_keys=["id:1", "id:2"])
+    controller, services = _build_controller(app_state, selected_keys=["id:1", "id:2"])
 
     controller.delete_selected_annotations()
 

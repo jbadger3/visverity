@@ -47,12 +47,26 @@ class AnnotationSyncService:
         self._state = UIRuntimeState()
         self._annotation_cache = AnnotationCache()
 
-    def wire_runtime(
+    def set_render_annotation_visibility_callback(
         self,
-        *,
-        render_annotation_visibility: Callable[[], None] | None,
+        callback: Callable[[], None],
     ) -> None:
-        self._render_annotation_visibility_callback = render_annotation_visibility
+        self._render_annotation_visibility_callback = callback
+
+    def ensure_overlay_refresh_timer(self) -> QTimer:
+        existing = self._state.overlay_refresh_timer
+        if isinstance(existing, QTimer):
+            return existing
+
+        overlay_refresh_timer = QTimer(self._window)
+        overlay_refresh_timer.setSingleShot(True)
+        overlay_refresh_timer.setInterval(20)
+        overlay_refresh_timer.timeout.connect(self.refresh_annotation_visibility)
+        self._state.overlay_refresh_timer = overlay_refresh_timer
+        return overlay_refresh_timer
+
+    def request_overlay_refresh(self) -> None:
+        self.ensure_overlay_refresh_timer().start()
 
     @property
     def state(self) -> UIRuntimeState:

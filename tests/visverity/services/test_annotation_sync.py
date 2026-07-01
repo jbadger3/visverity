@@ -31,8 +31,8 @@ def _build_service(
         debug_trace=traces.append,
     )
     workflow = _FakeWorkflowController()
-    service.wire_runtime(
-        render_annotation_visibility=workflow.render_annotation_visibility,
+    service.set_render_annotation_visibility_callback(
+        workflow.render_annotation_visibility,
     )
     return service, workflow, traces
 

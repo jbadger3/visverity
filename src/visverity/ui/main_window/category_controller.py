@@ -24,8 +24,8 @@ class CategoryController(QObject):
         app_services: AppServices | None = None,
         *,
         category_tableview_controller: CategoryTableViewController,
-        add_button: QPushButton | None = None,
-        remove_button: QPushButton | None = None,
+        add_category_button: QPushButton | None = None,
+        remove_category_button: QPushButton | None = None,
         change_annotation_category_button: QPushButton | None = None,
     ) -> None:
         super().__init__(window)
@@ -33,28 +33,54 @@ class CategoryController(QObject):
         self._app_state = app_state
         self._app_services = app_services
         self._category_tableview_controller = category_tableview_controller
+        self._add_category_button = add_category_button
+        self._remove_category_button = remove_category_button
+        self._change_annotation_category_button = change_annotation_category_button
+
+        self._wire()
+
+    
+    def _wire(self) -> None:
+        self._wire_category_buttons()
         self._category_tableview_controller.categoryNameChanged.connect(self.on_category_name_changed)
         self._category_tableview_controller.categoryColorChanged.connect(self.on_category_color_changed)
         self._category_tableview_controller.categoryVisibilityChanged.connect(self.on_category_visibility_changed)
-        self._add_button = add_button
-        self._remove_button = remove_button
-        self._change_annotation_category_button = change_annotation_category_button
-
         self._app_state.selection.selectedAnnotationKeyChanged.connect(self.update_change_annotation_category_button_state)
+
+
+    def _wire_category_buttons(self) -> None:
+            add_category_button = self._window.findChild(QPushButton, "addCategoryButton")
+            if add_category_button is None:
+                raise RuntimeError("addCategoryButton not found in main window UI")
+            self._add_category_button = add_category_button
+            remove_category_button = self._window.findChild(QPushButton, "removeCategoryButton")
+            if remove_category_button is None:
+                raise RuntimeError("removeCategoryButton not found in main window UI")
+            self._remove_category_button = remove_category_button
+            change_annotation_category_button = self._window.findChild(QPushButton, "changeAnnotationCategoryButton")
+            if change_annotation_category_button is None:
+                raise RuntimeError("changeAnnotationCategoryButton not found in main window UI")
+            self._change_annotation_category_button = change_annotation_category_button
+
+            def _on_category_selection_changed(_selected: Any, _deselected: Any) -> None:
+                self.update_remove_category_button_state()
+
+            
+            self._add_category_button.clicked.connect(self.add_category)
+
+        
+            self._remove_category_button.clicked.connect(self.remove_selected_category)
+
+            categories_table = self._category_tableview_controller
+            categories_table.selectionModel().selectionChanged.connect(_on_category_selection_changed)
+
+            self.update_remove_category_button_state()
+            self.update_change_annotation_category_button_state()
 
     def set_services(self, app_services: AppServices) -> None:
         self._app_services = app_services
     
-    def bind_buttons(
-        self,
-        *,
-        add_button: QPushButton | None = None,
-        remove_button: QPushButton | None = None,
-        change_annotation_category_button: QPushButton | None = None,
-    ) -> None:
-        self._add_button = add_button
-        self._remove_button = remove_button
-        self._change_annotation_category_button = change_annotation_category_button
+
 
     def _require_services(self) -> AppServices:
         app_services = self._app_services
@@ -66,7 +92,7 @@ class CategoryController(QObject):
         self._require_services().undo_manager.push_command(command)
 
     def _refresh_annotation_visibility(self) -> None:
-        self._require_services().refresh_annotation_visibility()
+        self._require_services().annotation_sync.refresh_annotation_visibility()
 
     def set_categories_in_state(self, categories: list[dict[str, Any]]) -> None:
         existing_visibility = self._app_state.project.category_visibility or {}
@@ -199,11 +225,11 @@ class CategoryController(QObject):
         self._push_undo_command_or_raise(command)
 
     def update_remove_category_button_state(self) -> None:
-        if self._remove_button is None:
+        if self._remove_category_button is None:
             return
 
         selected_id = self._category_tableview_controller.selected_category_id()
-        self._remove_button.setEnabled(selected_id is not None)
+        self._remove_category_button.setEnabled(selected_id is not None)
 
     def update_change_annotation_category_button_state(self) -> None:
         """
@@ -214,30 +240,7 @@ class CategoryController(QObject):
             return
         button.setEnabled(isinstance(self._app_state.selection.selected_annotation_key, str))
 
-    def wire_category_buttons(self) -> None:
-        def _on_add_category_clicked() -> None:
-            self.add_category()
-
-        def _on_remove_category_clicked() -> None:
-            self.remove_selected_category()
-
-        def _on_category_selection_changed(_selected: Any, _deselected: Any) -> None:
-            self.update_remove_category_button_state()
-
-        if self._add_button is not None:
-            self._add_button.clicked.connect(_on_add_category_clicked)
-
-        if self._remove_button is not None:
-            self._remove_button.clicked.connect(_on_remove_category_clicked)
-
-        categories_table = self._window.findChild(QTableView, "categoriesTableView")
-        if categories_table is not None:
-            selection_model = categories_table.selectionModel()
-            if selection_model is not None:
-                selection_model.selectionChanged.connect(_on_category_selection_changed)
-
-        self.update_remove_category_button_state()
-        self.update_change_annotation_category_button_state()
+    
 
 
 def _next_category_id(categories: list[dict[str, Any]]) -> int:

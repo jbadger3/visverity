@@ -1,13 +1,14 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 from PySide6.QtCore import QObject
 
-from visverity.annotation import category_controller as category_controller_module
-from visverity.annotation.category_controller import CategoryController
+from visverity.ui.main_window import category_controller as category_controller_module
+from visverity.ui.main_window.category_controller import CategoryController
 from visverity.annotation.shared.category_colors import normalize_category_color
 from visverity.state.app_state import AppState, app_state
 
@@ -113,8 +114,11 @@ class _FakeServices:
         self.pushed = pushed if pushed is not None else []
         self.undo_manager = _FakeUndoManager(self.pushed)
         self.refresh_calls = 0
+        self.annotation_sync = SimpleNamespace(
+            refresh_annotation_visibility=self._refresh_annotation_visibility
+        )
 
-    def refresh_annotation_visibility(self) -> None:
+    def _refresh_annotation_visibility(self) -> None:
         self.refresh_calls += 1
 
 
@@ -134,7 +138,7 @@ def _controller(
         app_state,
         app_services=app_services,
         category_tableview_controller=categories_controller,
-        add_button=add_button,
+        add_category_button=add_button,
         remove_button=remove_button,
         change_annotation_category_button=change_button,
     )

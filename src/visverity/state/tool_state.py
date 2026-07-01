@@ -11,7 +11,6 @@ class ToolState(QObject):
     toolModeChanged = Signal(str)
     brushSizeChanged = Signal(int)
     eraserSizeChanged = Signal(int)
-    changed = Signal(str)
 
     def __init__(
         self,
@@ -37,7 +36,6 @@ class ToolState(QObject):
             return
         self._current_tool_mode = normalized
         self.toolModeChanged.emit(normalized)
-        self.changed.emit("current_tool_mode")
 
     @property
     def brush_size_px(self) -> int:
@@ -50,7 +48,6 @@ class ToolState(QObject):
             return
         self._brush_size_px = normalized
         self.brushSizeChanged.emit(normalized)
-        self.changed.emit("brush_size_px")
 
     @property
     def eraser_size_px(self) -> int:
@@ -63,4 +60,3 @@ class ToolState(QObject):
             return
         self._eraser_size_px = normalized
         self.eraserSizeChanged.emit(normalized)
-        self.changed.emit("eraser_size_px")
