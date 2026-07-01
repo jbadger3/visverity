@@ -2,18 +2,23 @@ from __future__ import annotations
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from PySide6.QtCore import QTimer, Qt
-from PySide6.QtWidgets import QMainWindow, QMessageBox
+from PySide6.QtCore import QEvent, QObject, QTimer, Qt
+from PySide6.QtGui import QAction, QActionGroup, QKeySequence, QShortcut
+from PySide6.QtWidgets import QApplication, QMainWindow, QMenu, QMessageBox
 
-from visverity.annotation.category_controller import CategoryController
+
+from visverity.annotation.annotation_workflow_controller import AnnotationWorkflowController
+from visverity.ui.main_window.category_controller import CategoryController
 from visverity.annotation.shared.annotation_view_controller import AnnotationViewController
+from visverity.exporters.export_wizard import run_export_wizard
 from visverity.importers.import_wizard import ImportWizard
 from visverity.projects.project import Project
 from visverity.state.app_state import AppState
-from visverity.ui.main_window.category_hotkeys.category_hotkeys_wiring import (
-    refresh_category_hotkeys as refresh_category_hotkeys_for_window,
-)
 from visverity.ui.main_window.main_window import Ui_MainWindow
+from visverity.ui.main_window.annotation_view.annotation_view_keyfilter import AnnotationViewKeyFilter
+from visverity.ui.main_window.sam_dock_controller import SamDockController
+from visverity.ui.main_window.sam_tableview_controller import SamTableViewController
+from visverity.ui.main_window.toolbar_controller import ToolbarController
 from visverity.ui.main_window.view_controllers.annotation_tableview_controller import AnnotationTableViewController
 from visverity.ui.main_window.view_controllers.category_tableview_controller import CategoryTableViewController
 
@@ -39,6 +44,10 @@ class MainWindowController(QMainWindow):
         self._wired = False
         self._services: AppServices | None = None
         self._import_wizard: ImportWizard | None = None
+        self._annotation_workflow_controller: AnnotationWorkflowController | None = None
+        self._annotation_view_key_filter: AnnotationViewKeyFilter | None = None
+        
+        
 
         self._category_controller = CategoryController(
             window=self,
@@ -46,18 +55,16 @@ class MainWindowController(QMainWindow):
             app_services=self._services,  # type: ignore
             category_tableview_controller=self.ui.categoriesTableViewController,
         )
-        self._category_controller.bind_buttons(
-            add_button=self.ui.addCategoryButton,
-            remove_button=self.ui.removeCategoryButton,
-            change_annotation_category_button=self.ui.changeAnnotationCategoryButton
-        )
-        
         self._annotation_view_controller = AnnotationViewController(self.ui.annotationView)
-
-        self.ui.actionImport.triggered.connect(self.show_import_wizard_dialog)
-        
-        
         self.ui.mediaListViewController.deleteSelectedImage.connect(self.on_deleteSelectedImage)
+
+    @property
+    def toolbar_controller(self) -> ToolbarController:
+        return self.ui.toolBarController
+
+    @property
+    def sam_dock_controller(self) -> SamDockController:
+        return self.ui.samDockController
 
     @property
     def annotation_view_controller(self) -> AnnotationViewController:
@@ -75,10 +82,162 @@ class MainWindowController(QMainWindow):
     def annotations_tableview_controller(self) -> AnnotationTableViewController:
         return self.ui.annotationsTableViewController
 
+    @property
+    def annotation_workflow_controller(self) -> AnnotationWorkflowController:
+        controller = self._annotation_workflow_controller
+        if controller is None:
+            raise RuntimeError("Annotation workflow controller is not initialized")
+        return controller
+
 
     @property
     def is_wired(self) -> bool:
         return self._wired
+    
+
+
+    def _wire_menu_actions(self) -> None:
+        #File menu
+        menu_file = self.ui.menuFile
+        self.ui.actionNew.triggered.connect(self._require_services().project_controller.create_new_project)
+        self.ui.actionOpen.triggered.connect(self._require_services().project_controller.open_project)
+        open_recent_placeholder = self.ui.actionOpen_Recent
+        menu_open_recent = QMenu("Open Recent", self)
+        menu_file.insertMenu(open_recent_placeholder, menu_open_recent)
+        menu_file.removeAction(open_recent_placeholder)
+        menu_open_recent.aboutToShow.connect(
+            lambda: self._require_services().project_controller.populate_open_recent_menu(menu_open_recent)
+        )
+        self.ui.actionClose_project.triggered.connect(self._require_services().project_controller.close_active_project)
+        self.ui.actionImport.triggered.connect(self.show_import_wizard_dialog)
+        self.ui.actionExport.triggered.connect(
+            lambda: run_export_wizard(
+                self,
+                self._app_state,
+                job_registry=self._require_services().job_registry,
+            )
+        )
+        self.ui.actionQuit.triggered.connect(QApplication.instance().quit)
+        #Edit menu
+        undo_action = self.ui.actionUndo
+        redo_action = self.ui.actionRedo
+        self.ui.actionUndo.triggered.connect(self._require_services().undo_manager.undo)
+        self.ui.actionRedo.triggered.connect(self._require_services().undo_manager.redo)
+        def _safe_set_enabled(action: QAction | None, enabled: bool) -> None:
+            if action is None:
+                return
+            try:
+                action.setEnabled(enabled)
+            except RuntimeError:
+                # Action C++ object may already be destroyed during shutdown.
+                return
+        
+        # Update enabled states based on undo stack
+        self._require_services().undo_manager.undo_stack.canUndoChanged.connect(
+            lambda can, action=undo_action: _safe_set_enabled(action, can)
+        )
+        self._require_services().undo_manager.undo_stack.canRedoChanged.connect(
+            lambda can, action=redo_action: _safe_set_enabled(action, can)
+        )
+
+        # View menu
+        # wired in .ui file
+
+    def _wire_tool_mode_actions_and_hotkeys(self) -> None:
+        self.ui.toolBarController.bind_and_wire(self._app_state.tool)
+
+        action_group = QActionGroup(self)
+        action_group.setExclusive(True)
+        selected_action_name: str | None = None
+
+        def _can_activate_mode(mode_name: str) -> bool:
+            if mode_name != "sam":
+                return True
+            host_window = self.toolbar_controller.window()
+            return self.sam_dock_controller.ensure_sam_tool_ready(
+                host_window=host_window,
+                sam_manager=self._require_services().sam_manager,
+            )
+
+        for action_name, mode_name in self.toolbar_controller.mode_actions:
+            action = self.findChild(QAction, action_name)
+            if action is None:
+                continue
+
+            shortcut = self.toolbar_controller.mode_shortcuts.get(action_name)
+            if shortcut is not None:
+                action.setShortcut(shortcut)
+            action.setShortcutContext(Qt.ShortcutContext.ApplicationShortcut)
+            action.setCheckable(True)
+            action_group.addAction(action)
+            if selected_action_name is None and action.isChecked():
+                selected_action_name = action_name
+            action.triggered.connect(
+                lambda checked, a=action, m=mode_name: self.toolbar_controller.on_mode_change_triggered(
+                    action_group=action_group,
+                    action=a,
+                    mode_name=m,
+                    checked=checked,
+                    can_activate_mode=_can_activate_mode,
+                )
+            )
+
+        if selected_action_name is None:
+            default_action = self.findChild(QAction, "actionModePan")
+            if default_action is not None:
+                default_action.setChecked(True)
+                selected_action_name = default_action.objectName()
+
+        self.toolbar_controller.initialize_default_mode(
+            selected_action_name=selected_action_name,
+        )
+    
+    def _wire_sam_commit_shortcuts(self, workflow_controller: AnnotationWorkflowController) -> None:
+        space_shortcut = QShortcut(QKeySequence(Qt.Key.Key_Space), self)
+        space_shortcut.setContext(Qt.ShortcutContext.WindowShortcut)
+        space_shortcut.activated.connect(workflow_controller.commit_sam_preview_annotations)
+
+    def _wire_annotation_delete_shortcuts(self, workflow_controller: AnnotationWorkflowController) -> None:
+        delete_shortcut = QShortcut(QKeySequence(Qt.Key.Key_Delete), self)
+        delete_shortcut.setContext(Qt.ShortcutContext.ApplicationShortcut)
+        delete_shortcut.activated.connect(workflow_controller.delete_selected_annotations)
+
+        backspace_shortcut = QShortcut(QKeySequence(Qt.Key.Key_Backspace), self)
+        backspace_shortcut.setContext(Qt.ShortcutContext.ApplicationShortcut)
+        backspace_shortcut.activated.connect(workflow_controller.delete_selected_annotations)
+
+    def _wire_annotation_view_controller(self) -> None:
+        # Route tool/sam state updates through controller so it drives view presentation.
+        self._app_state.tool.brushSizeChanged.connect(self._annotation_view_controller.set_brush_size)
+        self._app_state.tool.eraserSizeChanged.connect(self._annotation_view_controller.set_eraser_size)
+        self._app_state.sam.inputModeChanged.connect(self._annotation_view_controller.set_sam_input_mode)
+        self._app_state.sam.pointLabelChanged.connect(self._annotation_view_controller.set_sam_point_label)
+
+        # Push current state into the view once after wiring so restored settings apply
+        # even if state values were set before these signal connections were established.
+        self._annotation_view_controller.set_brush_size(self._app_state.tool.brush_size_px)
+        self._annotation_view_controller.set_eraser_size(self._app_state.tool.eraser_size_px)
+        self._annotation_view_controller.set_sam_input_mode(self._app_state.sam.sam_input_mode)
+        self._annotation_view_controller.set_sam_point_label(self._app_state.sam.sam_point_label)
+
+
+
+    def _wire_annotation_overlay_refresh_triggering_signals(self) -> None:
+        # Refresh overlays when selected image or SAM preview/prompt state changes.
+        # Annotation selection changes already trigger refresh through AnnotationSyncService.
+        services = self._require_services()
+        refresh_annotation_visibility = services.annotation_sync.refresh_annotation_visibility
+        self._app_state.selection.selectedImagePathChanged.connect(refresh_annotation_visibility)
+        self._app_state.sam.pointPromptsChanged.connect(refresh_annotation_visibility)
+        self._app_state.sam.boxPromptChanged.connect(refresh_annotation_visibility)
+        self._app_state.sam.currentMasksChanged.connect(refresh_annotation_visibility)
+        self._app_state.sam.currentScoresChanged.connect(refresh_annotation_visibility)
+        self._app_state.sam.reviewSelectionChanged.connect(refresh_annotation_visibility)
+        self._app_state.sam.reviewActiveMaskIndexChanged.connect(refresh_annotation_visibility)
+
+
+    
+
 
     def _wire_connections_with_runtime_dependencies(self) -> None:
         """Mark the controller as wired.
@@ -86,9 +245,9 @@ class MainWindowController(QMainWindow):
         This method is intentionally idempotent so repeated composition-root
         calls are safe during staged refactors.
         """
-        # set up wiring for async services runtime
-        # AnnotationSyncService line 60
 
+        if self._wired:
+            return
 
         # connect annotation visibility checkbox to annotation sync service
         self.ui.annotationsTableViewController.annotation_table_model.annotationVisibilityChanged.connect(
@@ -105,9 +264,15 @@ class MainWindowController(QMainWindow):
         self._require_services().project_controller.activeProjectChanged.connect(
             self._handle_active_project_changed
         )
+        self._wire_menu_actions()
+        self._wire_tool_mode_actions_and_hotkeys()
+        self.ui.annotationsDockController.bind_and_wire(services=self._require_services(), app_state=self._app_state, annotation_workflow_controller=self.annotation_workflow_controller)
+        self._wire_annotation_view_controller()
+        self._wire_annotation_overlay_refresh_triggering_signals()
+        self._wire_application_shutdown()
         self._wired = True
 
-    def inject_runtime_dependencies(self, services: AppServices) -> None:
+    def bind_and_wire(self, services: AppServices) -> None:
         self._services = services
         self._category_controller.set_services(services)
         self._import_wizard = ImportWizard(
@@ -116,7 +281,107 @@ class MainWindowController(QMainWindow):
         )
         self._import_wizard.importCompleted.connect(self._handle_import_payload)
         self._import_wizard.importFailed.connect(self._handle_import_failure)
+        self._annotation_workflow_controller = self.create_annotation_workflow_controller(services)
+        services.settings_controller.wire_display_settings_bindings(self._app_state)
         self._wire_connections_with_runtime_dependencies()
+
+    def _wire_application_shutdown(self) -> None:
+        app = QApplication.instance()
+        services = self._require_services()
+        state = {"saved": False}
+
+        def _save_ui_settings() -> None:
+            if state["saved"]:
+                return
+            state["saved"] = True
+            services.settings_controller.save_window_settings(self)
+            services.settings_controller.save_setting(
+                "tools/brush_size",
+                int(self._app_state.tool.brush_size_px),
+            )
+            services.settings_controller.save_setting(
+                "tools/eraser_size",
+                int(self._app_state.tool.eraser_size_px),
+            )
+            services.settings_controller.save_setting(
+                "tools/sam_prompt",
+                str(self._app_state.sam.sam_prompt),
+            )
+
+        class _WindowClosePersistenceFilter(QObject):
+            def eventFilter(self, watched: QObject, event: QEvent) -> bool:
+                if watched is self_window and event.type() == QEvent.Type.Close:
+                    _save_ui_settings()
+                return False
+
+        self_window = self
+        close_filter = _WindowClosePersistenceFilter()
+        install_event_filter = getattr(self, "installEventFilter", None)
+        if callable(install_event_filter):
+            install_event_filter(close_filter)
+        set_property = getattr(self, "setProperty", None)
+        if callable(set_property):
+            set_property("_close_persistence_filter", close_filter)
+        try:
+            self._close_persistence_filter = close_filter
+        except Exception:
+            pass
+
+        app.aboutToQuit.connect(_save_ui_settings)
+        app.aboutToQuit.connect(services.annotation_sync.shutdown_annotation_cache_executor)
+        app.aboutToQuit.connect(services.cancel_tracked_runners)
+        app.aboutToQuit.connect(services.sam_manager.shutdown)
+
+    def create_annotation_workflow_controller(
+        self,
+        services: AppServices,
+    ) -> AnnotationWorkflowController:
+        if self._annotation_workflow_controller is not None:
+            raise RuntimeError("Annotation workflow controller is already initialized")
+
+        controller = AnnotationWorkflowController(
+            self,
+            self._app_state,
+            app_services=services,
+            categories_tableview_controller=self.categories_tableview_controller,
+            annotations_tableview_controller=self.annotations_tableview_controller,
+            annotation_view_controller=self.annotation_view_controller,
+        )
+        self._annotation_workflow_controller = controller
+        self._wire_annotation_view_key_filter(controller)
+       
+        self._wire_sam_commit_shortcuts(controller)
+        self._wire_annotation_delete_shortcuts(controller)
+        self.ui.samDockController.bind_and_wire(self._app_state.sam)
+        self._wire_sam_review_table(controller)
+        return controller
+
+    def _wire_annotation_view_key_filter(
+        self,
+        workflow_controller: AnnotationWorkflowController,
+    ) -> None:
+        if self._annotation_view_key_filter is not None:
+            return
+        key_filter = AnnotationViewKeyFilter(
+            workflow_controller=workflow_controller,
+            project_state=self._app_state.project,
+            parent=self,
+        )
+        self.ui.annotationView.installEventFilter(key_filter)
+        self._annotation_view_key_filter = key_filter
+
+    def _wire_sam_review_table(
+        self,
+        workflow_controller: AnnotationWorkflowController,
+    ) -> None:
+        sam_table_controller = self.findChild(SamTableViewController, "samTableViewController")
+        if sam_table_controller is None:
+            return
+        sam_table_controller.wire_review_table(
+            sam_state=self._app_state.sam,
+            workflow_controller=workflow_controller,
+            sam_dock_controller=self.sam_dock_controller,
+        )
 
     def _require_services(self) -> AppServices:
         services = self._services
@@ -128,9 +393,6 @@ class MainWindowController(QMainWindow):
         services = self._services
         if services is not None:
             services.debug_trace(message)
-
-    def refresh_category_hotkeys(self) -> None:
-        refresh_category_hotkeys_for_window(self)
     
     def _handle_active_project_changed(self, project: Project | None) -> None:
         if project is not None:
@@ -141,7 +403,6 @@ class MainWindowController(QMainWindow):
             self.annotations_tableview_controller.clear()
             self.ui.mediaListViewController.clear()
         self.ui.mediaListViewController.set_project(project)
-        self.refresh_category_hotkeys()
 
     def on_overlay_annotation_clicked(
         self,
@@ -224,7 +485,7 @@ class MainWindowController(QMainWindow):
             services.debug_trace(
                 "_apply_selected_image_update calling workflow controller update_selected_image"
             )
-            services.annotation_workflow_controller.update_selected_image(
+            self.annotation_workflow_controller.update_selected_image(
                 selected_path,
                 refresh_annotation_visibility=services.annotation_sync.refresh_annotation_visibility,
                 queue_render_cache_rebuild=services.annotation_sync.queue_annotation_render_cache_rebuild,
@@ -282,7 +543,7 @@ class MainWindowController(QMainWindow):
         )
 
         self.ui.mediaListViewController.set_project(project)
-        self._require_services().refresh_annotation_visibility()
+        self._require_services().annotation_sync.refresh_annotation_visibility()
     
     def _handle_coco_import_payload(self, payload: dict[str, Any]) -> None:
         project = self._app_state.project.current_project
@@ -316,7 +577,7 @@ class MainWindowController(QMainWindow):
         )
 
         self.ui.mediaListViewController.set_project(project)
-        self._require_services().refresh_annotation_visibility()
+        self._require_services().annotation_sync.refresh_annotation_visibility()
 
     def on_deleteSelectedImage(self, path: str) -> None:
         """Handle the deletion of a selected image."""
