@@ -1,0 +1,31 @@
+from __future__ import annotations
+
+from visverity.ui.main_window.toolbar_controller import ToolbarController
+
+TOOL_SIZE_MIN = ToolbarController.TOOL_SIZE_MIN
+TOOL_SIZE_MAX = ToolbarController.TOOL_SIZE_MAX
+
+class SettingKeys:
+    show_category_names = "display/show_category_names"
+    show_annotation_ids = "display/show_annotation_ids"
+    marker_opacity = "display/marker_opacity"
+    window_width = "window/width"
+    window_height = "window/height"
+    window_state = "window/state"
+    window_state_schema = "window/state_schema"
+    dock_media_visible = "window/docks/media_visible"
+    dock_categories_visible = "window/docks/categories_visible"
+    dock_annotations_visible = "window/docks/annotations_visible"
+    dock_sam_visible = "window/docks/sam_visible"
+    brush_size = "tools/brush_size"
+    eraser_size = "tools/eraser_size"
+    sam_model = "tools/sam_model"
+    sam_input_mode = "tools/sam_input_mode"
+    sam_point_label = "tools/sam_point_label"
+    sam_prompt = "tools/sam_prompt"
+    accepted_app_license = "licenses/accepted_app"
+    accepted_sam3_license = "licenses/accepted_sam3"
+
+
+WINDOW_STATE_SCHEMA = "dock-layout-v2"
+
