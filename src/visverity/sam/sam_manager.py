@@ -410,9 +410,11 @@ class SAMManager(QObject):
         self._syncing_model_state = False
         self._last_selected_model = str(self._app_state.sam.sam_model)
         self._model_change_loading_enabled = True
+        self._wire()
 
-        #listen for sam prompt changes
-        self._app_state.sam.promptChanged.connect(self.submit_text_prompt)
+    def _wire(self) -> None:
+        # Listen for SAM prompt changes
+        self._app_state.sam.promptChanged.connect(self.on_prompt_changed)
         # Listen for selected model changes from UI state.
         self._app_state.sam.modelChanged.connect(self._on_selected_model_changed)
 
@@ -619,7 +621,7 @@ class SAMManager(QObject):
         if self._current_controller is not None:
             self._current_controller.clear_prompts()
 
-    def submit_text_prompt(self, prompt_text: str) -> None:
+    def on_prompt_changed(self, prompt_text: str) -> None:
         """Store a SAM text prompt and rerun inference when current prompts allow it."""
         if not self.is_model_ready():
             return
@@ -628,9 +630,8 @@ class SAMManager(QObject):
         if controller is None or controller.model is None:
             return
 
-        self._app_state.sam.sam_prompt = str(prompt_text)
         try:
-            controller.set_text_prompt(self._app_state.sam.sam_prompt)
+            controller.set_text_prompt(prompt_text)
         except Exception:
             return
 

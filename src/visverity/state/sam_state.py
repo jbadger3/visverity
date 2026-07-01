@@ -165,10 +165,8 @@ class SAMState(QObject):
         return self._sam_prompt
 
     @sam_prompt.setter
-    def sam_prompt(self, value: str) -> None:
-        normalized = str(value)
-        if normalized == self._sam_prompt:
-            return
-        self._sam_prompt = normalized
-        self.promptChanged.emit(normalized)
+    def sam_prompt(self, prompt: str) -> None:
+        """Always set up to emit"""
+        self._sam_prompt = prompt
+        self.promptChanged.emit(prompt)
         self.changed.emit("sam_prompt")

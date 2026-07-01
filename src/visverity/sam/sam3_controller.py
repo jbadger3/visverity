@@ -104,13 +104,12 @@ class SAM3Controller(SamController):
 
         self.current_image: np.ndarray | None = None
         self._current_image_path: str | None = None
-        self._image_coder_outputs: dict[str, np.ndarray] | None = None
+        self._image_encoder_outputs: dict[str, np.ndarray] | None = None
         self.box_prompts: list[BoxPromptWithLabel] = []
         self.text_prompt: str = ""
         self._ENCODER_IMAGE_SIZE: int = 1008
         self._LANGUAGE_TOKEN_LENGTH: int = 32
-        self._language_prompt_cache_key: str | None = None
-        self._language_outputs_cache: dict[str, np.ndarray] | None = None
+        self._language_encoder_outputs: dict[str, np.ndarray] | None = None
         self._POSTPROCESS_CONF_THRESHOLD: float = 0.3
         self._language_tokenizer = SimpleTokenizer(
             Path(__file__).resolve().parent / "bpe_simple_vocab_16e6.txt.gz",
@@ -179,14 +178,14 @@ class SAM3Controller(SamController):
             self.language_encoder_model = _create_session(self.language_encoder_checkpoint_path, "language encoder")
             self.decoder_model = _create_session(self.decoder_checkpoint_path, "decoder")
             self.model = self.decoder_model
-            self._image_coder_outputs = None
+            self._image_encoder_outputs = None
             self._log_model_signatures()
         except Exception:
             self.image_encoder_model = None
             self.language_encoder_model = None
             self.decoder_model = None
             self.model = None
-            self._image_coder_outputs = None
+            self._image_encoder_outputs = None
             raise
 
         return (
@@ -218,9 +217,8 @@ class SAM3Controller(SamController):
         self.model = None
 
         self.current_image = None
-        self._image_coder_outputs = None
-        self._language_prompt_cache_key = None
-        self._language_outputs_cache = None
+        self._image_encoder_outputs = None
+        self._language_encoder_outputs = None
         self.clear_prompts()
 
         # Ensure C++-backed session objects are promptly collected.
@@ -229,8 +227,7 @@ class SAM3Controller(SamController):
     def clear_prompts(self) -> None:
         self.box_prompts.clear()
         self.text_prompt = ""
-        self._language_prompt_cache_key = None
-        self._language_outputs_cache = None
+        self._language_encoder_outputs = None
 
     def clear_box_prompts(self) -> None:
         self.box_prompts.clear()
@@ -252,7 +249,7 @@ class SAM3Controller(SamController):
         self._current_image_path = image_path
 
         self.current_image = self.load_image_from_path(image_path)
-        self._image_coder_outputs = None
+        self._image_encoder_outputs = None
         self._original_image_height: int = 0
         self._original_image_width: int = 0
         self._preprocess_scale: float = 1.0
@@ -262,12 +259,14 @@ class SAM3Controller(SamController):
         self._preprocess_resized_width: int = 0
 
         if self.image_encoder_model is not None:
-            self._image_coder_outputs = self._run_image_encoder()
+            self._image_encoder_outputs = self._run_image_encoder()
 
     def set_text_prompt(self, prompt: str) -> None:
-        self.text_prompt = str(prompt)
-        self._language_prompt_cache_key = None
-        self._language_outputs_cache = None
+        stripped_prompt = prompt.strip()
+        if self.text_prompt == stripped_prompt:
+            return
+        self.text_prompt = stripped_prompt
+        self._language_encoder_outputs = None
 
     def _log_model_signatures(self) -> None:
         if not is_debug_trace_enabled():
@@ -395,15 +394,11 @@ class SAM3Controller(SamController):
         if self.language_encoder_model is None:
             raise RuntimeError("Language encoder ONNX model has not been initialized")
 
-        prompt_key = (self.text_prompt or "").strip()
-        if (
-            self._language_outputs_cache is not None
-            and self._language_prompt_cache_key == prompt_key
-        ):
-            return self._language_outputs_cache
+        if self._language_encoder_outputs is not None:
+            return self._language_encoder_outputs
 
-        input_ids, attention_mask = self._build_language_tokens(prompt_key)
-        _debug_trace(f"language_prompt_raw {prompt_key!r}")
+        input_ids, attention_mask = self._build_language_tokens(self.text_prompt)
+        _debug_trace(f"language_prompt_raw {self.text_prompt!r}")
         _debug_trace(f"language_prompt_tokens {input_ids.tolist()}")
         _debug_trace(_describe_debug_value("language_input_ids", input_ids))
         _debug_trace(_describe_debug_value("language_attention_mask", attention_mask))
@@ -440,8 +435,7 @@ class SAM3Controller(SamController):
             )
         )
 
-        self._language_prompt_cache_key = prompt_key
-        self._language_outputs_cache = language_outputs
+        self._language_encoder_outputs = language_outputs
         return language_outputs
 
     @staticmethod
@@ -805,10 +799,10 @@ class SAM3Controller(SamController):
                 "orig_size": (empty_h, empty_w),
             }
 
-        image_outputs = self._image_coder_outputs
+        image_outputs = self._image_encoder_outputs
         if image_outputs is None:
             image_outputs = self._run_image_encoder()
-            self._image_coder_outputs = image_outputs
+            self._image_encoder_outputs = image_outputs
 
         language_outputs = self._run_language_encoder()
         decoder_outputs = self._run_decoder(image_outputs, language_outputs)

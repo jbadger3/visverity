@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import numpy as np
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QEvent, QObject, Qt
 from PySide6.QtWidgets import (
     QComboBox,
     QDockWidget,
@@ -20,7 +20,9 @@ from visverity.state.sam_state import SAMState
 from visverity.sam.sam_manager import SAMManager, SAM_MODELS_BY_DISPLAY_NAME, SAM_MODEL_OPTIONS
 
 class SamDockController(QDockWidget):
-    """Controller for the SAM dock widget."""
+    """Controller for the SAM dock widget.
+
+    """
 
     def __init__(self, parent: QDockWidget | None = None) -> None:
         super().__init__(parent)
@@ -69,6 +71,7 @@ class SamDockController(QDockWidget):
                 sam_model_options=sam_model_options,
             )
         )
+
         self.point_mode_button.clicked.connect(self._on_point_mode_button_clicked)
         self.box_mode_button.clicked.connect(self._on_box_mode_button_clicked)
         self.point_pos_radio.toggled.connect(self._on_point_pos_toggled)
@@ -100,6 +103,7 @@ class SamDockController(QDockWidget):
         sam_state.currentMasksChanged.connect(self._sync_review_widgets_visibility)
         self._sync_review_widgets_visibility()
         self._review_widgets_wired = True
+    
 
     def ensure_sam_tool_ready(
         self,
@@ -150,8 +154,7 @@ class SamDockController(QDockWidget):
         sam_state: SAMState,
         prompt_text: str,
     ) -> None:
-        if sam_state.sam_prompt == prompt_text:
-            return
+        """Always apply the prompt and emit the signal, even if unchanged."""
         sam_state.sam_prompt = prompt_text
 
     def _wire_ui(self) -> None:
