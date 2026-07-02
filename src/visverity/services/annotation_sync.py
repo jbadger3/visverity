@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
+import time
 from typing import Any, Callable
 
 from PySide6.QtCore import QObject, QTimer, Signal
@@ -188,6 +189,7 @@ class AnnotationSyncService:
             self._state.refresh_annotation_visibility_pending = True
             return
 
+        refresh_start = time.perf_counter()
         self._state.refresh_annotation_visibility_pending = False
         self._state.refresh_annotation_visibility_in_progress = True
         self._debug_trace(
@@ -199,10 +201,18 @@ class AnnotationSyncService:
             callback = self._render_annotation_visibility_callback
             if callback is None:
                 raise RuntimeError("Annotation render callback must be initialized before refreshing visibility")
+            callback_start = time.perf_counter()
             callback()
+            self._debug_trace(
+                "timing refresh_annotation_visibility_callback_ms="
+                f"{(time.perf_counter() - callback_start) * 1000.0:.3f}"
+            )
         finally:
             self._state.refresh_annotation_visibility_in_progress = False
-            self._debug_trace("_refresh_annotation_visibility end")
+            self._debug_trace(
+                "_refresh_annotation_visibility end "
+                f"total_ms={(time.perf_counter() - refresh_start) * 1000.0:.3f}"
+            )
 
         if self._state.refresh_annotation_visibility_pending:
             self._debug_trace(

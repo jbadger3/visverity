@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import platform
 import threading
+import time
 from pathlib import Path
 from typing import Any, Callable
 from urllib.error import HTTPError
@@ -710,28 +711,50 @@ class SAMManager(QObject):
         selected_image_path = self._app_state.selection.selected_image_path
         if selected_image_path is None:
             return
+        pipeline_start = time.perf_counter()
         
         try:
+            text_prompt_start = time.perf_counter()
             controller.set_text_prompt(self._app_state.sam.sam_prompt)
+            _debug_trace(
+                f"timing manager_set_text_prompt_ms={(time.perf_counter() - text_prompt_start) * 1000.0:.3f}"
+            )
+            set_image_start = time.perf_counter()
             controller.set_current_image(selected_image_path)
+            _debug_trace(
+                f"timing manager_set_current_image_ms={(time.perf_counter() - set_image_start) * 1000.0:.3f}"
+            )
+            perform_inference_start = time.perf_counter()
             prediction = controller.perform_inference()
+            _debug_trace(
+                "timing manager_controller_perform_inference_ms="
+                f"{(time.perf_counter() - perform_inference_start) * 1000.0:.3f}"
+            )
         except Exception as e:
             _debug_trace(f"SAM inference exception in {error_context} {e!r}")
             QMessageBox.critical(None, "SAM Inference Error", str(e))
             return
 
+        extraction_start = time.perf_counter()
         extract_masks_fn = getattr(controller, "extract_masks_from_prediction", None)
         if callable(extract_masks_fn):
             masks_array, scores_array = extract_masks_fn(prediction)
         else:
             masks_array, scores_array = self._extract_masks_from_prediction(prediction)
+        _debug_trace(
+            f"timing manager_extract_masks_ms={(time.perf_counter() - extraction_start) * 1000.0:.3f}"
+        )
         if masks_array is None or masks_array.ndim != 3 or masks_array.shape[0] == 0:
             self._app_state.sam.sam_current_masks = None
             self._app_state.sam.sam_current_scores = []
             self._app_state.sam.sam_review_selection = []
             self._app_state.sam.sam_review_active_mask_index = None
+            _debug_trace(
+                f"timing manager_pipeline_total_ms={(time.perf_counter() - pipeline_start) * 1000.0:.3f}"
+            )
             return
 
+        state_publish_start = time.perf_counter()
         # Reset selection first so UI sync repopulates it from the latest rows.
         self._app_state.sam.sam_review_selection = []
         self._app_state.sam.sam_review_active_mask_index = None
@@ -744,6 +767,12 @@ class SAMManager(QObject):
                 if coerced is not None
             ]
         self._app_state.sam.sam_current_scores = all_scores
+        _debug_trace(
+            f"timing manager_publish_sam_state_ms={(time.perf_counter() - state_publish_start) * 1000.0:.3f}"
+        )
+        _debug_trace(
+            f"timing manager_pipeline_total_ms={(time.perf_counter() - pipeline_start) * 1000.0:.3f}"
+        )
 
     @staticmethod
     def _coerce_sam_score(value: Any) -> float | None:
