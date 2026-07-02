@@ -91,15 +91,10 @@ MODEL_REGISTRY: list[ModelSpec] = [
         license=_SAM2_LICENSE,
     ),
     ModelSpec(
-            model_id="sam3.1",
-        display_name="SAM3.1 (3.7 GB)",
+        model_id="sam3.0",
+        display_name="SAM3.0 (1.8 GB)",
         family="sam3",
         artifacts=(
-            ArtifactSpec(
-                artifact_id="config",
-                role="config",
-                url="https://huggingface.co/jbadger3/VisVerity/resolve/main/sam3/config.yaml",
-            ),
             ArtifactSpec(
                 artifact_id="image_encoder",
                 role="encoder",

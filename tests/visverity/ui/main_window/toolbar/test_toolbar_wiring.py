@@ -116,7 +116,8 @@ def test_sam3_prompt_field_enabled_for_sam3_display_name() -> None:
     layout.addWidget(prompt_edit)
     window.setCentralWidget(group_box)
 
-    app_state.sam.sam_model = "SAM3.1 (3.7 GB)"
+    _initial_model, sam3_model = _pick_non_sam3_and_sam3_models()
+    app_state.sam.sam_model = sam3_model
     toolbar_controller = ToolbarController()
     toolbar_controller.bind_and_wire(app_state.tool)
     sam_dock_controller = SamDockController(window)
@@ -162,7 +163,8 @@ def test_sam_prompt_editing_finished_updates_state() -> None:
     layout.addWidget(prompt_edit)
     window.setCentralWidget(group_box)
 
-    app_state.sam.sam_model = "SAM3.1 (3.7 GB)"
+    _initial_model, sam3_model = _pick_non_sam3_and_sam3_models()
+    app_state.sam.sam_model = sam3_model
     toolbar_controller = ToolbarController()
     toolbar_controller.bind_and_wire(app_state.tool)
     sam_dock_controller = SamDockController(window)
@@ -263,7 +265,8 @@ def test_sam3_forces_box_mode_and_disables_point_mode_button() -> None:
     layout.addWidget(prompt_edit)
     window.setCentralWidget(group_box)
 
-    app_state.sam.sam_model = "SAM3.1 (3.7 GB)"
+    _initial_model, sam3_model = _pick_non_sam3_and_sam3_models()
+    app_state.sam.sam_model = sam3_model
     app_state.sam.sam_input_mode = "point"
     toolbar_controller = ToolbarController()
     toolbar_controller.bind_and_wire(app_state.tool)

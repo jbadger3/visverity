@@ -80,7 +80,6 @@ class SAM3Controller(SamController):
     def __init__(
         self,
         *,
-        config_path: Path,
         image_encoder_checkpoint_path: Path,
         image_encoder_data_path: Path | None,
         language_encoder_checkpoint_path: Path,
@@ -88,7 +87,6 @@ class SAM3Controller(SamController):
         decoder_checkpoint_path: Path,
         decoder_data_path: Path | None,
     ) -> None:
-        self.config_path = config_path
         self.image_encoder_checkpoint_path = image_encoder_checkpoint_path
         self.image_encoder_data_path = image_encoder_data_path
         self.language_encoder_checkpoint_path = language_encoder_checkpoint_path
@@ -122,7 +120,6 @@ class SAM3Controller(SamController):
 
     def _validate_required_files(self) -> None:
         required_paths = [
-            self.config_path,
             self.image_encoder_checkpoint_path,
             self.language_encoder_checkpoint_path,
             self.decoder_checkpoint_path,

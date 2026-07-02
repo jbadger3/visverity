@@ -1013,7 +1013,6 @@ class SAMManager(QObject):
             )
 
         if model_spec.family == "sam3":
-            config_path = artifact_paths.get("config")
             image_encoder_path = artifact_paths.get("image_encoder")
             image_encoder_data_path = artifact_paths.get("image_encoder_data")
             text_encoder_path = artifact_paths.get("text_encoder") or artifact_paths.get("language_encoder")
@@ -1022,15 +1021,13 @@ class SAMManager(QObject):
             decoder_data_path = artifact_paths.get("decoder_data")
 
             if (
-                config_path is None
-                or image_encoder_path is None
+                image_encoder_path is None
                 or text_encoder_path is None
                 or decoder_path is None
             ):
                 return None
 
             return SAM3Controller(
-                config_path=config_path,
                 image_encoder_checkpoint_path=image_encoder_path,
                 image_encoder_data_path=image_encoder_data_path,
                 language_encoder_checkpoint_path=text_encoder_path,

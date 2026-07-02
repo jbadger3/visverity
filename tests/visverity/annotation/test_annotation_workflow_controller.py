@@ -26,6 +26,7 @@ from visverity.annotation.annotation_cache import (
     AnnotationCache,
 )
 from visverity.annotation.annotation_workflow_controller import AnnotationWorkflowController
+from visverity.sam.model_registry import MODEL_REGISTRY
 from visverity.state.app_state import AppState, app_state
 from visverity.services.undo.undo_commands import (
     DeleteImageAnnotationsCommand,
@@ -263,7 +264,8 @@ def test_change_category_shows_message_when_no_categories(monkeypatch) -> None:
 
 
 def test_on_request_add_sam_point_ignored_for_sam3_model() -> None:
-    app_state.sam.sam_model = "SAM3.1 (3.7 GB)"
+    sam3_model = next(model.display_name for model in MODEL_REGISTRY if model.family == "sam3")
+    app_state.sam.sam_model = sam3_model
     controller, _services = _build_controller(app_state)
     captured_calls: list[tuple[float, float, str]] = []
     controller.configure_request_handlers(
