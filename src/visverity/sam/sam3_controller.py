@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import gc
 import sys
-import time
 import traceback
 from pathlib import Path
 from typing import Any
@@ -347,7 +346,6 @@ class SAM3Controller(SamController):
         encoder_input = encoder_input.reshape(1, 3, encoder_size, encoder_size)
         _debug_trace(_describe_debug_value("image_encoder_input", encoder_input))
 
-        stage_start = time.perf_counter()
         try:
             image_encoder_outputs_raw = self.image_encoder_model.run(None, {"images": encoder_input})
         except Exception as exc:
@@ -358,8 +356,6 @@ class SAM3Controller(SamController):
                 f"checkpoint={self.image_encoder_checkpoint_path}\n"
                 f"error={type(exc).__name__}: {exc}"
             ) from exc
-        stage_elapsed_ms = (time.perf_counter() - stage_start) * 1000.0
-        _debug_trace(f"timing image_encoder_inference_ms={stage_elapsed_ms:.3f}")
         image_encoder_output_names = [
             output_meta.name for output_meta in self.image_encoder_model.get_outputs()
         ]
@@ -406,7 +402,6 @@ class SAM3Controller(SamController):
         _debug_trace(f"language_prompt_tokens {input_ids.tolist()}")
         _debug_trace(_describe_debug_value("language_input_ids", input_ids))
         _debug_trace(_describe_debug_value("language_attention_mask", attention_mask))
-        stage_start = time.perf_counter()
         try:
             language_outputs_raw = self.language_encoder_model.run(
                 None,
@@ -423,9 +418,6 @@ class SAM3Controller(SamController):
                 f"checkpoint={self.language_encoder_checkpoint_path}\n"
                 f"error={type(exc).__name__}: {exc}"
             ) from exc
-        stage_elapsed_ms = (time.perf_counter() - stage_start) * 1000.0
-        _debug_trace(f"timing language_encoder_inference_ms={stage_elapsed_ms:.3f}")
-
         language_output_names = [
             output_meta.name for output_meta in self.language_encoder_model.get_outputs()
         ]
@@ -591,7 +583,6 @@ class SAM3Controller(SamController):
             )
         )
 
-        stage_start = time.perf_counter()
         try:
             decoder_outputs_raw = self.decoder_model.run(None, decoder_inputs)
         except Exception as exc:
@@ -602,9 +593,6 @@ class SAM3Controller(SamController):
                 f"checkpoint={self.decoder_checkpoint_path}\n"
                 f"error={type(exc).__name__}: {exc}"
             ) from exc
-        stage_elapsed_ms = (time.perf_counter() - stage_start) * 1000.0
-        _debug_trace(f"timing decoder_inference_ms={stage_elapsed_ms:.3f}")
-
         decoder_output_names = [
             output_meta.name for output_meta in self.decoder_model.get_outputs()
         ]
@@ -792,7 +780,6 @@ class SAM3Controller(SamController):
         )
 
     def perform_inference(self) -> Any:
-        inference_start = time.perf_counter()
         if self.current_image is None:
             raise RuntimeError("No current image has been set")
         if self.image_encoder_model is None or self.language_encoder_model is None or self.decoder_model is None:
@@ -802,9 +789,6 @@ class SAM3Controller(SamController):
             empty_h = int(self.current_image.shape[0])
             empty_w = int(self.current_image.shape[1])
             _debug_trace("perform_inference skipped: no box prompts and empty text prompt")
-            _debug_trace(
-                f"timing perform_inference_total_ms={(time.perf_counter() - inference_start) * 1000.0:.3f}"
-            )
             return {
                 "pred_masks": np.zeros((1, 0, empty_h, empty_w), dtype=np.float32),
                 "pred_boxes": np.zeros((1, 0, 4), dtype=np.float32),
@@ -826,9 +810,6 @@ class SAM3Controller(SamController):
         pred_masks = np.asarray(decoder_outputs.get("pred_masks"), dtype=np.float32)
         total_masks = int(pred_masks.shape[1]) if pred_masks.ndim >= 4 else 0
         _debug_trace(f"perform_inference total_masks={total_masks}")
-        _debug_trace(
-            f"timing perform_inference_total_ms={(time.perf_counter() - inference_start) * 1000.0:.3f}"
-        )
 
         return {
             "pred_masks": pred_masks,

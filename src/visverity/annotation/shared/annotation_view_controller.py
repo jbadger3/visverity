@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-import time
 from typing import TYPE_CHECKING
 
 import numpy as np
@@ -187,11 +186,7 @@ class AnnotationViewController(QObject):
         y: float,
         label: str,
     ) -> None:
-        emit_start = time.perf_counter()
         self.request_add_sam_point.emit(float(x), float(y), str(label))
-        _debug_trace(
-            f"timing view_controller_request_add_sam_point_emit_ms={(time.perf_counter() - emit_start) * 1000.0:.3f}"
-        )
 
     def request_add_sam_box_prompt(
         self,
@@ -201,11 +196,7 @@ class AnnotationViewController(QObject):
         y1: float,
         label: str,
     ) -> None:
-        emit_start = time.perf_counter()
         self.request_add_sam_box.emit(float(x0), float(y0), float(x1), float(y1), str(label))
-        _debug_trace(
-            f"timing view_controller_request_add_sam_box_emit_ms={(time.perf_counter() - emit_start) * 1000.0:.3f}"
-        )
 
     def request_reset_sam_preview_state(self) -> None:
         self.request_reset_sam_preview.emit()
@@ -337,7 +328,6 @@ class AnnotationViewController(QObject):
         view = self._annotation_view
         if view._pixmap_item is None:
             return
-        render_start = time.perf_counter()
         view.overlay_renderer.set_segmentation_overlays(
             polygon_overlays,
             mask_overlays,
@@ -345,11 +335,6 @@ class AnnotationViewController(QObject):
             on_overlay_selected=self.request_overlay_selection,
             on_polygon_geometry_changed=self.request_polygon_geometry_update,
             id_font_size=id_font_size,
-        )
-        _debug_trace(
-            "timing view_controller_set_segmentation_overlays_ms="
-            f"{(time.perf_counter() - render_start) * 1000.0:.3f} "
-            f"polygons={len(polygon_overlays)} masks={len(mask_overlays)}"
         )
 
     def set_point_overlays(

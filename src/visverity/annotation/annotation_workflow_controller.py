@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from pathlib import Path
-import time
 from typing import Any, Callable, TYPE_CHECKING
 
 import numpy as np
@@ -721,24 +720,13 @@ class AnnotationWorkflowController:
         return new_selected_key
 
     def on_request_add_sam_point(self, x: float, y: float, label: str) -> None:
-        request_start = time.perf_counter()
         model_spec = SAM_MODELS_BY_DISPLAY_NAME.get(self._app_state.sam.sam_model.strip())
         if model_spec is not None and model_spec.family == "sam3":
-            self._app_services.debug_trace(
-                f"timing workflow_on_request_add_sam_point_ms={(time.perf_counter() - request_start) * 1000.0:.3f} skipped=sam3"
-            )
             return
         self._app_services.sam_manager.add_point_prompt(x, y, label)
-        self._app_services.debug_trace(
-            f"timing workflow_on_request_add_sam_point_ms={(time.perf_counter() - request_start) * 1000.0:.3f}"
-        )
 
     def on_request_add_sam_box(self, x0: float, y0: float, x1: float, y1: float, label: str) -> None:
-        request_start = time.perf_counter()
         self._app_services.sam_manager.add_box_prompt(x0, y0, x1, y1, label)
-        self._app_services.debug_trace(
-            f"timing workflow_on_request_add_sam_box_ms={(time.perf_counter() - request_start) * 1000.0:.3f}"
-        )
     
     def on_request_reset_sam_preview(self) -> None:
         if self._app_services.sam_manager.reset_pending_preview():
@@ -786,15 +774,10 @@ class AnnotationWorkflowController:
         return visible_annotations
 
     def render_annotation_visibility(self) -> None:
-        render_start = time.perf_counter()
         annotations_controller = self._annotations_tableview_controller
         if self._app_state.selection.selected_image_path is None:
             annotations_controller.clear()
             self._annotation_view_controller.clear_overlays()
-            self._app_services.debug_trace(
-                "timing workflow_render_annotation_visibility_ms="
-                f"{(time.perf_counter() - render_start) * 1000.0:.3f} empty_image"
-            )
             return
 
         category_names = {
@@ -808,10 +791,6 @@ class AnnotationWorkflowController:
         entries = self._ensure_annotation_cache(allow_rebuild=False)
         annotation_visibility = self._app_state.project.annotation_visibility or {}
         visible_annotations = self._visible_annotations_for_selected_image()
-        self._app_services.debug_trace(
-            "timing workflow_render_annotation_visibility_prepare_ms="
-            f"{(time.perf_counter() - render_start) * 1000.0:.3f}"
-        )
 
         rows: list[tuple[str, bool, str, str, str]] = []
         entry_by_key: dict[str, dict[str, Any]] = {}
@@ -961,12 +940,7 @@ class AnnotationWorkflowController:
 
         self._app_state.project.annotation_visibility = annotation_visibility
 
-        table_update_start = time.perf_counter()
         annotations_controller.set_annotations(rows, selected_annotation_keys)
-        self._app_services.debug_trace(
-            "timing workflow_render_annotation_visibility_table_ms="
-            f"{(time.perf_counter() - table_update_start) * 1000.0:.3f}"
-        )
 
         sam_box_prompt = self._app_state.sam.sam_box_prompt
         if isinstance(sam_box_prompt, tuple) and len(sam_box_prompt) == 4:
@@ -1032,7 +1006,6 @@ class AnnotationWorkflowController:
                     )
                 )
 
-        overlays_dispatch_start = time.perf_counter()
         self._annotation_view_controller.set_bbox_overlays(overlays)
         self._annotation_view_controller.set_segmentation_overlays(polygon_overlays, mask_overlays)
         self._annotation_view_controller.set_point_overlays(point_overlays)
@@ -1042,14 +1015,6 @@ class AnnotationWorkflowController:
             if isinstance(prompt, tuple) and len(prompt) == 3
         ]
         self._annotation_view_controller.annotation_view.set_sam_prompt_overlays(sam_prompts)
-        self._app_services.debug_trace(
-            "timing workflow_render_annotation_visibility_overlay_dispatch_ms="
-            f"{(time.perf_counter() - overlays_dispatch_start) * 1000.0:.3f}"
-        )
-        self._app_services.debug_trace(
-            "timing workflow_render_annotation_visibility_total_ms="
-            f"{(time.perf_counter() - render_start) * 1000.0:.3f}"
-        )
 
     def update_selected_image(
         self,

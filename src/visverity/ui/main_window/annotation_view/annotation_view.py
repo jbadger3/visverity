@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
-import time
 from typing import Any, Callable
 
 import numpy as np
@@ -117,13 +116,7 @@ class AnnotationView(QGraphicsView):
     @Slot(str, int)
     def _on_mask_raster_ready(self, annotation_key: str, generation: int) -> None:
         # Raster jobs complete on worker threads; scene updates must be marshaled to UI thread.
-        apply_start = time.perf_counter()
         self.overlay_renderer.on_mask_raster_ready(annotation_key, generation)
-        _debug_trace(
-            "timing view_on_mask_raster_ready_ms="
-            f"{(time.perf_counter() - apply_start) * 1000.0:.3f} "
-            f"annotation_key={annotation_key} generation={generation}"
-        )
 
     def _build_circle_cursor(self, diameter: int, fill_alpha: int) -> QCursor:
         diameter = max(1, int(diameter))
