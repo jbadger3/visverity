@@ -7,6 +7,8 @@ from PySide6.QtWidgets import (
     QApplication,
 )
 
+from PySide6.QtCore import QCoreApplication
+
 from visverity.services.app_services import AppServices
 from visverity.extensions import (
     AppStateExtensionFacade,
@@ -36,12 +38,11 @@ def _debug_trace(message: str) -> None:
     print(f"[TRACE app {_DEBUG_TRACE_COUNTER:05d}] {message}", flush=True)
 
 
-def setup_app() -> QApplication:
+def setup_app() -> QCoreApplication:
     sys.argv = configure_from_argv(sys.argv)
 
-    app = QApplication.instance()
-    if app is None:
-        app = QApplication(sys.argv)
+    app = QApplication(sys.argv)
+
     app.setStyle("Fusion") #enable automatic support for dark mode
 
     if is_debug_trace_enabled():

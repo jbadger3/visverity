@@ -14,6 +14,7 @@ class SamController(Protocol):
 
     def init_model(self) -> bool:
         """Initialize model runtime resources."""
+        ...
 
     def teardown(self) -> None:
         """Release runtime resources and invalidate sessions/prompts."""
@@ -33,6 +34,7 @@ class SamController(Protocol):
     def set_current_image(self, image_path: str) -> None:
         """Set the image used for subsequent inference."""
     
+    @property
     def current_image_path(self) -> str | None:
         """Get the current image path used for inference, if any."""
 
@@ -58,7 +60,7 @@ class SamController(Protocol):
             return None
         
         row_stride = rgb_image.bytesPerLine()
-        raw = rgb_image.bits().tobytes()
+        raw = rgb_image.bits().tobytes() # type: ignore
         array = np.frombuffer(raw, dtype=np.uint8)
         if array.size < row_stride * height:
             return None

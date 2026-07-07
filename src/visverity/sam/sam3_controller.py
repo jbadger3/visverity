@@ -6,6 +6,8 @@ import traceback
 from pathlib import Path
 from typing import Any
 
+from PIL.Image import Resampling
+from PIL import Image  
 import numpy as np
 
 from visverity.app_support.debug_trace import is_enabled as is_debug_trace_enabled
@@ -326,10 +328,11 @@ class SAM3Controller(SamController):
         )
 
         try:
-            from PIL import Image as _PILImage  # type: ignore[import-not-found]
-
-            pil_img = _PILImage.fromarray(image_array.astype(np.uint8))
-            pil_img = pil_img.resize((resized_w, resized_h), _PILImage.BILINEAR)
+             
+            
+            pil_img = Image.fromarray(image_array.astype(np.uint8))
+            pil_img.resize
+            pil_img = pil_img.resize((resized_w, resized_h), Resampling.BILINEAR)
             resized = np.asarray(pil_img, dtype=np.uint8)
         except ImportError:
             h_idx = np.linspace(0, image_array.shape[0] - 1, resized_h).round().astype(np.int32)
@@ -700,11 +703,11 @@ class SAM3Controller(SamController):
 
         try:
             from PIL import Image as _PILImage  # type: ignore[import-not-found]
-
+    
             resized = np.empty((masks_array.shape[0], out_h, out_w), dtype=np.float32)
             for index, mask in enumerate(masks_array):
                 pil_mask = _PILImage.fromarray(mask.astype(np.float32), mode="F")
-                pil_mask = pil_mask.resize((out_w, out_h), _PILImage.BILINEAR)
+                pil_mask = pil_mask.resize((out_w, out_h), Resampling.BILINEAR)
                 resized[index] = np.asarray(pil_mask, dtype=np.float32)
             return resized
         except ImportError:

@@ -11,11 +11,11 @@ from visverity.state import ProjectState, SAMState, SelectionState, ToolState, V
 class AppState(QObject):
     """ A singleton for the runtime state of the application."""
 
-    project: ProjectState = None
-    tool: ToolState = None
-    sam: SAMState = None
-    selection: SelectionState = None
-    viewport: ViewportState = None
+    project: ProjectState
+    tool: ToolState
+    sam: SAMState
+    selection: SelectionState
+    viewport: ViewportState
 
     def __init__(self):
         super().__init__()
