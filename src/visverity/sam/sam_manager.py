@@ -713,7 +713,7 @@ class SAMManager(QObject):
         
         try:
             controller.set_text_prompt(self._app_state.sam.sam_prompt)
-            controller.set_current_image(selected_image_path)
+            controller.set_current_image(str(selected_image_path))
             prediction = controller.perform_inference()
         except Exception as e:
             _debug_trace(f"SAM inference exception in {error_context} {e!r}")
@@ -722,7 +722,7 @@ class SAMManager(QObject):
 
         extract_masks_fn = getattr(controller, "extract_masks_from_prediction", None)
         if callable(extract_masks_fn):
-            masks_array, scores_array = extract_masks_fn(prediction)
+            masks_array, scores_array = extract_masks_fn(prediction) # type: ignore
         else:
             masks_array, scores_array = self._extract_masks_from_prediction(prediction)
         if masks_array is None or masks_array.ndim != 3 or masks_array.shape[0] == 0:

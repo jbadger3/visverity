@@ -296,12 +296,12 @@ def _build_controller(
     target_view_controller = view_controller or _FakeAnnotationViewController(_FakeAnnotationView())
 
     controller = AnnotationWorkflowController(
-        target_window,
+        target_window, # type: ignore
         app_state,
-        app_services=services,
-        categories_tableview_controller=_categories_list_controller(),
-        annotations_tableview_controller=_annotations_list_controller(),
-        annotation_view_controller=target_view_controller,
+        app_services=services, # type: ignore
+        categories_tableview_controller=_categories_list_controller(), # type: ignore
+        annotations_tableview_controller=_annotations_list_controller(), # type: ignore
+        annotation_view_controller=target_view_controller, # type: ignore
     )
     return controller, services
 
