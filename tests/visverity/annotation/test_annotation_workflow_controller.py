@@ -40,6 +40,7 @@ class _FakeWindow:
     def __init__(self, annotation_view: Any | None = None) -> None:
         self._annotation_view = annotation_view
         self.status_messages: list[tuple[str, int]] = []
+        self.overlay_clicks = 0
 
     def findChild(self, _child_type: Any, object_name: str) -> Any | None:
         if object_name == "annotationView":
@@ -52,11 +53,27 @@ class _FakeWindow:
     def showMessage(self, message: str, timeout: int) -> None:
         self.status_messages.append((message, timeout))
 
+    def on_overlay_annotation_clicked(self) -> None:
+        self.overlay_clicks += 1
+
+
+class _FakeSignal:
+    def __init__(self) -> None:
+        self._callbacks: list[Any] = []
+
+    def connect(self, callback: Any) -> None:
+        self._callbacks.append(callback)
+
+    def emit(self, *args: Any, **kwargs: Any) -> None:
+        for callback in list(self._callbacks):
+            callback(*args, **kwargs)
+
 
 class _FakeAnnotationView:
     def __init__(self) -> None:
         self.cleared = 0
         self.images: list[Any] = []
+        self.sam_prompts: list[Any] = []
 
     def clear_image(self) -> None:
         self.cleared += 1
@@ -64,16 +81,67 @@ class _FakeAnnotationView:
     def set_image(self, pixmap: Any) -> None:
         self.images.append(pixmap)
 
+    def set_sam_prompt_overlays(self, sam_prompts: list[Any]) -> None:
+        self.sam_prompts = list(sam_prompts)
+
 
 class _FakeAnnotationViewController:
     def __init__(self, annotation_view: _FakeAnnotationView) -> None:
         self.annotation_view = annotation_view
+        self.request_add_bbox = _FakeSignal()
+        self.request_add_polygon = _FakeSignal()
+        self.request_overlay_selected = _FakeSignal()
+        self.request_update_bbox_geometry = _FakeSignal()
+        self.request_update_polygon_geometry = _FakeSignal()
+        self.request_add_sam_point = _FakeSignal()
+        self.request_add_sam_box = _FakeSignal()
+        self.request_reset_sam_preview = _FakeSignal()
+        self.tool_modes: list[str] = []
+        self.flush_brush_calls = 0
+        self.prepare_brush_calls: list[Any] = []
+        self.polygon_draw_start_guard: Any = None
+        self.mask_edit_handlers: dict[str, Any] = {}
+        self.bbox_overlays: list[Any] = []
+        self.polygon_overlays: list[Any] = []
+        self.mask_overlays: list[Any] = []
+        self.point_overlays: list[Any] = []
 
     def clear_image(self) -> None:
         self.annotation_view.clear_image()
 
     def set_image(self, pixmap: Any) -> None:
         self.annotation_view.set_image(pixmap)
+
+    def set_tool_mode(self, mode_name: str) -> None:
+        self.tool_modes.append(mode_name)
+
+    def flush_brush_session(self) -> None:
+        self.flush_brush_calls += 1
+
+    def prepare_brush_session(self, selected_annotation_key: Any) -> None:
+        self.prepare_brush_calls.append(selected_annotation_key)
+
+    def set_polygon_draw_start_guard(self, callback: Any) -> None:
+        self.polygon_draw_start_guard = callback
+
+    def set_mask_edit_handlers(self, **handlers: Any) -> None:
+        self.mask_edit_handlers = dict(handlers)
+
+    def clear_overlays(self) -> None:
+        self.bbox_overlays = []
+        self.polygon_overlays = []
+        self.mask_overlays = []
+        self.point_overlays = []
+
+    def set_bbox_overlays(self, overlays: list[Any]) -> None:
+        self.bbox_overlays = list(overlays)
+
+    def set_segmentation_overlays(self, polygon_overlays: list[Any], mask_overlays: list[Any]) -> None:
+        self.polygon_overlays = list(polygon_overlays)
+        self.mask_overlays = list(mask_overlays)
+
+    def set_point_overlays(self, point_overlays: list[Any]) -> None:
+        self.point_overlays = list(point_overlays)
 
 
 @dataclass
@@ -130,6 +198,10 @@ class _FakeAnnotationSyncState:
 class _FakeAnnotationSyncService:
     annotation_cache: AnnotationCache
     state: _FakeAnnotationSyncState = field(default_factory=_FakeAnnotationSyncState)
+    render_annotation_visibility_callback: Any = None
+
+    def set_render_annotation_visibility_callback(self, callback: Any) -> None:
+        self.render_annotation_visibility_callback = callback
 
     def refresh_annotation_visibility(self) -> None:
         return None
@@ -138,6 +210,8 @@ class _FakeAnnotationSyncService:
 class _FakeSAMManager:
     def __init__(self, runtime: _FakeRuntime) -> None:
         self._runtime = runtime
+        self.point_prompts: list[tuple[float, float, str]] = []
+        self.box_prompts: list[tuple[float, float, float, float, str]] = []
 
     def clear_prompts(self) -> None:
         controller = self._runtime.sam_controller
@@ -146,6 +220,12 @@ class _FakeSAMManager:
 
     def reset_pending_preview(self) -> bool:
         return False
+
+    def add_point_prompt(self, x: float, y: float, label: str) -> None:
+        self.point_prompts.append((x, y, label))
+
+    def add_box_prompt(self, x0: float, y0: float, x1: float, y1: float, label: str) -> None:
+        self.box_prompts.append((x0, y0, x1, y1, label))
 
 
 @dataclass
@@ -266,15 +346,11 @@ def test_change_category_shows_message_when_no_categories(monkeypatch) -> None:
 def test_on_request_add_sam_point_ignored_for_sam3_model() -> None:
     sam3_model = next(model.display_name for model in MODEL_REGISTRY if model.family == "sam3")
     app_state.sam.sam_model = sam3_model
-    controller, _services = _build_controller(app_state)
-    captured_calls: list[tuple[float, float, str]] = []
-    controller.configure_request_handlers(
-        on_request_add_sam_point=lambda x, y, label: captured_calls.append((x, y, label)),
-    )
+    controller, services = _build_controller(app_state)
 
     controller.on_request_add_sam_point(10.0, 20.0, "pos")
 
-    assert captured_calls == []
+    assert services.sam_manager.point_prompts == []
 
 
 def test_change_category_returns_when_selected_annotation_missing(monkeypatch) -> None:

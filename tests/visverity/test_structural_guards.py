@@ -70,9 +70,9 @@ def test_window_private_state_usage_is_contained() -> None:
                 rel_path = path.relative_to(REPO_ROOT)
                 occurrences.append(f"{rel_path}:{line_no}")
 
-    assert occurrences == ["src/visverity/app.py:82"], (
-        "window private-state usage changed; expected single known occurrence in "
-        f"src/visverity/app.py:82, got: {occurrences}"
+    assert occurrences == [], (
+        "window private-state usage changed; expected no occurrences, "
+        f"got: {occurrences}"
     )
 
 

@@ -191,6 +191,7 @@ class _FakeWorkflowController:
 class _FakeSAMManager:
     def __init__(self) -> None:
         self.shutdown_called = False
+        self.model_change_loading_calls: list[bool] = []
 
     def reset_pending_preview(self) -> bool:
         return False
@@ -209,6 +210,9 @@ class _FakeSAMManager:
 
     def add_box_prompt(self, *_args: Any, **_kwargs: Any) -> None:
         return None
+
+    def set_model_change_loading_enabled(self, enabled: bool) -> None:
+        self.model_change_loading_calls.append(bool(enabled))
 
     def shutdown(self) -> None:
         self.shutdown_called = True
@@ -363,48 +367,50 @@ class _FakeAppServices:
 def test_wire_application_initializes_services_and_bootstrap_wiring(monkeypatch) -> None:
     annotation_view = _FakeAnnotationView()
     window = _FakeWindow(annotation_view=annotation_view)
-    app = _FakeApp()
-    recent_projects = object()
+    fake_app = SimpleNamespace(exec=lambda: 0)
 
+    monkeypatch.setattr(app_module, "setup_app", lambda: fake_app)
+    monkeypatch.setattr(app_module, "MainWindowController", lambda _state: window)
+    monkeypatch.setattr(app_module, "RecentProjectsController", lambda: object())
     monkeypatch.setattr(app_module, "AppServices", _FakeAppServices)
-    monkeypatch.setattr(app_module.SAMManager, "_coerce_sam_score", staticmethod(lambda value: value))
-
-    calls: dict[str, list[tuple[Any, ...]]] = {
-        "wire_category_buttons": [],
-    }
-
-    _FakeAppServices.project_controller_factory = (
-        lambda _services: SimpleNamespace(wire_actions=lambda _app: None)
+    monkeypatch.setattr(
+        SettingsController,
+        "restore_application_settings",
+        lambda _self, _window, _state: None,
+    )
+    monkeypatch.setattr(
+        app_module.main_window_toolbar_module,
+        "apply_toolbar_icons",
+        lambda _window: None,
     )
 
-    _FakeAppServices.category_bind_calls = []
-    _FakeAppServices.category_wire_calls = []
-    services = _FakeAppServices(window, app_state, recent_projects)
-    app_module._wire_application(app, window, app_state, services)
-    _FakeAppServices.project_controller_factory = None
+    result = app_module.main()
 
-    services = _FakeAppServices.latest
-    assert services is not None
+    assert result == 0
+    services = window.injected_services
+    assert isinstance(services, _FakeAppServices)
     assert window.shown is True
-
     assert window.shutdown_wired is True
 
 
 def test_wire_application_initializes_extension_host(monkeypatch) -> None:
     annotation_view = _FakeAnnotationView()
     window = _FakeWindow(annotation_view=annotation_view)
-    app = _FakeApp()
-    recent_projects = object()
+    fake_app = SimpleNamespace(exec=lambda: 0)
 
+    monkeypatch.setattr(app_module, "setup_app", lambda: fake_app)
+    monkeypatch.setattr(app_module, "MainWindowController", lambda _state: window)
+    monkeypatch.setattr(app_module, "RecentProjectsController", lambda: object())
     monkeypatch.setattr(app_module, "AppServices", _FakeAppServices)
-    monkeypatch.setattr(app_module.SAMManager, "_coerce_sam_score", staticmethod(lambda value: value))
-    _FakeAppServices.project_controller_factory = (
-        lambda _services: SimpleNamespace(wire_actions=lambda _app: None)
-    )
     monkeypatch.setattr(
         SettingsController,
-        "wire_display_settings_bindings",
-        lambda _self, _state: None,
+        "restore_application_settings",
+        lambda _self, _window, _state: None,
+    )
+    monkeypatch.setattr(
+        app_module.main_window_toolbar_module,
+        "apply_toolbar_icons",
+        lambda _window: None,
     )
 
     class _FakeExtensionHost:
@@ -416,10 +422,9 @@ def test_wire_application_initializes_extension_host(monkeypatch) -> None:
 
     extension_host = _FakeExtensionHost()
 
-    services = _FakeAppServices(window, app_state, recent_projects)
-    app_module._wire_application(app, window, app_state, services, extension_host=extension_host)
-    _FakeAppServices.project_controller_factory = None
+    result = app_module.main(extension_host=extension_host)
 
+    assert result == 0
     assert len(extension_host.calls) == 1
     context = extension_host.calls[0]
     assert context.ui is not None

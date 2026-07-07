@@ -51,12 +51,14 @@ class _FakeWindow(QObject):
         self,
         *,
         add_button: _FakeButton | None = None,
-        remove_button: _FakeButton | None = None,
+        remove_category_button: _FakeButton | None = None,
+        change_annotation_category_button: _FakeButton | None = None,
         categories_table: _FakeTableView | None = None,
     ) -> None:
         super().__init__()
         self._add_button = add_button
-        self._remove_button = remove_button
+        self._remove_button = remove_category_button
+        self._change_annotation_category_button = change_annotation_category_button
         self._categories_table = categories_table
 
     def findChild(self, _child_type: Any, object_name: str) -> Any:
@@ -64,6 +66,8 @@ class _FakeWindow(QObject):
             return self._add_button
         if object_name == "removeCategoryButton":
             return self._remove_button
+        if object_name == "changeAnnotationCategoryButton":
+            return self._change_annotation_category_button
         if object_name == "categoriesTableView":
             return self._categories_table
         return None
@@ -72,6 +76,7 @@ class _FakeWindow(QObject):
 class _FakeCategoriesTableController:
     def __init__(self, selected_id: int | None = None) -> None:
         self._selected_id = selected_id
+        self._selection_model = _FakeSelectionModel()
         self.categoryNameChanged = _FakeSignal()
         self.categoryColorChanged = _FakeSignal()
         self.categoryVisibilityChanged = _FakeSignal()
@@ -82,6 +87,9 @@ class _FakeCategoriesTableController:
 
     def set_selected_category_id(self, value: int | None) -> None:
         self._selected_id = value
+
+    def selectionModel(self) -> _FakeSelectionModel:
+        return self._selection_model
 
     def set_categories(
         self,
@@ -128,18 +136,25 @@ def _controller(
     *,
     window: _FakeWindow | None = None,
     add_button: _FakeButton | None = None,
-    remove_button: _FakeButton | None = None,
+    remove_category_button: _FakeButton | None = None,
     change_button: _FakeButton | None = None,
     app_services: _FakeServices | None = None,
 ) -> CategoryController:
-    target_window = window or _FakeWindow(add_button=add_button, remove_button=remove_button)
+    add_button = add_button or _FakeButton()
+    remove_category_button = remove_category_button or _FakeButton()
+    change_button = change_button or _FakeButton()
+    target_window = window or _FakeWindow(
+        add_button=add_button,
+        remove_category_button=remove_category_button,
+        change_annotation_category_button=change_button,
+    )
     return CategoryController(
         target_window,
         app_state,
         app_services=app_services,
         category_tableview_controller=categories_controller,
         add_category_button=add_button,
-        remove_button=remove_button,
+        remove_category_button=remove_category_button,
         change_annotation_category_button=change_button,
     )
 
@@ -156,7 +171,7 @@ def test_set_categories_in_state_normalizes_and_syncs_project_metadata() -> None
     controller = _controller(
         app_state,
         categories_controller,
-        remove_button=remove_button,
+        remove_category_button=remove_button,
         app_services=services,
     )
 
@@ -328,35 +343,31 @@ def test_wire_category_buttons_connects_signals_and_updates_remove_state() -> No
     categories_controller = _FakeCategoriesTableController(selected_id=None)
     add_button = _FakeButton()
     remove_button = _FakeButton()
+    change_button = _FakeButton()
     categories_table = _FakeTableView()
     window = _FakeWindow(
         add_button=add_button,
-        remove_button=remove_button,
+        remove_category_button=remove_button,
+        change_annotation_category_button=change_button,
         categories_table=categories_table,
     )
 
-    calls = {"add": 0, "remove": 0}
     controller = _controller(
         app_state,
         categories_controller,
         window=window,
         add_button=add_button,
-        remove_button=remove_button,
+        remove_category_button=remove_button,
+        change_button=change_button,
         app_services=_FakeServices(),
     )
 
-    controller.add_category = lambda: calls.__setitem__("add", calls["add"] + 1)
-    controller.remove_selected_category = lambda: calls.__setitem__("remove", calls["remove"] + 1)
-    controller.wire_category_buttons()
-
+    assert len(add_button.clicked.callbacks) == 1
+    assert len(remove_button.clicked.callbacks) == 1
     assert remove_button.enabled is False
 
-    add_button.clicked.emit()
-    remove_button.clicked.emit()
-    assert calls == {"add": 1, "remove": 1}
-
     categories_controller.set_selected_category_id(9)
-    categories_table.selectionModel().selectionChanged.emit(object(), object())
+    categories_controller.selectionModel().selectionChanged.emit(object(), object())
     assert remove_button.enabled is True
 
 
@@ -365,7 +376,7 @@ def test_update_remove_category_button_state_no_remove_button_is_noop() -> None:
     controller = _controller(
         app_state,
         categories_controller,
-        remove_button=None,
+        remove_category_button=None,
         app_services=_FakeServices(),
     )
 

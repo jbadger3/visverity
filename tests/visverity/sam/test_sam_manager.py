@@ -204,7 +204,7 @@ def test_build_controller_supports_sam3_without_data_companions(tmp_path) -> Non
     assert controller is not None
 
 
-def test_submit_text_prompt_updates_controller_before_inference(monkeypatch, tmp_path) -> None:
+def test_on_prompt_changed_updates_controller_before_inference(monkeypatch, tmp_path) -> None:
     image_path = tmp_path / "image.png"
     image_path.write_bytes(b"not-a-real-png")
     app_state.selection.selected_image_path = image_path
@@ -228,7 +228,8 @@ def test_submit_text_prompt_updates_controller_before_inference(monkeypatch, tmp
         lambda _parent, title, message: critical_calls.append((title, message)),
     )
 
-    manager.submit_text_prompt("foreground tree")
+    app_state.sam.sam_prompt = "foreground tree"
+    manager.on_prompt_changed("foreground tree")
 
     assert app_state.sam.sam_prompt == "foreground tree"
     assert controller.calls[0] == ("set_text_prompt", "foreground tree")
@@ -243,7 +244,7 @@ def test_submit_text_prompt_updates_controller_before_inference(monkeypatch, tmp
     )
 
 
-def test_submit_text_prompt_runs_inference_without_geometric_prompts(monkeypatch, tmp_path) -> None:
+def test_on_prompt_changed_runs_inference_without_geometric_prompts(monkeypatch, tmp_path) -> None:
     image_path = tmp_path / "image.png"
     image_path.write_bytes(b"not-a-real-png")
     app_state.selection.selected_image_path = image_path
@@ -259,7 +260,8 @@ def test_submit_text_prompt_runs_inference_without_geometric_prompts(monkeypatch
         raising=False,
     )
 
-    manager.submit_text_prompt("foreground tree")
+    app_state.sam.sam_prompt = "foreground tree"
+    manager.on_prompt_changed("foreground tree")
 
     assert app_state.sam.sam_prompt == "foreground tree"
     assert controller.calls[0] == ("set_text_prompt", "foreground tree")
@@ -273,7 +275,7 @@ def test_submit_text_prompt_runs_inference_without_geometric_prompts(monkeypatch
     )
 
 
-def test_submit_text_prompt_prefers_controller_owned_mask_extraction(monkeypatch, tmp_path) -> None:
+def test_on_prompt_changed_prefers_controller_owned_mask_extraction(monkeypatch, tmp_path) -> None:
     image_path = tmp_path / "image.png"
     image_path.write_bytes(b"not-a-real-png")
     app_state.selection.selected_image_path = image_path
@@ -289,7 +291,8 @@ def test_submit_text_prompt_prefers_controller_owned_mask_extraction(monkeypatch
         raising=False,
     )
 
-    manager.submit_text_prompt("foreground tree")
+    app_state.sam.sam_prompt = "foreground tree"
+    manager.on_prompt_changed("foreground tree")
 
     assert ("extract_masks_from_prediction", None) in controller.calls
     assert app_state.sam.sam_current_scores == pytest.approx([0.7])

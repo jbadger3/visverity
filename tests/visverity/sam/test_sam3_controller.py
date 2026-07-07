@@ -46,7 +46,6 @@ def _make_controller() -> SAM3Controller:
     repo_root = Path(__file__).resolve().parents[3]
     placeholder = repo_root / "README.md"
     return SAM3Controller(
-        config_path=placeholder,
         image_encoder_checkpoint_path=placeholder,
         image_encoder_data_path=placeholder,
         language_encoder_checkpoint_path=placeholder,
