@@ -33,6 +33,9 @@ where = ["src"]
 [tool.setuptools.package-data]
 visverity = ["ui/*.ui", "resources/*.qrc", "resources/icons/*.svg", "resources/resources_rc.py"]
 
+[tool.pyright]
+ignore = ["**/tests/**"]
+
 [tool.briefcase]
 project_name = "VisVerity"
 bundle = "com.dabblingbadger.visverity"
