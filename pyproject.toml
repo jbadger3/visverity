@@ -13,7 +13,9 @@ dependencies = [
     "numpy>=1.26",
     "pycocotools>=2.0.7",
     "onnxruntime-gpu==1.21.0",
-    "pillow"
+    "pillow",
+    "ftfy",
+    "regex",
 ]
 
 [project.optional-dependencies]

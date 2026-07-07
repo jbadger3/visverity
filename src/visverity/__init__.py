@@ -1,4 +1,14 @@
-"""Visverity package."""
+from importlib.metadata import PackageNotFoundError, version
 
-__all__ = ["__version__"]
-__version__ = "0.1.0"
+
+def _resolve_version() -> str:
+    # Support monorepo usage where visverity is packaged under visverity-pro.
+    for dist_name in ("visverity", "visverity-pro"):
+        try:
+            return version(dist_name)
+        except PackageNotFoundError:
+            continue
+    return "0.0.0+local"
+
+
+__version__ = _resolve_version()
