@@ -1,4 +1,6 @@
-"""Visverity package."""
+from importlib.metadata import version, PackageNotFoundError
 
-__all__ = ["__version__"]
-__version__ = "0.1.0"
+try:
+    __version__ = version("visverity")
+except PackageNotFoundError:
+    raise RuntimeError("visverity package version not found!")
