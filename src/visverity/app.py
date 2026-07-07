@@ -15,8 +15,8 @@ from visverity.extensions import (
     ServicesExtensionFacade,
     ExtensionContext,
     ExtensionHost,
-    QtUIExtensionAPI,
 )
+from visverity.extensions.api.ui import QtUIExtensionAPI
 
 from visverity.services.settings import settings_keys as settings_module
 from visverity.resources import toolbar_icons as main_window_toolbar_module

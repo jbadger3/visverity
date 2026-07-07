@@ -11,7 +11,11 @@ __all__ = ["UIExtensionAPI", "QtUIExtensionAPI"]
 
 
 class QtUIExtensionAPI(UIExtensionAPI):
-    """Qt-backed UI extension surface used by optional extensions."""
+    """Qt-backed adapter for the UI extension protocol.
+
+    DO NOT instantiate this class directly. Instead utilize the
+    context passed in from the initialize method on your extension implementation.
+    """
 
     def __init__(self, window: QMainWindow) -> None:
         self._window = window
@@ -81,7 +85,7 @@ class QtUIExtensionAPI(UIExtensionAPI):
     def _bind_action_trigger(action: QAction, callback: Callable[[], None]) -> None:
         try:
             action.triggered.disconnect()
-        except (RuntimeError, TypeError):
+        except (RuntimeError, RuntimeWarning, TypeError):
             pass
         action.triggered.connect(lambda _checked=False: callback())
 

@@ -4,12 +4,11 @@ from visverity.extensions.api.app_state import AppStateExtensionFacade, Extensio
 from visverity.extensions.api.context import ExtensionContext
 from visverity.extensions.api.extension import VisVerityExtension
 from visverity.extensions.api.services import ExtensionServicesAPI, ServicesExtensionFacade
-from visverity.extensions.api.ui import QtUIExtensionAPI, UIExtensionAPI
+from visverity.extensions.api.ui import UIExtensionAPI
 
 __all__ = [
     "ExtensionContext",
     "VisVerityExtension",
-    "QtUIExtensionAPI",
     "UIExtensionAPI",
     "AppStateExtensionFacade",
     "ExtensionAppStateAPI",
