@@ -2,14 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable, Protocol, TYPE_CHECKING
-
-from PySide6.QtWidgets import QMainWindow
-
-from visverity.state.app_state import AppState
-
-if TYPE_CHECKING:
-    from visverity.services.app_services import AppServices
+from typing import Callable, Protocol
 
 
 class UIExtensionAPI(Protocol):
@@ -42,10 +35,15 @@ class UIExtensionAPI(Protocol):
 class ExtensionAppStateAPI(Protocol):
     """Scoped, read-oriented access to application state."""
 
-    def get_current_project_id(self) -> str | None:
+    def get_project_root(self) -> Path | None:
+        """Return the root path of the current project, or None if no project is open."""
         ...
 
-    def subscribe_to_selection_changes(self, callback: Callable[[list[str]], None]) -> None:
+    def get_annotations_dir(self) -> Path | None:
+        """Return the path to the annotations directory of the current project, or None if no project is open."""
+        ...
+        
+    def subscribe_to_selectedImagePathChanged(self, callback: Callable[[Path], None]) -> None:
         ...
 
 
@@ -57,45 +55,6 @@ class ExtensionServicesAPI(Protocol):
 
     def run_analysis(self, data_path: str) -> dict[str, object]:
         ...
-
-
-@dataclass(slots=True)
-class AppStateExtensionFacade:
-    """Minimal app-state facade used by extension startup scaffolding."""
-
-    _app_state: AppState
-
-    def get_current_project_id(self) -> str | None:
-        project = self._app_state.project.current_project
-        if project is None:
-            return None
-        return str(project.path)
-
-    def subscribe_to_selection_changes(self, callback: Callable[[list[str]], None]) -> None:
-        def _on_selection_changed(value: object) -> None:
-            if value is None:
-                callback([])
-                return
-            if isinstance(value, (list, tuple)):
-                callback([str(item) for item in value])
-                return
-            callback([str(value)])
-
-        self._app_state.selection.selectedImagePathChanged.connect(_on_selection_changed)
-
-
-@dataclass(slots=True)
-class ServicesExtensionFacade:
-    """Minimal service facade used by extension startup scaffolding."""
-
-    _app_services: AppServices
-
-    def log_message(self, message: str, level: str = "INFO") -> None:
-        self._app_services.debug_trace(f"[{level}] {message}")
-
-    def run_analysis(self, data_path: str) -> dict[str, object]:
-        del data_path
-        raise NotImplementedError("Extension analysis APIs are not exposed yet")
 
 
 @dataclass(slots=True)

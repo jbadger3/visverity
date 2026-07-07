@@ -1,12 +1,16 @@
 from __future__ import annotations
 
-from typing import Callable
+from typing import TYPE_CHECKING, Callable, cast
 
 from PySide6.QtGui import QAction
 from PySide6.QtWidgets import QMainWindow, QMenu
 
+from visverity.extensions.extension_protocols import UIExtensionAPI
 
-class QtUIExtensionAPI:
+__all__ = ["UIExtensionAPI", "QtUIExtensionAPI"]
+
+
+class QtUIExtensionAPI(UIExtensionAPI):
     """Qt-backed UI extension surface used by optional extensions."""
 
     def __init__(self, window: QMainWindow) -> None:
@@ -80,3 +84,8 @@ class QtUIExtensionAPI:
         except (RuntimeError, TypeError):
             pass
         action.triggered.connect(lambda _checked=False: callback())
+
+
+if TYPE_CHECKING:
+    # Static-only conformance assertion so protocol drift is flagged by type checkers.
+    _ui_protocol_conformance_check: UIExtensionAPI = QtUIExtensionAPI(cast(QMainWindow, None))

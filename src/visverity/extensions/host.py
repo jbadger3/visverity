@@ -16,11 +16,11 @@ class ExtensionHost:
         if self._initialized:
             raise RuntimeError("Extensions cannot be registered after initialization")
 
-        extension_id = str(getattr(extension, "extension_id", "")).strip()
-        display_name = str(getattr(extension, "display_name", "")).strip()
-        if not extension_id:
+        extension_id = extension.extension_id
+        display_name = extension.display_name
+        if extension_id is None or extension_id == "":
             raise ValueError("Extension must define a non-empty extension_id")
-        if not display_name:
+        if display_name is None or display_name == "":
             raise ValueError("Extension must define a non-empty display_name")
         if any(existing.extension_id == extension_id for existing in self._extensions):
             raise ValueError(f"Duplicate extension_id: {extension_id}")

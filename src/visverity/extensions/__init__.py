@@ -1,8 +1,9 @@
 from __future__ import annotations
 
+from visverity.extensions.api.app_state import AppStateExtensionFacade
+from visverity.extensions.api.services import ServicesExtensionFacade
+from visverity.extensions.api.ui import QtUIExtensionAPI
 from visverity.extensions.extension_protocols import (
-	AppStateExtensionFacade,
-	ServicesExtensionFacade,
 	ExtensionContext,
 	ExtensionAppStateAPI,
 	ExtensionServicesAPI,
@@ -10,7 +11,6 @@ from visverity.extensions.extension_protocols import (
 	VisVerityExtension,
 )
 from visverity.extensions.host import ExtensionHost
-from visverity.extensions.ui_extension_api import QtUIExtensionAPI
 
 __all__ = [
 	"AppStateExtensionFacade",

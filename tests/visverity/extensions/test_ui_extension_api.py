@@ -1,6 +1,10 @@
 from __future__ import annotations
 
-from visverity.extensions import ui_extension_api as api_module
+from visverity.extensions.api import ui as api_module
+
+
+def test_qt_ui_extension_api_explicitly_inherits_protocol() -> None:
+    assert api_module.UIExtensionAPI in api_module.QtUIExtensionAPI.__mro__
 
 
 class _FakeSignal:
