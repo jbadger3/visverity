@@ -57,6 +57,7 @@ class MainWindowController(QMainWindow):
         )
         self._annotation_view_controller = AnnotationViewController(self.ui.annotationView)
         self.ui.mediaListViewController.deleteSelectedImage.connect(self.on_deleteSelectedImage)
+        self.ui.mediaListViewController.selectedImageChanged.connect(lambda path: setattr(self._app_state.selection, 'selected_image_path', path))
 
     @property
     def toolbar_controller(self) -> ToolbarController:

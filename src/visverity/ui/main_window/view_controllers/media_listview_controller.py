@@ -15,6 +15,7 @@ from visverity.ui.main_window.view_controllers._shared import IMAGE_LIST_PAGE_SI
 class MediaListViewController(QListView):
     """Provides paginated media loading into the media list view."""
     deleteSelectedImage = Signal(str)
+    selectedImageChanged = Signal(object) # Path | None
 
     def __init__(
         self,
@@ -22,7 +23,6 @@ class MediaListViewController(QListView):
         page_size: int = IMAGE_LIST_PAGE_SIZE,
     ) -> None:
         super().__init__(parent)
-        self._selection_state: SelectionState = app_state.selection
     
         self._page_size = page_size
         self._model = QStandardItemModel(self)
@@ -45,8 +45,6 @@ class MediaListViewController(QListView):
         self.clearSelection()
         self.setCurrentIndex(QModelIndex())
         self._model.clear()
-        if self._selection_state is not None:
-            self._selection_state.selected_image_path = None
 
     def set_project(self, project: Project | None) -> None:
         if project is None:
@@ -112,6 +110,7 @@ class MediaListViewController(QListView):
             if path_value is None:
                 return
             self.deleteSelectedImage.emit(path_value)
+            self.selectedImageChanged.emit(None)
 
     def _on_scroll(self, value: int) -> None:
         scrollbar = self.verticalScrollBar()
@@ -126,19 +125,18 @@ class MediaListViewController(QListView):
         )
 
         if not current.isValid():
-            if self._selection_state is not None:
-                self._selection_state.selected_image_path = None
+            self.selectedImageChanged.emit(None)
             return
 
         path_value = self._model.data(current, IMAGE_PATH_ROLE)
         _debug_trace(f"MediaListViewController._on_current_changed path_value={path_value!s}")
-        if self._selection_state is None:
-            return
+
         if path_value:
-            self._selection_state.selected_image_path = Path(path_value)
+            selected_image_path = Path(path_value)
+            self.selectedImageChanged.emit(selected_image_path)
             return
 
-        self._selection_state.selected_image_path = None
+        self.selectedImageChanged.emit(None)
 
     def _resolve_asset_path(
         self,
