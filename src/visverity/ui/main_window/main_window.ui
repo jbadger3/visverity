@@ -144,6 +144,14 @@ QAbstractItemView:focus {
     <property name="title">
      <string>&amp;Tools</string>
     </property>
+    <widget class="QMenu" name="menuModel_performance">
+     <property name="title">
+      <string>Model performance</string>
+     </property>
+     <addaction name="actionTIDE"/>
+    </widget>
+    <addaction name="menuModel_performance"/>
+    <addaction name="actionImage_Quality_Assessment"/>
    </widget>
    <widget class="QMenu" name="menuView">
     <property name="title">
@@ -817,6 +825,16 @@ QAbstractItemView:focus {
    </property>
    <property name="text">
     <string>SAM</string>
+   </property>
+  </action>
+  <action name="actionTIDE">
+   <property name="text">
+    <string>TIDE...</string>
+   </property>
+  </action>
+  <action name="actionImage_Quality_Assessment">
+   <property name="text">
+    <string>Image Quality Assessment</string>
    </property>
   </action>
  </widget>
