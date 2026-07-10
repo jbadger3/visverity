@@ -56,6 +56,7 @@ class BBoxQGraphicItem(QGraphicsRectItem):
             [str, tuple[float, float, float, float], tuple[float, float, float, float]], None
         ]
         | None,
+        line_style: Qt.PenStyle = Qt.PenStyle.SolidLine,
     ) -> None:
         super().__init__(0.0, 0.0, float(bbox[2]), float(bbox[3]))
         self.annotation_key = annotation_key
@@ -68,6 +69,7 @@ class BBoxQGraphicItem(QGraphicsRectItem):
         self._start_scene_pos = QPointF()
         self._handle_map: dict[str, _ResizeHandle] = {}
         self._interactive = interactive
+        self._line_style = line_style
 
         self.setPos(float(bbox[0]), float(bbox[1]))
         self.setFlag(QGraphicsItem.GraphicsItemFlag.ItemIsMovable, interactive)
@@ -104,6 +106,7 @@ class BBoxQGraphicItem(QGraphicsRectItem):
 
     def _apply_pen(self, color: QColor, selected: bool) -> None:
         pen = QPen(color)
+        pen.setStyle(self._line_style)
         pen.setWidth(4 if selected else 2)
         pen.setJoinStyle(Qt.PenJoinStyle.MiterJoin)
         pen.setCapStyle(Qt.PenCapStyle.SquareCap)

@@ -166,7 +166,10 @@ class AnnotationOverlayRenderer:
 
     def set_bbox_overlays(
         self,
-        overlays: list[tuple[tuple[float, float, float, float], str, QColor, str, bool, str]],
+        overlays: list[
+            tuple[tuple[float, float, float, float], str, QColor, str, bool, str]
+            | tuple[tuple[float, float, float, float], str, QColor, str, bool, str, str | Qt.PenStyle]
+        ],
         *,
         is_select_mode: bool,
         on_overlay_selected: Callable[[str | None, Qt.KeyboardModifier], None] | None,
@@ -178,12 +181,24 @@ class AnnotationOverlayRenderer:
 
         seen_keys: set[str] = set()
         for index, overlay in enumerate(overlays):
-            (x, y, w, h), label, color, anno_id, is_selected, annotation_key = overlay
+            line_style = Qt.PenStyle.SolidLine
+            if len(overlay) == 7:
+                (x, y, w, h), label, color, anno_id, is_selected, annotation_key, raw_line_style = overlay
+                if isinstance(raw_line_style, Qt.PenStyle):
+                    line_style = raw_line_style
+                elif isinstance(raw_line_style, str):
+                    if raw_line_style.strip().lower() in {"dash", "dashed", "dashline"}:
+                        line_style = Qt.PenStyle.DashLine
+            elif len(overlay) == 6:
+                (x, y, w, h), label, color, anno_id, is_selected, annotation_key = overlay
+            else:
+                continue
             if w <= 0 or h <= 0:
                 continue
 
             key = annotation_key if isinstance(annotation_key, str) and annotation_key else f"bbox:{index}"
             seen_keys.add(key)
+            line_style_state = line_style.value if isinstance(line_style, Qt.PenStyle) else str(line_style)
             state = (
                 float(x),
                 float(y),
@@ -195,6 +210,7 @@ class AnnotationOverlayRenderer:
                 bool(is_selected),
                 bool(is_select_mode),
                 int(id_font_size),
+                line_style_state,
             )
             if self._bbox_overlay_state.get(key) == state:
                 continue
@@ -213,6 +229,7 @@ class AnnotationOverlayRenderer:
                 id_font_size=id_font_size,
                 selected=is_selected,
                 interactive=is_select_mode,
+                line_style=line_style,
                 scene_bounds=scene_bounds,
                 on_selected=on_overlay_selected,
                 on_changed=on_bbox_geometry_changed,

@@ -1,10 +1,13 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any
 
-from visverity.state.app_state import AppState, app_state
+from PySide6.QtCore import QObject
+
+from visverity.services.runtime_jobs import AnnotationCacheRuntime
 from visverity.services.annotation_sync import AnnotationSyncService
+from visverity.state.app_state import app_state
+from visverity.state.project_state import ProjectState
 
 
 @dataclass
@@ -15,19 +18,14 @@ class _FakeWorkflowController:
         self.refresh_calls += 1
 
 
-class _FakeWindow:
-    def findChild(self, _child_type: Any, object_name: str) -> None:
-        del _child_type, object_name
-        return None
-
-
 def _build_service(
-    app_state: AppState,
+    project_state: ProjectState,
 ) -> tuple[AnnotationSyncService, _FakeWorkflowController, list[str]]:
     traces: list[str] = []
     service = AnnotationSyncService(
-        window=_FakeWindow(),
-        app_state=app_state,
+        parent=QObject(),
+        project_state=project_state,
+        runtime_cache=AnnotationCacheRuntime(),
         debug_trace=traces.append,
     )
     workflow = _FakeWorkflowController()
@@ -45,7 +43,7 @@ def test_set_all_annotations_visibility_updates_each_annotation_and_refreshes() 
         "ignore non-dict",
     ]
     app_state.project.annotation_visibility = {"keep": True}
-    service, workflow, _traces = _build_service(app_state)
+    service, workflow, _traces = _build_service(app_state.project)
 
     service.set_all_annotations_visibility(False)
 

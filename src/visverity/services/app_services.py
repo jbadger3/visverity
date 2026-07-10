@@ -84,8 +84,9 @@ class AppServices:
         self._annotation_io = AnnotationIOController()
 
         self._annotation_sync = AnnotationSyncService(
-            window=self.window,
-            app_state=self.app_state,
+            parent=self.window,
+            project_state=self.app_state.project,
+            runtime_cache=self._runtime.cache,
             debug_trace=self.debug_trace,
         )
         self._undo_manager = undo_manager or UndoManager()

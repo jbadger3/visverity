@@ -5,14 +5,14 @@ from dataclasses import dataclass
 from typing import Any, Callable
 
 from PySide6.QtCore import QObject, QTimer, Signal
-from PySide6.QtWidgets import QMainWindow
 
 from visverity.annotation.annotation_cache import (
     AnnotationCache,
 )
 from visverity.annotation.shared.transform_utils import build_annotation_render_cache_from_annotations
 from visverity.annotation.shared.annotation_identity import annotation_visibility_key
-from visverity.state.app_state import AppState
+from visverity.services.runtime_jobs import AnnotationCacheRuntime
+from visverity.state.project_state import ProjectState
 
 
 @dataclass(slots=True)
@@ -36,12 +36,14 @@ class AnnotationSyncService:
     def __init__(
         self,
         *,
-        window: QMainWindow,
-        app_state: AppState,
+        parent: QObject,
+        project_state: ProjectState,
+        runtime_cache: AnnotationCacheRuntime,
         debug_trace: Callable[[str], None],
     ) -> None:
-        self._window = window
-        self._app_state = app_state
+        self._parent = parent
+        self._project_state = project_state
+        self._runtime_cache = runtime_cache
         self._render_annotation_visibility_callback: Callable[[], None] | None = None
         self._debug_trace = debug_trace
         self._state = UIRuntimeState()
@@ -58,7 +60,7 @@ class AnnotationSyncService:
         if isinstance(existing, QTimer):
             return existing
 
-        overlay_refresh_timer = QTimer(self._window)
+        overlay_refresh_timer = QTimer(self._parent)
         overlay_refresh_timer.setSingleShot(True)
         overlay_refresh_timer.setInterval(20)
         overlay_refresh_timer.timeout.connect(self.refresh_annotation_visibility)
@@ -80,20 +82,15 @@ class AnnotationSyncService:
         self._annotation_cache.clear()
 
     def _ensure_annotation_cache_bridge(self) -> _AnnotationCacheBridge:
-        from visverity.services.app_services import AppServices
-
-        app_services = AppServices()
-        runtime_cache = app_services.runtime.cache
+        runtime_cache = self._runtime_cache
         if isinstance(runtime_cache.bridge, _AnnotationCacheBridge):
             return runtime_cache.bridge
 
-        runtime_cache.bridge = _AnnotationCacheBridge(self._window)
+        runtime_cache.bridge = _AnnotationCacheBridge(self._parent)
         return runtime_cache.bridge
 
     def _ensure_annotation_cache_executor(self) -> ThreadPoolExecutor:
-        from visverity.services.app_services import AppServices
-
-        runtime_cache = AppServices().runtime.cache
+        runtime_cache = self._runtime_cache
         if isinstance(runtime_cache.executor, ThreadPoolExecutor):
             return runtime_cache.executor
 
@@ -101,14 +98,12 @@ class AnnotationSyncService:
         return runtime_cache.executor
 
     def queue_annotation_render_cache_rebuild(self) -> None:
-        from visverity.services.app_services import AppServices
-
-        runtime_cache = AppServices().runtime.cache
+        runtime_cache = self._runtime_cache
         runtime_cache.request_id += 1
 
         annotations = [
             annotation
-            for annotation in (self._app_state.project.selected_image_annotations or [])
+            for annotation in (self._project_state.selected_image_annotations or [])
             if isinstance(annotation, dict)
         ]
         if not annotations:
@@ -139,9 +134,7 @@ class AnnotationSyncService:
         entries: object,
         index_map: object,
     ) -> None:
-        from visverity.services.app_services import AppServices
-
-        runtime_cache = AppServices().runtime.cache
+        runtime_cache = self._runtime_cache
         if request_id != runtime_cache.request_id:
             return
         if not isinstance(entries, list) or not isinstance(index_map, dict):
@@ -151,9 +144,7 @@ class AnnotationSyncService:
         self.refresh_annotation_visibility()
 
     def shutdown_annotation_cache_executor(self) -> None:
-        from visverity.services.app_services import AppServices
-
-        runtime_cache = AppServices().runtime.cache
+        runtime_cache = self._runtime_cache
         if isinstance(runtime_cache.executor, ThreadPoolExecutor):
             try:
                 runtime_cache.executor.shutdown(wait=False, cancel_futures=True)
@@ -162,22 +153,22 @@ class AnnotationSyncService:
             runtime_cache.executor = None
 
     def set_annotation_visibility(self, annotation_key: str, visible: bool) -> None:
-        annotation_visibility = self._app_state.project.annotation_visibility or {}
+        annotation_visibility = self._project_state.annotation_visibility or {}
         annotation_visibility[annotation_key] = visible
-        self._app_state.project.annotation_visibility = annotation_visibility
+        self._project_state.annotation_visibility = annotation_visibility
         self.refresh_annotation_visibility()
 
     def set_all_annotations_visibility(self, visible: bool) -> None:
         annotations = [
             annotation
-            for annotation in (self._app_state.project.selected_image_annotations or [])
+            for annotation in (self._project_state.selected_image_annotations or [])
             if isinstance(annotation, dict)
         ]
-        annotation_visibility = self._app_state.project.annotation_visibility or {}
+        annotation_visibility = self._project_state.annotation_visibility or {}
         for index, annotation in enumerate(annotations, start=1):
             annotation_key = annotation_visibility_key(annotation, index)
             annotation_visibility[annotation_key] = visible
-        self._app_state.project.annotation_visibility = annotation_visibility
+        self._project_state.annotation_visibility = annotation_visibility
         self.refresh_annotation_visibility()
 
     def refresh_annotation_visibility(self) -> None:
@@ -192,8 +183,6 @@ class AnnotationSyncService:
         self._state.refresh_annotation_visibility_in_progress = True
         self._debug_trace(
             "_refresh_annotation_visibility start "
-            f"selected_image={self._app_state.selection.selected_image_path!s} "
-            f"selected_annotation={self._app_state.selection.selected_annotation_key!s}"
         )
         try:
             callback = self._render_annotation_visibility_callback
