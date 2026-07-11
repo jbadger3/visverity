@@ -34,7 +34,20 @@ class MediaListViewController(QListView):
         self.setModel(self._model)
         scrollbar = self.verticalScrollBar()
         scrollbar.valueChanged.connect(self._on_scroll)
-        self.selectionModel().currentChanged.connect(self._on_current_changed)
+
+    def setModel(self, model) -> None:
+        previous_selection_model = self.selectionModel()
+        if previous_selection_model is not None:
+            try:
+                previous_selection_model.currentChanged.disconnect(self._on_current_changed)
+            except (TypeError, RuntimeError):
+                pass
+
+        super().setModel(model)
+
+        current_selection_model = self.selectionModel()
+        if current_selection_model is not None:
+            current_selection_model.currentChanged.connect(self._on_current_changed)
 
 
     def clear(self) -> None:
@@ -106,7 +119,10 @@ class MediaListViewController(QListView):
             current_index = self.currentIndex()
             if not current_index.isValid():
                 return
-            path_value = self._model.data(current_index, IMAGE_PATH_ROLE)
+            model = self.model()
+            if model is None:
+                return
+            path_value = model.data(current_index, IMAGE_PATH_ROLE)
             if path_value is None:
                 return
             self.deleteSelectedImage.emit(path_value)
@@ -128,7 +144,12 @@ class MediaListViewController(QListView):
             self.selectedImageChanged.emit(None)
             return
 
-        path_value = self._model.data(current, IMAGE_PATH_ROLE)
+        model = self.model()
+        if model is None:
+            self.selectedImageChanged.emit(None)
+            return
+
+        path_value = model.data(current, IMAGE_PATH_ROLE)
         _debug_trace(f"MediaListViewController._on_current_changed path_value={path_value!s}")
 
         if path_value:

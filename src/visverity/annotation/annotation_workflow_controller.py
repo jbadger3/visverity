@@ -621,10 +621,6 @@ class AnnotationWorkflowController:
         if not self.allow_mask_tool_action(False):
             return
 
-        selected_key = self._app_state.selection.selected_annotation_key
-        if not isinstance(selected_key, str) or selected_key != annotation_key:
-            return
-
         if not isinstance(before_mask, np.ndarray) or before_mask.ndim != 2:
             return
         if not isinstance(after_mask, np.ndarray) or after_mask.ndim != 2:
@@ -640,9 +636,6 @@ class AnnotationWorkflowController:
         before_mask: np.ndarray | None,
         after_mask: np.ndarray,
     ) -> str | None:
-        if not self.allow_mask_tool_action(False):
-            return None
-
         if not isinstance(after_mask, np.ndarray) or after_mask.ndim != 2:
             return None
 
@@ -651,6 +644,9 @@ class AnnotationWorkflowController:
                 return annotation_key
             self.commit_mask_edit(annotation_key, after_mask)
             return annotation_key
+
+        if not self.allow_mask_tool_action(False):
+            return None
 
         if self._app_state.selection.selected_annotation_key is not None:
             return None
@@ -1066,7 +1062,11 @@ class AnnotationWorkflowController:
     def change_selected_annotation_category(self) -> None:
         selected_key = self._app_state.selection.selected_annotation_key
         if not isinstance(selected_key, str):
-            return
+            selected_keys = self._annotations_tableview_controller.selected_annotation_keys()
+            if len(selected_keys) != 1 or not isinstance(selected_keys[0], str):
+                return
+            selected_key = selected_keys[0]
+            self._app_state.selection.selected_annotation_key = selected_key
 
         categories = [
             category

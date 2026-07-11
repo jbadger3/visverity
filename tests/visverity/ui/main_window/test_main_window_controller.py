@@ -45,9 +45,13 @@ class _FakeRuntimeServices:
 
         self.job_registry = object()
         self.annotation_sync = SimpleNamespace(
+            state=SimpleNamespace(last_tool_mode=None),
             set_annotation_visibility=lambda *_args, **_kwargs: None,
+            set_render_annotation_visibility_callback=lambda *_args, **_kwargs: None,
             refresh_annotation_visibility=_refresh_annotation_visibility,
+            request_overlay_refresh=lambda *_args, **_kwargs: None,
             queue_annotation_render_cache_rebuild=lambda *_args, **_kwargs: None,
+            shutdown_annotation_cache_executor=lambda *_args, **_kwargs: None,
         )
         self.project_controller = SimpleNamespace(
             activeProjectChanged=_FakeSignal(),
@@ -58,9 +62,11 @@ class _FakeRuntimeServices:
         )
         self.settings_controller = SimpleNamespace(
             wire_display_settings_bindings=lambda _app_state: None,
+            save_window_settings=lambda *_args, **_kwargs: None,
+            save_setting=lambda *_args, **_kwargs: None,
         )
         self.ui_state = SimpleNamespace(image_update_generation=0)
-        self.sam_manager = SimpleNamespace(clear_prompts=lambda: None)
+        self.sam_manager = SimpleNamespace(clear_prompts=lambda: None, shutdown=lambda: None)
         self.runtime = SimpleNamespace(sam_controller=None)
         self.show_all_annotations = _show_all_annotations
         self.hide_all_annotations = _hide_all_annotations
@@ -73,6 +79,7 @@ class _FakeRuntimeServices:
                 canRedoChanged=_FakeSignal(),
             ),
         )
+        self.cancel_tracked_runners = lambda *_args, **_kwargs: None
 
     def debug_trace(self, _message: str) -> None:
         return None

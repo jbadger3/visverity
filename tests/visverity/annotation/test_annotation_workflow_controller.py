@@ -433,6 +433,27 @@ def test_change_category_pushes_replace_command_on_valid_selection(monkeypatch) 
     assert command.new_annotations[0]["category_id"] == 2
 
 
+def test_change_category_uses_table_selection_when_state_key_missing(monkeypatch) -> None:
+    app_state.selection.selected_annotation_key = None
+    app_state.project.categories = [{"id": 1, "name": "Cat"}, {"id": 2, "name": "Dog"}]
+    app_state.project.selected_image_annotations = [{"id": 1, "category_id": 1}]
+    controller, services = _build_controller(app_state, selected_keys=["id:1"])
+
+    monkeypatch.setattr(
+        workflow_module.QInputDialog,
+        "getItem",
+        lambda *_args, **_kwargs: ("2: Dog", True),
+    )
+
+    controller.change_selected_annotation_category()
+
+    assert len(services.undo_manager.commands) == 1
+    command = services.undo_manager.commands[0]
+    assert isinstance(command, ReplaceImageAnnotationsCommand)
+    assert command.old_selected_key == "id:1"
+    assert command.new_selected_key == "id:1"
+
+
 def test_on_request_add_bbox_shows_message_when_category_missing(monkeypatch) -> None:
     app_state.selection.selected_image_path = Path("/tmp/image.png")
     controller, services = _build_controller(app_state, categories_selected_id=None)
@@ -544,6 +565,47 @@ def test_on_request_update_polygon_geometry_pushes_mergeable_command_with_contex
     command = services.undo_manager.commands[0]
     assert isinstance(command, UpdateAnnotationPolygonCommand)
     assert command.merge_context == ("/tmp/project.slproj", "/tmp/image.png", "id:4")
+
+
+def test_on_request_apply_mask_erase_commits_when_selection_changed() -> None:
+    app_state.selection.selected_annotation_key = "id:other"
+    controller, _services = _build_controller(app_state)
+
+    before_mask = np.array([[1, 1], [0, 0]], dtype=np.uint8)
+    after_mask = np.array([[1, 0], [0, 0]], dtype=np.uint8)
+    committed: list[tuple[str, np.ndarray]] = []
+
+    controller.allow_mask_tool_action = lambda _show_popup=False: True  # type: ignore[method-assign]
+    controller.commit_mask_edit = (  # type: ignore[method-assign]
+        lambda annotation_key, mask: committed.append((annotation_key, np.array(mask, copy=True)))
+    )
+
+    controller.on_request_apply_mask_erase("id:1", before_mask, after_mask)
+
+    assert len(committed) == 1
+    assert committed[0][0] == "id:1"
+    assert np.array_equal(committed[0][1], after_mask)
+
+
+def test_on_request_apply_mask_brush_commits_existing_annotation_when_guard_blocks() -> None:
+    app_state.selection.selected_annotation_key = "id:other"
+    controller, _services = _build_controller(app_state)
+
+    before_mask = np.array([[1, 0], [0, 0]], dtype=np.uint8)
+    after_mask = np.array([[1, 1], [0, 0]], dtype=np.uint8)
+    committed: list[tuple[str, np.ndarray]] = []
+
+    controller.allow_mask_tool_action = lambda _show_popup=False: False  # type: ignore[method-assign]
+    controller.commit_mask_edit = (  # type: ignore[method-assign]
+        lambda annotation_key, mask: committed.append((annotation_key, np.array(mask, copy=True)))
+    )
+
+    result_key = controller.on_request_apply_mask_brush("id:1", before_mask, after_mask)
+
+    assert result_key == "id:1"
+    assert len(committed) == 1
+    assert committed[0][0] == "id:1"
+    assert np.array_equal(committed[0][1], after_mask)
 
 
 def test_render_selected_image_sets_loaded_pixmap() -> None:
