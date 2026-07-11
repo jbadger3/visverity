@@ -196,7 +196,16 @@ class MainWindowController(QMainWindow):
     def _wire_sam_commit_shortcuts(self, workflow_controller: AnnotationWorkflowController) -> None:
         space_shortcut = QShortcut(QKeySequence(Qt.Key.Key_Space), self)
         space_shortcut.setContext(Qt.ShortcutContext.WindowShortcut)
-        space_shortcut.activated.connect(workflow_controller.commit_sam_preview_annotations)
+        space_shortcut.activated.connect(
+            lambda: self._handle_space_shortcut(workflow_controller)
+        )
+
+    def _handle_space_shortcut(self, workflow_controller: AnnotationWorkflowController) -> None:
+        if self._app_state.tool.current_tool_mode == "select":
+            toggled_visibility = self.annotations_tableview_controller.toggle_selected_annotations_visibility()
+            if toggled_visibility:
+                return
+        workflow_controller.commit_sam_preview_annotations()
 
     def _wire_annotation_delete_shortcuts(self, workflow_controller: AnnotationWorkflowController) -> None:
         delete_shortcut = QShortcut(QKeySequence(Qt.Key.Key_Delete), self)

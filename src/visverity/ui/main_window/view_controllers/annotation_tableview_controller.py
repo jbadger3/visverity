@@ -263,6 +263,29 @@ class AnnotationTableViewController(QTableView):
                 keys.append(annotation_key)
         return keys
 
+    def toggle_selected_annotations_visibility(self) -> bool:
+        selection_model = self.selectionModel()
+        if selection_model is None:
+            return False
+
+        toggled_any = False
+        for proxy_index in selection_model.selectedRows():
+            source_index = self._proxy_model.mapToSource(proxy_index)
+            if not source_index.isValid():
+                continue
+            visible_item = self.annotation_table_model.item(source_index.row(), 0)
+            if visible_item is None:
+                continue
+            next_state = (
+                Qt.CheckState.Unchecked
+                if visible_item.checkState() == Qt.CheckState.Checked
+                else Qt.CheckState.Checked
+            )
+            visible_item.setCheckState(next_state)
+            toggled_any = True
+
+        return toggled_any
+
     def _on_table_pressed(self, index: QModelIndex) -> None:
         self._pressed_selected_keys = self.selected_annotation_keys()
         self._pressed_modifiers = QApplication.keyboardModifiers()

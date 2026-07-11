@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QApplication
 
 from visverity.state.app_state import app_state
@@ -158,3 +159,47 @@ def test_sam_preview_state_change_triggers_overlay_refresh(monkeypatch) -> None:
     app_state.sam.sam_current_masks = object()
 
     assert services.refresh_calls == initial_refresh_calls + 1
+
+
+def test_space_shortcut_toggles_selected_annotation_visibility_in_select_mode() -> None:
+    controller = _new_controller()
+    app_state.tool.current_tool_mode = "select"
+
+    visibility_events: list[tuple[str, bool]] = []
+    table = controller.annotations_tableview_controller
+    table.annotation_table_model.annotationVisibilityChanged.connect(
+        lambda annotation_key, visible: visibility_events.append((annotation_key, visible))
+    )
+    table.annotation_table_model.set_rows(
+        [
+            ("id:1", True, "1", "Cat", "bbox"),
+        ]
+    )
+    table.apply_click_selection("id:1", Qt.KeyboardModifier.NoModifier)
+
+    workflow = SimpleNamespace(commit_calls=0)
+    workflow.commit_sam_preview_annotations = lambda: setattr(workflow, "commit_calls", workflow.commit_calls + 1)
+
+    controller._handle_space_shortcut(workflow)
+
+    assert visibility_events == [("id:1", False)]
+    assert workflow.commit_calls == 0
+
+
+def test_space_shortcut_falls_back_to_sam_commit_when_not_toggling_visibility() -> None:
+    controller = _new_controller()
+    app_state.tool.current_tool_mode = "sam"
+
+    table = controller.annotations_tableview_controller
+    table.annotation_table_model.set_rows(
+        [
+            ("id:1", True, "1", "Cat", "bbox"),
+        ]
+    )
+
+    workflow = SimpleNamespace(commit_calls=0)
+    workflow.commit_sam_preview_annotations = lambda: setattr(workflow, "commit_calls", workflow.commit_calls + 1)
+
+    controller._handle_space_shortcut(workflow)
+
+    assert workflow.commit_calls == 1
