@@ -206,6 +206,25 @@ def test_normalize_decoder_masks_to_original_handles_letterboxed_encoder_shape()
     assert np.array_equal(normalized[0], np.ones((100, 200), dtype=bool))
 
 
+def test_resize_masks_linear_to_original_handles_letterboxed_encoder_shape() -> None:
+    controller = _make_controller()
+    controller.current_image = np.zeros((100, 200, 3), dtype=np.uint8)
+
+    controller._preprocess_pad_x = 0
+    controller._preprocess_pad_y = 252
+    controller._preprocess_resized_width = 1008
+    controller._preprocess_resized_height = 504
+
+    masks = np.zeros((1, 1008, 1008), dtype=np.float32)
+    masks[0, 252:756, 0:1008] = 1.0
+
+    resized = controller._resize_masks_linear_to_original(masks)
+
+    assert resized.shape == (1, 100, 200)
+    assert resized.dtype == np.float32
+    assert np.all(resized[0] > 0.99)
+
+
 def test_extract_masks_from_prediction_applies_sigmoid_and_presence_score() -> None:
     controller = _make_controller()
     controller.current_image = np.zeros((8, 12, 3), dtype=np.uint8)

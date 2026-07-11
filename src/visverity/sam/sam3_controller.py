@@ -105,6 +105,13 @@ class SAM3Controller(SamController):
         self.current_image: np.ndarray | None = None
         self._current_image_path: str | None = None
         self._image_encoder_outputs: dict[str, np.ndarray] | None = None
+        self._original_image_height: int = 0
+        self._original_image_width: int = 0
+        self._preprocess_scale: float = 1.0
+        self._preprocess_pad_x: int = 0
+        self._preprocess_pad_y: int = 0
+        self._preprocess_resized_height: int = 0
+        self._preprocess_resized_width: int = 0
         self.box_prompts: list[BoxPromptWithLabel] = []
         self.text_prompt: str = ""
         self._ENCODER_IMAGE_SIZE: int = 1008
@@ -700,6 +707,49 @@ class SAM3Controller(SamController):
             return np.zeros((0, out_h, out_w), dtype=np.float32)
         if masks_array.shape[1] == out_h and masks_array.shape[2] == out_w:
             return np.asarray(masks_array, dtype=np.float32, copy=True)
+
+        # Decoder outputs may be in square encoder space; remove letterbox padding
+        # before resizing back to original image dimensions.
+        mask_h = int(masks_array.shape[1])
+        mask_w = int(masks_array.shape[2])
+        encoder_size = float(self._ENCODER_IMAGE_SIZE)
+        if (
+            self._preprocess_resized_width > 0
+            and self._preprocess_resized_height > 0
+            and mask_h > 0
+            and mask_w > 0
+            and encoder_size > 0
+        ):
+            scale_to_mask_x = float(mask_w) / encoder_size
+            scale_to_mask_y = float(mask_h) / encoder_size
+            crop_left = int(round(float(self._preprocess_pad_x) * scale_to_mask_x))
+            crop_top = int(round(float(self._preprocess_pad_y) * scale_to_mask_y))
+            crop_right = int(
+                round(
+                    float(self._preprocess_pad_x + self._preprocess_resized_width)
+                    * scale_to_mask_x
+                )
+            )
+            crop_bottom = int(
+                round(
+                    float(self._preprocess_pad_y + self._preprocess_resized_height)
+                    * scale_to_mask_y
+                )
+            )
+
+            crop_left = max(0, min(mask_w - 1, crop_left))
+            crop_top = max(0, min(mask_h - 1, crop_top))
+            crop_right = max(crop_left + 1, min(mask_w, crop_right))
+            crop_bottom = max(crop_top + 1, min(mask_h, crop_bottom))
+
+            if crop_left < crop_right and crop_top < crop_bottom:
+                masks_array = masks_array[:, crop_top:crop_bottom, crop_left:crop_right]
+                _debug_trace(
+                    "resize_masks_linear crop "
+                    f"in=({mask_w},{mask_h}) "
+                    f"crop=({crop_left},{crop_top})-({crop_right},{crop_bottom}) "
+                    f"cropped=({masks_array.shape[2]},{masks_array.shape[1]})"
+                )
 
         try:
             from PIL import Image as _PILImage  # type: ignore[import-not-found]
