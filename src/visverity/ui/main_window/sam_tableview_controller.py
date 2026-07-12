@@ -57,6 +57,10 @@ class SamTableViewController(QTableView):
                 sam_dock_controller.select_all_push_button.clicked.connect(lambda: self._set_all_checked(True))
             if sam_dock_controller.deselect_all_push_button is not None:
                 sam_dock_controller.deselect_all_push_button.clicked.connect(lambda: self._set_all_checked(False))
+            if sam_dock_controller.score_threshold_slider is not None:
+                sam_dock_controller.score_threshold_slider.valueChanged.connect(
+                    lambda *_args: self._apply_score_threshold_from_slider()
+                )
 
         self._model.itemChanged.connect(self._on_model_item_changed)
         selection_model = self.selectionModel()
@@ -64,11 +68,20 @@ class SamTableViewController(QTableView):
             selection_model.selectionChanged.connect(self._on_row_selection_changed)
             selection_model.currentRowChanged.connect(lambda *_args: self._on_row_selection_changed())
 
-        sam_state.currentMasksChanged.connect(self._sync_rows)
-        sam_state.currentScoresChanged.connect(self._sync_rows)
+        sam_state.currentMasksChanged.connect(self._on_masks_changed)
+        sam_state.currentScoresChanged.connect(self._on_scores_changed)
         sam_state.modelChanged.connect(self._sync_rows)
         self._sync_rows()
         self._wired = True
+
+    def _on_masks_changed(self, *_args: object) -> None:
+        self._sync_rows()
+
+    def _on_scores_changed(self, *_args: object) -> None:
+        self._sync_rows()
+        # Scores can arrive after masks; force threshold application so initial
+        # SAM review selection reflects the score slider on first population.
+        self._apply_score_threshold_from_slider()
 
     def _require_sam_state(self) -> SAMState:
         sam_state = self._sam_state
@@ -79,6 +92,10 @@ class SamTableViewController(QTableView):
     def _is_sam3_model_selected(self) -> bool:
         model_spec = SAM_MODELS_BY_DISPLAY_NAME.get(self._require_sam_state().sam_model.strip())
         return model_spec is not None and model_spec.family == "sam3"
+
+    def _is_sam2_model_selected(self) -> bool:
+        model_spec = SAM_MODELS_BY_DISPLAY_NAME.get(self._require_sam_state().sam_model.strip())
+        return model_spec is not None and model_spec.family == "sam2"
 
     def _current_mask_indices(self) -> list[int]:
         masks = self._require_sam_state().sam_current_masks
@@ -103,12 +120,34 @@ class SamTableViewController(QTableView):
             return None
         return score
 
+    def _score_threshold(self) -> float:
+        if self._sam_dock_controller is not None:
+            return self._sam_dock_controller.score_threshold()
+        return 0.0
+
     def _best_score_mask_index(self, mask_indices: list[int]) -> int | None:
         best_index: int | None = None
         best_score = float("-inf")
         for mask_index in mask_indices:
             score = self._score_for_index(mask_index)
             if score is None:
+                continue
+            if score > best_score:
+                best_score = score
+                best_index = mask_index
+        return best_index
+
+    def _best_score_mask_index_at_or_above_threshold(
+        self,
+        mask_indices: list[int],
+        *,
+        threshold: float,
+    ) -> int | None:
+        best_index: int | None = None
+        best_score = float("-inf")
+        for mask_index in mask_indices:
+            score = self._score_for_index(mask_index)
+            if score is None or score < threshold:
                 continue
             if score > best_score:
                 best_score = score
@@ -161,6 +200,7 @@ class SamTableViewController(QTableView):
     def _sync_rows(self, *_args: object) -> None:
         sam_state = self._require_sam_state()
         mask_indices = self._current_mask_indices()
+        score_threshold = self._score_threshold()
         prior_selection = sam_state.sam_review_selection
         prior_active_mask_index = sam_state.sam_review_active_mask_index
         self._model.removeRows(0, self._model.rowCount())
@@ -171,8 +211,13 @@ class SamTableViewController(QTableView):
             self._syncing_rows = False
             return
 
-        use_all_default_checked = self._is_sam3_model_selected()
+        is_sam3_model = self._is_sam3_model_selected()
+        is_sam2_model = self._is_sam2_model_selected()
         best_sam2_index = self._best_score_mask_index(mask_indices)
+        best_sam2_index_at_or_above_threshold = self._best_score_mask_index_at_or_above_threshold(
+            mask_indices,
+            threshold=score_threshold,
+        )
         prior_selection_by_mask_index = {
             mask_index: bool(prior_selection[position])
             for position, mask_index in enumerate(mask_indices)
@@ -183,19 +228,26 @@ class SamTableViewController(QTableView):
             accept_item = QStandardItem("")
             accept_item.setCheckable(True)
             accept_item.setEditable(False)
-            if len(prior_selection) == len(mask_indices):
+            if len(prior_selection) == len(mask_indices) and not is_sam2_model:
                 is_checked = prior_selection_by_mask_index.get(mask_index, False)
                 accept_item.setCheckState(
                     Qt.CheckState.Checked if is_checked else Qt.CheckState.Unchecked
                 )
-            elif use_all_default_checked:
-                accept_item.setCheckState(Qt.CheckState.Checked)
             else:
-                default_checked = (
-                    best_sam2_index == mask_index
-                    if best_sam2_index is not None
-                    else row_index == 0
-                )
+                score_value_for_threshold = self._score_for_index(mask_index)
+                if is_sam3_model and score_value_for_threshold is not None:
+                    default_checked = score_value_for_threshold >= score_threshold
+                elif is_sam2_model:
+                    default_checked = (
+                        best_sam2_index_at_or_above_threshold is not None
+                        and mask_index == best_sam2_index_at_or_above_threshold
+                    )
+                else:
+                    default_checked = (
+                        best_sam2_index == mask_index
+                        if best_sam2_index is not None
+                        else row_index == 0
+                    )
                 accept_item.setCheckState(
                     Qt.CheckState.Checked if default_checked else Qt.CheckState.Unchecked
                 )
@@ -225,6 +277,39 @@ class SamTableViewController(QTableView):
         if not self.isSortingEnabled():
             self.setSortingEnabled(True)
         self.sortByColumn(1, Qt.SortOrder.AscendingOrder)
+
+    def _apply_score_threshold_from_slider(self) -> None:
+        threshold = self._score_threshold()
+        mask_indices = self._current_mask_indices()
+        is_sam2_model = self._is_sam2_model_selected()
+        best_sam2_index_at_or_above_threshold = (
+            self._best_score_mask_index_at_or_above_threshold(
+                mask_indices,
+                threshold=threshold,
+            )
+            if is_sam2_model
+            else None
+        )
+        self._syncing_rows = True
+        for row_index in range(self._model.rowCount()):
+            mask_index = self._mask_index_for_row(row_index)
+            item = self._model.item(row_index, 0)
+            if item is None or mask_index is None:
+                continue
+            score_value = self._score_for_index(mask_index)
+            if score_value is None:
+                continue
+            if is_sam2_model:
+                is_checked = (
+                    best_sam2_index_at_or_above_threshold is not None
+                    and mask_index == best_sam2_index_at_or_above_threshold
+                )
+            else:
+                is_checked = score_value >= threshold
+            item.setCheckState(Qt.CheckState.Checked if is_checked else Qt.CheckState.Unchecked)
+            item.setData(1 if is_checked else 0, self._sort_role)
+        self._syncing_rows = False
+        self._sync_review_selection_from_rows(mask_indices)
 
     def _on_model_item_changed(self, item: QStandardItem) -> None:
         if self._syncing_rows:

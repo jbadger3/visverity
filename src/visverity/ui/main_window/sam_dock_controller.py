@@ -7,10 +7,12 @@ from PySide6.QtWidgets import (
     QComboBox,
     QDockWidget,
     QGroupBox,
+    QLabel,
     QLineEdit,
     QMainWindow,
     QPushButton,
     QRadioButton,
+    QSlider,
     QTableView,
     QToolButton,
     QWidget,
@@ -76,6 +78,10 @@ class SamDockController(QDockWidget):
         self.box_mode_button.clicked.connect(self._on_box_mode_button_clicked)
         self.point_pos_radio.toggled.connect(self._on_point_pos_toggled)
         self.point_neg_radio.toggled.connect(self._on_point_neg_toggled)
+        if self.score_threshold_slider is not None:
+            self.score_threshold_slider.valueChanged.connect(
+                lambda *_args: self._sync_score_threshold_label()
+            )
         
         self.prompt_text_edit.editingFinished.connect(
             lambda: self.apply_sam_prompt(
@@ -88,6 +94,7 @@ class SamDockController(QDockWidget):
         self._sync_input_mode_controls(sam_state.sam_input_mode)
         self._sync_point_label_controls(sam_state.sam_point_label)
         self._sync_prompt_text(sam_state.sam_prompt)
+        self._sync_score_threshold_label()
         self._sync_prompt_enabled_state()
         self._controls_wired = True
 
@@ -187,6 +194,8 @@ class SamDockController(QDockWidget):
         self._accept_sam_push_button = self.findChild(QPushButton, "acceptSamPushButton")
         self._select_all_sam_push_button = self.findChild(QPushButton, "selectAllSamPushButton")
         self._deselect_all_sam_push_button = self.findChild(QPushButton, "deselectAllSamPushButton")
+        self._sam_score_threshold_label = self.findChild(QLabel, "samScoreThresholdLabel")
+        self._sam_score_threshold_slider = self.findChild(QSlider, "samScoreThresholdHorizontalSlider")
         sam_table_view = self.findChild(QTableView, "samTableView")
         if sam_table_view is None:
             sam_table_view = self.findChild(QTableView, "samTableViewController")
@@ -233,6 +242,27 @@ class SamDockController(QDockWidget):
     @property
     def table_view(self) -> QTableView | None:
         return self._sam_table_view
+
+    @property
+    def score_threshold_label(self) -> QLabel | None:
+        return self._sam_score_threshold_label
+
+    @property
+    def score_threshold_slider(self) -> QSlider | None:
+        return self._sam_score_threshold_slider
+
+    def score_threshold(self) -> float:
+        slider = self.score_threshold_slider
+        if slider is None:
+            return 0.0
+        minimum = int(slider.minimum())
+        maximum = int(slider.maximum())
+        value = int(slider.value())
+        denominator = maximum - minimum
+        if denominator <= 0:
+            return 0.0
+        normalized = (value - minimum) / float(denominator)
+        return float(min(1.0, max(0.0, normalized)))
 
     def _require_sam_state(self) -> SAMState:
         sam_state = self._sam_state
@@ -363,6 +393,12 @@ class SamDockController(QDockWidget):
         except RuntimeError:
             return
 
+    def _sync_score_threshold_label(self) -> None:
+        label = self.score_threshold_label
+        if label is None:
+            return
+        label.setText(f"Score Threshold: {self.score_threshold():.2f}")
+
     def _has_pending_sam_review_masks(self) -> bool:
         masks = self._require_sam_state().sam_current_masks
         if not isinstance(masks, np.ndarray):
@@ -379,6 +415,8 @@ class SamDockController(QDockWidget):
     def _sync_review_widgets_visibility(self, *_args: object) -> None:
         show_review_widgets = self._has_pending_sam_review_masks()
         widgets = [
+            self.score_threshold_label,
+            self.score_threshold_slider,
             self.table_view,
             self.accept_push_button,
             self.select_all_push_button,

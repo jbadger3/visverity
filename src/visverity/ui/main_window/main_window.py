@@ -442,6 +442,22 @@ class Ui_MainWindow(object):
 
         self.verticalLayout_9.addWidget(self.samPromptLineEdit)
 
+        self.samScoreThresholdLabel = QLabel(self.samGroupBox)
+        self.samScoreThresholdLabel.setObjectName(u"samScoreThresholdLabel")
+
+        self.verticalLayout_9.addWidget(self.samScoreThresholdLabel)
+
+        self.samScoreThresholdHorizontalSlider = QSlider(self.samGroupBox)
+        self.samScoreThresholdHorizontalSlider.setObjectName(u"samScoreThresholdHorizontalSlider")
+        self.samScoreThresholdHorizontalSlider.setMaximum(100)
+        self.samScoreThresholdHorizontalSlider.setPageStep(11)
+        self.samScoreThresholdHorizontalSlider.setValue(50)
+        self.samScoreThresholdHorizontalSlider.setOrientation(Qt.Orientation.Horizontal)
+        self.samScoreThresholdHorizontalSlider.setTickPosition(QSlider.TickPosition.TicksAbove)
+        self.samScoreThresholdHorizontalSlider.setTickInterval(10)
+
+        self.verticalLayout_9.addWidget(self.samScoreThresholdHorizontalSlider)
+
         self.samTableViewController = SamTableViewController(self.samGroupBox)
         self.samTableViewController.setObjectName(u"samTableViewController")
 
@@ -635,6 +651,7 @@ class Ui_MainWindow(object):
         self.samPointPosRadio.setText(QCoreApplication.translate("MainWindow", u"Pos", None))
         self.samPointNegRadio.setText(QCoreApplication.translate("MainWindow", u"Neg", None))
         self.samPromptLineEdit.setPlaceholderText(QCoreApplication.translate("MainWindow", u"Prompt (SAM 3)", None))
+        self.samScoreThresholdLabel.setText(QCoreApplication.translate("MainWindow", u"Score Threshold", None))
         self.acceptSamPushButton.setText(QCoreApplication.translate("MainWindow", u"Accept", None))
         self.selectAllSamPushButton.setText(QCoreApplication.translate("MainWindow", u"Select all", None))
         self.deselectAllSamPushButton.setText(QCoreApplication.translate("MainWindow", u"Deselect all", None))
