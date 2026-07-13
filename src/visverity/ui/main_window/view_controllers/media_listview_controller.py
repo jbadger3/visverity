@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from PySide6.QtCore import QModelIndex, Qt, Signal
 from PySide6.QtGui import QStandardItem, QStandardItemModel
@@ -10,6 +11,12 @@ from visverity.projects.project import Project
 from visverity.state.app_state import app_state
 from visverity.state.selection_state import SelectionState
 from visverity.ui.main_window.view_controllers._shared import IMAGE_LIST_PAGE_SIZE, IMAGE_PATH_ROLE, _debug_trace
+
+if TYPE_CHECKING:
+    from visverity.projects.project_index import AssetRecord
+
+
+ASSET_ID_ROLE = Qt.ItemDataRole.UserRole + 110
 
 
 class MediaListViewController(QListView):
@@ -94,18 +101,7 @@ class MediaListViewController(QListView):
             return
 
         for asset in assets:
-            resolved_path = self._resolve_asset_path(asset.rel_path, asset.source_path)
-            if resolved_path is not None:
-                label = resolved_path.name
-                tooltip = str(resolved_path)
-            else:
-                label = f"asset:{asset.id}"
-                tooltip = label
-
-            item = QStandardItem(label)
-            item.setEditable(False)
-            item.setToolTip(tooltip)
-            item.setData(str(resolved_path) if resolved_path is not None else None, IMAGE_PATH_ROLE)
+            item = self._create_item_from_asset(asset)
             self._model.appendRow(item)
 
         loaded_count = len(assets)
@@ -114,8 +110,7 @@ class MediaListViewController(QListView):
         self._is_loading = False
 
     def keyPressEvent(self, event) -> None:
-        super().keyPressEvent(event)
-        if event.key() == Qt.Key.Key_Delete:
+        if event.key() == Qt.Key.Key_Delete or event.key() == Qt.Key.Key_Backspace:
             current_index = self.currentIndex()
             if not current_index.isValid():
                 return
@@ -126,7 +121,120 @@ class MediaListViewController(QListView):
             if path_value is None:
                 return
             self.deleteSelectedImage.emit(path_value)
-            self.selectedImageChanged.emit(None)
+            event.accept()
+            return
+        super().keyPressEvent(event)
+
+    @staticmethod
+    def _normalize_path(path: Path | str) -> Path:
+        candidate = Path(path)
+        try:
+            return candidate.resolve()
+        except OSError:
+            return candidate
+
+    def _find_row_by_path(self, path_value: str) -> int:
+        target = self._normalize_path(path_value)
+        for row in range(self._model.rowCount()):
+            row_path = self._model.item(row, 0).data(IMAGE_PATH_ROLE)
+            if not isinstance(row_path, str):
+                continue
+            if self._normalize_path(row_path) == target:
+                return row
+        return -1
+
+    def remove_image_path(self, path_value: str) -> bool:
+        row = self._find_row_by_path(path_value)
+        if row < 0:
+            return False
+
+        current_index = self.currentIndex()
+        was_current = current_index.isValid() and current_index.row() == row
+
+        self._model.removeRow(row)
+        if self._offset > 0:
+            self._offset -= 1
+
+        remaining = self._model.rowCount()
+        if remaining <= 0:
+            self.clearSelection()
+            self.setCurrentIndex(QModelIndex())
+            return was_current
+
+        if was_current:
+            replacement_row = min(row, remaining - 1)
+            replacement = self._model.index(replacement_row, 0)
+            if replacement.isValid():
+                self.setCurrentIndex(replacement)
+        return was_current
+
+    def restore_image_path(self, path_value: str) -> bool:
+        if self._project is None:
+            return False
+        if self._find_row_by_path(path_value) >= 0:
+            return False
+
+        asset = self._find_asset_for_path(path_value)
+        if asset is None:
+            return False
+
+        item = self._create_item_from_asset(asset)
+        insert_row = self._model.rowCount()
+        for row in range(self._model.rowCount()):
+            existing_asset_id = self._model.item(row, 0).data(ASSET_ID_ROLE)
+            if isinstance(existing_asset_id, int) and existing_asset_id > asset.id:
+                insert_row = row
+                break
+
+        self._model.insertRow(insert_row, item)
+        self._offset += 1
+
+        if not self.currentIndex().isValid():
+            index = self._model.index(insert_row, 0)
+            if index.isValid():
+                self.setCurrentIndex(index)
+                return True
+        return False
+
+    def _create_item_from_asset(self, asset: AssetRecord) -> QStandardItem:
+        resolved_path = self._resolve_asset_path(asset.rel_path, asset.source_path)
+        if resolved_path is not None:
+            label = resolved_path.name
+            tooltip = str(resolved_path)
+            path_value = str(resolved_path)
+        else:
+            label = f"asset:{asset.id}"
+            tooltip = label
+            path_value = None
+
+        item = QStandardItem(label)
+        item.setEditable(False)
+        item.setToolTip(tooltip)
+        item.setData(path_value, IMAGE_PATH_ROLE)
+        item.setData(asset.id, ASSET_ID_ROLE)
+        return item
+
+    def _find_asset_for_path(self, path_value: str) -> AssetRecord | None:
+        if self._project is None:
+            return None
+
+        normalized = self._normalize_path(path_value)
+        project_root = self._normalize_path(self._project.path)
+
+        rel_path: str | None
+        try:
+            rel_path = normalized.relative_to(project_root).as_posix()
+        except ValueError:
+            rel_path = None
+
+        index = self._project.get_index()
+        try:
+            asset = index.find_asset_by_rel_path(rel_path) if rel_path else None
+            if asset is None:
+                asset = index.find_asset_by_source_path(str(normalized))
+            return asset
+        finally:
+            index.close()
 
     def _on_scroll(self, value: int) -> None:
         scrollbar = self.verticalScrollBar()

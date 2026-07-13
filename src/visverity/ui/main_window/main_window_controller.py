@@ -14,6 +14,7 @@ from visverity.exporters.export_wizard import run_export_wizard
 from visverity.importers.import_wizard import ImportWizard
 from visverity.projects.project import Project
 from visverity.state.app_state import AppState
+from visverity.services.undo.undo_commands import DeleteProjectImageCommand
 from visverity.ui.main_window.main_window import Ui_MainWindow
 from visverity.ui.main_window.annotation_view.annotation_view_keyfilter import AnnotationViewKeyFilter
 from visverity.ui.main_window.sam_dock_controller import SamDockController
@@ -208,13 +209,19 @@ class MainWindowController(QMainWindow):
         workflow_controller.commit_sam_preview_annotations()
 
     def _wire_annotation_delete_shortcuts(self, workflow_controller: AnnotationWorkflowController) -> None:
-        delete_shortcut = QShortcut(QKeySequence(Qt.Key.Key_Delete), self)
-        delete_shortcut.setContext(Qt.ShortcutContext.ApplicationShortcut)
-        delete_shortcut.activated.connect(workflow_controller.delete_selected_annotations)
+        annotation_shortcut_hosts = (
+            self.ui.annotationView,
+            self.ui.annotationsTableViewController,
+        )
 
-        backspace_shortcut = QShortcut(QKeySequence(Qt.Key.Key_Backspace), self)
-        backspace_shortcut.setContext(Qt.ShortcutContext.ApplicationShortcut)
-        backspace_shortcut.activated.connect(workflow_controller.delete_selected_annotations)
+        for host in annotation_shortcut_hosts:
+            delete_shortcut = QShortcut(QKeySequence(Qt.Key.Key_Delete), host)
+            delete_shortcut.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
+            delete_shortcut.activated.connect(workflow_controller.delete_selected_annotations)
+
+            backspace_shortcut = QShortcut(QKeySequence(Qt.Key.Key_Backspace), host)
+            backspace_shortcut.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
+            backspace_shortcut.activated.connect(workflow_controller.delete_selected_annotations)
 
     def _wire_annotation_view_controller(self) -> None:
         # Route tool/sam state updates through controller so it drives view presentation.
@@ -591,8 +598,40 @@ class MainWindowController(QMainWindow):
         self._require_services().annotation_sync.refresh_annotation_visibility()
 
     def on_deleteSelectedImage(self, path: str) -> None:
-        """Handle the deletion of a selected image."""
-        # Here you would implement the logic to delete the image from the project
-        # For example, you might call a method on the project to remove the image
-        print(f"Deleting image: {path}")
-        # Example: self._app_state.project.remove_image(path)
+        project = self._app_state.project.current_project
+        if project is None:
+            return
+
+        deleted_path = Path(path)
+
+        def _normalized(candidate: Path) -> Path:
+            try:
+                return candidate.resolve()
+            except OSError:
+                return candidate
+
+        def _refresh_after_delete(phase: str) -> None:
+            if phase == "redo":
+                changed_selection = self.ui.mediaListViewController.remove_image_path(path)
+                selected_image_path = self._app_state.selection.selected_image_path
+                if (
+                    not changed_selection
+                    and selected_image_path is not None
+                    and _normalized(selected_image_path) == _normalized(deleted_path)
+                ):
+                    self._app_state.selection.selected_image_path = None
+                    changed_selection = True
+
+                if changed_selection:
+                    self._app_state.selection.selected_annotation_key = None
+                    self._app_state.project.selected_image_annotations = []
+                return
+
+            self.ui.mediaListViewController.restore_image_path(path)
+
+        command = DeleteProjectImageCommand(
+            project=project,
+            image_path=path,
+            on_after_apply=_refresh_after_delete,
+        )
+        self._require_services().undo_manager.push_command(command)

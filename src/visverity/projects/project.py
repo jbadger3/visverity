@@ -120,6 +120,38 @@ class Project:
         json_files = sorted(self.annotations_dir.glob("*.json"))
         return json_files
 
+    def delete_image(self, image_path: Path | str) -> None:
+        """Remove an image asset from index and delete associated annotation files."""
+        candidate = Path(image_path)
+        try:
+            normalized_path = candidate.resolve()
+        except OSError:
+            normalized_path = candidate
+
+        index = self.get_index()
+        try:
+            try:
+                rel_path = normalized_path.relative_to(self.path.resolve()).as_posix()
+            except ValueError:
+                rel_path = None
+
+            deleted = False
+            if rel_path:
+                deleted = index.delete_asset_by_rel_path(rel_path)
+            if not deleted:
+                index.delete_asset_by_source_path(str(normalized_path))
+        finally:
+            index.close()
+
+        # Current annotation IO uses image filename + ".json"; also clean legacy stem path.
+        primary_annotation_path = self.annotations_dir / f"{normalized_path.name}.json"
+        legacy_annotation_path = self.annotation_path(normalized_path.name)
+        for path in (primary_annotation_path, legacy_annotation_path):
+            try:
+                path.unlink(missing_ok=True)
+            except OSError:
+                pass
+
     @classmethod
     def open(cls, project_path: Path | str) -> Project:
         """Open an existing project.

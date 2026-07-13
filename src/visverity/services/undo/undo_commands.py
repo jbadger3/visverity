@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import copy
-from typing import TYPE_CHECKING, Any, Callable
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, Callable, Literal
 
 from PySide6.QtGui import QUndoCommand
 
 if TYPE_CHECKING:
     from visverity.state.app_state import AppState
+    from visverity.projects.project import Project
+    from visverity.projects.project_index import AnnotationStateRecord, AssetRecord
 
 
 class VisverityCommand(QUndoCommand):
@@ -414,3 +417,99 @@ class DeleteImageAnnotationsCommand(AnnotationCommand):
             self.old_selected_key,
             True,
         )
+
+
+class DeleteProjectImageCommand(VisverityCommand):
+    """Undoable delete for project image assets and associated annotation files."""
+
+    def __init__(
+        self,
+        *,
+        project: Project,
+        image_path: Path | str,
+        on_after_apply: Callable[[Literal["redo", "undo"]], None] | None = None,
+    ) -> None:
+        target_path = Path(image_path)
+        super().__init__(f"Delete Image '{target_path.name}'")
+        self._project = project
+        self._on_after_apply = on_after_apply
+        self._image_path = self._normalize_path(target_path)
+
+        self._asset_snapshot: AssetRecord | None = None
+        self._annotation_state_snapshot: AnnotationStateRecord | None = None
+        self._annotation_file_snapshots: dict[Path, str] = {}
+        self._capture_snapshot()
+
+    @staticmethod
+    def _normalize_path(path: Path) -> Path:
+        try:
+            return path.resolve()
+        except OSError:
+            return path
+
+    def _annotation_paths(self) -> tuple[Path, Path]:
+        primary = self._project.annotations_dir / f"{self._image_path.name}.json"
+        legacy = self._project.annotation_path(self._image_path.name)
+        return (primary, legacy)
+
+    def _capture_snapshot(self) -> None:
+        project_root = self._project.path.resolve()
+        rel_path: str | None
+        try:
+            rel_path = self._image_path.relative_to(project_root).as_posix()
+        except ValueError:
+            rel_path = None
+
+        index = self._project.get_index()
+        try:
+            asset = index.find_asset_by_rel_path(rel_path) if rel_path else None
+            if asset is None:
+                asset = index.find_asset_by_source_path(str(self._image_path))
+            self._asset_snapshot = asset
+            if asset is not None:
+                self._annotation_state_snapshot = index.get_annotation_state(asset.id)
+        finally:
+            index.close()
+
+        for annotation_path in self._annotation_paths():
+            if annotation_path.exists() and annotation_path.is_file():
+                try:
+                    self._annotation_file_snapshots[annotation_path] = annotation_path.read_text(
+                        encoding="utf-8"
+                    )
+                except OSError:
+                    continue
+
+    def _after_apply(self, phase: Literal["redo", "undo"]) -> None:
+        if self._on_after_apply is not None:
+            self._on_after_apply(phase)
+
+    def redo(self) -> None:
+        self._project.delete_image(self._image_path)
+        self._after_apply("redo")
+
+    def undo(self) -> None:
+        asset = self._asset_snapshot
+        if asset is not None:
+            index = self._project.get_index()
+            try:
+                restored_asset_id = index.restore_asset(asset)
+                annotation_state = self._annotation_state_snapshot
+                if annotation_state is not None:
+                    index.set_annotation_state(
+                        restored_asset_id,
+                        status=annotation_state.status,
+                        has_annotations=annotation_state.has_annotations,
+                        object_count=annotation_state.object_count,
+                    )
+            finally:
+                index.close()
+
+        for annotation_path, payload in self._annotation_file_snapshots.items():
+            try:
+                annotation_path.parent.mkdir(parents=True, exist_ok=True)
+                annotation_path.write_text(payload, encoding="utf-8")
+            except OSError:
+                continue
+
+        self._after_apply("undo")

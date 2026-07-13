@@ -172,7 +172,7 @@ def test_space_shortcut_toggles_selected_annotation_visibility_in_select_mode() 
     )
     table.annotation_table_model.set_rows(
         [
-            ("id:1", True, "1", "Cat", "bbox"),
+            ("id:1", True, "1", "Cat", "bbox", ""),
         ]
     )
     table.apply_click_selection("id:1", Qt.KeyboardModifier.NoModifier)
@@ -193,7 +193,7 @@ def test_space_shortcut_falls_back_to_sam_commit_when_not_toggling_visibility() 
     table = controller.annotations_tableview_controller
     table.annotation_table_model.set_rows(
         [
-            ("id:1", True, "1", "Cat", "bbox"),
+            ("id:1", True, "1", "Cat", "bbox", ""),
         ]
     )
 
@@ -203,3 +203,48 @@ def test_space_shortcut_falls_back_to_sam_commit_when_not_toggling_visibility() 
     controller._handle_space_shortcut(workflow)
 
     assert workflow.commit_calls == 1
+
+
+def test_on_delete_selected_image_pushes_undoable_command_and_refreshes(monkeypatch) -> None:
+    controller = _new_controller()
+    monkeypatch.setattr(mw_module, "ImportWizard", _FakeImportWizard)
+    services = _FakeRuntimeServices()
+    controller.bind_and_wire(services)
+
+    project = object()
+    app_state.project.current_project = project
+    app_state.selection.selected_annotation_key = "ann-1"
+    app_state.project.selected_image_annotations = [{"id": 1}]
+
+    remove_calls: list[str] = []
+    controller.ui.mediaListViewController.remove_image_path = lambda value: remove_calls.append(value) or True
+
+    captured: dict[str, object] = {}
+
+    class _FakeDeleteProjectImageCommand:
+        def __init__(self, *, project: object, image_path: str, on_after_apply: object) -> None:
+            captured["project"] = project
+            captured["image_path"] = image_path
+            captured["on_after_apply"] = on_after_apply
+
+    pushed_commands: list[object] = []
+
+    def _push_command(command: object) -> None:
+        pushed_commands.append(command)
+        callback = captured.get("on_after_apply")
+        if callable(callback):
+            callback("redo")
+
+    services.undo_manager.push_command = _push_command
+    monkeypatch.setattr(mw_module, "DeleteProjectImageCommand", _FakeDeleteProjectImageCommand)
+
+    baseline_refresh_calls = services.refresh_calls
+    controller.on_deleteSelectedImage("/tmp/frame-1.png")
+
+    assert captured["project"] is project
+    assert captured["image_path"] == "/tmp/frame-1.png"
+    assert len(pushed_commands) == 1
+    assert app_state.selection.selected_annotation_key is None
+    assert app_state.project.selected_image_annotations == []
+    assert remove_calls == ["/tmp/frame-1.png"]
+    assert services.refresh_calls == baseline_refresh_calls

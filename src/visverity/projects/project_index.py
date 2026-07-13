@@ -170,6 +170,32 @@ class ProjectIndex:
         self._maybe_commit(conn)
         return match.id
 
+    def restore_asset(self, asset: AssetRecord) -> int:
+        """Restore an asset with its original ID for deterministic undo behavior."""
+        if asset.storage_mode not in VALID_STORAGE_MODES:
+            raise ValueError(f"Invalid storage mode: {asset.storage_mode}")
+
+        conn = self._get_connection()
+        conn.execute(
+            """
+            INSERT OR REPLACE INTO assets (
+                id, storage_mode, rel_path, source_path, width, height, checksum, discovered_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                asset.id,
+                asset.storage_mode,
+                asset.rel_path,
+                asset.source_path,
+                asset.width,
+                asset.height,
+                asset.checksum,
+                asset.discovered_at,
+            ),
+        )
+        self._maybe_commit(conn)
+        return asset.id
+
     def get_asset(self, asset_id: int) -> AssetRecord | None:
         conn = self._get_connection()
         row = conn.execute(
@@ -205,6 +231,44 @@ class ProjectIndex:
             (source_path,),
         ).fetchone()
         return self._to_asset_record(row)
+
+    def get_annotation_state(self, asset_id: int) -> AnnotationStateRecord | None:
+        conn = self._get_connection()
+        row = conn.execute(
+            """
+            SELECT asset_id, status, has_annotations, object_count, updated_at
+            FROM annotation_state
+            WHERE asset_id = ?
+            """,
+            (asset_id,),
+        ).fetchone()
+        if row is None:
+            return None
+        return AnnotationStateRecord(
+            asset_id=int(row[0]),
+            status=str(row[1]),
+            has_annotations=bool(row[2]),
+            object_count=int(row[3]),
+            updated_at=str(row[4]),
+        )
+
+    def delete_asset(self, asset_id: int) -> bool:
+        conn = self._get_connection()
+        cursor = conn.execute("DELETE FROM assets WHERE id = ?", (asset_id,))
+        self._maybe_commit(conn)
+        return int(cursor.rowcount or 0) > 0
+
+    def delete_asset_by_rel_path(self, rel_path: str) -> bool:
+        conn = self._get_connection()
+        cursor = conn.execute("DELETE FROM assets WHERE rel_path = ?", (rel_path,))
+        self._maybe_commit(conn)
+        return int(cursor.rowcount or 0) > 0
+
+    def delete_asset_by_source_path(self, source_path: str) -> bool:
+        conn = self._get_connection()
+        cursor = conn.execute("DELETE FROM assets WHERE source_path = ?", (source_path,))
+        self._maybe_commit(conn)
+        return int(cursor.rowcount or 0) > 0
 
     def list_assets(
         self,
