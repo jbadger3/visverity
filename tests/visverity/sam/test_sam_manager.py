@@ -234,7 +234,7 @@ def test_on_prompt_changed_updates_controller_before_inference(monkeypatch, tmp_
     assert app_state.sam.sam_prompt == "foreground tree"
     assert controller.calls[0] == ("set_text_prompt", "foreground tree")
     assert controller.calls[1] == ("set_text_prompt", "foreground tree")
-    assert controller.calls[2] == ("set_current_image", image_path)
+    assert controller.calls[2] == ("set_current_image", str(image_path))
     assert controller.calls[3] == ("perform_inference", None)
     assert critical_calls == []
     assert app_state.sam.sam_current_scores == pytest.approx([0.9])
@@ -266,7 +266,7 @@ def test_on_prompt_changed_runs_inference_without_geometric_prompts(monkeypatch,
     assert app_state.sam.sam_prompt == "foreground tree"
     assert controller.calls[0] == ("set_text_prompt", "foreground tree")
     assert controller.calls[1] == ("set_text_prompt", "foreground tree")
-    assert controller.calls[2] == ("set_current_image", image_path)
+    assert controller.calls[2] == ("set_current_image", str(image_path))
     assert controller.calls[3] == ("perform_inference", None)
     assert app_state.sam.sam_current_scores == pytest.approx([0.9])
     assert np.array_equal(
@@ -323,7 +323,7 @@ def test_add_box_prompt_passes_current_ui_label_to_controller(monkeypatch, tmp_p
 
     assert controller.calls[0] == ("add_box_prompt", ((1.0, 2.0, 3.0, 4.0), "neg"))
     assert controller.calls[1] == ("set_text_prompt", "")
-    assert controller.calls[2] == ("set_current_image", image_path)
+    assert controller.calls[2] == ("set_current_image", str(image_path))
     assert controller.calls[3] == ("perform_inference", None)
 
 

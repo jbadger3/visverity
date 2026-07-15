@@ -5,6 +5,12 @@ from typing import TYPE_CHECKING, Any, Callable, ClassVar
 from PySide6.QtWidgets import QMainWindow
 
 from visverity.annotation.annotation_io_controller import AnnotationIOController
+from visverity.dataset import (
+    EmptyWorkspaceDataProvider,
+    EmptyWorkspaceDataWriter,
+    WorkspaceDataView,
+    WorkspaceDataWriter,
+)
 from visverity.state.app_state import AppState
 from visverity.projects.recent_projects_controller import RecentProjectsController
 from visverity.sam import SAMManager
@@ -41,6 +47,8 @@ class AppServices:
     _annotation_sync: AnnotationSyncService = None
     _annotation_io: AnnotationIOController = None
     _runtime_jobs: RuntimeJobsService = None
+    _workspace_data_view: WorkspaceDataView | None = None
+    _workspace_data_writer: WorkspaceDataWriter | None = None
     _debug_trace_callback: Callable[[str], None] | None = None
     _project_controller: ProjectController | None = None
 
@@ -78,6 +86,8 @@ class AppServices:
         self._sam_manager = None
         self._runtime = RuntimeDependencies()
         self._settings_controller = SettingsController()
+        self._workspace_data_view = None
+        self._workspace_data_writer = None
         self._debug_trace_callback = None
         self._project_controller = None
 
@@ -88,6 +98,11 @@ class AppServices:
             project_state=self.app_state.project,
             runtime_cache=self._runtime.cache,
             debug_trace=self.debug_trace,
+        )
+        self._workspace_data_writer = EmptyWorkspaceDataWriter()
+        self._workspace_data_view = WorkspaceDataView(
+            provider=EmptyWorkspaceDataProvider(),
+            writer=self._workspace_data_writer,
         )
         self._undo_manager = undo_manager or UndoManager()
         self._sam_manager = sam_manager or SAMManager(
@@ -137,6 +152,26 @@ class AppServices:
     @property
     def annotation_io(self) -> AnnotationIOController:
         return self._annotation_io
+
+    @property
+    def workspace_data_view(self) -> WorkspaceDataView:
+        data_view = self._workspace_data_view
+        if data_view is None:
+            raise RuntimeError("Workspace data view is not initialized")
+        return data_view
+
+    @property
+    def workspace_data_writer(self) -> WorkspaceDataWriter:
+        data_writer = self._workspace_data_writer
+        if data_writer is None:
+            raise RuntimeError("Workspace data writer is not initialized")
+        return data_writer
+
+    def set_workspace_data_writer(self, writer: WorkspaceDataWriter) -> None:
+        self._workspace_data_writer = writer
+        data_view = self._workspace_data_view
+        if data_view is not None:
+            data_view.set_writer(writer)
 
     @property
     def runtime(self) -> RuntimeDependencies:

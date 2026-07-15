@@ -1,7 +1,8 @@
 from __future__ import annotations
 
+import importlib
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from PySide6.QtCore import QModelIndex, Qt, Signal
 from PySide6.QtGui import QStandardItem, QStandardItemModel
@@ -28,12 +29,14 @@ class MediaListViewController(QListView):
         self,
         parent: QWidget | None = None,
         page_size: int = IMAGE_LIST_PAGE_SIZE,
+        workspace_data_view: Any | None = None,
     ) -> None:
         super().__init__(parent)
     
         self._page_size = page_size
         self._model = QStandardItemModel(self)
         self._project: Project | None = None
+        self._workspace_data_view = workspace_data_view or self._create_workspace_data_view()
         self._offset = 0
         self._is_loading = False
         self._has_more = True
@@ -66,6 +69,15 @@ class MediaListViewController(QListView):
         self.setCurrentIndex(QModelIndex())
         self._model.clear()
 
+    def set_workspace_data_view(self, workspace_data_view: Any) -> None:
+        if workspace_data_view is self._workspace_data_view:
+            return
+        self._workspace_data_view = workspace_data_view
+
+        # If a project is already active, reload rows from the newly bound seam.
+        if self._project is not None:
+            self.set_project(self._project)
+
     def set_project(self, project: Project | None) -> None:
         if project is None:
             self.clear()
@@ -89,22 +101,21 @@ class MediaListViewController(QListView):
             return
 
         self._is_loading = True
-        index = self._project.get_index()
-        try:
-            assets = index.list_assets(limit=self._page_size, offset=self._offset)
-        finally:
-            index.close()
+        media_items = self._workspace_data_view.get_media_page(
+            limit=self._page_size,
+            offset=self._offset,
+        )
 
-        if not assets:
+        if not media_items:
             self._has_more = False
             self._is_loading = False
             return
 
-        for asset in assets:
-            item = self._create_item_from_asset(asset)
+        for media_item in media_items:
+            item = self._create_item_from_media_item(media_item)
             self._model.appendRow(item)
 
-        loaded_count = len(assets)
+        loaded_count = len(media_items)
         self._offset += loaded_count
         self._has_more = loaded_count == self._page_size
         self._is_loading = False
@@ -213,6 +224,29 @@ class MediaListViewController(QListView):
         item.setData(path_value, IMAGE_PATH_ROLE)
         item.setData(asset.id, ASSET_ID_ROLE)
         return item
+
+    def _create_item_from_media_item(self, media_item: Any) -> QStandardItem:
+        resolved_path = media_item.absolute_path
+        label = media_item.display_name or resolved_path.name
+        tooltip = str(resolved_path)
+
+        item = QStandardItem(label)
+        item.setEditable(False)
+        item.setToolTip(tooltip)
+        item.setData(str(resolved_path), IMAGE_PATH_ROLE)
+        item.setData(media_item.media_id, ASSET_ID_ROLE)
+        return item
+
+    def _create_workspace_data_view(self) -> Any:
+        module = importlib.import_module("visverity.dataset.workspace_data_view")
+        view_cls = getattr(module, "WorkspaceDataView")
+        return view_cls(provider=self._new_empty_provider(), parent=self)
+
+    @staticmethod
+    def _new_empty_provider() -> Any:
+        module = importlib.import_module("visverity.dataset.empty_workspace_data_provider")
+        provider_cls = getattr(module, "EmptyWorkspaceDataProvider")
+        return provider_cls()
 
     def _find_asset_for_path(self, path_value: str) -> AssetRecord | None:
         if self._project is None:

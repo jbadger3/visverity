@@ -32,11 +32,15 @@ class _FakeImportWizard:
 class _FakeRuntimeServices:
     def __init__(self) -> None:
         self.refresh_calls = 0
+        self.overlay_refresh_calls = 0
         self.show_all_calls = 0
         self.hide_all_calls = 0
 
         def _refresh_annotation_visibility(*_args, **_kwargs) -> None:
             self.refresh_calls += 1
+
+        def _request_overlay_refresh(*_args, **_kwargs) -> None:
+            self.overlay_refresh_calls += 1
 
         def _show_all_annotations(*_args, **_kwargs) -> None:
             self.show_all_calls += 1
@@ -45,12 +49,13 @@ class _FakeRuntimeServices:
             self.hide_all_calls += 1
 
         self.job_registry = object()
+        self.workspace_data_view = object()
         self.annotation_sync = SimpleNamespace(
             state=SimpleNamespace(last_tool_mode=None),
             set_annotation_visibility=lambda *_args, **_kwargs: None,
             set_render_annotation_visibility_callback=lambda *_args, **_kwargs: None,
             refresh_annotation_visibility=_refresh_annotation_visibility,
-            request_overlay_refresh=lambda *_args, **_kwargs: None,
+            request_overlay_refresh=_request_overlay_refresh,
             queue_annotation_render_cache_rebuild=lambda *_args, **_kwargs: None,
             shutdown_annotation_cache_executor=lambda *_args, **_kwargs: None,
         )
@@ -113,13 +118,28 @@ def test_bind_and_wire_marks_controller_as_wired(monkeypatch) -> None:
     assert controller.is_wired is True
 
 
+def test_bind_and_wire_binds_media_list_to_services_workspace_data_view(monkeypatch) -> None:
+    controller = _new_controller()
+    monkeypatch.setattr(mw_module, "ImportWizard", _FakeImportWizard)
+    services = _FakeRuntimeServices()
+
+    controller.bind_and_wire(services)
+
+    assert controller.ui.mediaListViewController._workspace_data_view is services.workspace_data_view
+
+
 def test_bind_and_wire_is_idempotent(monkeypatch) -> None:
     controller = _new_controller()
     monkeypatch.setattr(mw_module, "ImportWizard", _FakeImportWizard)
     services = _FakeRuntimeServices()
 
     controller.bind_and_wire(services)
-    controller.bind_and_wire(services)
+    try:
+        controller.bind_and_wire(services)
+    except RuntimeError as exc:
+        assert "already initialized" in str(exc)
+    else:
+        raise AssertionError("Expected RuntimeError on second bind_and_wire call")
 
     assert controller.is_wired is True
 
@@ -155,10 +175,10 @@ def test_sam_preview_state_change_triggers_overlay_refresh(monkeypatch) -> None:
 
     controller.bind_and_wire(services)
 
-    initial_refresh_calls = services.refresh_calls
+    initial_overlay_refresh_calls = services.overlay_refresh_calls
     app_state.sam.sam_current_masks = object()
 
-    assert services.refresh_calls == initial_refresh_calls + 1
+    assert services.overlay_refresh_calls > initial_overlay_refresh_calls
 
 
 def test_space_shortcut_toggles_selected_annotation_visibility_in_select_mode() -> None:

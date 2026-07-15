@@ -41,6 +41,10 @@ from visverity.ui.main_window.view_controllers.annotation_tableview_controller i
 from visverity.ui.main_window.view_controllers.category_tableview_controller import CategoryTableViewController
 
 
+_WRITE_FAILURE_MESSAGE = "Unable to save annotation changes."
+_STATUS_MESSAGE_TIMEOUT_MS = 5000
+
+
 class AnnotationWorkflowController:
     """Coordinates high-level annotation edit workflows with reactive SAM integration.
 
@@ -334,12 +338,51 @@ class AnnotationWorkflowController:
             )
         return False
 
-    def _save_selected_image_annotations(self) -> bool:
-        annotation_path = self._app_state.project.selected_annotation_path
+    def _selected_media_id_for_writes(self) -> int | None:
+        selected_image_info = self._app_state.project.selected_image_info or {}
+        media_id = selected_image_info.get("asset_id")
+        if isinstance(media_id, int):
+            return media_id
+        return None
+
+    def _persist_annotations_replace(self, *, reason: str) -> bool:
         annotations = self._app_state.project.selected_image_annotations
-        if annotation_path is None or annotations is None:
+        if annotations is None:
             return False
-        return self._app_services.annotation_io.save_annotations(annotation_path, annotations).ok
+
+        result = self._app_services.workspace_data_view.replace_annotations(
+            media_id=self._selected_media_id_for_writes(),
+            annotations=annotations,
+            reason=reason,
+        )
+        if result.ok:
+            return True
+
+        self._window.statusBar().showMessage(
+            result.error or _WRITE_FAILURE_MESSAGE,
+            _STATUS_MESSAGE_TIMEOUT_MS,
+        )
+        return False
+
+    def _persist_annotation_patch(
+        self,
+        *,
+        annotation_key: str,
+        patch: dict[str, Any],
+    ) -> bool:
+        result = self._app_services.workspace_data_view.update_annotation(
+            media_id=self._selected_media_id_for_writes(),
+            annotation_key=annotation_key,
+            patch=patch,
+        )
+        if result.ok:
+            return True
+
+        self._window.statusBar().showMessage(
+            result.error or _WRITE_FAILURE_MESSAGE,
+            _STATUS_MESSAGE_TIMEOUT_MS,
+        )
+        return False
 
     def _apply_annotations_snapshot(
         self,
@@ -353,10 +396,8 @@ class AnnotationWorkflowController:
         self._rebuild_annotation_cache()
         self._app_state.project.is_dirty = True
 
-        saved = self._save_selected_image_annotations()
+        saved = self._persist_annotations_replace(reason="Replace annotations")
         self.render_annotation_visibility()
-        if not saved:
-            self._window.statusBar().showMessage("Unable to save annotation changes.", 5000)
         return saved
 
     def _apply_deleted_annotations(
@@ -386,10 +427,8 @@ class AnnotationWorkflowController:
         self._rebuild_annotation_cache()
         self._app_state.project.is_dirty = True
 
-        saved = self._save_selected_image_annotations()
+        saved = self._persist_annotations_replace(reason="Delete annotations")
         self.render_annotation_visibility()
-        if not saved:
-            self._window.statusBar().showMessage("Unable to save annotation changes.", 5000)
         return saved
 
     def _find_selected_annotation_index(self, annotation_key: str) -> int | None:
@@ -423,10 +462,11 @@ class AnnotationWorkflowController:
         self._update_cached_annotation_entry(annotation_key, target, annotation_index + 1)
         self._app_state.project.is_dirty = True
 
-        saved = self._save_selected_image_annotations()
+        saved = self._persist_annotation_patch(
+            annotation_key=annotation_key,
+            patch={"bbox": [x, y, w, h]},
+        )
         self.render_annotation_visibility()
-        if not saved:
-            self._window.statusBar().showMessage("Unable to save annotation changes.", 5000)
         return saved
 
     def apply_annotation_mask_change(
@@ -472,10 +512,17 @@ class AnnotationWorkflowController:
         self._update_cached_annotation_entry(annotation_key, target, annotation_index + 1)
         self._app_state.project.is_dirty = True
 
-        saved = self._save_selected_image_annotations()
+        patch: dict[str, Any] = {
+            "segmentation": dict(target["segmentation"]),
+            "area": target.get("area"),
+        }
+        if isinstance(target.get("bbox"), list):
+            patch["bbox"] = list(target["bbox"])
+        saved = self._persist_annotation_patch(
+            annotation_key=annotation_key,
+            patch=patch,
+        )
         self.render_annotation_visibility()
-        if not saved:
-            self._window.statusBar().showMessage("Unable to save annotation changes.", 5000)
         return saved
 
     def apply_annotation_polygon_change(
@@ -537,10 +584,17 @@ class AnnotationWorkflowController:
         self._update_cached_annotation_entry(annotation_key, target, annotation_index + 1)
         self._app_state.project.is_dirty = True
 
-        saved = self._save_selected_image_annotations()
+        patch = {
+            "segmentation": list(normalized_polygons),
+            "area": target.get("area"),
+        }
+        if isinstance(target.get("bbox"), list):
+            patch["bbox"] = list(target["bbox"])
+        saved = self._persist_annotation_patch(
+            annotation_key=annotation_key,
+            patch=patch,
+        )
         self.render_annotation_visibility()
-        if not saved:
-            self._window.statusBar().showMessage("Unable to save annotation changes.", 5000)
         return saved
 
     def commit_mask_edit(
@@ -729,7 +783,7 @@ class AnnotationWorkflowController:
             self._app_services.annotation_sync.refresh_annotation_visibility()
     
     def render_selected_image(self, image_path: Path | None) -> None:
-        result = self._app_services.annotation_io.load_image(image_path)
+        result = self._app_services.workspace_data_view.load_media(media_path=image_path)
         if result.pixmap is None:
             self._annotation_view_controller.clear_image()
         else:
@@ -788,7 +842,7 @@ class AnnotationWorkflowController:
         annotation_visibility = self._app_state.project.annotation_visibility or {}
         visible_annotations = self._visible_annotations_for_selected_image()
 
-        rows: list[tuple[str, bool, str, str, str]] = []
+        rows: list[tuple[str, bool, str, str, str, str]] = []
         entry_by_key: dict[str, dict[str, Any]] = {}
         for entry in entries:
             annotation_key = entry.get("annotation_key")
@@ -804,7 +858,23 @@ class AnnotationWorkflowController:
             annotation_type = entry.get("annotation_type")
             if not isinstance(annotation_type, str):
                 annotation_type = "unknown"
-            rows.append((annotation_key, annotation_visible, annotation_id, category_name, annotation_type))
+            annotation_payload = entry.get("annotation")
+            annotation_score = (
+                self._coerce_sam_score(annotation_payload.get("score"))
+                if isinstance(annotation_payload, dict)
+                else None
+            )
+            score_text = f"{annotation_score:.4f}" if annotation_score is not None else ""
+            rows.append(
+                (
+                    annotation_key,
+                    annotation_visible,
+                    annotation_id,
+                    category_name,
+                    annotation_type,
+                    score_text,
+                )
+            )
 
         selected_annotation_keys = annotations_controller.selected_annotation_keys()
         if not selected_annotation_keys and isinstance(self._app_state.selection.selected_annotation_key, str):
@@ -1047,17 +1117,30 @@ class AnnotationWorkflowController:
         if image_path is None or project is None:
             return
 
-        annotation_result = self._app_services.annotation_io.load_annotations_for_image(project, image_path)
-        self._app_state.project.selected_annotation_path = annotation_result.annotation_path
-        self._app_state.project.selected_image_annotations = list(annotation_result.annotations)
+        workspace_data_view = self._app_services.workspace_data_view
+        media_item = workspace_data_view.resolve_media(media_path=image_path)
+        if media_item is None:
+            return
 
-        if annotation_result.error is not None:
-            self._window.statusBar().showMessage(annotation_result.error, 5000)
+        try:
+            snapshot = workspace_data_view.select_media(media_item.media_id)
+        except ValueError as exc:
+            self._window.statusBar().showMessage(str(exc), 5000)
+            return
 
-        image_info_result = self._app_services.annotation_io.load_image_info_for_image(project, image_path)
-        self._app_state.project.selected_image_info = image_info_result.payload
-        if image_info_result.error is not None:
-            self._window.statusBar().showMessage(image_info_result.error, 5000)
+        if snapshot is None:
+            return
+
+        self._app_state.project.selected_annotation_path = snapshot.annotation_path
+        self._app_state.project.selected_image_annotations = [
+            dict(annotation)
+            for annotation in snapshot.annotations
+        ]
+        self._app_state.project.selected_image_info = (
+            dict(snapshot.image_info)
+            if snapshot.image_info is not None
+            else None
+        )
 
     def change_selected_annotation_category(self) -> None:
         selected_key = self._app_state.selection.selected_annotation_key

@@ -277,6 +277,7 @@ class _FakeAppServices:
         )
         self._sam_manager = _FakeSAMManager()
         self._view_controller: Any = None
+        self.workspace_data_view_initialized = 0
         project_controller_factory = _FakeAppServices.project_controller_factory
         if callable(project_controller_factory):
             self._project_controller = project_controller_factory(self)
@@ -287,6 +288,9 @@ class _FakeAppServices:
             wire_category_buttons=lambda: _FakeAppServices.category_wire_calls.append(("wired",)),
         )
         _FakeAppServices.latest = self
+
+    def initialize_workspace_data_view(self) -> None:
+        self.workspace_data_view_initialized += 1
 
     def _increment_clear_all_calls(self) -> None:
         self.clear_all_tableview_controllers_called += 1

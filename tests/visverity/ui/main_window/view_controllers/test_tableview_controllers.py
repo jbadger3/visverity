@@ -7,6 +7,8 @@ from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import QAbstractItemView
 
+from visverity.dataset.project_workspace_data_provider import ProjectWorkspaceDataProvider
+from visverity.dataset.workspace_data_view import WorkspaceDataView
 import visverity.ui.main_window.view_controllers.category_tableview_controller as category_controller_module
 from visverity.state.app_state import app_state
 from visverity.ui.main_window.view_controllers.annotation_tableview_controller import AnnotationTableViewController
@@ -29,12 +31,16 @@ def test_media_listview_controller_sets_project_and_updates_selection_state() ->
         def __init__(self) -> None:
             self.closed = False
 
-        def list_assets(self, limit: int, offset: int):
-            del limit, offset
+        def list_assets(self, *, status=None, limit: int, offset: int):
+            del status, limit, offset
             return [
-                SimpleNamespace(id=1, rel_path=None, source_path="/tmp/image-a.png"),
-                SimpleNamespace(id=2, rel_path=None, source_path="/tmp/image-b.png"),
+                SimpleNamespace(id=1, rel_path=None, source_path="/tmp/image-a.png", width=None, height=None),
+                SimpleNamespace(id=2, rel_path=None, source_path="/tmp/image-b.png", width=None, height=None),
             ]
+
+        def get_annotation_states(self, asset_ids: list[int]) -> dict[int, object]:
+            del asset_ids
+            return {}
 
         def close(self) -> None:
             self.closed = True
@@ -47,10 +53,15 @@ def test_media_listview_controller_sets_project_and_updates_selection_state() ->
         def get_index(self) -> _FakeIndex:
             return self._index
 
+    project = _FakeProject()
+    data_view = WorkspaceDataView(provider=ProjectWorkspaceDataProvider(project=project))
     app_state.selection.selected_image_path = None
-    controller = MediaListViewController()
+    controller = MediaListViewController(workspace_data_view=data_view)
+    controller.selectedImageChanged.connect(
+        lambda path: setattr(app_state.selection, "selected_image_path", path)
+    )
 
-    controller.set_project(_FakeProject())
+    controller.set_project(project)
 
     assert controller._model.rowCount() == 2
     assert app_state.selection.selected_image_path == Path("/tmp/image-a.png")
@@ -66,10 +77,15 @@ def test_category_tableview_controller_sets_rows_and_updates_callbacks(monkeypat
     visibility_events: list[tuple[int, bool]] = []
     name_events: list[tuple[int, str]] = []
     color_events: list[tuple[int, str]] = []
-    controller = CategoryTableViewController(
-        on_visibility_changed=lambda category_id, visible: visibility_events.append((category_id, visible)),
-        on_name_changed=lambda category_id, name: name_events.append((category_id, name)),
-        on_color_changed=lambda category_id, color_hex: color_events.append((category_id, color_hex)),
+    controller = CategoryTableViewController()
+    controller.categoryVisibilityChanged.connect(
+        lambda category_id, visible: visibility_events.append((category_id, visible))
+    )
+    controller.categoryNameChanged.connect(
+        lambda category_id, name: name_events.append((category_id, name))
+    )
+    controller.categoryColorChanged.connect(
+        lambda category_id, color_hex: color_events.append((category_id, color_hex))
     )
 
     controller.set_categories(
@@ -81,8 +97,8 @@ def test_category_tableview_controller_sets_rows_and_updates_callbacks(monkeypat
     assert controller.select_category_id(1) is True
     assert controller.selected_category_id() == 1
 
-    controller.model.item(0, 0).setCheckState(Qt.CheckState.Unchecked)
-    controller.model.item(0, 2).setText("Updated Cat")
+    controller.category_table_model.item(0, 0).setCheckState(Qt.CheckState.Unchecked)
+    controller.category_table_model.item(0, 2).setText("Updated Cat")
 
     monkeypatch.setattr(
         category_controller_module.QColorDialog,
@@ -102,19 +118,19 @@ def test_annotation_tableview_controller_updates_visibility_and_selection() -> N
     visibility_events: list[tuple[str, bool]] = []
     selection_events: list[str | None] = []
     controller = AnnotationTableViewController()
-    controller.model.annotationVisibilityChanged.connect(
+    controller.annotation_table_model.annotationVisibilityChanged.connect(
         lambda annotation_key, visible: visibility_events.append((annotation_key, visible))
     )
     controller.selectedAnnotationChanged.connect(selection_events.append)
 
-    controller.model.set_rows(
+    controller.annotation_table_model.set_rows(
         [
-            ("id:1", True, "1", "Cat", "bbox"),
-            ("id:2", False, "2", "Dog", "segmentation"),
+            ("id:1", True, "1", "Cat", "bbox", ""),
+            ("id:2", False, "2", "Dog", "segmentation", ""),
         ]
     )
 
-    controller.model.item(1, 0).setCheckState(Qt.CheckState.Checked)
+    controller.annotation_table_model.item(1, 0).setCheckState(Qt.CheckState.Checked)
     controller.apply_click_selection("id:2", Qt.KeyboardModifier.NoModifier)
 
     assert visibility_events == [("id:2", True)]
@@ -136,10 +152,10 @@ def test_annotation_tableview_controller_scrolls_selected_row_to_top() -> None:
     table_view = _RecordingAnnotationTable()
     controller = table_view
 
-    controller.model.set_rows(
+    controller.annotation_table_model.set_rows(
         [
-            ("id:1", True, "1", "Cat", "bbox"),
-            ("id:2", True, "2", "Dog", "segmentation"),
+            ("id:1", True, "1", "Cat", "bbox", ""),
+            ("id:2", True, "2", "Dog", "segmentation", ""),
         ]
     )
 
@@ -149,5 +165,7 @@ def test_annotation_tableview_controller_scrolls_selected_row_to_top() -> None:
     scrolled_index, scroll_hint = table_view.scroll_calls[0]
     assert scroll_hint == QAbstractItemView.ScrollHint.PositionAtTop
     assert scrolled_index.isValid()
+
+
 
 

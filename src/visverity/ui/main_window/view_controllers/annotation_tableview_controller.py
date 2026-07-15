@@ -17,6 +17,7 @@ class AnnotationTableRow:
     row_id: str
     category: str
     annotype: str
+    score: str
 
 
 class AnnotationTableModel(QStandardItemModel):
@@ -27,8 +28,8 @@ class AnnotationTableModel(QStandardItemModel):
     def __init__(self, parent: Any = None) -> None:
         super().__init__(parent)
         self._suppress_visibility_changes = False
-        self.setColumnCount(4)
-        self.setHorizontalHeaderLabels(["Visibility", "ID", "Category", "Type"])
+        self.setColumnCount(5)
+        self.setHorizontalHeaderLabels(["Visibility", "ID", "Category", "Type", "Score"])
         self.itemChanged.connect(self._on_item_changed)
         self.rowsAboutToBeReplaced.connect(self._on_model_rows_about_to_be_replaced)
         self.rowsReplaced.connect(self._on_model_rows_replaced)
@@ -47,7 +48,7 @@ class AnnotationTableModel(QStandardItemModel):
 
     def set_rows(
         self,
-        rows: list[tuple[str, bool, str, str, str]],
+        rows: list[tuple[str, bool, str, str, str, str]],
         selected_annotation_keys: list[str] | None = None,
     ) -> None:
         self.rowsAboutToBeReplaced.emit()
@@ -58,8 +59,9 @@ class AnnotationTableModel(QStandardItemModel):
                 row_id=row_id,
                 category=category,
                 annotype=annotype,
+                score=score,
             )
-            for annotation_key, visible, row_id, category, annotype in rows
+            for annotation_key, visible, row_id, category, annotype, score in rows
         ]
         self.set_annotation_rows(model_rows)
         self.rowsReplaced.emit(selected_annotation_keys)
@@ -77,7 +79,9 @@ class AnnotationTableModel(QStandardItemModel):
         category_item.setEditable(False)
         type_item = QStandardItem(row.annotype)
         type_item.setEditable(False)
-        self.appendRow([visible_item, id_item, category_item, type_item])
+        score_item = QStandardItem(row.score)
+        score_item.setEditable(False)
+        self.appendRow([visible_item, id_item, category_item, type_item, score_item])
 
     def annotation_key_for_source_index(self, source_index: QModelIndex) -> str | None:
         if not source_index.isValid():
@@ -149,13 +153,14 @@ class AnnotationTableViewController(QTableView):
             header.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
             header.setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
             header.setSectionResizeMode(3, QHeaderView.ResizeMode.ResizeToContents)
+            header.setSectionResizeMode(4, QHeaderView.ResizeMode.ResizeToContents)
             header.sectionClicked.connect(self._on_header_clicked)
 
         self.annotation_table_model.rowsReplaced.connect(self._sync_view_after_rows_replaced)
 
     def set_annotations(
         self,
-        rows: list[tuple[str, bool, str, str, str]],
+        rows: list[tuple[str, bool, str, str, str, str]],
         selected_annotation_keys: list[str] | None = None,
     ) -> None:
         self.annotation_table_model.set_rows(rows, selected_annotation_keys)
@@ -205,7 +210,7 @@ class AnnotationTableViewController(QTableView):
 
 
     def _on_header_clicked(self, section: int) -> None:
-        if section not in (1, 2, 3):
+        if section not in (1, 2, 3, 4):
             return
 
         if self._sort_section == section:
@@ -344,14 +349,20 @@ class AnnotationTableViewController(QTableView):
             return
 
         selected_keys = self.selected_annotation_keys()
+        is_table_click_context = self._pressed_clicked_key == annotation_key
+        selected_keys_before_click = (
+            self._pressed_selected_keys
+            if is_table_click_context
+            else selected_keys
+        )
         has_ctrl = bool(modifiers & Qt.KeyboardModifier.ControlModifier)
         has_shift = bool(modifiers & Qt.KeyboardModifier.ShiftModifier)
         _debug_trace(
-            f"AnnotationTableViewController.apply_click_selection selected_keys_before={selected_keys!r} has_ctrl={has_ctrl} has_shift={has_shift}"
+            f"AnnotationTableViewController.apply_click_selection selected_keys_before={selected_keys_before_click!r} has_ctrl={has_ctrl} has_shift={has_shift}"
         )
 
         if not has_ctrl and not has_shift:
-            if len(selected_keys) == 1 and selected_keys[0] == annotation_key:
+            if len(selected_keys_before_click) == 1 and selected_keys_before_click[0] == annotation_key:
                 _debug_trace("AnnotationTableViewController.apply_click_selection toggling off single-selected row")
                 self._clear_selection_model_state()
                 return

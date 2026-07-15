@@ -1,0 +1,123 @@
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+from visverity.annotation.annotation_io_controller import ImageLoadResult
+from visverity.dataset.domain import (
+    DatasetAnnotationsSnapshot,
+    DatasetMediaItem,
+    DatasetSlice,
+)
+from visverity.dataset.workspace_data_protocols import (
+    WorkspaceDataProvider,
+    WorkspaceDataWriter,
+    WorkspaceWriteResult,
+)
+
+
+class _ProviderStub:
+    def get_media_page(
+        self,
+        *,
+        limit: int,
+        offset: int,
+        active_slice: DatasetSlice,
+    ) -> list[DatasetMediaItem]:
+        del limit, offset, active_slice
+        return [
+            DatasetMediaItem(
+                media_id=1,
+                absolute_path=Path("/tmp/image_0001.png"),
+            )
+        ]
+
+    def count_media(self, *, active_slice: DatasetSlice) -> int:
+        del active_slice
+        return 1
+
+    def resolve_media(
+        self,
+        *,
+        media_id: int | None = None,
+        media_path: Path | str | None = None,
+    ) -> DatasetMediaItem | None:
+        if media_id == 1:
+            return DatasetMediaItem(media_id=1, absolute_path=Path("/tmp/image_0001.png"))
+        if media_path is not None:
+            return DatasetMediaItem(media_id=1, absolute_path=Path(media_path))
+        return None
+
+    def load_annotations_snapshot(self, *, media_id: int) -> DatasetAnnotationsSnapshot:
+        return DatasetAnnotationsSnapshot(
+            media_id=media_id,
+            media_path=Path("/tmp/image_0001.png"),
+            annotations=({"id": 1},),
+        )
+
+    def load_media(
+        self,
+        *,
+        media_id: int | None = None,
+        media_path: Path | str | None = None,
+    ) -> ImageLoadResult:
+        resolved_path = Path("/tmp/image_0001.png")
+        if media_path is not None:
+            resolved_path = Path(media_path)
+        if media_id == 1 or media_path is not None:
+            return ImageLoadResult(image_path=resolved_path, pixmap=None)
+        return ImageLoadResult(image_path=resolved_path, pixmap=None, error="not found")
+
+
+class _CommandGatewayStub:
+    def replace_annotations(
+        self,
+        *,
+        media_id: int,
+        annotations: list[dict[str, Any]],
+        reason: str,
+    ) -> WorkspaceWriteResult:
+        del media_id, annotations, reason
+        return WorkspaceWriteResult(ok=True)
+
+    def update_annotation(
+        self,
+        *,
+        media_id: int,
+        annotation_key: str,
+        patch: dict[str, Any],
+    ) -> WorkspaceWriteResult:
+        del media_id, annotation_key, patch
+        return WorkspaceWriteResult(ok=True)
+
+    def delete_annotations(
+        self,
+        *,
+        media_id: int,
+        annotation_keys: list[str],
+        reason: str,
+    ) -> WorkspaceWriteResult:
+        del media_id, annotation_keys, reason
+        return WorkspaceWriteResult(ok=True)
+
+
+def test_provider_stub_matches_protocol_contract() -> None:
+    provider: WorkspaceDataProvider = _ProviderStub()
+
+    page = provider.get_media_page(limit=50, offset=0, active_slice=DatasetSlice.mirror_all())
+    assert len(page) == 1
+    assert page[0].media_id == 1
+    assert provider.count_media(active_slice=DatasetSlice.mirror_all()) == 1
+    assert provider.resolve_media(media_id=1) is not None
+
+    snapshot = provider.load_annotations_snapshot(media_id=1)
+    assert snapshot.media_id == 1
+    assert snapshot.annotations == ({"id": 1},)
+
+
+def test_data_writer_stub_matches_protocol_contract() -> None:
+    gateway: WorkspaceDataWriter = _CommandGatewayStub()
+
+    assert gateway.replace_annotations(media_id=1, annotations=[{"id": 1}], reason="test").ok is True
+    assert gateway.update_annotation(media_id=1, annotation_key="annotation:1", patch={"x": 1}).ok is True
+    assert gateway.delete_annotations(media_id=1, annotation_keys=["id:1"], reason="test").ok is True

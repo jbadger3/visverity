@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 import sqlite3
-from typing import Iterator
+from typing import Iterator, Sequence
 
 
 VALID_STORAGE_MODES = {"reference", "copied"}
@@ -152,7 +152,10 @@ class ProjectIndex:
                 ),
             )
             self._maybe_commit(conn)
-            return int(cursor.lastrowid)
+            last_row_id = cursor.lastrowid
+            if last_row_id is None:
+                raise RuntimeError("Failed to determine inserted asset id")
+            return int(last_row_id)
 
         conn.execute(
             """
@@ -252,6 +255,33 @@ class ProjectIndex:
             updated_at=str(row[4]),
         )
 
+    def get_annotation_states(self, asset_ids: Sequence[int]) -> dict[int, AnnotationStateRecord]:
+        if not asset_ids:
+            return {}
+
+        ids = [int(asset_id) for asset_id in asset_ids]
+        placeholders = ",".join("?" for _ in ids)
+        conn = self._get_connection()
+        rows = conn.execute(
+            f"""
+            SELECT asset_id, status, has_annotations, object_count, updated_at
+            FROM annotation_state
+            WHERE asset_id IN ({placeholders})
+            """,
+            ids,
+        ).fetchall()
+
+        return {
+            int(row[0]): AnnotationStateRecord(
+                asset_id=int(row[0]),
+                status=str(row[1]),
+                has_annotations=bool(row[2]),
+                object_count=int(row[3]),
+                updated_at=str(row[4]),
+            )
+            for row in rows
+        }
+
     def delete_asset(self, asset_id: int) -> bool:
         conn = self._get_connection()
         cursor = conn.execute("DELETE FROM assets WHERE id = ?", (asset_id,))
@@ -300,7 +330,8 @@ class ProjectIndex:
                 """,
                 (status, limit, offset),
             ).fetchall()
-        return [self._to_asset_record(row) for row in rows if row is not None]
+        records = [self._to_asset_record(row) for row in rows]
+        return [record for record in records if record is not None]
 
     def set_annotation_state(
         self,

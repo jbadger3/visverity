@@ -5,6 +5,10 @@ from pathlib import Path
 from PySide6.QtWidgets import QDialog, QFileDialog, QMenu, QMessageBox
 from PySide6.QtCore import QObject, Signal
 
+from visverity.dataset.empty_workspace_data_provider import EmptyWorkspaceDataProvider
+from visverity.dataset.empty_workspace_data_writer import EmptyWorkspaceDataWriter
+from visverity.dataset.project_workspace_data_provider import ProjectWorkspaceDataProvider
+from visverity.dataset.project_workspace_data_writer import ProjectWorkspaceDataWriter
 from visverity.services.app_services import AppServices
 from visverity.projects.project import Project
 from visverity.projects.recent_projects_controller import RecentProjectsController
@@ -28,6 +32,18 @@ class ProjectController(QObject):
         services = self._services
         window = services.window
         app_state = services.app_state
+        services.workspace_data_view.set_provider(
+            ProjectWorkspaceDataProvider(
+                project=project,
+                annotation_io=services.annotation_io,
+            )
+        )
+        services.set_workspace_data_writer(
+            ProjectWorkspaceDataWriter(
+                project=project,
+                annotation_io=services.annotation_io,
+            )
+        )
         app_state.project.current_project = project
         app_state.selection.selected_image_path = None
         app_state.project.selected_annotation_path = None
@@ -168,6 +184,8 @@ class ProjectController(QObject):
             return
 
         closed_project_path = project.path
+        services.workspace_data_view.set_provider(EmptyWorkspaceDataProvider())
+        services.set_workspace_data_writer(EmptyWorkspaceDataWriter())
         app_state.project.current_project = None
 
         # Clearing selection drives image/sam cleanup through state signal orchestration.

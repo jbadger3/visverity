@@ -5,6 +5,8 @@ from types import SimpleNamespace
 
 from PySide6.QtWidgets import QApplication
 
+from visverity.dataset.project_workspace_data_provider import ProjectWorkspaceDataProvider
+from visverity.dataset.workspace_data_view import WorkspaceDataView
 from visverity.ui.main_window.view_controllers._shared import IMAGE_PATH_ROLE
 from visverity.ui.main_window.view_controllers.media_listview_controller import MediaListViewController
 
@@ -19,13 +21,17 @@ def test_remove_image_path_removes_selected_row_and_keeps_neighbor_selected() ->
     _ensure_app()
 
     class _FakeIndex:
-        def list_assets(self, limit: int, offset: int):
-            del limit, offset
+        def list_assets(self, *, status=None, limit: int, offset: int):
+            del status, limit, offset
             return [
-                SimpleNamespace(id=1, rel_path=None, source_path="/tmp/image-a.png"),
-                SimpleNamespace(id=2, rel_path=None, source_path="/tmp/image-b.png"),
-                SimpleNamespace(id=3, rel_path=None, source_path="/tmp/image-c.png"),
+                    SimpleNamespace(id=1, rel_path=None, source_path="/tmp/image-a.png", width=None, height=None),
+                    SimpleNamespace(id=2, rel_path=None, source_path="/tmp/image-b.png", width=None, height=None),
+                    SimpleNamespace(id=3, rel_path=None, source_path="/tmp/image-c.png", width=None, height=None),
             ]
+
+        def get_annotation_states(self, asset_ids: list[int]) -> dict[int, object]:
+            del asset_ids
+            return {}
 
         def close(self) -> None:
             return None
@@ -38,8 +44,10 @@ def test_remove_image_path_removes_selected_row_and_keeps_neighbor_selected() ->
         def get_index(self) -> _FakeIndex:
             return self._index
 
-    controller = MediaListViewController()
-    controller.set_project(_FakeProject())
+    project = _FakeProject()
+    data_view = WorkspaceDataView(provider=ProjectWorkspaceDataProvider(project=project))
+    controller = MediaListViewController(workspace_data_view=data_view)
+    controller.set_project(project)
     controller.setCurrentIndex(controller.model().index(1, 0))
 
     selection_changed = controller.remove_image_path("/tmp/image-b.png")
@@ -54,12 +62,16 @@ def test_restore_image_path_inserts_row_in_asset_id_order() -> None:
     _ensure_app()
 
     class _FakeIndex:
-        def list_assets(self, limit: int, offset: int):
-            del limit, offset
+        def list_assets(self, *, status=None, limit: int, offset: int):
+            del status, limit, offset
             return [
-                SimpleNamespace(id=1, rel_path=None, source_path="/tmp/image-a.png"),
-                SimpleNamespace(id=3, rel_path=None, source_path="/tmp/image-c.png"),
+                    SimpleNamespace(id=1, rel_path=None, source_path="/tmp/image-a.png", width=None, height=None),
+                    SimpleNamespace(id=3, rel_path=None, source_path="/tmp/image-c.png", width=None, height=None),
             ]
+
+        def get_annotation_states(self, asset_ids: list[int]) -> dict[int, object]:
+            del asset_ids
+            return {}
 
         def find_asset_by_rel_path(self, rel_path: str):
             del rel_path
@@ -81,8 +93,10 @@ def test_restore_image_path_inserts_row_in_asset_id_order() -> None:
         def get_index(self) -> _FakeIndex:
             return self._index
 
-    controller = MediaListViewController()
-    controller.set_project(_FakeProject())
+    project = _FakeProject()
+    data_view = WorkspaceDataView(provider=ProjectWorkspaceDataProvider(project=project))
+    controller = MediaListViewController(workspace_data_view=data_view)
+    controller.set_project(project)
 
     inserted = controller.restore_image_path("/tmp/image-b.png")
 

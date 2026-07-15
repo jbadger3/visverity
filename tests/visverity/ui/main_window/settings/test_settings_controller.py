@@ -6,9 +6,8 @@ from PySide6.QtCore import QByteArray
 
 import visverity.services.settings.settings_keys as settings_module
 import visverity.services.settings.settings_controller as settings_controller_module
-from visverity.ui.main_window.toolbar_controller import ToolbarController
 from visverity.services.settings.settings_controller import SettingsController
-from visverity.state.app_state import app_state
+from visverity.state.app_state import AppState, app_state
 
 def test_get_setting_reads_value_from_qsettings(monkeypatch) -> None:
     class _FakeQSettings:
@@ -186,26 +185,20 @@ def test_restore_or_apply_default_dock_layout_applies_defaults_when_schema_chang
 
 def test_wire_display_settings_bindings_persists_sam_selection_signals(monkeypatch) -> None:
     saved: list[tuple[str, object]] = []
-
-    class _FakeWindow:
-        def findChild(self, _child_type, _object_name: str):
-            return None
-
-    toolbar_controller = ToolbarController()
-    toolbar_controller.bind_and_wire(app_state.tool)
+    isolated_state = AppState()
     settings_controller = SettingsController()
     monkeypatch.setattr(
-        settings_controller,
+        SettingsController,
         "save_setting",
-        lambda key, value: saved.append((key, value)),
+        lambda self, key, value: saved.append((key, value)),
     )
 
-    settings_controller.wire_display_settings_bindings(app_state)
+    settings_controller.wire_display_settings_bindings(isolated_state)
 
-    app_state.sam.sam_model = "SAM 3"
-    app_state.sam.sam_input_mode = "box"
-    app_state.sam.sam_point_label = "neg"
-    app_state.sam.sam_prompt = "find lung nodules"
+    isolated_state.sam.sam_model = "SAM 3"
+    isolated_state.sam.sam_input_mode = "box"
+    isolated_state.sam.sam_point_label = "neg"
+    isolated_state.sam.sam_prompt = "find lung nodules"
 
     assert saved == [
         (settings_module.SettingKeys.sam_model, "SAM 3"),
@@ -216,20 +209,19 @@ def test_wire_display_settings_bindings_persists_sam_selection_signals(monkeypat
 
 def test_wire_display_settings_bindings_is_idempotent(monkeypatch) -> None:
     saved: list[tuple[str, object]] = []
-
-    toolbar_controller = ToolbarController()
-    toolbar_controller.bind_and_wire(app_state.tool)
+    isolated_state = AppState()
 
     settings_controller = SettingsController()
     monkeypatch.setattr(
-        settings_controller,
+        SettingsController,
         "save_setting",
-        lambda key, value: saved.append((key, value)),
+        lambda self, key, value: saved.append((key, value)),
     )
 
-    settings_controller.wire_display_settings_bindings(app_state)
-    settings_controller.wire_display_settings_bindings(app_state)
+    settings_controller.wire_display_settings_bindings(isolated_state)
+    settings_controller.wire_display_settings_bindings(isolated_state)
 
-    app_state.sam.sam_model = "SAM 3"
+    new_model = "SAM 3" if isolated_state.sam.sam_model != "SAM 3" else "SAM 3 alt"
+    isolated_state.sam.sam_model = new_model
 
-    assert saved.count((settings_module.SettingKeys.sam_model, "SAM 3")) == 1
+    assert saved.count((settings_module.SettingKeys.sam_model, new_model)) == 1

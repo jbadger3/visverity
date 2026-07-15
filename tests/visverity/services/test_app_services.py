@@ -14,6 +14,11 @@ import pytest
 
 from visverity.services import app_services as app_services_module
 from visverity.annotation.annotation_io_controller import AnnotationIOController
+from visverity.dataset import (
+    EmptyWorkspaceDataProvider,
+    EmptyWorkspaceDataWriter,
+    WorkspaceDataView,
+)
 from visverity.services.app_services import AppServices
 from visverity.state.app_state import AppState, app_state
 from visverity.services.settings.settings_controller import SettingsController
@@ -68,3 +73,15 @@ def test_constructor_stores_core_services_and_annotation_io(monkeypatch) -> None
     assert services.sam_manager.parent is window
     assert isinstance(services.settings_controller, SettingsController)
     assert isinstance(services.annotation_io, AnnotationIOController)
+
+
+def test_constructor_initializes_workspace_data_view_seam(monkeypatch) -> None:
+    monkeypatch.setattr(app_services_module, "UndoManager", _FakeUndoManager)
+    monkeypatch.setattr(app_services_module, "SAMManager", _FakeSAMManager)
+
+    services = _new_services()
+
+    assert isinstance(services.workspace_data_view, WorkspaceDataView)
+    assert isinstance(services.workspace_data_view._provider, EmptyWorkspaceDataProvider)
+    assert services.workspace_data_view.count_media() == 0
+    assert isinstance(services.workspace_data_writer, EmptyWorkspaceDataWriter)
