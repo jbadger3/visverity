@@ -49,7 +49,7 @@ class _FakeRuntimeServices:
             self.hide_all_calls += 1
 
         self.job_registry = object()
-        self.workspace_data_view = object()
+        self.workspace_dataset_view = object()
         self.annotation_sync = SimpleNamespace(
             state=SimpleNamespace(last_tool_mode=None),
             set_annotation_visibility=lambda *_args, **_kwargs: None,
@@ -118,14 +118,14 @@ def test_bind_and_wire_marks_controller_as_wired(monkeypatch) -> None:
     assert controller.is_wired is True
 
 
-def test_bind_and_wire_binds_media_list_to_services_workspace_data_view(monkeypatch) -> None:
+def test_bind_and_wire_binds_media_list_to_services_workspace_dataset_view(monkeypatch) -> None:
     controller = _new_controller()
     monkeypatch.setattr(mw_module, "ImportWizard", _FakeImportWizard)
     services = _FakeRuntimeServices()
 
     controller.bind_and_wire(services)
 
-    assert controller.ui.mediaListViewController._workspace_data_view is services.workspace_data_view
+    assert controller.ui.mediaListViewController._workspace_dataset_view is services.workspace_dataset_view
 
 
 def test_bind_and_wire_is_idempotent(monkeypatch) -> None:

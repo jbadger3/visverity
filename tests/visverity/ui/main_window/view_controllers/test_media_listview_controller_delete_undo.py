@@ -5,8 +5,8 @@ from types import SimpleNamespace
 
 from PySide6.QtWidgets import QApplication
 
-from visverity.dataset.project_workspace_data_provider import ProjectWorkspaceDataProvider
-from visverity.dataset.workspace_data_view import WorkspaceDataView
+from visverity.dataset.project_workspace_dataset_provider import ProjectWorkspaceDatasetProvider
+from visverity.dataset.workspace_dataset_view import WorkspaceDatasetView
 from visverity.ui.main_window.view_controllers._shared import IMAGE_PATH_ROLE
 from visverity.ui.main_window.view_controllers.media_listview_controller import MediaListViewController
 
@@ -45,8 +45,8 @@ def test_remove_image_path_removes_selected_row_and_keeps_neighbor_selected() ->
             return self._index
 
     project = _FakeProject()
-    data_view = WorkspaceDataView(provider=ProjectWorkspaceDataProvider(project=project))
-    controller = MediaListViewController(workspace_data_view=data_view)
+    data_view = WorkspaceDatasetView(provider=ProjectWorkspaceDatasetProvider(project=project))
+    controller = MediaListViewController(workspace_dataset_view=data_view)
     controller.set_project(project)
     controller.setCurrentIndex(controller.model().index(1, 0))
 
@@ -94,8 +94,8 @@ def test_restore_image_path_inserts_row_in_asset_id_order() -> None:
             return self._index
 
     project = _FakeProject()
-    data_view = WorkspaceDataView(provider=ProjectWorkspaceDataProvider(project=project))
-    controller = MediaListViewController(workspace_data_view=data_view)
+    data_view = WorkspaceDatasetView(provider=ProjectWorkspaceDatasetProvider(project=project))
+    controller = MediaListViewController(workspace_dataset_view=data_view)
     controller.set_project(project)
 
     inserted = controller.restore_image_path("/tmp/image-b.png")

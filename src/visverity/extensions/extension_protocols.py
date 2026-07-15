@@ -1,8 +1,14 @@
 from __future__ import annotations
 
+from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable, Protocol
+from typing import TYPE_CHECKING, Callable, Protocol
+
+if TYPE_CHECKING:
+    from visverity.dataset.domain import DatasetSlice
+    from visverity.dataset.workspace_dataset_protocols import WorkspaceDatasetProvider, WorkspaceDatasetWriter
+    from visverity.dataset.workspace_dataset_view import WorkspaceDatasetView
 
 
 class UIExtensionAPI(Protocol):
@@ -44,6 +50,16 @@ class ExtensionAppStateAPI(Protocol):
         ...
         
     def subscribe_to_selectedImagePathChanged(self, callback: Callable[[Path], None]) -> None:
+        ...
+
+    def override_workspace_dataset_view(
+        self,
+        *,
+        provider: WorkspaceDatasetProvider | None = None,
+        writer: WorkspaceDatasetWriter | None = None,
+        active_slice: DatasetSlice | None = None,
+    ) -> AbstractContextManager[WorkspaceDatasetView]:
+        """Temporarily override workspace dataset seam state for extension-owned workflows."""
         ...
 
 

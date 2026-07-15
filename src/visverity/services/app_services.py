@@ -4,12 +4,11 @@ from typing import TYPE_CHECKING, Any, Callable, ClassVar
 
 from PySide6.QtWidgets import QMainWindow
 
-from visverity.annotation.annotation_io_controller import AnnotationIOController
 from visverity.dataset import (
-    EmptyWorkspaceDataProvider,
-    EmptyWorkspaceDataWriter,
-    WorkspaceDataView,
-    WorkspaceDataWriter,
+    EmptyWorkspaceDatasetProvider,
+    EmptyWorkspaceDatasetWriter,
+    WorkspaceDatasetView,
+    WorkspaceDatasetWriter,
 )
 from visverity.state.app_state import AppState
 from visverity.projects.recent_projects_controller import RecentProjectsController
@@ -44,11 +43,9 @@ class AppServices:
     _sam_manager: SAMManager | None = None
     _runtime: RuntimeDependencies = RuntimeDependencies()
     _settings_controller: SettingsController = SettingsController()
-    _annotation_sync: AnnotationSyncService = None
-    _annotation_io: AnnotationIOController = None
-    _runtime_jobs: RuntimeJobsService = None
-    _workspace_data_view: WorkspaceDataView | None = None
-    _workspace_data_writer: WorkspaceDataWriter | None = None
+    _annotation_sync: AnnotationSyncService | None = None
+    _runtime_jobs: RuntimeJobsService | None = None
+    _workspace_dataset_writer: WorkspaceDatasetWriter | None = None
     _debug_trace_callback: Callable[[str], None] | None = None
     _project_controller: ProjectController | None = None
 
@@ -86,12 +83,9 @@ class AppServices:
         self._sam_manager = None
         self._runtime = RuntimeDependencies()
         self._settings_controller = SettingsController()
-        self._workspace_data_view = None
-        self._workspace_data_writer = None
+        self._workspace_dataset_writer = None
         self._debug_trace_callback = None
         self._project_controller = None
-
-        self._annotation_io = AnnotationIOController()
 
         self._annotation_sync = AnnotationSyncService(
             parent=self.window,
@@ -99,11 +93,9 @@ class AppServices:
             runtime_cache=self._runtime.cache,
             debug_trace=self.debug_trace,
         )
-        self._workspace_data_writer = EmptyWorkspaceDataWriter()
-        self._workspace_data_view = WorkspaceDataView(
-            provider=EmptyWorkspaceDataProvider(),
-            writer=self._workspace_data_writer,
-        )
+        self._workspace_dataset_writer = EmptyWorkspaceDatasetWriter()
+        self.app_state.workspace_dataset_view.set_provider(EmptyWorkspaceDatasetProvider())
+        self.app_state.workspace_dataset_view.set_writer(self._workspace_dataset_writer)
         self._undo_manager = undo_manager or UndoManager()
         self._sam_manager = sam_manager or SAMManager(
             self.app_state,
@@ -143,35 +135,29 @@ class AppServices:
 
     @property
     def ui_state(self) -> UIRuntimeState:
-        return self._annotation_sync.state
+        return self.annotation_sync.state
 
     @property
     def annotation_sync(self) -> AnnotationSyncService:
-        return self._annotation_sync
+        annotation_sync = self._annotation_sync
+        if annotation_sync is None:
+            raise RuntimeError("Annotation sync service is not initialized")
+        return annotation_sync
 
     @property
-    def annotation_io(self) -> AnnotationIOController:
-        return self._annotation_io
+    def workspace_dataset_view(self) -> WorkspaceDatasetView:
+        return self.app_state.workspace_dataset_view
 
     @property
-    def workspace_data_view(self) -> WorkspaceDataView:
-        data_view = self._workspace_data_view
-        if data_view is None:
-            raise RuntimeError("Workspace data view is not initialized")
-        return data_view
-
-    @property
-    def workspace_data_writer(self) -> WorkspaceDataWriter:
-        data_writer = self._workspace_data_writer
+    def workspace_dataset_writer(self) -> WorkspaceDatasetWriter:
+        data_writer = self._workspace_dataset_writer
         if data_writer is None:
             raise RuntimeError("Workspace data writer is not initialized")
         return data_writer
 
-    def set_workspace_data_writer(self, writer: WorkspaceDataWriter) -> None:
-        self._workspace_data_writer = writer
-        data_view = self._workspace_data_view
-        if data_view is not None:
-            data_view.set_writer(writer)
+    def set_workspace_dataset_writer(self, writer: WorkspaceDatasetWriter) -> None:
+        self._workspace_dataset_writer = writer
+        self.app_state.workspace_dataset_view.set_writer(writer)
 
     @property
     def runtime(self) -> RuntimeDependencies:
@@ -199,13 +185,16 @@ class AppServices:
         self.runtime.sam_controller_loading = bool(loading)
 
     def cancel_tracked_runners(self) -> None:
-        self._runtime_jobs.cancel_tracked_runners()
+        runtime_jobs = self._runtime_jobs
+        if runtime_jobs is None:
+            raise RuntimeError("Runtime jobs service is not initialized")
+        runtime_jobs.cancel_tracked_runners()
 
     def show_all_annotations(self) -> None:
-        self._annotation_sync.set_all_annotations_visibility(True)
+        self.annotation_sync.set_all_annotations_visibility(True)
 
     def hide_all_annotations(self) -> None:
-        self._annotation_sync.set_all_annotations_visibility(False)
+        self.annotation_sync.set_all_annotations_visibility(False)
 
     @property
     def project_controller(self) -> ProjectController:

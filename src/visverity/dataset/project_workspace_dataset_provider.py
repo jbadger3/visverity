@@ -13,7 +13,7 @@ from visverity.projects.project import Project
 from visverity.projects.project_index import AssetRecord, VALID_STATUSES
 
 
-class ProjectWorkspaceDataProvider:
+class ProjectWorkspaceDatasetProvider:
     """Concrete workspace data provider backed by ProjectIndex and annotation IO."""
 
     def __init__(

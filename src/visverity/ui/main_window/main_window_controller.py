@@ -292,7 +292,7 @@ class MainWindowController(QMainWindow):
 
     def bind_and_wire(self, services: AppServices) -> None:
         self._services = services
-        self.ui.mediaListViewController.set_workspace_data_view(services.workspace_data_view)
+        self.ui.mediaListViewController.set_workspace_dataset_view(services.workspace_dataset_view)
         self._category_controller.set_services(services)
         self._import_wizard = ImportWizard(
             window=self,

@@ -29,14 +29,14 @@ class MediaListViewController(QListView):
         self,
         parent: QWidget | None = None,
         page_size: int = IMAGE_LIST_PAGE_SIZE,
-        workspace_data_view: Any | None = None,
+        workspace_dataset_view: Any | None = None,
     ) -> None:
         super().__init__(parent)
     
         self._page_size = page_size
         self._model = QStandardItemModel(self)
         self._project: Project | None = None
-        self._workspace_data_view = workspace_data_view or self._create_workspace_data_view()
+        self._workspace_dataset_view = workspace_dataset_view or self._create_workspace_dataset_view()
         self._offset = 0
         self._is_loading = False
         self._has_more = True
@@ -69,10 +69,10 @@ class MediaListViewController(QListView):
         self.setCurrentIndex(QModelIndex())
         self._model.clear()
 
-    def set_workspace_data_view(self, workspace_data_view: Any) -> None:
-        if workspace_data_view is self._workspace_data_view:
+    def set_workspace_dataset_view(self, workspace_dataset_view: Any) -> None:
+        if workspace_dataset_view is self._workspace_dataset_view:
             return
-        self._workspace_data_view = workspace_data_view
+        self._workspace_dataset_view = workspace_dataset_view
 
         # If a project is already active, reload rows from the newly bound seam.
         if self._project is not None:
@@ -101,7 +101,7 @@ class MediaListViewController(QListView):
             return
 
         self._is_loading = True
-        media_items = self._workspace_data_view.get_media_page(
+        media_items = self._workspace_dataset_view.get_media_page(
             limit=self._page_size,
             offset=self._offset,
         )
@@ -237,15 +237,15 @@ class MediaListViewController(QListView):
         item.setData(media_item.media_id, ASSET_ID_ROLE)
         return item
 
-    def _create_workspace_data_view(self) -> Any:
-        module = importlib.import_module("visverity.dataset.workspace_data_view")
-        view_cls = getattr(module, "WorkspaceDataView")
+    def _create_workspace_dataset_view(self) -> Any:
+        module = importlib.import_module("visverity.dataset.workspace_dataset_view")
+        view_cls = getattr(module, "WorkspaceDatasetView")
         return view_cls(provider=self._new_empty_provider(), parent=self)
 
     @staticmethod
     def _new_empty_provider() -> Any:
-        module = importlib.import_module("visverity.dataset.empty_workspace_data_provider")
-        provider_cls = getattr(module, "EmptyWorkspaceDataProvider")
+        module = importlib.import_module("visverity.dataset.empty_workspace_dataset_provider")
+        provider_cls = getattr(module, "EmptyWorkspaceDatasetProvider")
         return provider_cls()
 
     def _find_asset_for_path(self, path_value: str) -> AssetRecord | None:

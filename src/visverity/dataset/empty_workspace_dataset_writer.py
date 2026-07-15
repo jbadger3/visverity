@@ -2,10 +2,10 @@ from __future__ import annotations
 
 from typing import Any
 
-from visverity.dataset.workspace_data_protocols import WorkspaceWriteResult
+from visverity.dataset.workspace_dataset_protocols import WorkspaceDatasetWriteResult
 
 
-class EmptyWorkspaceDataWriter:
+class EmptyWorkspaceDatasetWriter:
     """Safe no-project writer that rejects all write attempts."""
 
     def replace_annotations(
@@ -14,9 +14,9 @@ class EmptyWorkspaceDataWriter:
         media_id: int,
         annotations: list[dict[str, Any]],
         reason: str,
-    ) -> WorkspaceWriteResult:
+    ) -> WorkspaceDatasetWriteResult:
         del media_id, annotations, reason
-        return WorkspaceWriteResult(ok=False, error="No active project")
+        return WorkspaceDatasetWriteResult(ok=False, error="No active project")
 
     def update_annotation(
         self,
@@ -24,9 +24,9 @@ class EmptyWorkspaceDataWriter:
         media_id: int,
         annotation_key: str,
         patch: dict[str, Any],
-    ) -> WorkspaceWriteResult:
+    ) -> WorkspaceDatasetWriteResult:
         del media_id, annotation_key, patch
-        return WorkspaceWriteResult(ok=False, error="No active project")
+        return WorkspaceDatasetWriteResult(ok=False, error="No active project")
 
     def delete_annotations(
         self,
@@ -34,6 +34,6 @@ class EmptyWorkspaceDataWriter:
         media_id: int,
         annotation_keys: list[str],
         reason: str,
-    ) -> WorkspaceWriteResult:
+    ) -> WorkspaceDatasetWriteResult:
         del media_id, annotation_keys, reason
-        return WorkspaceWriteResult(ok=False, error="No active project")
+        return WorkspaceDatasetWriteResult(ok=False, error="No active project")

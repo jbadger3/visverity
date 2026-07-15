@@ -2,7 +2,6 @@
 
 These tests cover the current public responsibilities of AppServices:
 - core dependency construction
-- annotation IO exposure
 """
 
 from __future__ import annotations
@@ -13,11 +12,10 @@ from typing import Any
 import pytest
 
 from visverity.services import app_services as app_services_module
-from visverity.annotation.annotation_io_controller import AnnotationIOController
 from visverity.dataset import (
-    EmptyWorkspaceDataProvider,
-    EmptyWorkspaceDataWriter,
-    WorkspaceDataView,
+    EmptyWorkspaceDatasetProvider,
+    EmptyWorkspaceDatasetWriter,
+    WorkspaceDatasetView,
 )
 from visverity.services.app_services import AppServices
 from visverity.state.app_state import AppState, app_state
@@ -60,7 +58,7 @@ def _new_services(window: Any | None = None, state: AppState | None = None) -> A
     )
 
 
-def test_constructor_stores_core_services_and_annotation_io(monkeypatch) -> None:
+def test_constructor_stores_core_services(monkeypatch) -> None:
     window = _FakeWindow()
     monkeypatch.setattr(app_services_module, "UndoManager", _FakeUndoManager)
     monkeypatch.setattr(app_services_module, "SAMManager", _FakeSAMManager)
@@ -72,16 +70,15 @@ def test_constructor_stores_core_services_and_annotation_io(monkeypatch) -> None
     assert isinstance(services.sam_manager, _FakeSAMManager)
     assert services.sam_manager.parent is window
     assert isinstance(services.settings_controller, SettingsController)
-    assert isinstance(services.annotation_io, AnnotationIOController)
 
 
-def test_constructor_initializes_workspace_data_view_seam(monkeypatch) -> None:
+def test_constructor_initializes_workspace_dataset_view_seam(monkeypatch) -> None:
     monkeypatch.setattr(app_services_module, "UndoManager", _FakeUndoManager)
     monkeypatch.setattr(app_services_module, "SAMManager", _FakeSAMManager)
 
     services = _new_services()
 
-    assert isinstance(services.workspace_data_view, WorkspaceDataView)
-    assert isinstance(services.workspace_data_view._provider, EmptyWorkspaceDataProvider)
-    assert services.workspace_data_view.count_media() == 0
-    assert isinstance(services.workspace_data_writer, EmptyWorkspaceDataWriter)
+    assert isinstance(services.workspace_dataset_view, WorkspaceDatasetView)
+    assert isinstance(services.workspace_dataset_view._provider, EmptyWorkspaceDatasetProvider)
+    assert services.workspace_dataset_view.count_media() == 0
+    assert isinstance(services.workspace_dataset_writer, EmptyWorkspaceDatasetWriter)

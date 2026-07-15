@@ -4,8 +4,8 @@ import json
 from pathlib import Path
 
 from visverity.dataset.domain import DatasetSlice
-from visverity.dataset.project_workspace_data_provider import ProjectWorkspaceDataProvider
-from visverity.dataset.workspace_data_protocols import WorkspaceDataProvider
+from visverity.dataset.project_workspace_dataset_provider import ProjectWorkspaceDatasetProvider
+from visverity.dataset.workspace_dataset_protocols import WorkspaceDatasetProvider
 from visverity.projects.project import Project
 from visverity.projects.project_index import AssetRecord
 
@@ -55,10 +55,10 @@ def _seed_asset(
     return asset_id
 
 
-def test_project_workspace_data_provider_matches_protocol(tmp_path: Path) -> None:
+def test_project_workspace_dataset_provider_matches_protocol(tmp_path: Path) -> None:
     project = _create_project(tmp_path)
 
-    provider: WorkspaceDataProvider = ProjectWorkspaceDataProvider(project=project)
+    provider: WorkspaceDatasetProvider = ProjectWorkspaceDatasetProvider(project=project)
 
     assert provider.count_media(active_slice=DatasetSlice.mirror_all()) == 0
 
@@ -84,7 +84,7 @@ def test_get_media_page_and_count_media_use_project_index(tmp_path: Path) -> Non
         annotations=[{"id": 2}],
     )
 
-    provider = ProjectWorkspaceDataProvider(project=project)
+    provider = ProjectWorkspaceDatasetProvider(project=project)
 
     page = provider.get_media_page(limit=10, offset=0, active_slice=DatasetSlice.mirror_all())
 
@@ -114,7 +114,7 @@ def test_id_subset_slice_preserves_requested_order(tmp_path: Path) -> None:
         annotations=[],
     )
 
-    provider = ProjectWorkspaceDataProvider(project=project)
+    provider = ProjectWorkspaceDatasetProvider(project=project)
     active_slice = DatasetSlice.id_subset([second_id, first_id])
 
     page = provider.get_media_page(limit=10, offset=0, active_slice=active_slice)
@@ -143,7 +143,7 @@ def test_predicate_status_slice_filters_rows(tmp_path: Path) -> None:
         annotations=[{"id": 3}],
     )
 
-    provider = ProjectWorkspaceDataProvider(project=project)
+    provider = ProjectWorkspaceDatasetProvider(project=project)
 
     page = provider.get_media_page(
         limit=10,
@@ -168,7 +168,7 @@ def test_resolve_media_by_id_and_path(tmp_path: Path) -> None:
         annotations=[],
     )
 
-    provider = ProjectWorkspaceDataProvider(project=project)
+    provider = ProjectWorkspaceDatasetProvider(project=project)
 
     resolved_by_id = provider.resolve_media(media_id=asset_id)
     resolved_by_path = provider.resolve_media(media_path=source_path)
@@ -192,7 +192,7 @@ def test_load_annotations_snapshot_returns_expected_payload(tmp_path: Path) -> N
         annotations=[{"id": 7, "category_id": 9}],
     )
 
-    provider = ProjectWorkspaceDataProvider(project=project)
+    provider = ProjectWorkspaceDatasetProvider(project=project)
 
     snapshot = provider.load_annotations_snapshot(media_id=asset_id)
 
@@ -232,7 +232,7 @@ def test_count_media_mirror_all_uses_total_assets_not_list_scan() -> None:
 
     index = _IndexStub()
     project = _ProjectStub(index)
-    provider = ProjectWorkspaceDataProvider(project=project)  # type: ignore[arg-type]
+    provider = ProjectWorkspaceDatasetProvider(project=project)  # type: ignore[arg-type]
 
     count = provider.count_media(active_slice=DatasetSlice.mirror_all())
 
@@ -272,7 +272,7 @@ def test_count_media_status_predicate_uses_counts_by_status() -> None:
 
     index = _IndexStub()
     project = _ProjectStub(index)
-    provider = ProjectWorkspaceDataProvider(project=project)  # type: ignore[arg-type]
+    provider = ProjectWorkspaceDatasetProvider(project=project)  # type: ignore[arg-type]
 
     count = provider.count_media(active_slice=DatasetSlice.predicate("status:review"))
 
@@ -316,7 +316,7 @@ def test_get_media_page_uses_batched_annotation_state_lookup() -> None:
             return self._index
 
     index = _IndexStub()
-    provider = ProjectWorkspaceDataProvider(project=_ProjectStub(index))  # type: ignore[arg-type]
+    provider = ProjectWorkspaceDatasetProvider(project=_ProjectStub(index))  # type: ignore[arg-type]
 
     page = provider.get_media_page(limit=10, offset=0, active_slice=DatasetSlice.mirror_all())
 
@@ -349,7 +349,7 @@ def test_get_media_page_status_slice_uses_status_hint_without_state_lookup() -> 
         def get_index(self) -> _IndexStub:
             return self._index
 
-    provider = ProjectWorkspaceDataProvider(project=_ProjectStub(_IndexStub()))  # type: ignore[arg-type]
+    provider = ProjectWorkspaceDatasetProvider(project=_ProjectStub(_IndexStub()))  # type: ignore[arg-type]
 
     page = provider.get_media_page(
         limit=10,

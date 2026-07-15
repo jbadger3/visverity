@@ -9,10 +9,10 @@ from visverity.dataset.domain import (
     DatasetMediaItem,
     DatasetSlice,
 )
-from visverity.dataset.workspace_data_protocols import (
-    WorkspaceDataProvider,
-    WorkspaceDataWriter,
-    WorkspaceWriteResult,
+from visverity.dataset.workspace_dataset_protocols import (
+    WorkspaceDatasetProvider,
+    WorkspaceDatasetWriter,
+    WorkspaceDatasetWriteResult,
 )
 
 
@@ -76,9 +76,9 @@ class _CommandGatewayStub:
         media_id: int,
         annotations: list[dict[str, Any]],
         reason: str,
-    ) -> WorkspaceWriteResult:
+    ) -> WorkspaceDatasetWriteResult:
         del media_id, annotations, reason
-        return WorkspaceWriteResult(ok=True)
+        return WorkspaceDatasetWriteResult(ok=True)
 
     def update_annotation(
         self,
@@ -86,9 +86,9 @@ class _CommandGatewayStub:
         media_id: int,
         annotation_key: str,
         patch: dict[str, Any],
-    ) -> WorkspaceWriteResult:
+    ) -> WorkspaceDatasetWriteResult:
         del media_id, annotation_key, patch
-        return WorkspaceWriteResult(ok=True)
+        return WorkspaceDatasetWriteResult(ok=True)
 
     def delete_annotations(
         self,
@@ -96,13 +96,13 @@ class _CommandGatewayStub:
         media_id: int,
         annotation_keys: list[str],
         reason: str,
-    ) -> WorkspaceWriteResult:
+    ) -> WorkspaceDatasetWriteResult:
         del media_id, annotation_keys, reason
-        return WorkspaceWriteResult(ok=True)
+        return WorkspaceDatasetWriteResult(ok=True)
 
 
 def test_provider_stub_matches_protocol_contract() -> None:
-    provider: WorkspaceDataProvider = _ProviderStub()
+    provider: WorkspaceDatasetProvider = _ProviderStub()
 
     page = provider.get_media_page(limit=50, offset=0, active_slice=DatasetSlice.mirror_all())
     assert len(page) == 1
@@ -116,7 +116,7 @@ def test_provider_stub_matches_protocol_contract() -> None:
 
 
 def test_data_writer_stub_matches_protocol_contract() -> None:
-    gateway: WorkspaceDataWriter = _CommandGatewayStub()
+    gateway: WorkspaceDatasetWriter = _CommandGatewayStub()
 
     assert gateway.replace_annotations(media_id=1, annotations=[{"id": 1}], reason="test").ok is True
     assert gateway.update_annotation(media_id=1, annotation_key="annotation:1", patch={"x": 1}).ok is True

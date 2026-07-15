@@ -6,7 +6,7 @@ from visverity.annotation.annotation_io_controller import ImageLoadResult
 from visverity.dataset.domain import DatasetAnnotationsSnapshot, DatasetMediaItem, DatasetSlice
 
 
-class EmptyWorkspaceDataProvider:
+class EmptyWorkspaceDatasetProvider:
     """Safe no-project provider used when no workspace project is active."""
 
     def get_media_page(

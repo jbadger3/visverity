@@ -97,7 +97,7 @@ class _FakeProject:
         return self._index
 
 
-class _FakeWorkspaceDataView:
+class _FakeWorkspaceDatasetView:
     def __init__(self) -> None:
         self.provider_swap_calls = 0
 
@@ -138,9 +138,9 @@ def _build_services() -> tuple[Any, _FakeWindow, AppState, Any, Any, Any]:
         provider_swaps=0,
         writer_swaps=0,
     )
-    workspace_data_view = _FakeWorkspaceDataView()
+    workspace_dataset_view = _FakeWorkspaceDatasetView()
 
-    def _set_workspace_data_writer(_writer: object) -> None:
+    def _set_workspace_dataset_writer(_writer: object) -> None:
         trace.writer_swaps += 1
 
     services = SimpleNamespace(
@@ -157,9 +157,8 @@ def _build_services() -> tuple[Any, _FakeWindow, AppState, Any, Any, Any]:
         media_listview_controller=lambda: media_controller,
         refresh_category_hotkeys=lambda: setattr(trace, "hotkeys_refreshes", trace.hotkeys_refreshes + 1),
         undo_manager=SimpleNamespace(clear=lambda: setattr(trace, "undo_clears", trace.undo_clears + 1)),
-        workspace_data_view=workspace_data_view,
-        set_workspace_data_writer=_set_workspace_data_writer,
-        annotation_io=object(),
+        workspace_dataset_view=workspace_dataset_view,
+        set_workspace_dataset_writer=_set_workspace_dataset_writer,
         job_registry=object(),
     )
     return services, window, app_state, media_controller, annotations_controller, trace
@@ -185,7 +184,7 @@ def test_set_active_project_updates_state_and_ui() -> None:
     assert app_state.project.annotation_visibility == {}
     assert app_state.project.is_dirty is False
     assert trace.cache_clears == 1
-    assert services.workspace_data_view.provider_swap_calls == 1
+    assert services.workspace_dataset_view.provider_swap_calls == 1
     assert trace.writer_swaps == 1
     assert window.title == "VisVerity - Demo"
     assert "Opened project" in window.statusBar().messages[0][0]
@@ -203,7 +202,7 @@ def test_close_active_project_clears_state_and_controllers() -> None:
     assert app_state.selection.selected_image_path is None
     assert app_state.project.is_dirty is False
     assert trace.undo_clears == 1
-    assert services.workspace_data_view.provider_swap_calls == 1
+    assert services.workspace_dataset_view.provider_swap_calls == 1
     assert trace.writer_swaps == 1
     assert window.title == "VisVerity"
     assert "Closed project" in window.statusBar().messages[0][0]

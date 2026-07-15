@@ -5,10 +5,11 @@ from pathlib import Path
 from PySide6.QtWidgets import QDialog, QFileDialog, QMenu, QMessageBox
 from PySide6.QtCore import QObject, Signal
 
-from visverity.dataset.empty_workspace_data_provider import EmptyWorkspaceDataProvider
-from visverity.dataset.empty_workspace_data_writer import EmptyWorkspaceDataWriter
-from visverity.dataset.project_workspace_data_provider import ProjectWorkspaceDataProvider
-from visverity.dataset.project_workspace_data_writer import ProjectWorkspaceDataWriter
+from visverity.annotation.annotation_io_controller import AnnotationIOController
+from visverity.dataset.empty_workspace_dataset_provider import EmptyWorkspaceDatasetProvider
+from visverity.dataset.empty_workspace_dataset_writer import EmptyWorkspaceDatasetWriter
+from visverity.dataset.project_workspace_dataset_provider import ProjectWorkspaceDatasetProvider
+from visverity.dataset.project_workspace_dataset_writer import ProjectWorkspaceDatasetWriter
 from visverity.services.app_services import AppServices
 from visverity.projects.project import Project
 from visverity.projects.recent_projects_controller import RecentProjectsController
@@ -32,16 +33,17 @@ class ProjectController(QObject):
         services = self._services
         window = services.window
         app_state = services.app_state
-        services.workspace_data_view.set_provider(
-            ProjectWorkspaceDataProvider(
+        annotation_io = AnnotationIOController()
+        services.workspace_dataset_view.set_provider(
+            ProjectWorkspaceDatasetProvider(
                 project=project,
-                annotation_io=services.annotation_io,
+                annotation_io=annotation_io,
             )
         )
-        services.set_workspace_data_writer(
-            ProjectWorkspaceDataWriter(
+        services.set_workspace_dataset_writer(
+            ProjectWorkspaceDatasetWriter(
                 project=project,
-                annotation_io=services.annotation_io,
+                annotation_io=annotation_io,
             )
         )
         app_state.project.current_project = project
@@ -184,8 +186,8 @@ class ProjectController(QObject):
             return
 
         closed_project_path = project.path
-        services.workspace_data_view.set_provider(EmptyWorkspaceDataProvider())
-        services.set_workspace_data_writer(EmptyWorkspaceDataWriter())
+        services.workspace_dataset_view.set_provider(EmptyWorkspaceDatasetProvider())
+        services.set_workspace_dataset_writer(EmptyWorkspaceDatasetWriter())
         app_state.project.current_project = None
 
         # Clearing selection drives image/sam cleanup through state signal orchestration.

@@ -6,28 +6,28 @@ from .domain import (
     DatasetSlice,
     DatasetSliceKind,
 )
-from .empty_workspace_data_provider import EmptyWorkspaceDataProvider
-from .empty_workspace_data_writer import EmptyWorkspaceDataWriter
-from .project_workspace_data_provider import ProjectWorkspaceDataProvider
-from .project_workspace_data_writer import ProjectWorkspaceDataWriter
-from .workspace_data_protocols import (
-    WorkspaceDataProvider,
-    WorkspaceDataWriter,
-    WorkspaceWriteResult,
+from visverity.dataset.empty_workspace_dataset_provider import EmptyWorkspaceDatasetProvider
+from visverity.dataset.empty_workspace_dataset_writer import EmptyWorkspaceDatasetWriter
+from visverity.dataset.project_workspace_dataset_provider import ProjectWorkspaceDatasetProvider
+from visverity.dataset.project_workspace_dataset_writer import ProjectWorkspaceDatasetWriter
+from visverity.dataset.workspace_dataset_protocols import (
+    WorkspaceDatasetProvider,
+    WorkspaceDatasetWriter,
+    WorkspaceDatasetWriteResult,
 )
-from .workspace_data_view import WorkspaceDataView
+from visverity.dataset.workspace_dataset_view import WorkspaceDatasetView
 
 __all__ = [
     "DatasetAnnotationsSnapshot",
     "DatasetMediaItem",
     "DatasetSlice",
     "DatasetSliceKind",
-    "EmptyWorkspaceDataProvider",
-    "EmptyWorkspaceDataWriter",
-    "ProjectWorkspaceDataProvider",
-    "ProjectWorkspaceDataWriter",
-    "WorkspaceDataProvider",
-    "WorkspaceDataView",
-    "WorkspaceDataWriter",
-    "WorkspaceWriteResult",
+    "EmptyWorkspaceDatasetProvider",
+    "EmptyWorkspaceDatasetWriter",
+    "ProjectWorkspaceDatasetProvider",
+    "ProjectWorkspaceDatasetWriter",
+    "WorkspaceDatasetProvider",
+    "WorkspaceDatasetView",
+    "WorkspaceDatasetWriter",
+    "WorkspaceDatasetWriteResult",
 ]

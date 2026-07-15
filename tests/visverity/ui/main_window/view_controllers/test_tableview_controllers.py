@@ -7,8 +7,8 @@ from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import QAbstractItemView
 
-from visverity.dataset.project_workspace_data_provider import ProjectWorkspaceDataProvider
-from visverity.dataset.workspace_data_view import WorkspaceDataView
+from visverity.dataset.project_workspace_dataset_provider import ProjectWorkspaceDatasetProvider
+from visverity.dataset.workspace_dataset_view import WorkspaceDatasetView
 import visverity.ui.main_window.view_controllers.category_tableview_controller as category_controller_module
 from visverity.state.app_state import app_state
 from visverity.ui.main_window.view_controllers.annotation_tableview_controller import AnnotationTableViewController
@@ -54,9 +54,9 @@ def test_media_listview_controller_sets_project_and_updates_selection_state() ->
             return self._index
 
     project = _FakeProject()
-    data_view = WorkspaceDataView(provider=ProjectWorkspaceDataProvider(project=project))
+    data_view = WorkspaceDatasetView(provider=ProjectWorkspaceDatasetProvider(project=project))
     app_state.selection.selected_image_path = None
-    controller = MediaListViewController(workspace_data_view=data_view)
+    controller = MediaListViewController(workspace_dataset_view=data_view)
     controller.selectedImageChanged.connect(
         lambda path: setattr(app_state.selection, "selected_image_path", path)
     )

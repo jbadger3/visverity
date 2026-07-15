@@ -6,12 +6,12 @@ from types import SimpleNamespace
 from typing import Any
 
 from visverity.dataset import (
-    EmptyWorkspaceDataProvider,
-    EmptyWorkspaceDataWriter,
-    WorkspaceDataView,
+    EmptyWorkspaceDatasetProvider,
+    EmptyWorkspaceDatasetWriter,
+    WorkspaceDatasetView,
 )
-from visverity.dataset.project_workspace_data_provider import ProjectWorkspaceDataProvider
-from visverity.dataset.project_workspace_data_writer import ProjectWorkspaceDataWriter
+from visverity.dataset.project_workspace_dataset_provider import ProjectWorkspaceDatasetProvider
+from visverity.dataset.project_workspace_dataset_writer import ProjectWorkspaceDatasetWriter
 from visverity.projects.project_controller import ProjectController
 from visverity.state.app_state import AppState
 
@@ -90,12 +90,11 @@ class _FakeServices:
         self.app_state = state
         self.trace = _Trace()
         self.recent_projects = SimpleNamespace()
-        self.annotation_io = object()
-        self.workspace_data_view = WorkspaceDataView(
-            provider=EmptyWorkspaceDataProvider(),
-            writer=EmptyWorkspaceDataWriter(),
+        self.workspace_dataset_view = WorkspaceDatasetView(
+            provider=EmptyWorkspaceDatasetProvider(),
+            writer=EmptyWorkspaceDatasetWriter(),
         )
-        self.workspace_data_writer: Any = EmptyWorkspaceDataWriter()
+        self.workspace_dataset_writer: Any = EmptyWorkspaceDatasetWriter()
         self.annotation_sync = SimpleNamespace(
             clear_annotation_render_cache=self._clear_annotation_cache,
         )
@@ -104,9 +103,9 @@ class _FakeServices:
     def _clear_annotation_cache(self) -> None:
         self.trace.cache_clears += 1
 
-    def set_workspace_data_writer(self, writer: Any) -> None:
-        self.workspace_data_writer = writer
-        self.workspace_data_view.set_writer(writer)
+    def set_workspace_dataset_writer(self, writer: Any) -> None:
+        self.workspace_dataset_writer = writer
+        self.workspace_dataset_view.set_writer(writer)
 
 
 def _build_isolated_state() -> AppState:
@@ -143,12 +142,12 @@ def test_open_project_activates_project_provider_writer_and_resets_selection_sta
 
     controller.set_active_project(project)  # type: ignore[arg-type]
 
-    provider = getattr(services.workspace_data_view, "_provider")
-    writer = getattr(services.workspace_data_view, "_writer")
+    provider = getattr(services.workspace_dataset_view, "_provider")
+    writer = getattr(services.workspace_dataset_view, "_writer")
 
-    assert isinstance(provider, ProjectWorkspaceDataProvider)
-    assert isinstance(writer, ProjectWorkspaceDataWriter)
-    assert services.workspace_data_writer is writer
+    assert isinstance(provider, ProjectWorkspaceDatasetProvider)
+    assert isinstance(writer, ProjectWorkspaceDatasetWriter)
+    assert services.workspace_dataset_writer is writer
     assert state.project.current_project is project
     assert state.selection.selected_image_path is None
     assert state.project.selected_annotation_path is None
@@ -180,12 +179,12 @@ def test_close_project_restores_empty_provider_writer_and_clears_selected_media_
 
     controller.close_active_project()
 
-    provider = getattr(services.workspace_data_view, "_provider")
-    writer = getattr(services.workspace_data_view, "_writer")
+    provider = getattr(services.workspace_dataset_view, "_provider")
+    writer = getattr(services.workspace_dataset_view, "_writer")
 
-    assert isinstance(provider, EmptyWorkspaceDataProvider)
-    assert isinstance(writer, EmptyWorkspaceDataWriter)
-    assert services.workspace_data_writer is writer
+    assert isinstance(provider, EmptyWorkspaceDatasetProvider)
+    assert isinstance(writer, EmptyWorkspaceDatasetWriter)
+    assert services.workspace_dataset_writer is writer
     assert state.project.current_project is None
     assert state.selection.selected_image_path is None
     assert state.project.selected_annotation_path is None

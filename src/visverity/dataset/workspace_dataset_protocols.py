@@ -12,7 +12,7 @@ from visverity.dataset.domain import (
 )
 
 
-class WorkspaceDataProvider(Protocol):
+class WorkspaceDatasetProvider(Protocol):
     """Read-only provider contract for workspace dataset access."""
 
     def get_media_page(
@@ -53,14 +53,14 @@ class WorkspaceDataProvider(Protocol):
 
 
 @dataclass(frozen=True, slots=True)
-class WorkspaceWriteResult:
+class WorkspaceDatasetWriteResult:
     """Explicit write outcome used by UI callers for user-facing error handling."""
 
     ok: bool
     error: str | None = None
 
 
-class WorkspaceDataWriter(Protocol):
+class WorkspaceDatasetWriter(Protocol):
     """Validated write contract reserved for later phases."""
 
     def replace_annotations(
@@ -69,7 +69,7 @@ class WorkspaceDataWriter(Protocol):
         media_id: int,
         annotations: list[dict[str, Any]],
         reason: str,
-    ) -> WorkspaceWriteResult:
+    ) -> WorkspaceDatasetWriteResult:
         """Replace all annotations for a media item in one validated command."""
         ...
 
@@ -79,7 +79,7 @@ class WorkspaceDataWriter(Protocol):
         media_id: int,
         annotation_key: str,
         patch: dict[str, Any],
-    ) -> WorkspaceWriteResult:
+    ) -> WorkspaceDatasetWriteResult:
         """Apply a validated partial update to a single annotation."""
         ...
 
@@ -89,6 +89,6 @@ class WorkspaceDataWriter(Protocol):
         media_id: int,
         annotation_keys: list[str],
         reason: str,
-    ) -> WorkspaceWriteResult:
+    ) -> WorkspaceDatasetWriteResult:
         """Delete one or more annotations for a media item by annotation keys."""
         ...

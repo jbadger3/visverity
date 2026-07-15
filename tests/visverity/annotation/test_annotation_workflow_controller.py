@@ -199,7 +199,7 @@ class _FakeSAMManager:
 
 
 @dataclass
-class _FakeWorkspaceDataView:
+class _FakeWorkspaceDatasetView:
     media_load_result_by_path: dict[Path | None, Any] = field(default_factory=dict)
     resolved_media_by_path: dict[Path, Any] = field(default_factory=dict)
     snapshot_by_media_id: dict[int, Any] = field(default_factory=dict)
@@ -295,7 +295,7 @@ class _FakeServices:
     annotation_sync: _FakeAnnotationSyncService
     sam_manager: _FakeSAMManager
     annotation_io: Any
-    workspace_data_view: _FakeWorkspaceDataView
+    workspace_dataset_view: _FakeWorkspaceDatasetView
 
 
 class _FakeCategoriesListController:
@@ -330,7 +330,7 @@ def _build_controller(
     categories_selected_id: int | None = 1,
     selected_keys: list[Any] | None = None,
     window: _FakeWindow | None = None,
-    workspace_data_view: _FakeWorkspaceDataView | None = None,
+    workspace_dataset_view: _FakeWorkspaceDatasetView | None = None,
     view_controller: Any | None = None,
 ) -> tuple[
     AnnotationWorkflowController,
@@ -351,7 +351,7 @@ def _build_controller(
         annotation_sync=_FakeAnnotationSyncService(annotation_cache=annotation_cache),
         sam_manager=_FakeSAMManager(runtime),
         annotation_io=object(),
-        workspace_data_view=workspace_data_view or _FakeWorkspaceDataView(),
+        workspace_dataset_view=workspace_dataset_view or _FakeWorkspaceDatasetView(),
     )
 
     target_window = window or _FakeWindow()
@@ -674,7 +674,7 @@ def test_render_selected_image_sets_loaded_pixmap() -> None:
     annotation_view = _FakeAnnotationView()
     window = _FakeWindow(annotation_view=annotation_view)
     view_controller = _FakeAnnotationViewController(annotation_view)
-    workspace_data_view = _FakeWorkspaceDataView(
+    workspace_dataset_view = _FakeWorkspaceDatasetView(
         media_load_result_by_path={
             Path("/tmp/example.png"): SimpleNamespace(
                 image_path=Path("/tmp/example.png"),
@@ -686,14 +686,14 @@ def test_render_selected_image_sets_loaded_pixmap() -> None:
     controller, _ = _build_controller(
         app_state,
         window=window,
-        workspace_data_view=workspace_data_view,
+        workspace_dataset_view=workspace_dataset_view,
         view_controller=view_controller,
     )
 
     image_path = Path("/tmp/example.png")
     controller.render_selected_image(image_path)
 
-    assert workspace_data_view.load_media_calls == [(None, image_path)]
+    assert workspace_dataset_view.load_media_calls == [(None, image_path)]
     assert annotation_view.images == ["pixmap-1"]
     assert annotation_view.cleared == 0
     assert window.status_messages == []
@@ -703,7 +703,7 @@ def test_render_selected_image_clears_view_and_shows_load_error() -> None:
     annotation_view = _FakeAnnotationView()
     window = _FakeWindow(annotation_view=annotation_view)
     view_controller = _FakeAnnotationViewController(annotation_view)
-    workspace_data_view = _FakeWorkspaceDataView(
+    workspace_dataset_view = _FakeWorkspaceDatasetView(
         media_load_result_by_path={
             Path("/tmp/broken.png"): SimpleNamespace(
                 image_path=Path("/tmp/broken.png"),
@@ -715,7 +715,7 @@ def test_render_selected_image_clears_view_and_shows_load_error() -> None:
     controller, _ = _build_controller(
         app_state,
         window=window,
-        workspace_data_view=workspace_data_view,
+        workspace_dataset_view=workspace_dataset_view,
         view_controller=view_controller,
     )
 
@@ -730,7 +730,7 @@ def test_render_selected_image_clears_view_for_none_selection() -> None:
     annotation_view = _FakeAnnotationView()
     window = _FakeWindow(annotation_view=annotation_view)
     view_controller = _FakeAnnotationViewController(annotation_view)
-    workspace_data_view = _FakeWorkspaceDataView(
+    workspace_dataset_view = _FakeWorkspaceDatasetView(
         media_load_result_by_path={
             None: SimpleNamespace(image_path=None, pixmap=None, error=None)
         }
@@ -738,13 +738,13 @@ def test_render_selected_image_clears_view_for_none_selection() -> None:
     controller, _ = _build_controller(
         app_state,
         window=window,
-        workspace_data_view=workspace_data_view,
+        workspace_dataset_view=workspace_dataset_view,
         view_controller=view_controller,
     )
 
     controller.render_selected_image(None)
 
-    assert workspace_data_view.load_media_calls == [(None, None)]
+    assert workspace_dataset_view.load_media_calls == [(None, None)]
     assert annotation_view.images == []
     assert annotation_view.cleared == 1
     assert window.status_messages == []
@@ -753,7 +753,7 @@ def test_render_selected_image_clears_view_for_none_selection() -> None:
 def test_load_selected_image_data_populates_state_from_workspace_snapshot() -> None:
     app_state.project.current_project = object()
     image_path = Path("/tmp/frame.png")
-    workspace_data_view = _FakeWorkspaceDataView(
+    workspace_dataset_view = _FakeWorkspaceDatasetView(
         resolved_media_by_path={
             image_path: SimpleNamespace(media_id=42),
         },
@@ -769,13 +769,13 @@ def test_load_selected_image_data_populates_state_from_workspace_snapshot() -> N
     controller, _ = _build_controller(
         app_state,
         window=window,
-        workspace_data_view=workspace_data_view,
+        workspace_dataset_view=workspace_dataset_view,
     )
 
     controller.load_selected_image_data(image_path)
 
-    assert workspace_data_view.resolve_calls == [(None, image_path)]
-    assert workspace_data_view.select_calls == [42]
+    assert workspace_dataset_view.resolve_calls == [(None, image_path)]
+    assert workspace_dataset_view.select_calls == [42]
     assert app_state.project.selected_annotation_path == Path("/tmp/frame.png.json")
     assert app_state.project.selected_image_annotations == [{"id": 1}, {"id": 2}]
     assert app_state.project.selected_image_info == {"asset_id": 42, "source_path": "/tmp/frame.png"}
@@ -785,7 +785,7 @@ def test_load_selected_image_data_populates_state_from_workspace_snapshot() -> N
 def test_load_selected_image_data_prefers_workspace_snapshot_when_available() -> None:
     app_state.project.current_project = object()
     image_path = Path("/tmp/frame.png")
-    workspace_data_view = _FakeWorkspaceDataView(
+    workspace_dataset_view = _FakeWorkspaceDatasetView(
         resolved_media_by_path={
             image_path: SimpleNamespace(media_id=55),
         },
@@ -799,13 +799,13 @@ def test_load_selected_image_data_prefers_workspace_snapshot_when_available() ->
     )
     controller, _ = _build_controller(
         app_state,
-        workspace_data_view=workspace_data_view,
+        workspace_dataset_view=workspace_dataset_view,
     )
 
     controller.load_selected_image_data(image_path)
 
-    assert workspace_data_view.resolve_calls == [(None, image_path)]
-    assert workspace_data_view.select_calls == [55]
+    assert workspace_dataset_view.resolve_calls == [(None, image_path)]
+    assert workspace_dataset_view.select_calls == [55]
     assert app_state.project.selected_annotation_path == Path("/tmp/frame.png.json")
     assert app_state.project.selected_image_annotations == [{"id": 10}, {"id": 11}]
     assert app_state.project.selected_image_info == {"asset_id": 55, "source_path": "/tmp/frame.png"}
@@ -814,16 +814,16 @@ def test_load_selected_image_data_prefers_workspace_snapshot_when_available() ->
 def test_load_selected_image_data_returns_when_workspace_has_no_media_match() -> None:
     app_state.project.current_project = object()
     image_path = Path("/tmp/frame.png")
-    workspace_data_view = _FakeWorkspaceDataView()
+    workspace_dataset_view = _FakeWorkspaceDatasetView()
     controller, _ = _build_controller(
         app_state,
-        workspace_data_view=workspace_data_view,
+        workspace_dataset_view=workspace_dataset_view,
     )
 
     controller.load_selected_image_data(image_path)
 
-    assert workspace_data_view.resolve_calls == [(None, image_path)]
-    assert workspace_data_view.select_calls == []
+    assert workspace_dataset_view.resolve_calls == [(None, image_path)]
+    assert workspace_dataset_view.select_calls == []
     assert app_state.project.selected_annotation_path is None
     assert app_state.project.selected_image_annotations == []
     assert app_state.project.selected_image_info is None
@@ -831,18 +831,18 @@ def test_load_selected_image_data_returns_when_workspace_has_no_media_match() ->
 
 def test_load_selected_image_data_with_no_workspace_snapshot_keeps_empty_state() -> None:
     app_state.project.current_project = object()
-    workspace_data_view = _FakeWorkspaceDataView()
+    workspace_dataset_view = _FakeWorkspaceDatasetView()
     window = _FakeWindow()
     controller, _ = _build_controller(
         app_state,
         window=window,
-        workspace_data_view=workspace_data_view,
+        workspace_dataset_view=workspace_dataset_view,
     )
 
     controller.load_selected_image_data(Path("/tmp/broken.png"))
 
-    assert workspace_data_view.resolve_calls == [(None, Path("/tmp/broken.png"))]
-    assert workspace_data_view.select_calls == []
+    assert workspace_dataset_view.resolve_calls == [(None, Path("/tmp/broken.png"))]
+    assert workspace_dataset_view.select_calls == []
     assert app_state.project.selected_annotation_path is None
     assert app_state.project.selected_image_annotations == []
     assert app_state.project.selected_image_info is None
@@ -876,7 +876,7 @@ def test_update_selected_image_resets_state_and_calls_render_refresh_load_and_qu
     app_state.sam.sam_review_selection = [True]
 
     image_path = Path("/tmp/frame.png")
-    workspace_data_view = _FakeWorkspaceDataView(
+    workspace_dataset_view = _FakeWorkspaceDatasetView(
         media_load_result_by_path={
             image_path: SimpleNamespace(
                 image_path=image_path,
@@ -904,7 +904,7 @@ def test_update_selected_image_resets_state_and_calls_render_refresh_load_and_qu
     controller, services = _build_controller(
         app_state,
         window=window,
-        workspace_data_view=workspace_data_view,
+        workspace_dataset_view=workspace_dataset_view,
         view_controller=view_controller,
     )
     services.annotation_cache.set(
@@ -924,9 +924,9 @@ def test_update_selected_image_resets_state_and_calls_render_refresh_load_and_qu
     assert app_state.project.selected_image_info == {"asset_id": 42}
     assert app_state.project.selected_image_annotations == [{"id": 1}]
     assert app_state.project.annotation_visibility == {}
-    assert workspace_data_view.load_media_calls == [(None, image_path)]
-    assert workspace_data_view.resolve_calls == [(None, image_path)]
-    assert workspace_data_view.select_calls == [42]
+    assert workspace_dataset_view.load_media_calls == [(None, image_path)]
+    assert workspace_dataset_view.resolve_calls == [(None, image_path)]
+    assert workspace_dataset_view.select_calls == [42]
     cached_entries, cached_index_map = services.annotation_cache.snapshot()
     assert cached_entries is None
     assert cached_index_map is None
@@ -948,7 +948,7 @@ def test_update_selected_image_clears_view_for_none_path_and_still_runs_callback
     refresh_calls: list[str] = []
     queue_calls: list[str] = []
 
-    workspace_data_view = _FakeWorkspaceDataView(
+    workspace_dataset_view = _FakeWorkspaceDatasetView(
         media_load_result_by_path={
             None: SimpleNamespace(image_path=None, pixmap=None, error=None)
         }
@@ -956,7 +956,7 @@ def test_update_selected_image_clears_view_for_none_path_and_still_runs_callback
     controller, _ = _build_controller(
         app_state,
         window=window,
-        workspace_data_view=workspace_data_view,
+        workspace_dataset_view=workspace_dataset_view,
         view_controller=view_controller,
     )
 
@@ -967,25 +967,25 @@ def test_update_selected_image_clears_view_for_none_path_and_still_runs_callback
     )
 
     assert annotation_view.cleared == 1
-    assert workspace_data_view.load_media_calls == [(None, None)]
+    assert workspace_dataset_view.load_media_calls == [(None, None)]
     assert refresh_calls == ["refresh"]
     assert queue_calls == ["queue"]
 
 
-def test_apply_annotation_bbox_change_uses_workspace_data_view_update_writer() -> None:
+def test_apply_annotation_bbox_change_uses_workspace_dataset_view_update_writer() -> None:
     app_state.selection.selected_image_path = Path("/tmp/frame.png")
     app_state.project.selected_image_info = {"asset_id": 42}
     app_state.project.selected_image_annotations = [{"id": 1, "bbox": [0.0, 0.0, 10.0, 10.0]}]
-    workspace_data_view = _FakeWorkspaceDataView()
+    workspace_dataset_view = _FakeWorkspaceDatasetView()
     controller, _services = _build_controller(
         app_state,
-        workspace_data_view=workspace_data_view,
+        workspace_dataset_view=workspace_dataset_view,
     )
 
     saved = controller.apply_annotation_bbox_change("id:1", (1.0, 2.0, 9.0, 8.0))
 
     assert saved is True
-    assert workspace_data_view.update_calls == [
+    assert workspace_dataset_view.update_calls == [
         (42, "id:1", {"bbox": [1.0, 2.0, 9.0, 8.0]})
     ]
 
@@ -994,21 +994,21 @@ def test_apply_annotation_bbox_change_uses_none_media_id_when_asset_missing() ->
     app_state.selection.selected_image_path = Path("/tmp/frame.png")
     app_state.project.selected_image_info = {}
     app_state.project.selected_image_annotations = [{"id": 1, "bbox": [0.0, 0.0, 10.0, 10.0]}]
-    workspace_data_view = _FakeWorkspaceDataView()
+    workspace_dataset_view = _FakeWorkspaceDatasetView()
     controller, _services = _build_controller(
         app_state,
-        workspace_data_view=workspace_data_view,
+        workspace_dataset_view=workspace_dataset_view,
     )
 
     saved = controller.apply_annotation_bbox_change("id:1", (1.0, 2.0, 9.0, 8.0))
 
     assert saved is True
-    assert workspace_data_view.update_calls == [
+    assert workspace_dataset_view.update_calls == [
         (None, "id:1", {"bbox": [1.0, 2.0, 9.0, 8.0]})
     ]
 
 
-def test_apply_annotation_polygon_change_uses_workspace_data_view_update_writer() -> None:
+def test_apply_annotation_polygon_change_uses_workspace_dataset_view_update_writer() -> None:
     app_state.selection.selected_image_path = Path("/tmp/frame.png")
     app_state.project.selected_image_info = {"asset_id": 21}
     app_state.project.selected_image_annotations = [
@@ -1019,10 +1019,10 @@ def test_apply_annotation_polygon_change_uses_workspace_data_view_update_writer(
             "area": 6.0,
         }
     ]
-    workspace_data_view = _FakeWorkspaceDataView()
+    workspace_dataset_view = _FakeWorkspaceDatasetView()
     controller, _services = _build_controller(
         app_state,
-        workspace_data_view=workspace_data_view,
+        workspace_dataset_view=workspace_dataset_view,
     )
 
     saved = controller.apply_annotation_polygon_change(
@@ -1031,7 +1031,7 @@ def test_apply_annotation_polygon_change_uses_workspace_data_view_update_writer(
     )
 
     assert saved is True
-    assert workspace_data_view.update_calls == [
+    assert workspace_dataset_view.update_calls == [
         (
             21,
             "id:1",
@@ -1055,7 +1055,7 @@ def test_apply_annotation_polygon_change_reports_workspace_write_error() -> None
             "area": 6.0,
         }
     ]
-    workspace_data_view = _FakeWorkspaceDataView(
+    workspace_dataset_view = _FakeWorkspaceDatasetView(
         update_ok=False,
         update_error="polygon rejected",
     )
@@ -1063,7 +1063,7 @@ def test_apply_annotation_polygon_change_reports_workspace_write_error() -> None
     controller, _services = _build_controller(
         app_state,
         window=window,
-        workspace_data_view=workspace_data_view,
+        workspace_dataset_view=workspace_dataset_view,
     )
 
     saved = controller.apply_annotation_polygon_change(
@@ -1072,7 +1072,7 @@ def test_apply_annotation_polygon_change_reports_workspace_write_error() -> None
     )
 
     assert saved is False
-    assert workspace_data_view.update_calls == [
+    assert workspace_dataset_view.update_calls == [
         (
             21,
             "id:1",
@@ -1086,7 +1086,7 @@ def test_apply_annotation_polygon_change_reports_workspace_write_error() -> None
     assert window.status_messages == [("polygon rejected", 5000)]
 
 
-def test_apply_annotation_mask_change_uses_workspace_data_view_update_writer(monkeypatch) -> None:
+def test_apply_annotation_mask_change_uses_workspace_dataset_view_update_writer(monkeypatch) -> None:
     app_state.selection.selected_image_path = Path("/tmp/frame.png")
     app_state.project.selected_image_info = {"asset_id": 64}
     app_state.project.selected_image_annotations = [
@@ -1097,10 +1097,10 @@ def test_apply_annotation_mask_change_uses_workspace_data_view_update_writer(mon
             "area": 4.0,
         }
     ]
-    workspace_data_view = _FakeWorkspaceDataView()
+    workspace_dataset_view = _FakeWorkspaceDatasetView()
     controller, _services = _build_controller(
         app_state,
-        workspace_data_view=workspace_data_view,
+        workspace_dataset_view=workspace_dataset_view,
     )
 
     monkeypatch.setattr(workflow_module.coco_mask, "toBbox", lambda _seg: np.array([1.0, 2.0, 3.0, 4.0]))
@@ -1112,7 +1112,7 @@ def test_apply_annotation_mask_change_uses_workspace_data_view_update_writer(mon
     )
 
     assert saved is True
-    assert workspace_data_view.update_calls == [
+    assert workspace_dataset_view.update_calls == [
         (
             64,
             "id:1",
@@ -1136,7 +1136,7 @@ def test_apply_annotation_mask_change_reports_workspace_write_error(monkeypatch)
             "area": 4.0,
         }
     ]
-    workspace_data_view = _FakeWorkspaceDataView(
+    workspace_dataset_view = _FakeWorkspaceDatasetView(
         update_ok=False,
         update_error="mask rejected",
     )
@@ -1144,7 +1144,7 @@ def test_apply_annotation_mask_change_reports_workspace_write_error(monkeypatch)
     controller, _services = _build_controller(
         app_state,
         window=window,
-        workspace_data_view=workspace_data_view,
+        workspace_dataset_view=workspace_dataset_view,
     )
 
     monkeypatch.setattr(workflow_module.coco_mask, "toBbox", lambda _seg: np.array([1.0, 2.0, 3.0, 4.0]))
@@ -1156,7 +1156,7 @@ def test_apply_annotation_mask_change_reports_workspace_write_error(monkeypatch)
     )
 
     assert saved is False
-    assert workspace_data_view.update_calls == [
+    assert workspace_dataset_view.update_calls == [
         (
             64,
             "id:1",
@@ -1173,16 +1173,16 @@ def test_apply_annotation_mask_change_reports_workspace_write_error(monkeypatch)
 def test_apply_annotations_snapshot_uses_none_media_id_when_asset_missing() -> None:
     app_state.selection.selected_image_path = Path("/tmp/frame.png")
     app_state.project.selected_image_info = {}
-    workspace_data_view = _FakeWorkspaceDataView()
+    workspace_dataset_view = _FakeWorkspaceDatasetView()
     controller, _services = _build_controller(
         app_state,
-        workspace_data_view=workspace_data_view,
+        workspace_dataset_view=workspace_dataset_view,
     )
 
     saved = controller._apply_annotations_snapshot([{"id": 1}], "id:1")
 
     assert saved is True
-    assert workspace_data_view.replace_calls == [
+    assert workspace_dataset_view.replace_calls == [
         (None, [{"id": 1}], "Replace annotations")
     ]
 
@@ -1190,7 +1190,7 @@ def test_apply_annotations_snapshot_uses_none_media_id_when_asset_missing() -> N
 def test_apply_annotations_snapshot_reports_workspace_write_error() -> None:
     app_state.selection.selected_image_path = Path("/tmp/frame.png")
     app_state.project.selected_image_info = {"asset_id": 5}
-    workspace_data_view = _FakeWorkspaceDataView(
+    workspace_dataset_view = _FakeWorkspaceDatasetView(
         replace_ok=False,
         replace_error="disk full",
     )
@@ -1198,13 +1198,13 @@ def test_apply_annotations_snapshot_reports_workspace_write_error() -> None:
     controller, _services = _build_controller(
         app_state,
         window=window,
-        workspace_data_view=workspace_data_view,
+        workspace_dataset_view=workspace_dataset_view,
     )
 
     saved = controller._apply_annotations_snapshot([{"id": 1}], "id:1")
 
     assert saved is False
-    assert workspace_data_view.replace_calls == [
+    assert workspace_dataset_view.replace_calls == [
         (5, [{"id": 1}], "Replace annotations")
     ]
     assert window.status_messages == [("disk full", 5000)]
@@ -1213,14 +1213,14 @@ def test_apply_annotations_snapshot_reports_workspace_write_error() -> None:
 def test_apply_annotations_snapshot_reports_default_workspace_write_error_when_missing_error_text() -> None:
     app_state.selection.selected_image_path = Path("/tmp/frame.png")
     app_state.project.selected_image_info = {"asset_id": 5}
-    workspace_data_view = _FakeWorkspaceDataView(
+    workspace_dataset_view = _FakeWorkspaceDatasetView(
         replace_ok=False,
     )
     window = _FakeWindow()
     controller, _services = _build_controller(
         app_state,
         window=window,
-        workspace_data_view=workspace_data_view,
+        workspace_dataset_view=workspace_dataset_view,
     )
 
     saved = controller._apply_annotations_snapshot([{"id": 1}], "id:1")
@@ -1233,7 +1233,7 @@ def test_apply_annotation_bbox_change_reports_workspace_write_error() -> None:
     app_state.selection.selected_image_path = Path("/tmp/frame.png")
     app_state.project.selected_image_info = {"asset_id": 42}
     app_state.project.selected_image_annotations = [{"id": 1, "bbox": [0.0, 0.0, 10.0, 10.0]}]
-    workspace_data_view = _FakeWorkspaceDataView(
+    workspace_dataset_view = _FakeWorkspaceDatasetView(
         update_ok=False,
         update_error="write rejected",
     )
@@ -1241,13 +1241,13 @@ def test_apply_annotation_bbox_change_reports_workspace_write_error() -> None:
     controller, _services = _build_controller(
         app_state,
         window=window,
-        workspace_data_view=workspace_data_view,
+        workspace_dataset_view=workspace_dataset_view,
     )
 
     saved = controller.apply_annotation_bbox_change("id:1", (1.0, 2.0, 9.0, 8.0))
 
     assert saved is False
-    assert workspace_data_view.update_calls == [
+    assert workspace_dataset_view.update_calls == [
         (42, "id:1", {"bbox": [1.0, 2.0, 9.0, 8.0]})
     ]
     assert window.status_messages == [("write rejected", 5000)]
@@ -1257,14 +1257,14 @@ def test_apply_annotation_bbox_change_reports_default_workspace_write_error_when
     app_state.selection.selected_image_path = Path("/tmp/frame.png")
     app_state.project.selected_image_info = {"asset_id": 42}
     app_state.project.selected_image_annotations = [{"id": 1, "bbox": [0.0, 0.0, 10.0, 10.0]}]
-    workspace_data_view = _FakeWorkspaceDataView(
+    workspace_dataset_view = _FakeWorkspaceDatasetView(
         update_ok=False,
     )
     window = _FakeWindow()
     controller, _services = _build_controller(
         app_state,
         window=window,
-        workspace_data_view=workspace_data_view,
+        workspace_dataset_view=workspace_dataset_view,
     )
 
     saved = controller.apply_annotation_bbox_change("id:1", (1.0, 2.0, 9.0, 8.0))
@@ -1277,7 +1277,7 @@ def test_apply_deleted_annotations_reports_workspace_write_error() -> None:
     app_state.selection.selected_image_path = Path("/tmp/frame.png")
     app_state.project.selected_image_info = {"asset_id": 7}
     app_state.project.selected_image_annotations = [{"id": 1}, {"id": 2}]
-    workspace_data_view = _FakeWorkspaceDataView(
+    workspace_dataset_view = _FakeWorkspaceDatasetView(
         replace_ok=False,
         replace_error="delete failed",
     )
@@ -1285,7 +1285,7 @@ def test_apply_deleted_annotations_reports_workspace_write_error() -> None:
     controller, _services = _build_controller(
         app_state,
         window=window,
-        workspace_data_view=workspace_data_view,
+        workspace_dataset_view=workspace_dataset_view,
     )
 
     saved = controller._apply_deleted_annotations(
@@ -1295,7 +1295,7 @@ def test_apply_deleted_annotations_reports_workspace_write_error() -> None:
     )
 
     assert saved is False
-    assert workspace_data_view.replace_calls == [
+    assert workspace_dataset_view.replace_calls == [
         (7, [{"id": 2}], "Delete annotations")
     ]
     assert window.status_messages == [("delete failed", 5000)]
@@ -1305,14 +1305,14 @@ def test_apply_deleted_annotations_reports_default_workspace_write_error_when_mi
     app_state.selection.selected_image_path = Path("/tmp/frame.png")
     app_state.project.selected_image_info = {"asset_id": 7}
     app_state.project.selected_image_annotations = [{"id": 1}, {"id": 2}]
-    workspace_data_view = _FakeWorkspaceDataView(
+    workspace_dataset_view = _FakeWorkspaceDatasetView(
         replace_ok=False,
     )
     window = _FakeWindow()
     controller, _services = _build_controller(
         app_state,
         window=window,
-        workspace_data_view=workspace_data_view,
+        workspace_dataset_view=workspace_dataset_view,
     )
 
     saved = controller._apply_deleted_annotations(
@@ -1567,7 +1567,7 @@ def test_delete_selected_annotations_pushes_plural_command_and_preserves_selecti
     assert command.removed_entries == [(0, {"id": 1}), (1, {"id": 2})]
 
 
-def test_bbox_undo_redo_cycle_uses_workspace_data_view_and_restores_geometry() -> None:
+def test_bbox_undo_redo_cycle_uses_workspace_dataset_view_and_restores_geometry() -> None:
     app_state.project.current_project = type("_Project", (), {"path": Path("/tmp/project.slproj")})()
     app_state.selection.selected_image_path = Path("/tmp/image.png")
     app_state.project.selected_image_info = {"asset_id": 42}
@@ -1587,14 +1587,14 @@ def test_bbox_undo_redo_cycle_uses_workspace_data_view_and_restores_geometry() -
     command.redo()
     command.undo()
 
-    assert services.workspace_data_view.update_calls == [
+    assert services.workspace_dataset_view.update_calls == [
         (42, "id:1", {"bbox": [1.0, 2.0, 9.0, 8.0]}),
         (42, "id:1", {"bbox": [0.0, 0.0, 10.0, 10.0]}),
     ]
     assert app_state.project.selected_image_annotations == [{"id": 1, "bbox": [0.0, 0.0, 10.0, 10.0]}]
 
 
-def test_polygon_undo_redo_cycle_uses_workspace_data_view_and_restores_geometry() -> None:
+def test_polygon_undo_redo_cycle_uses_workspace_dataset_view_and_restores_geometry() -> None:
     app_state.project.current_project = type("_Project", (), {"path": Path("/tmp/project.slproj")})()
     app_state.selection.selected_image_path = Path("/tmp/image.png")
     app_state.project.selected_image_info = {"asset_id": 21}
@@ -1621,7 +1621,7 @@ def test_polygon_undo_redo_cycle_uses_workspace_data_view_and_restores_geometry(
     command.redo()
     command.undo()
 
-    assert services.workspace_data_view.update_calls == [
+    assert services.workspace_dataset_view.update_calls == [
         (
             21,
             "id:1",
@@ -1651,7 +1651,7 @@ def test_polygon_undo_redo_cycle_uses_workspace_data_view_and_restores_geometry(
     ]
 
 
-def test_mask_undo_redo_cycle_uses_workspace_data_view_and_restores_segmentation(monkeypatch) -> None:
+def test_mask_undo_redo_cycle_uses_workspace_dataset_view_and_restores_segmentation(monkeypatch) -> None:
     app_state.selection.selected_image_path = Path("/tmp/image.png")
     app_state.project.selected_image_info = {"asset_id": 64}
     app_state.project.selected_image_annotations = [
@@ -1693,7 +1693,7 @@ def test_mask_undo_redo_cycle_uses_workspace_data_view_and_restores_segmentation
     command.redo()
     command.undo()
 
-    assert services.workspace_data_view.update_calls == [
+    assert services.workspace_dataset_view.update_calls == [
         (
             64,
             "id:1",
@@ -1747,7 +1747,7 @@ def test_change_category_command_redo_undo_restores_annotations_and_selection(mo
     command.redo()
     command.undo()
 
-    assert services.workspace_data_view.replace_calls == [
+    assert services.workspace_dataset_view.replace_calls == [
         (11, [{"id": 1, "category_id": 2}], "Replace annotations"),
         (11, [{"id": 1, "category_id": 1}], "Replace annotations"),
     ]
@@ -1773,7 +1773,7 @@ def test_delete_annotations_command_redo_undo_restores_selection_and_rows() -> N
     assert app_state.project.selected_image_annotations == [{"id": 1}]
 
     command.undo()
-    assert services.workspace_data_view.replace_calls == [
+    assert services.workspace_dataset_view.replace_calls == [
         (7, [{"id": 1}], "Delete annotations"),
         (7, [{"id": 1}, {"id": 2}], "Delete annotations"),
     ]
@@ -1806,7 +1806,7 @@ def test_sam_command_redo_undo_restores_selection_and_annotations(monkeypatch) -
     assert len(app_state.project.selected_image_annotations) == 2
 
     command.undo()
-    assert services.workspace_data_view.replace_calls == [
+    assert services.workspace_dataset_view.replace_calls == [
         (42, command.new_annotations, "Replace annotations"),
         (42, [{"id": 7, "category_id": 1}], "Replace annotations"),
     ]
