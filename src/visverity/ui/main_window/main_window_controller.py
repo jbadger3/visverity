@@ -119,7 +119,9 @@ class MainWindowController(QMainWindow):
                 job_registry=self._require_services().job_registry,
             )
         )
-        self.ui.actionQuit.triggered.connect(QApplication.instance().quit)
+        app = QApplication.instance()
+        if app is not None:
+            self.ui.actionQuit.triggered.connect(app.quit)
         #Edit menu
         undo_action = self.ui.actionUndo
         redo_action = self.ui.actionRedo
@@ -292,7 +294,7 @@ class MainWindowController(QMainWindow):
 
     def bind_and_wire(self, services: AppServices) -> None:
         self._services = services
-        self.ui.mediaListViewController.set_workspace_dataset_view(services.workspace_dataset_view)
+        self.ui.mediaListViewController.set_workspace_dataset_view(self._app_state.workspace_dataset_view)
         self._category_controller.set_services(services)
         self._import_wizard = ImportWizard(
             window=self,
@@ -345,11 +347,13 @@ class MainWindowController(QMainWindow):
             self._close_persistence_filter = close_filter
         except Exception:
             pass
+        
+        if app is not None:
+            app.aboutToQuit.connect(_save_ui_settings)
+            app.aboutToQuit.connect(services.annotation_sync.shutdown_annotation_cache_executor)
+            app.aboutToQuit.connect(services.cancel_tracked_runners)
+            app.aboutToQuit.connect(services.sam_manager.shutdown)
 
-        app.aboutToQuit.connect(_save_ui_settings)
-        app.aboutToQuit.connect(services.annotation_sync.shutdown_annotation_cache_executor)
-        app.aboutToQuit.connect(services.cancel_tracked_runners)
-        app.aboutToQuit.connect(services.sam_manager.shutdown)
 
     def create_annotation_workflow_controller(
         self,
@@ -457,7 +461,8 @@ class MainWindowController(QMainWindow):
             self.annotation_view_controller.flush_brush_session()
 
         self._app_state.selection.selected_annotation_key = annotation_key
-        self._services.annotation_sync.refresh_annotation_visibility()
+  
+        self._require_services().annotation_sync.refresh_annotation_visibility()
         self._debug_trace(
             "_on_annotation_selected applied state "
             f"selected_annotation={self._app_state.selection.selected_annotation_key!s}"

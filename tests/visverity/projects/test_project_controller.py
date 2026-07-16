@@ -82,6 +82,10 @@ class _FakeIndex:
     def total_assets(self) -> int:
         return 5
 
+    def list_assets(self, *, status: str | None = None, limit: int = 0, offset: int = 0) -> list[Any]:
+        del status, limit, offset
+        return []
+
     def close(self) -> None:
         self.closed = True
 
@@ -100,10 +104,15 @@ class _FakeProject:
 class _FakeWorkspaceDatasetView:
     def __init__(self) -> None:
         self.provider_swap_calls = 0
+        self.writer_swap_calls = 0
 
     def set_provider(self, provider: object) -> None:
         del provider
         self.provider_swap_calls += 1
+
+    def set_writer(self, writer: object) -> None:
+        del writer
+        self.writer_swap_calls += 1
 
 
 def _build_services() -> tuple[Any, _FakeWindow, AppState, Any, Any, Any]:
@@ -140,9 +149,7 @@ def _build_services() -> tuple[Any, _FakeWindow, AppState, Any, Any, Any]:
     )
     workspace_dataset_view = _FakeWorkspaceDatasetView()
 
-    def _set_workspace_dataset_writer(_writer: object) -> None:
-        trace.writer_swaps += 1
-
+    app_state.workspace_dataset_view = workspace_dataset_view  # type: ignore[assignment]
     services = SimpleNamespace(
         window=window,
         app_state=app_state,
@@ -158,7 +165,6 @@ def _build_services() -> tuple[Any, _FakeWindow, AppState, Any, Any, Any]:
         refresh_category_hotkeys=lambda: setattr(trace, "hotkeys_refreshes", trace.hotkeys_refreshes + 1),
         undo_manager=SimpleNamespace(clear=lambda: setattr(trace, "undo_clears", trace.undo_clears + 1)),
         workspace_dataset_view=workspace_dataset_view,
-        set_workspace_dataset_writer=_set_workspace_dataset_writer,
         job_registry=object(),
     )
     return services, window, app_state, media_controller, annotations_controller, trace
@@ -185,7 +191,7 @@ def test_set_active_project_updates_state_and_ui() -> None:
     assert app_state.project.is_dirty is False
     assert trace.cache_clears == 1
     assert services.workspace_dataset_view.provider_swap_calls == 1
-    assert trace.writer_swaps == 1
+    assert services.workspace_dataset_view.writer_swap_calls == 1
     assert window.title == "VisVerity - Demo"
     assert "Opened project" in window.statusBar().messages[0][0]
 
@@ -203,7 +209,7 @@ def test_close_active_project_clears_state_and_controllers() -> None:
     assert app_state.project.is_dirty is False
     assert trace.undo_clears == 1
     assert services.workspace_dataset_view.provider_swap_calls == 1
-    assert trace.writer_swaps == 1
+    assert services.workspace_dataset_view.writer_swap_calls == 1
     assert window.title == "VisVerity"
     assert "Closed project" in window.statusBar().messages[0][0]
 

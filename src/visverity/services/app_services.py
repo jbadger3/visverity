@@ -4,12 +4,6 @@ from typing import TYPE_CHECKING, Any, Callable, ClassVar
 
 from PySide6.QtWidgets import QMainWindow
 
-from visverity.dataset import (
-    EmptyWorkspaceDatasetProvider,
-    EmptyWorkspaceDatasetWriter,
-    WorkspaceDatasetView,
-    WorkspaceDatasetWriter,
-)
 from visverity.state.app_state import AppState
 from visverity.projects.recent_projects_controller import RecentProjectsController
 from visverity.sam import SAMManager
@@ -45,7 +39,6 @@ class AppServices:
     _settings_controller: SettingsController = SettingsController()
     _annotation_sync: AnnotationSyncService | None = None
     _runtime_jobs: RuntimeJobsService | None = None
-    _workspace_dataset_writer: WorkspaceDatasetWriter | None = None
     _debug_trace_callback: Callable[[str], None] | None = None
     _project_controller: ProjectController | None = None
 
@@ -83,7 +76,6 @@ class AppServices:
         self._sam_manager = None
         self._runtime = RuntimeDependencies()
         self._settings_controller = SettingsController()
-        self._workspace_dataset_writer = None
         self._debug_trace_callback = None
         self._project_controller = None
 
@@ -93,9 +85,7 @@ class AppServices:
             runtime_cache=self._runtime.cache,
             debug_trace=self.debug_trace,
         )
-        self._workspace_dataset_writer = EmptyWorkspaceDatasetWriter()
-        self.app_state.workspace_dataset_view.set_provider(EmptyWorkspaceDatasetProvider())
-        self.app_state.workspace_dataset_view.set_writer(self._workspace_dataset_writer)
+
         self._undo_manager = undo_manager or UndoManager()
         self._sam_manager = sam_manager or SAMManager(
             self.app_state,
@@ -143,21 +133,6 @@ class AppServices:
         if annotation_sync is None:
             raise RuntimeError("Annotation sync service is not initialized")
         return annotation_sync
-
-    @property
-    def workspace_dataset_view(self) -> WorkspaceDatasetView:
-        return self.app_state.workspace_dataset_view
-
-    @property
-    def workspace_dataset_writer(self) -> WorkspaceDatasetWriter:
-        data_writer = self._workspace_dataset_writer
-        if data_writer is None:
-            raise RuntimeError("Workspace data writer is not initialized")
-        return data_writer
-
-    def set_workspace_dataset_writer(self, writer: WorkspaceDatasetWriter) -> None:
-        self._workspace_dataset_writer = writer
-        self.app_state.workspace_dataset_view.set_writer(writer)
 
     @property
     def runtime(self) -> RuntimeDependencies:

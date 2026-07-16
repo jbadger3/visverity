@@ -90,11 +90,7 @@ class _FakeServices:
         self.app_state = state
         self.trace = _Trace()
         self.recent_projects = SimpleNamespace()
-        self.workspace_dataset_view = WorkspaceDatasetView(
-            provider=EmptyWorkspaceDatasetProvider(),
-            writer=EmptyWorkspaceDatasetWriter(),
-        )
-        self.workspace_dataset_writer: Any = EmptyWorkspaceDatasetWriter()
+        self.workspace_dataset_view = state.workspace_dataset_view
         self.annotation_sync = SimpleNamespace(
             clear_annotation_render_cache=self._clear_annotation_cache,
         )
@@ -102,10 +98,6 @@ class _FakeServices:
 
     def _clear_annotation_cache(self) -> None:
         self.trace.cache_clears += 1
-
-    def set_workspace_dataset_writer(self, writer: Any) -> None:
-        self.workspace_dataset_writer = writer
-        self.workspace_dataset_view.set_writer(writer)
 
 
 def _build_isolated_state() -> AppState:
@@ -147,7 +139,6 @@ def test_open_project_activates_project_provider_writer_and_resets_selection_sta
 
     assert isinstance(provider, ProjectWorkspaceDatasetProvider)
     assert isinstance(writer, ProjectWorkspaceDatasetWriter)
-    assert services.workspace_dataset_writer is writer
     assert state.project.current_project is project
     assert state.selection.selected_image_path is None
     assert state.project.selected_annotation_path is None
@@ -184,7 +175,6 @@ def test_close_project_restores_empty_provider_writer_and_clears_selected_media_
 
     assert isinstance(provider, EmptyWorkspaceDatasetProvider)
     assert isinstance(writer, EmptyWorkspaceDatasetWriter)
-    assert services.workspace_dataset_writer is writer
     assert state.project.current_project is None
     assert state.selection.selected_image_path is None
     assert state.project.selected_annotation_path is None

@@ -33,17 +33,14 @@ class ProjectController(QObject):
         services = self._services
         window = services.window
         app_state = services.app_state
-        annotation_io = AnnotationIOController()
-        services.workspace_dataset_view.set_provider(
+        app_state.workspace_dataset_view.set_provider(
             ProjectWorkspaceDatasetProvider(
                 project=project,
-                annotation_io=annotation_io,
             )
         )
-        services.set_workspace_dataset_writer(
+        app_state.workspace_dataset_view.set_writer(
             ProjectWorkspaceDatasetWriter(
                 project=project,
-                annotation_io=annotation_io,
             )
         )
         app_state.project.current_project = project
@@ -186,8 +183,8 @@ class ProjectController(QObject):
             return
 
         closed_project_path = project.path
-        services.workspace_dataset_view.set_provider(EmptyWorkspaceDatasetProvider())
-        services.set_workspace_dataset_writer(EmptyWorkspaceDatasetWriter())
+        app_state.workspace_dataset_view.set_provider(EmptyWorkspaceDatasetProvider())
+        app_state.workspace_dataset_view.set_writer(EmptyWorkspaceDatasetWriter())
         app_state.project.current_project = None
 
         # Clearing selection drives image/sam cleanup through state signal orchestration.

@@ -39,7 +39,7 @@ from visverity.services.undo.undo_commands import (
 )
 from visverity.ui.main_window.view_controllers.annotation_tableview_controller import AnnotationTableViewController
 from visverity.ui.main_window.view_controllers.category_tableview_controller import CategoryTableViewController
-
+from visverity.ui.main_window.main_window_controller import MainWindowController
 
 _WRITE_FAILURE_MESSAGE = "Unable to save annotation changes."
 _STATUS_MESSAGE_TIMEOUT_MS = 5000
@@ -56,7 +56,7 @@ class AnnotationWorkflowController:
 
     def __init__(
         self,
-        window: QMainWindow,
+        window: MainWindowController,
         app_state: AppState,
         *,
         app_services: AppServices,
@@ -350,7 +350,7 @@ class AnnotationWorkflowController:
         if annotations is None:
             return False
 
-        result = self._app_services.workspace_dataset_view.replace_annotations(
+        result = self._app_state.workspace_dataset_view.replace_annotations(
             media_id=self._selected_media_id_for_writes(),
             annotations=annotations,
             reason=reason,
@@ -370,7 +370,7 @@ class AnnotationWorkflowController:
         annotation_key: str,
         patch: dict[str, Any],
     ) -> bool:
-        result = self._app_services.workspace_dataset_view.update_annotation(
+        result = self._app_state.workspace_dataset_view.update_annotation(
             media_id=self._selected_media_id_for_writes(),
             annotation_key=annotation_key,
             patch=patch,
@@ -783,7 +783,7 @@ class AnnotationWorkflowController:
             self._app_services.annotation_sync.refresh_annotation_visibility()
     
     def render_selected_image(self, image_path: Path | None) -> None:
-        result = self._app_services.workspace_dataset_view.load_media(media_path=image_path)
+        result = self._app_state.workspace_dataset_view.load_media(media_path=image_path)
         if result.pixmap is None:
             self._annotation_view_controller.clear_image()
         else:
@@ -1117,7 +1117,7 @@ class AnnotationWorkflowController:
         if image_path is None or project is None:
             return
 
-        workspace_dataset_view = self._app_services.workspace_dataset_view
+        workspace_dataset_view = self._app_state.workspace_dataset_view
         media_item = workspace_dataset_view.resolve_media(media_path=image_path)
         if media_item is None:
             return

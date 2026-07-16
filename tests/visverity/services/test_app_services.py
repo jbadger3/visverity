@@ -7,7 +7,7 @@ These tests cover the current public responsibilities of AppServices:
 from __future__ import annotations
 
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, Iterator
 
 import pytest
 
@@ -18,7 +18,7 @@ from visverity.dataset import (
     WorkspaceDatasetView,
 )
 from visverity.services.app_services import AppServices
-from visverity.state.app_state import AppState, app_state
+from visverity.state.app_state import AppState
 from visverity.services.settings.settings_controller import SettingsController
 
 
@@ -38,7 +38,7 @@ class _FakeSAMManager:
 
 
 @pytest.fixture(autouse=True)
-def _reset_appservices_singleton() -> None:
+def _reset_appservices_singleton() -> Iterator[None]:
     AppServices._instance = None
     AppServices._initialized = False
     yield
@@ -48,15 +48,14 @@ def _reset_appservices_singleton() -> None:
 
 def _new_services(window: Any | None = None, state: AppState | None = None) -> AppServices:
     resolved_window = window or _FakeWindow()
-    resolved_app_state = state or app_state
+    resolved_app_state = state or AppState()
     return AppServices(
-        resolved_window,
+        resolved_window, # type: ignore
         resolved_app_state,
-        recent_projects=SimpleNamespace(),
-        undo_manager=_FakeUndoManager(main_window=resolved_window),
-        sam_manager=_FakeSAMManager(resolved_app_state, parent=resolved_window),
-    )
-
+        recent_projects=SimpleNamespace(),  # type: ignore
+        undo_manager=_FakeUndoManager(main_window=resolved_window),  # type: ignore
+        sam_manager=_FakeSAMManager(resolved_app_state, parent=resolved_window),  # type: ignore
+    ) 
 
 def test_constructor_stores_core_services(monkeypatch) -> None:
     window = _FakeWindow()
@@ -78,7 +77,8 @@ def test_constructor_initializes_workspace_dataset_view_seam(monkeypatch) -> Non
 
     services = _new_services()
 
-    assert isinstance(services.workspace_dataset_view, WorkspaceDatasetView)
-    assert isinstance(services.workspace_dataset_view._provider, EmptyWorkspaceDatasetProvider)
-    assert services.workspace_dataset_view.count_media() == 0
-    assert isinstance(services.workspace_dataset_writer, EmptyWorkspaceDatasetWriter)
+    view = services.app_state.workspace_dataset_view
+    assert isinstance(view, WorkspaceDatasetView)
+    assert isinstance(view._provider, EmptyWorkspaceDatasetProvider)
+    assert view.count_media() == 0
+    assert isinstance(view._writer, EmptyWorkspaceDatasetWriter)

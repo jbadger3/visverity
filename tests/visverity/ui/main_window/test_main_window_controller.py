@@ -118,14 +118,14 @@ def test_bind_and_wire_marks_controller_as_wired(monkeypatch) -> None:
     assert controller.is_wired is True
 
 
-def test_bind_and_wire_binds_media_list_to_services_workspace_dataset_view(monkeypatch) -> None:
+def test_bind_and_wire_binds_media_list_to_app_state_workspace_dataset_view(monkeypatch) -> None:
     controller = _new_controller()
     monkeypatch.setattr(mw_module, "ImportWizard", _FakeImportWizard)
     services = _FakeRuntimeServices()
 
     controller.bind_and_wire(services)
 
-    assert controller.ui.mediaListViewController._workspace_dataset_view is services.workspace_dataset_view
+    assert controller.ui.mediaListViewController._workspace_dataset_view is app_state.workspace_dataset_view
 
 
 def test_bind_and_wire_is_idempotent(monkeypatch) -> None:

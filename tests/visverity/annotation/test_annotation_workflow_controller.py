@@ -27,6 +27,7 @@ from visverity.annotation.annotation_cache import (
     AnnotationCache,
 )
 from visverity.annotation.annotation_workflow_controller import AnnotationWorkflowController
+from visverity.projects.project import Project
 from visverity.sam.model_registry import MODEL_REGISTRY
 from visverity.state.app_state import AppState, app_state
 from visverity.services.undo.undo_commands import (
@@ -57,6 +58,10 @@ class _FakeWindow:
 
     def on_overlay_annotation_clicked(self) -> None:
         self.overlay_clicks += 1
+
+
+def _typed_project_stub(path: Path) -> Project:
+    return SimpleNamespace(path=path)  # type: ignore[return-value]
 
 
 class _FakeSignal:
@@ -353,6 +358,7 @@ def _build_controller(
         annotation_io=object(),
         workspace_dataset_view=workspace_dataset_view or _FakeWorkspaceDatasetView(),
     )
+    app_state.workspace_dataset_view = services.workspace_dataset_view  # type: ignore[assignment]
 
     target_window = window or _FakeWindow()
     target_view_controller = view_controller or _FakeAnnotationViewController(_FakeAnnotationView())
@@ -596,7 +602,7 @@ def test_on_request_add_polygon_pushes_replace_command_for_valid_polygon() -> No
 
 
 def test_on_request_update_bbox_geometry_pushes_mergeable_command_with_context_token() -> None:
-    app_state.project.current_project = type("_Project", (), {"path": Path("/tmp/project.slproj")})()
+    app_state.project.current_project = _typed_project_stub(Path("/tmp/project.slproj"))
     app_state.selection.selected_image_path = Path("/tmp/image.png")
     controller, services = _build_controller(app_state)
 
@@ -613,7 +619,7 @@ def test_on_request_update_bbox_geometry_pushes_mergeable_command_with_context_t
 
 
 def test_on_request_update_polygon_geometry_pushes_mergeable_command_with_context_token() -> None:
-    app_state.project.current_project = type("_Project", (), {"path": Path("/tmp/project.slproj")})()
+    app_state.project.current_project = _typed_project_stub(Path("/tmp/project.slproj"))
     app_state.selection.selected_image_path = Path("/tmp/image.png")
     controller, services = _build_controller(app_state)
 
@@ -751,7 +757,7 @@ def test_render_selected_image_clears_view_for_none_selection() -> None:
 
 
 def test_load_selected_image_data_populates_state_from_workspace_snapshot() -> None:
-    app_state.project.current_project = object()
+    app_state.project.current_project = _typed_project_stub(Path("/tmp/project.slproj"))
     image_path = Path("/tmp/frame.png")
     workspace_dataset_view = _FakeWorkspaceDatasetView(
         resolved_media_by_path={
@@ -783,7 +789,7 @@ def test_load_selected_image_data_populates_state_from_workspace_snapshot() -> N
 
 
 def test_load_selected_image_data_prefers_workspace_snapshot_when_available() -> None:
-    app_state.project.current_project = object()
+    app_state.project.current_project = _typed_project_stub(Path("/tmp/project.slproj"))
     image_path = Path("/tmp/frame.png")
     workspace_dataset_view = _FakeWorkspaceDatasetView(
         resolved_media_by_path={
@@ -812,7 +818,7 @@ def test_load_selected_image_data_prefers_workspace_snapshot_when_available() ->
 
 
 def test_load_selected_image_data_returns_when_workspace_has_no_media_match() -> None:
-    app_state.project.current_project = object()
+    app_state.project.current_project = _typed_project_stub(Path("/tmp/project.slproj"))
     image_path = Path("/tmp/frame.png")
     workspace_dataset_view = _FakeWorkspaceDatasetView()
     controller, _ = _build_controller(
@@ -830,7 +836,7 @@ def test_load_selected_image_data_returns_when_workspace_has_no_media_match() ->
 
 
 def test_load_selected_image_data_with_no_workspace_snapshot_keeps_empty_state() -> None:
-    app_state.project.current_project = object()
+    app_state.project.current_project = _typed_project_stub(Path("/tmp/project.slproj"))
     workspace_dataset_view = _FakeWorkspaceDatasetView()
     window = _FakeWindow()
     controller, _ = _build_controller(
@@ -863,7 +869,7 @@ def test_load_selected_image_data_returns_early_without_selection_or_project() -
 
 
 def test_update_selected_image_resets_state_and_calls_render_refresh_load_and_queue() -> None:
-    app_state.project.current_project = object()
+    app_state.project.current_project = _typed_project_stub(Path("/tmp/project.slproj"))
     app_state.selection.selected_annotation_key = "id:old"
     app_state.project.selected_annotation_path = Path("/tmp/old.json")
     app_state.project.selected_image_info = {"asset_id": 99}
@@ -1568,7 +1574,7 @@ def test_delete_selected_annotations_pushes_plural_command_and_preserves_selecti
 
 
 def test_bbox_undo_redo_cycle_uses_workspace_dataset_view_and_restores_geometry() -> None:
-    app_state.project.current_project = type("_Project", (), {"path": Path("/tmp/project.slproj")})()
+    app_state.project.current_project = _typed_project_stub(Path("/tmp/project.slproj"))
     app_state.selection.selected_image_path = Path("/tmp/image.png")
     app_state.project.selected_image_info = {"asset_id": 42}
     app_state.project.selected_image_annotations = [{"id": 1, "bbox": [0.0, 0.0, 10.0, 10.0]}]
@@ -1595,7 +1601,7 @@ def test_bbox_undo_redo_cycle_uses_workspace_dataset_view_and_restores_geometry(
 
 
 def test_polygon_undo_redo_cycle_uses_workspace_dataset_view_and_restores_geometry() -> None:
-    app_state.project.current_project = type("_Project", (), {"path": Path("/tmp/project.slproj")})()
+    app_state.project.current_project = _typed_project_stub(Path("/tmp/project.slproj"))
     app_state.selection.selected_image_path = Path("/tmp/image.png")
     app_state.project.selected_image_info = {"asset_id": 21}
     app_state.project.selected_image_annotations = [
