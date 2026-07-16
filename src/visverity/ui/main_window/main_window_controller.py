@@ -377,6 +377,9 @@ class MainWindowController(QMainWindow):
         self._wire_annotation_delete_shortcuts(controller)
         self.ui.samDockController.bind_and_wire(self._app_state.sam)
         self._wire_sam_review_table(controller)
+        self._require_services().extension_signal_hub.requestReplaceImageAnnotations.connect(
+            controller.replace_annotations
+        )
         return controller
 
     def _wire_annotation_view_key_filter(

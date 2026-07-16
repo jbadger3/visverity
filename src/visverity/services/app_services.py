@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any, Callable, ClassVar
+from visverity.services.extension_signal_hub import ExtensionSignalHub
 
 from PySide6.QtWidgets import QMainWindow
 
@@ -41,6 +42,7 @@ class AppServices:
     _runtime_jobs: RuntimeJobsService | None = None
     _debug_trace_callback: Callable[[str], None] | None = None
     _project_controller: ProjectController | None = None
+    _extension_signal_hub: ExtensionSignalHub | None = None  # Placeholder for the extension signal hub
 
     def __new__(cls, *args: Any, **kwargs: Any) -> AppServices:
         if cls._instance is None:
@@ -78,6 +80,7 @@ class AppServices:
         self._settings_controller = SettingsController()
         self._debug_trace_callback = None
         self._project_controller = None
+        self._extension_signal_hub = ExtensionSignalHub()  
 
         self._annotation_sync = AnnotationSyncService(
             parent=self.window,
@@ -178,3 +181,9 @@ class AppServices:
             raise RuntimeError("Project controller is not initialized")
         return controller
 
+    @property
+    def extension_signal_hub(self) -> ExtensionSignalHub:
+        hub = self._extension_signal_hub
+        if hub is None:
+            raise RuntimeError("Extension signal hub is not initialized")
+        return hub

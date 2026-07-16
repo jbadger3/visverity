@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
+
+from PySide6.QtWidgets import QMainWindow
 
 from visverity.extensions.extension_protocols import ExtensionServicesAPI
 
@@ -12,7 +14,6 @@ if TYPE_CHECKING:
 @dataclass(slots=True)
 class ServicesExtensionFacade(ExtensionServicesAPI):
 	"""Minimal service facade used by extension startup scaffolding."""
-
 	_app_services: AppServices
 
 	def log_message(self, message: str, level: str = "INFO") -> None:
@@ -22,4 +23,11 @@ class ServicesExtensionFacade(ExtensionServicesAPI):
 		del data_path
 		raise NotImplementedError("Extension analysis APIs are not exposed yet")
 
+	def main_window(self) -> QMainWindow:
+		return self._app_services.window
+	
+	def replace_image_annotations(self, new_annotations: list[dict[str, Any]]) -> None:
+		"""Replace the current image annotations with the provided list of annotations. Undoable operation under the hood."""
+		self._app_services.extension_signal_hub.requestReplaceImageAnnotations.emit(new_annotations)
+	
 __all__ = ["ServicesExtensionFacade", "ExtensionServicesAPI"]

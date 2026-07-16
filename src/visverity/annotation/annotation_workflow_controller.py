@@ -27,6 +27,8 @@ from visverity.annotation.shared.category_helpers import category_id_value, cate
 from visverity.annotation.shared.annotation_view_controller import AnnotationViewController
 if TYPE_CHECKING:
     from visverity.services.app_services import AppServices
+    from visverity.ui.main_window.main_window_controller import MainWindowController
+
 from visverity.state.app_state import AppState
 from visverity.sam.sam_manager import SAM_MODELS_BY_DISPLAY_NAME
 from visverity.sam.sam2_controller import SAM2Controller
@@ -39,7 +41,6 @@ from visverity.services.undo.undo_commands import (
 )
 from visverity.ui.main_window.view_controllers.annotation_tableview_controller import AnnotationTableViewController
 from visverity.ui.main_window.view_controllers.category_tableview_controller import CategoryTableViewController
-from visverity.ui.main_window.main_window_controller import MainWindowController
 
 _WRITE_FAILURE_MESSAGE = "Unable to save annotation changes."
 _STATUS_MESSAGE_TIMEOUT_MS = 5000
@@ -490,7 +491,7 @@ class AnnotationWorkflowController:
 
         target["segmentation"] = dict(segmentation_rle)
         try:
-            new_bbox = coco_mask.toBbox(target["segmentation"])
+            new_bbox = coco_mask.toBbox(target["segmentation"]) # type: ignore
             if new_bbox is not None and len(new_bbox) == 4:
                 target["bbox"] = [
                     float(new_bbox[0]),
@@ -502,7 +503,7 @@ class AnnotationWorkflowController:
             pass
 
         try:
-            new_area = coco_mask.area(target["segmentation"])
+            new_area = coco_mask.area(target["segmentation"]) # type: ignore
             if isinstance(new_area, np.ndarray):
                 new_area = float(new_area.item()) if new_area.size else 0.0
             target["area"] = float(new_area)
@@ -720,11 +721,11 @@ class AnnotationWorkflowController:
 
         segmentation = mask_array_to_coco_rle(after_mask)
         try:
-            bbox = coco_mask.toBbox(segmentation)
+            bbox = coco_mask.toBbox(segmentation) # type: ignore
         except Exception:
             bbox = None
         try:
-            area = coco_mask.area(segmentation)
+            area = coco_mask.area(segmentation) # type: ignore
         except Exception:
             area = 0.0
 
@@ -1294,11 +1295,11 @@ class AnnotationWorkflowController:
         for preview_mask, preview_score in selected_preview_masks:
             segmentation = mask_array_to_coco_rle(preview_mask)
             try:
-                bbox = coco_mask.toBbox(segmentation)
+                bbox = coco_mask.toBbox(segmentation) # type: ignore
             except Exception:
                 bbox = None
             try:
-                area = coco_mask.area(segmentation)
+                area = coco_mask.area(segmentation) # type: ignore
             except Exception:
                 area = 0.0
             if isinstance(area, np.ndarray):
@@ -1352,6 +1353,27 @@ class AnnotationWorkflowController:
             new_selected_key,
             self._apply_annotations_snapshot,
             description="Add SAM Annotation",
+        )
+        self._app_services.undo_manager.push_command(command)
+
+    def replace_annotations(self, new_annotations: list[dict[str, Any]]) -> None:
+        old_annotations = [
+            dict(annotation)
+            for annotation in (self._app_state.project.selected_image_annotations or [])
+            if isinstance(annotation, dict)
+        ]
+        old_selected_key = self._app_state.selection.selected_annotation_key
+        new_selected_key: str | None = None
+        if new_annotations:
+            new_selected_key = annotation_visibility_key(new_annotations[-1], len(new_annotations))
+
+        command = ReplaceImageAnnotationsCommand(
+            old_annotations,
+            new_annotations,
+            old_selected_key,
+            new_selected_key,
+            self._apply_annotations_snapshot,
+            description="Replace Annotations",
         )
         self._app_services.undo_manager.push_command(command)
 

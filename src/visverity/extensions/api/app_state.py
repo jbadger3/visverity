@@ -3,10 +3,14 @@ from __future__ import annotations
 from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Callable
+from typing import TYPE_CHECKING, Any, Callable
 
-from visverity.dataset.domain import DatasetSlice
-from visverity.dataset.workspace_dataset_protocols import WorkspaceDatasetProvider, WorkspaceDatasetWriter
+from visverity.dataset.domain import DatasetAnnotationsSnapshot, DatasetMediaItem, DatasetSlice
+from visverity.dataset.workspace_dataset_protocols import (
+    WorkspaceDatasetProvider,
+    WorkspaceDatasetWriteResult,
+    WorkspaceDatasetWriter,
+)
 from visverity.extensions.extension_protocols import ExtensionAppStateAPI
 from visverity.state.app_state import AppState
 
@@ -30,6 +34,9 @@ class AppStateExtensionFacade(ExtensionAppStateAPI):
         annotations = project.path / "annotations" if project else None
         return annotations if annotations and annotations.exists() else None
 
+    def get_current_image_path(self) -> Path | None:
+        return self._app_state.selection.selected_image_path
+
     def subscribe_to_selectedImagePathChanged(self, callback: Callable[[Path], None]) -> None:
         self._app_state.selection.selectedImagePathChanged.connect(callback)
 
@@ -45,5 +52,55 @@ class AppStateExtensionFacade(ExtensionAppStateAPI):
             writer=writer,
             active_slice=active_slice,
         )
+
+    def get_current_annotations_snapshot(self) -> DatasetAnnotationsSnapshot | None:
+        return self._app_state.workspace_dataset_view.annotations_snapshot
+
+    def count_media(self) -> int:
+        return self._app_state.workspace_dataset_view.count_media()
+
+    def get_media_page(self, *, limit: int, offset: int = 0) -> list[DatasetMediaItem]:
+        return self._app_state.workspace_dataset_view.get_media_page(limit=limit, offset=offset)
+
+    def replace_annotations(
+        self,
+        *,
+        annotations: list[dict[str, Any]],
+        reason: str,
+        media_id: int | None = None,
+    ) -> WorkspaceDatasetWriteResult:
+        return self._app_state.workspace_dataset_view.replace_annotations(
+            annotations=annotations,
+            reason=reason,
+            media_id=media_id,
+        )
+
+    def update_annotation(
+        self,
+        *,
+        annotation_key: str,
+        patch: dict[str, Any],
+        media_id: int | None = None,
+    ) -> WorkspaceDatasetWriteResult:
+        return self._app_state.workspace_dataset_view.update_annotation(
+            annotation_key=annotation_key,
+            patch=patch,
+            media_id=media_id,
+        )
+
+    def delete_annotations(
+        self,
+        *,
+        annotation_keys: list[str],
+        reason: str,
+        media_id: int | None = None,
+    ) -> WorkspaceDatasetWriteResult:
+        return self._app_state.workspace_dataset_view.delete_annotations(
+            annotation_keys=annotation_keys,
+            reason=reason,
+            media_id=media_id,
+        )
+
+    
 
 __all__ = ["AppStateExtensionFacade", "ExtensionAppStateAPI"]

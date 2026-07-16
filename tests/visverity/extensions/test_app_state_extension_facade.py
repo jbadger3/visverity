@@ -6,6 +6,7 @@ from types import SimpleNamespace
 from typing import Any
 
 from visverity.dataset.domain import DatasetSlice
+from visverity.dataset.workspace_dataset_protocols import WorkspaceDatasetWriteResult
 from visverity.extensions.api.app_state import AppStateExtensionFacade
 from visverity.extensions.extension_protocols import ExtensionAppStateAPI
 
@@ -26,6 +27,15 @@ class _FakeSelectionState:
 class _FakeWorkspaceDatasetView:
     def __init__(self) -> None:
         self.override_calls: list[tuple[object | None, object | None, DatasetSlice | None]] = []
+        self.count_media_value = 0
+        self.get_media_page_calls: list[tuple[int, int]] = []
+        self.get_media_page_value: list[object] = []
+        self.replace_annotations_calls: list[tuple[list[dict[str, Any]], str, int | None]] = []
+        self.replace_annotations_value = WorkspaceDatasetWriteResult(ok=True)
+        self.update_annotation_calls: list[tuple[str, dict[str, Any], int | None]] = []
+        self.update_annotation_value = WorkspaceDatasetWriteResult(ok=True)
+        self.delete_annotations_calls: list[tuple[list[str], str, int | None]] = []
+        self.delete_annotations_value = WorkspaceDatasetWriteResult(ok=True)
 
     @contextmanager
     def override(
@@ -37,6 +47,43 @@ class _FakeWorkspaceDatasetView:
     ):
         self.override_calls.append((provider, writer, active_slice))
         yield self
+
+    def count_media(self) -> int:
+        return self.count_media_value
+
+    def get_media_page(self, *, limit: int, offset: int = 0) -> list[object]:
+        self.get_media_page_calls.append((limit, offset))
+        return self.get_media_page_value
+
+    def replace_annotations(
+        self,
+        *,
+        annotations: list[dict[str, Any]],
+        reason: str,
+        media_id: int | None = None,
+    ) -> WorkspaceDatasetWriteResult:
+        self.replace_annotations_calls.append((annotations, reason, media_id))
+        return self.replace_annotations_value
+
+    def update_annotation(
+        self,
+        *,
+        annotation_key: str,
+        patch: dict[str, Any],
+        media_id: int | None = None,
+    ) -> WorkspaceDatasetWriteResult:
+        self.update_annotation_calls.append((annotation_key, patch, media_id))
+        return self.update_annotation_value
+
+    def delete_annotations(
+        self,
+        *,
+        annotation_keys: list[str],
+        reason: str,
+        media_id: int | None = None,
+    ) -> WorkspaceDatasetWriteResult:
+        self.delete_annotations_calls.append((annotation_keys, reason, media_id))
+        return self.delete_annotations_value
 
 
 def _build_fake_app_state(project_path: Path | None) -> Any:
@@ -118,3 +165,51 @@ def test_override_workspace_dataset_view_delegates_to_workspace_dataset_view() -
         assert override_view is workspace_dataset_view
 
     assert workspace_dataset_view.override_calls == [(provider, writer, active_slice)]
+
+
+def test_count_media_delegates_to_workspace_dataset_view() -> None:
+    facade, workspace_dataset_view = _build_facade(None)
+    workspace_dataset_view.count_media_value = 11
+
+    assert facade.count_media() == 11
+
+
+def test_get_media_page_delegates_to_workspace_dataset_view() -> None:
+    facade, workspace_dataset_view = _build_facade(None)
+    workspace_dataset_view.get_media_page_value = [SimpleNamespace(media_id=5)]
+
+    page = facade.get_media_page(limit=25, offset=50)
+
+    assert page == workspace_dataset_view.get_media_page_value
+    assert workspace_dataset_view.get_media_page_calls == [(25, 50)]
+
+
+def test_replace_annotations_delegates_to_workspace_dataset_view() -> None:
+    facade, workspace_dataset_view = _build_facade(None)
+    workspace_dataset_view.replace_annotations_value = WorkspaceDatasetWriteResult(ok=False, error="boom")
+    annotations = [{"key": "a1"}]
+
+    result = facade.replace_annotations(annotations=annotations, reason="sync", media_id=22)
+
+    assert result == WorkspaceDatasetWriteResult(ok=False, error="boom")
+    assert workspace_dataset_view.replace_annotations_calls == [(annotations, "sync", 22)]
+
+
+def test_update_annotation_delegates_to_workspace_dataset_view() -> None:
+    facade, workspace_dataset_view = _build_facade(None)
+    patch = {"label": "cat"}
+
+    result = facade.update_annotation(annotation_key="ann-1", patch=patch, media_id=7)
+
+    assert result == workspace_dataset_view.update_annotation_value
+    assert workspace_dataset_view.update_annotation_calls == [("ann-1", patch, 7)]
+
+
+def test_delete_annotations_delegates_to_workspace_dataset_view() -> None:
+    facade, workspace_dataset_view = _build_facade(None)
+    keys = ["k1", "k2"]
+
+    result = facade.delete_annotations(annotation_keys=keys, reason="cleanup", media_id=3)
+
+    assert result == workspace_dataset_view.delete_annotations_value
+    assert workspace_dataset_view.delete_annotations_calls == [(keys, "cleanup", 3)]

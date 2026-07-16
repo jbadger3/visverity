@@ -3,11 +3,19 @@ from __future__ import annotations
 from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Callable, Protocol
+from typing import TYPE_CHECKING, Callable, Protocol, Any
+
+from PySide6.QtWidgets import QMainWindow
+
+from visverity.dataset.domain import DatasetAnnotationsSnapshot
 
 if TYPE_CHECKING:
-    from visverity.dataset.domain import DatasetSlice
-    from visverity.dataset.workspace_dataset_protocols import WorkspaceDatasetProvider, WorkspaceDatasetWriter
+    from visverity.dataset.domain import DatasetMediaItem, DatasetSlice
+    from visverity.dataset.workspace_dataset_protocols import (
+        WorkspaceDatasetProvider,
+        WorkspaceDatasetWriteResult,
+        WorkspaceDatasetWriter,
+    )
     from visverity.dataset.workspace_dataset_view import WorkspaceDatasetView
 
 
@@ -48,7 +56,11 @@ class ExtensionAppStateAPI(Protocol):
     def get_annotations_dir(self) -> Path | None:
         """Return the path to the annotations directory of the current project, or None if no project is open."""
         ...
-        
+
+    def get_current_image_path(self) -> Path | None:
+        """Return the path to the currently selected image, or None if no image is selected."""
+        ...
+
     def subscribe_to_selectedImagePathChanged(self, callback: Callable[[Path], None]) -> None:
         ...
 
@@ -62,6 +74,47 @@ class ExtensionAppStateAPI(Protocol):
         """Temporarily override workspace dataset seam state for extension-owned workflows."""
         ...
 
+    def get_current_annotations_snapshot(self) -> DatasetAnnotationsSnapshot | None:
+        """Return the current annotations snapshot, or None if no project is open."""
+        ...
+
+    def count_media(self) -> int:
+        """Return the number of media rows visible in the current active slice."""
+        ...
+
+    def get_media_page(self, *, limit: int, offset: int = 0) -> list[DatasetMediaItem]:
+        """Return a deterministic page of media for the current active slice."""
+        ...
+
+    def replace_annotations(
+        self,
+        *,
+        annotations: list[dict[str, Any]],
+        reason: str,
+        media_id: int | None = None,
+    ) -> WorkspaceDatasetWriteResult:
+        """Replace annotations for a media item or the currently selected item."""
+        ...
+
+    def update_annotation(
+        self,
+        *,
+        annotation_key: str,
+        patch: dict[str, Any],
+        media_id: int | None = None,
+    ) -> WorkspaceDatasetWriteResult:
+        """Apply a partial annotation update for a media item or selected item."""
+        ...
+
+    def delete_annotations(
+        self,
+        *,
+        annotation_keys: list[str],
+        reason: str,
+        media_id: int | None = None,
+    ) -> WorkspaceDatasetWriteResult:
+        """Delete one or more annotations for a media item or selected item."""
+        ...
 
 class ExtensionServicesAPI(Protocol):
     """Restricted access to a small safe subset of services."""
@@ -71,7 +124,14 @@ class ExtensionServicesAPI(Protocol):
 
     def run_analysis(self, data_path: str) -> dict[str, object]:
         ...
-
+    
+    def main_window(self) -> QMainWindow:
+        """Return the main window controller."""
+        ...
+    
+    def replace_image_annotations(self, new_annotations: list[dict[str, Any]]) -> None:
+        """Replace the current image annotations with the provided list of annotations. Undoable operation under the hood."""
+        ...
 
 @dataclass(slots=True)
 class ExtensionContext:
