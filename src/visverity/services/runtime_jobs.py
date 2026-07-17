@@ -1,10 +1,13 @@
 from __future__ import annotations
 
-from concurrent.futures import Future, ThreadPoolExecutor
+from enum import Enum
+from functools import partial
+from threading import Lock
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Callable
+from uuid import uuid4
 
-from PySide6.QtCore import QObject, QThread, Qt, Slot
+from PySide6.QtCore import QMutex, QMutexLocker, QObject, QRunnable, QThreadPool, Qt, QWaitCondition, Signal, Slot
 from PySide6.QtWidgets import QMainWindow, QProgressDialog
 
 if TYPE_CHECKING:
@@ -16,27 +19,321 @@ class AnnotationCacheRuntime:
     """Runtime state for annotation cache work that should not live on QMainWindow."""
 
     bridge: QObject | None = None
-    executor: ThreadPoolExecutor | None = None
     request_id: int = 0
     bridge_connected: bool = False
-    future: Future[Any] | None = None
+    cache_job_id: str | None = None
 
 
 @dataclass(slots=True)
-class WorkerRunner:
-    """Tracks a background worker tuple with explicit names."""
+class ProgressDialogConfig:
+    """User-facing progress dialog configuration for queued jobs."""
 
-    thread: QThread
-    worker: QObject
-    progress_dialog: QProgressDialog
+    window: QMainWindow
+    title: str
+    preparing_message: str
+    canceling_message: str
+
+
+class JobState(Enum):
+    """Represents runtime lifecycle for queued jobs."""
+
+    PENDING = "pending"
+    RUNNING = "running"
+    PAUSED = "paused"
+    CANCELLING = "cancelling"
+    FINISHED = "finished"
+    FAILED = "failed"
 
 
 @dataclass(slots=True)
-class JobRegistry:
-    """Tracks async import/export workers independently of the main window."""
+class JobDescriptor:
+    """Mutable runtime metadata for a submitted background job."""
 
-    active_import_runners: list[WorkerRunner] = field(default_factory=list)
-    active_export_runners: list[WorkerRunner] = field(default_factory=list)
+    job_id: str
+    category: str
+    worker: BaseWorker
+    state: JobState = JobState.PENDING
+    progress_value: int = 0
+    progress_total: int = 0
+    progress_message: str = ""
+    result_payload: dict[str, Any] | None = None
+    failure_message: str | None = None
+
+
+class BaseWorker(QObject):
+    """Shared worker protocol with explicit cancellation/pause hooks."""
+
+    progress = Signal(int, int, str)
+    finished = Signal(dict)
+    failed = Signal(str)
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._is_cancelled = False
+        self._is_paused = False
+        self._pause_mutex = QMutex()
+        self._pause_condition = QWaitCondition()
+
+    @Slot()
+    def request_cancel(self) -> None:
+        self._is_cancelled = True
+        self._pause_condition.wakeAll()
+
+    @Slot()
+    def request_pause(self) -> None:
+        locker = QMutexLocker(self._pause_mutex)
+        try:
+            self._is_paused = True
+        finally:
+            del locker
+
+    @Slot()
+    def request_resume(self) -> None:
+        locker = QMutexLocker(self._pause_mutex)
+        try:
+            self._is_paused = False
+            self._pause_condition.wakeAll()
+        finally:
+            del locker
+
+    def check_interruption_points(self) -> None:
+        if self._is_cancelled:
+            raise InterruptedError("Job canceled by user.")
+
+        locker = QMutexLocker(self._pause_mutex)
+        try:
+            while self._is_paused:
+                self._pause_condition.wait(self._pause_mutex)
+                if self._is_cancelled:
+                    raise InterruptedError("Job canceled by user.")
+        finally:
+            del locker
+
+
+class WorkerRunnable(QRunnable):
+    """Executes a worker on QThreadPool while preserving manager hooks."""
+
+    def __init__(
+        self,
+        *,
+        worker: BaseWorker,
+        on_started: Callable[[], None],
+        on_implicit_failure: Callable[[str], None],
+    ) -> None:
+        super().__init__()
+        self.setAutoDelete(True)
+        self._worker = worker
+        self._on_started = on_started
+        self._on_implicit_failure = on_implicit_failure
+
+    @Slot()
+    def run(self) -> None:
+        self._on_started()
+        run_method = getattr(self._worker, "run", None)
+        if not callable(run_method):
+            self._on_implicit_failure("Worker is missing callable run().")
+            return
+
+        try:
+            run_method()
+        except InterruptedError as exc:
+            self._worker.failed.emit(str(exc))
+        except Exception as exc:
+            self._worker.failed.emit(str(exc))
+
+
+class JobQueueManager(QObject):
+    """Central queue manager mapping job IDs to tracked descriptors."""
+
+    job_submitted = Signal(str)
+    job_state_changed = Signal(str, str)
+    job_progress = Signal(str, int, int, str)
+    job_finished = Signal(str, dict)
+    job_failed = Signal(str, str)
+
+    def __init__(self, thread_pool: QThreadPool | None = None) -> None:
+        super().__init__()
+        self._thread_pool = thread_pool or QThreadPool.globalInstance()
+        self._jobs: dict[str, JobDescriptor] = {}
+        self._lock = Lock()
+
+    def submit_job(self, *, worker: BaseWorker, category: str) -> str:
+        job_id = str(uuid4())
+        descriptor = JobDescriptor(job_id=job_id, category=category, worker=worker)
+
+        with self._lock:
+            self._jobs[job_id] = descriptor
+
+        worker.progress.connect(partial(self._on_worker_progress, job_id))
+        worker.finished.connect(partial(self._on_worker_finished, job_id))
+        worker.failed.connect(partial(self._on_worker_failed, job_id))
+
+        runnable = WorkerRunnable(
+            worker=worker,
+            on_started=partial(self._set_state, job_id, JobState.RUNNING),
+            on_implicit_failure=partial(self._mark_implicit_failure, job_id),
+        )
+
+        self.job_submitted.emit(job_id)
+        self._thread_pool.start(runnable)
+        return job_id
+
+    def job_descriptor(self, job_id: str) -> JobDescriptor | None:
+        with self._lock:
+            return self._jobs.get(job_id)
+
+    def active_jobs(self) -> list[JobDescriptor]:
+        with self._lock:
+            return [
+                descriptor
+                for descriptor in self._jobs.values()
+                if descriptor.state in {
+                    JobState.PENDING,
+                    JobState.RUNNING,
+                    JobState.PAUSED,
+                    JobState.CANCELLING,
+                }
+            ]
+
+    def cancel_job(self, job_id: str) -> bool:
+        descriptor = self.job_descriptor(job_id)
+        if descriptor is None:
+            return False
+        if descriptor.state in {JobState.FINISHED, JobState.FAILED}:
+            return False
+        descriptor.worker.request_cancel()
+        self._set_state(job_id, JobState.CANCELLING)
+        return True
+
+    def pause_job(self, job_id: str) -> bool:
+        descriptor = self.job_descriptor(job_id)
+        if descriptor is None or descriptor.state != JobState.RUNNING:
+            return False
+        descriptor.worker.request_pause()
+        self._set_state(job_id, JobState.PAUSED)
+        return True
+
+    def resume_job(self, job_id: str) -> bool:
+        descriptor = self.job_descriptor(job_id)
+        if descriptor is None or descriptor.state != JobState.PAUSED:
+            return False
+        descriptor.worker.request_resume()
+        self._set_state(job_id, JobState.RUNNING)
+        return True
+
+    def cancel_all(self) -> None:
+        for descriptor in list(self.active_jobs()):
+            self.cancel_job(descriptor.job_id)
+
+    @Slot(str, int, int, str)
+    def _on_worker_progress(self, job_id: str, value: int, total: int, message: str) -> None:
+        descriptor = self.job_descriptor(job_id)
+        if descriptor is None:
+            return
+        descriptor.progress_value = int(value)
+        descriptor.progress_total = int(total)
+        descriptor.progress_message = str(message)
+        self.job_progress.emit(job_id, int(value), int(total), str(message))
+
+    @Slot(str, dict)
+    def _on_worker_finished(self, job_id: str, payload: dict[str, Any]) -> None:
+        descriptor = self.job_descriptor(job_id)
+        if descriptor is None:
+            return
+        descriptor.result_payload = dict(payload)
+        self._set_state(job_id, JobState.FINISHED)
+        self.job_finished.emit(job_id, dict(payload))
+
+    @Slot(str, str)
+    def _on_worker_failed(self, job_id: str, message: str) -> None:
+        descriptor = self.job_descriptor(job_id)
+        if descriptor is None:
+            return
+        if descriptor.state in {JobState.FINISHED, JobState.FAILED}:
+            return
+        descriptor.failure_message = str(message)
+        self._set_state(job_id, JobState.FAILED)
+        self.job_failed.emit(job_id, str(message))
+
+    def _mark_implicit_failure(self, job_id: str, message: str) -> None:
+        descriptor = self.job_descriptor(job_id)
+        if descriptor is None:
+            return
+        if descriptor.state == JobState.PENDING:
+            descriptor.failure_message = message
+            self._set_state(job_id, JobState.FAILED)
+            self.job_failed.emit(job_id, message)
+
+    def _set_state(self, job_id: str, state: JobState) -> None:
+        descriptor = self.job_descriptor(job_id)
+        if descriptor is None:
+            return
+        if descriptor.state == state:
+            return
+        descriptor.state = state
+        self.job_state_changed.emit(job_id, state.value)
+
+
+class JobProgressUiManager(QObject):
+    """Tracks QProgressDialog instances independently from worker lifecycle."""
+
+    def __init__(self, queue_manager: JobQueueManager) -> None:
+        super().__init__()
+        self._queue_manager = queue_manager
+        self._dialogs: dict[str, QProgressDialog] = {}
+        self._canceling_messages: dict[str, str] = {}
+        queue_manager.job_progress.connect(self._on_job_progress)
+        queue_manager.job_state_changed.connect(self._on_job_state_changed)
+        queue_manager.job_finished.connect(self._on_job_terminal)
+        queue_manager.job_failed.connect(self._on_job_terminal)
+
+    def bind_progress_dialog(self, job_id: str, config: ProgressDialogConfig) -> None:
+        progress_dialog = QProgressDialog(config.preparing_message, "Cancel", 0, 0, config.window)
+        progress_dialog.setWindowTitle(config.title)
+        progress_dialog.setWindowModality(Qt.WindowModality.WindowModal)
+        progress_dialog.setAutoClose(False)
+        progress_dialog.setAutoReset(False)
+        progress_dialog.setMinimumDuration(0)
+        progress_dialog.setValue(0)
+        progress_dialog.canceled.connect(partial(self._on_cancel_requested, job_id))
+        progress_dialog.show()
+        self._dialogs[job_id] = progress_dialog
+        self._canceling_messages[job_id] = config.canceling_message
+
+    @Slot(str, int, int, str)
+    def _on_job_progress(self, job_id: str, value: int, total: int, message: str) -> None:
+        progress_dialog = self._dialogs.get(job_id)
+        if progress_dialog is None:
+            return
+        if total > 0:
+            if progress_dialog.maximum() != total:
+                progress_dialog.setRange(0, total)
+            progress_dialog.setValue(max(0, min(value, total)))
+        else:
+            progress_dialog.setRange(0, 0)
+        progress_dialog.setLabelText(message)
+
+    @Slot(str, str)
+    def _on_job_state_changed(self, job_id: str, state_value: str) -> None:
+        progress_dialog = self._dialogs.get(job_id)
+        if progress_dialog is None:
+            return
+        if state_value == JobState.CANCELLING.value:
+            progress_dialog.setLabelText(self._canceling_messages.get(job_id, "Canceling..."))
+            progress_dialog.setCancelButtonText("Canceling...")
+
+    @Slot(str)
+    def _on_cancel_requested(self, job_id: str) -> None:
+        self._queue_manager.cancel_job(job_id)
+
+    @Slot(str, object)
+    def _on_job_terminal(self, job_id: str, _payload: object) -> None:
+        progress_dialog = self._dialogs.pop(job_id, None)
+        self._canceling_messages.pop(job_id, None)
+        if progress_dialog is None:
+            return
+        progress_dialog.close()
+        progress_dialog.deleteLater()
 
 
 @dataclass(slots=True)
@@ -46,117 +343,134 @@ class RuntimeDependencies:
     sam_controller: SamController | None = None
     sam_controller_loading: bool = False
     cache: AnnotationCacheRuntime = field(default_factory=AnnotationCacheRuntime)
-    jobs: JobRegistry = field(default_factory=JobRegistry)
 
 
 class RuntimeJobsService:
-    """Manages lifecycle of background import/export workers."""
+    """Facade for runtime job lifecycle operations."""
 
-    def __init__(self, job_registry: JobRegistry) -> None:
-        self._job_registry = job_registry
+    def __init__(self) -> None:
+        self._queue_manager = JobQueueManager()
+        self._progress_ui_manager: JobProgressUiManager | None = None
 
-    def cancel_tracked_runners(self) -> None:
-        for runner in list(self._job_registry.active_import_runners):
-            request_cancel = getattr(runner.worker, "request_cancel", None)
-            if callable(request_cancel):
-                request_cancel()
-            runner.progress_dialog.close()
+    def _ensure_progress_ui_manager(self) -> JobProgressUiManager:
+        if self._progress_ui_manager is None:
+            self._progress_ui_manager = JobProgressUiManager(self._queue_manager)
+        return self._progress_ui_manager
 
-        for runner in list(self._job_registry.active_export_runners):
-            request_cancel = getattr(runner.worker, "request_cancel", None)
-            if callable(request_cancel):
-                request_cancel()
-            runner.progress_dialog.close()
+    def cancel_all(self) -> None:
+        self._queue_manager.cancel_all()
+
+    def cancel_job(self, job_id: str) -> bool:
+        return self._queue_manager.cancel_job(job_id)
+
+    def pause_job(self, job_id: str) -> bool:
+        return self._queue_manager.pause_job(job_id)
+
+    def resume_job(self, job_id: str) -> bool:
+        return self._queue_manager.resume_job(job_id)
+
+    def active_jobs(self) -> list[JobDescriptor]:
+        return self._queue_manager.active_jobs()
+
+    def job_descriptor(self, job_id: str) -> JobDescriptor | None:
+        return self._queue_manager.job_descriptor(job_id)
+
+    def submit_worker_with_progress(
+        self,
+        *,
+        window: QMainWindow,
+        worker: BaseWorker,
+        category: str,
+        on_finished: Callable[[dict[str, Any]], None],
+        on_failed: Callable[[str], None],
+        title: str,
+        preparing_message: str,
+        canceling_message: str,
+    ) -> str:
+        queue_manager = self._queue_manager
+        ui_manager = self._ensure_progress_ui_manager()
+        job_id = queue_manager.submit_job(worker=worker, category=category)
+
+        ui_manager.bind_progress_dialog(
+            job_id,
+            ProgressDialogConfig(
+                window=window,
+                title=title,
+                preparing_message=preparing_message,
+                canceling_message=canceling_message,
+            ),
+        )
+
+        self._connect_job_callbacks(
+            job_id=job_id,
+            on_finished=on_finished,
+            on_failed=on_failed,
+        )
+        return job_id
+
+    def submit_worker(
+        self,
+        *,
+        worker: BaseWorker,
+        category: str,
+        on_finished: Callable[[dict[str, Any]], None],
+        on_failed: Callable[[str], None],
+    ) -> str:
+        job_id = self._queue_manager.submit_job(worker=worker, category=category)
+        self._connect_job_callbacks(
+            job_id=job_id,
+            on_finished=on_finished,
+            on_failed=on_failed,
+        )
+        return job_id
+
+    def _connect_job_callbacks(
+        self,
+        *,
+        job_id: str,
+        on_finished: Callable[[dict[str, Any]], None],
+        on_failed: Callable[[str], None],
+    ) -> None:
+        queue_manager = self._queue_manager
+
+        def _on_job_finished(emitted_job_id: str, payload: dict[str, Any]) -> None:
+            if emitted_job_id != job_id:
+                return
+            queue_manager.job_finished.disconnect(_on_job_finished)
+            queue_manager.job_failed.disconnect(_on_job_failed)
+            on_finished(payload)
+
+        def _on_job_failed(emitted_job_id: str, message: str) -> None:
+            if emitted_job_id != job_id:
+                return
+            queue_manager.job_finished.disconnect(_on_job_finished)
+            queue_manager.job_failed.disconnect(_on_job_failed)
+            on_failed(message)
+
+        queue_manager.job_finished.connect(_on_job_finished)
+        queue_manager.job_failed.connect(_on_job_failed)
 
 
 def run_tracked_worker_with_progress(
     *,
     window: QMainWindow,
-    active_runners: list[WorkerRunner],
-    worker: QObject,
+    runtime_jobs: RuntimeJobsService,
+    worker: BaseWorker,
+    category: str,
     on_finished: Callable[[dict[str, Any]], None],
     on_failed: Callable[[str], None],
     title: str,
     preparing_message: str,
     canceling_message: str,
-) -> None:
-    """Run a worker in a QThread with modal progress and registry tracking."""
-
-    thread = QThread(window)
-    worker.moveToThread(thread)
-
-    progress_dialog = QProgressDialog(preparing_message, "Cancel", 0, 0, window)
-    progress_dialog.setWindowTitle(title)
-    progress_dialog.setWindowModality(Qt.WindowModality.WindowModal)
-    progress_dialog.setAutoClose(False)
-    progress_dialog.setAutoReset(False)
-    progress_dialog.setMinimumDuration(0)
-    progress_dialog.setValue(0)
-
-    runner = WorkerRunner(
-        thread=thread,
+) -> str:
+    """Submit a worker to the centralized queue and attach optional progress UI."""
+    return runtime_jobs.submit_worker_with_progress(
+        window=window,
         worker=worker,
-        progress_dialog=progress_dialog,
+        category=category,
+        on_finished=on_finished,
+        on_failed=on_failed,
+        title=title,
+        preparing_message=preparing_message,
+        canceling_message=canceling_message,
     )
-    active_runners.append(runner)
-
-    state = {"done": False, "cancel_requested": False}
-
-    class _WorkerUiBridge(QObject):
-        @Slot(int, int, str)
-        def on_progress(self, value: int, total: int, message: str) -> None:
-            if state["cancel_requested"]:
-                progress_dialog.setLabelText(canceling_message)
-                return
-            if total > 0:
-                if progress_dialog.maximum() != total:
-                    progress_dialog.setRange(0, total)
-                progress_dialog.setValue(max(0, min(value, total)))
-            else:
-                progress_dialog.setRange(0, 0)
-            progress_dialog.setLabelText(message)
-
-        @Slot()
-        def on_cancel_requested(self) -> None:
-            state["cancel_requested"] = True
-            progress_dialog.setLabelText(canceling_message)
-            progress_dialog.setCancelButtonText("Canceling...")
-            request_cancel = getattr(worker, "request_cancel", None)
-            if callable(request_cancel):
-                request_cancel()
-
-        @Slot(str)
-        def on_worker_failed(self, message: str) -> None:
-            cleanup()
-            on_failed(message)
-
-        @Slot(dict)
-        def on_worker_finished(self, payload: dict[str, Any]) -> None:
-            cleanup()
-            on_finished(payload)
-
-    bridge = _WorkerUiBridge(window)
-
-    def cleanup() -> None:
-        if state["done"]:
-            return
-        state["done"] = True
-        progress_dialog.close()
-        thread.quit()
-        progress_dialog.deleteLater()
-
-    def on_thread_finished() -> None:
-        if runner in active_runners:
-            active_runners.remove(runner)
-        worker.deleteLater()
-        thread.deleteLater()
-
-    thread.started.connect(worker.run)  # type: ignore[attr-defined]
-    thread.finished.connect(on_thread_finished)
-    progress_dialog.canceled.connect(bridge.on_cancel_requested)
-    worker.progress.connect(bridge.on_progress)  # type: ignore[attr-defined]
-    worker.failed.connect(bridge.on_worker_failed)  # type: ignore[attr-defined]
-    worker.finished.connect(bridge.on_worker_finished)  # type: ignore[attr-defined]
-
-    thread.start()
-    progress_dialog.show()

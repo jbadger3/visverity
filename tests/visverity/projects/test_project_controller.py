@@ -165,7 +165,7 @@ def _build_services() -> tuple[Any, _FakeWindow, AppState, Any, Any, Any]:
         refresh_category_hotkeys=lambda: setattr(trace, "hotkeys_refreshes", trace.hotkeys_refreshes + 1),
         undo_manager=SimpleNamespace(clear=lambda: setattr(trace, "undo_clears", trace.undo_clears + 1)),
         workspace_dataset_view=workspace_dataset_view,
-        job_registry=object(),
+        runtime_jobs=object(),
     )
     return services, window, app_state, media_controller, annotations_controller, trace
 

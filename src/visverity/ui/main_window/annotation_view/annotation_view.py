@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Callable
 
 import numpy as np
@@ -28,6 +27,7 @@ from visverity.ui.main_window.annotation_view.annotation_overlay_renderer import
     AnnotationOverlayRenderer,
     MaskRasterBridge,
 )
+from visverity.services.runtime_jobs import RuntimeJobsService
 from visverity.ui.main_window.annotation_view.label_primitives import (
     BBoxQGraphicItem,
     MaskQGraphicItem,
@@ -63,12 +63,12 @@ class AnnotationView(QGraphicsView):
         self._brush_size_px = 24
         self._eraser_size_px = 24
         self._polygon_preview_item: QGraphicsPathItem | None = None
-        self._mask_raster_executor = ThreadPoolExecutor(max_workers=2)
         self._mask_raster_bridge = MaskRasterBridge(self)
+        self._mask_runtime_jobs = RuntimeJobsService()
         self.overlay_renderer = AnnotationOverlayRenderer(
             self._scene,
-            self._mask_raster_executor,
             self._mask_raster_bridge,
+            runtime_jobs=self._mask_runtime_jobs,
         )
         self._scene_items: dict[str, QGraphicsItem] = {}
         self._on_mouse_press_event: Callable[[Any], bool] | None = None
@@ -387,7 +387,7 @@ class AnnotationView(QGraphicsView):
 
     def __del__(self) -> None:
         try:
-            self._mask_raster_executor.shutdown(wait=False, cancel_futures=True)
+            self.overlay_renderer.reset_state()
         except Exception:
             pass
 

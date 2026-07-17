@@ -1,20 +1,11 @@
 from __future__ import annotations
 
-from PySide6.QtCore import QObject, Signal, Slot
+from visverity.services.runtime_jobs import BaseWorker
 
 
-class ExportWorkerBase(QObject):
-    progress = Signal(int, int, str)
-    finished = Signal(dict)
-    failed = Signal(str)
-
+class ExportWorkerBase(BaseWorker):
     def __init__(self) -> None:
         super().__init__()
-        self._cancel_requested = False
-
-    @Slot()
-    def request_cancel(self) -> None:
-        self._cancel_requested = True
 
     def _is_canceled(self) -> bool:
-        return self._cancel_requested
+        return bool(self._is_cancelled)

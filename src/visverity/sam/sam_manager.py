@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import platform
-import threading
 from pathlib import Path
 from typing import Any, Callable
 from urllib.error import HTTPError
@@ -14,7 +13,6 @@ import numpy as np
 from PySide6.QtCore import (
     QEventLoop,
     QObject,
-    QThread,
     Signal,
     Slot,
 )
@@ -41,6 +39,7 @@ from visverity.sam.model_spec import ArtifactSpec, ModelSpec
 from visverity.sam.sam_controller import SamController
 from visverity.sam.sam2_controller import SAM2Controller
 from visverity.sam.sam3_controller import SAM3Controller
+from visverity.services.runtime_jobs import BaseWorker, RuntimeJobsService
 from visverity.ui.dialogs import LicenseAgreementDialog
 
 
@@ -233,20 +232,14 @@ def _model_loading_label(model_spec: ModelSpec) -> str:
     return label
 
 
-class _CheckpointDownloadWorker(QObject):
+class _CheckpointDownloadWorker(BaseWorker):
     """Worker thread for downloading SAM model checkpoints."""
-    
-    progress = Signal(int, int, str)  # (downloaded, total, message)
-    failed = Signal(str)
-    finished = Signal(str)  # (path)
-    canceled = Signal()
 
     def __init__(self, url: str, target_path: Path, display_label: str) -> None:
         super().__init__()
         self._url = url
         self._target_path = target_path
         self._display_label = display_label
-        self._cancel_requested = False
 
     @Slot()
     def run(self) -> None:
@@ -301,8 +294,7 @@ class _CheckpointDownloadWorker(QObject):
                     self.progress.emit(0, total, _format_progress_message("Downloading"))
 
                 while True:
-                    if self._cancel_requested:
-                        raise _CheckpointDownloadCanceled()
+                    self.check_interruption_points()
 
                     chunk = response.read(1024 * 256)
                     if not chunk:
@@ -317,60 +309,40 @@ class _CheckpointDownloadWorker(QObject):
                     )
 
             temp_path.replace(self._target_path)
-            self.finished.emit(str(self._target_path))
+            self.finished.emit({"path": str(self._target_path), "canceled": False})
         except HTTPError as exc:
             self.failed.emit(f"Failed to download checkpoint:\n{exc}")
-        except _CheckpointDownloadCanceled:
+        except (InterruptedError, _CheckpointDownloadCanceled):
             # Keep the partial file so a later attempt can resume.
-            self.canceled.emit()
+            self.finished.emit({"path": None, "canceled": True})
         except Exception as exc:
             self.failed.emit(f"Failed to download checkpoint:\n{exc}")
 
-    @Slot()
-    def request_cancel(self) -> None:
-        self._cancel_requested = True
 
-
-class _SAMModelInitWorker(QObject):
+class _SAMModelInitWorker(BaseWorker):
     """Worker thread for initializing a SAM model controller."""
-    
-    finished = Signal()
-    failed = Signal(str)
-    canceled = Signal()
-    status = Signal(str)
 
     def __init__(self, controller: SamController) -> None:
         super().__init__()
         self._controller = controller
-        self._cancel_event = threading.Event()
-
-    @Slot()
-    def cancel(self) -> None:
-        self._cancel_event.set()
-
-    def is_canceled(self) -> bool:
-        return self._cancel_event.is_set()
 
     @Slot()
     def run(self) -> None:
         try:
+            self.check_interruption_points()
             platform_name = platform.system().lower()
             if platform_name == "linux":
                 _ensure_linux_sam_runtime_dependencies(
-                    progress_callback=self.status.emit,
-                    should_cancel=self.is_canceled,
+                    progress_callback=lambda message: self.progress.emit(0, 0, message),
+                    should_cancel=lambda: bool(self._is_cancelled),
                 )
-            if self.is_canceled():
-                self.canceled.emit()
-                return
-            self.status.emit("Loading SAM model…")
+            self.check_interruption_points()
+            self.progress.emit(0, 0, "Loading SAM model…")
             self._controller.init_model()
-            if self.is_canceled():
-                self.canceled.emit()
-                return
-            self.finished.emit()
-        except _SAMModelInitCanceled:
-            self.canceled.emit()
+            self.check_interruption_points()
+            self.finished.emit({"canceled": False})
+        except (InterruptedError, _SAMModelInitCanceled):
+            self.finished.emit({"canceled": True})
         except Exception as exc:
             self.failed.emit(str(exc))
 
@@ -389,6 +361,7 @@ class SAMManager(QObject):
         parent: QObject | None = None,
         *,
         set_runtime_sam_state: Callable[[QMainWindow, SamController | None, bool], None] | None = None,
+        runtime_jobs: RuntimeJobsService | None = None,
     ) -> None:
         """Initialize SAM manager.
 
@@ -401,12 +374,9 @@ class SAMManager(QObject):
         self._current_controller: SamController | None = None
         self._loaded_model_id: str | None = None
         self._is_loading = False
-        self._load_thread: QThread | None = None
-        self._load_worker: _SAMModelInitWorker | None = None
-        self._load_bridge: QObject | None = None
-        self._load_status_bridge: QObject | None = None
-        self._load_progress_dialog: QProgressDialog | None = None
+        self._load_job_id: str | None = None
         self._set_runtime_sam_state = set_runtime_sam_state
+        self._runtime_jobs = runtime_jobs or RuntimeJobsService()
         self._syncing_model_state = False
         self._last_selected_model = str(self._app_state.sam.sam_model)
         self._model_change_loading_enabled = True
@@ -589,32 +559,19 @@ class SAMManager(QObject):
 
     def cancel_loading(self) -> None:
         """Cancel an in-progress model load."""
-        if self._load_worker is not None:
-            self._load_worker.cancel()
+        load_job_id = self._load_job_id
+        if load_job_id is not None:
+            self._runtime_jobs.cancel_job(load_job_id)
 
     @Slot()
     def shutdown(self) -> None:
         """Stop background SAM loading work before application teardown."""
         self.cancel_loading()
-        if isinstance(self._load_progress_dialog, QProgressDialog):
-            self._load_progress_dialog.close()
-            self._load_progress_dialog = None
-        thread = self._load_thread
-        if thread is not None:
-            if thread.isRunning():
-                thread.quit()
-                if not thread.wait(5000):
-                    thread.terminate()
-                    thread.wait(2000)
 
         self._teardown_controller(self._current_controller, reason="shutdown")
         self._current_controller = None
         self._loaded_model_id = None
-
-        self._load_thread = None
-        self._load_worker = None
-        self._load_bridge = None
-        self._load_status_bridge = None
+        self._load_job_id = None
 
     def clear_prompts(self) -> None:
         """Clear SAM prompts from the current model."""
@@ -891,8 +848,8 @@ class SAMManager(QObject):
             artifact_paths[artifact.artifact_id] = artifact_path
         return artifact_paths
 
-    @staticmethod
     def _ensure_artifact_available(
+        self,
         window: QMainWindow,
         model_spec: ModelSpec,
         artifact: ArtifactSpec,
@@ -913,76 +870,31 @@ class SAMManager(QObject):
 
         display_label = f"{model_spec.display_name} {artifact.artifact_id}"
 
-        progress_dialog = QProgressDialog(
-            f"Preparing {display_label} download...", "Cancel", 0, 0, window
-        )
-        progress_dialog.setWindowTitle("SAM Model Download")
-        progress_dialog.setWindowModality(__import__('PySide6.QtCore', fromlist=['Qt']).Qt.WindowModality.WindowModal)
-        progress_dialog.setAutoClose(False)
-        progress_dialog.setAutoReset(False)
-        progress_dialog.setMinimumDuration(0)
-        progress_dialog.setValue(0)
-
-        thread = QThread(window)
-        worker = _CheckpointDownloadWorker(artifact_url, artifact_path, _artifact_download_label(model_spec, artifact))
-        worker.moveToThread(thread)
         loop = QEventLoop(window)
-
         result: dict[str, Any] = {"path": None, "error": None, "canceled": False}
 
-        class _DownloadUiBridge(QObject):
-            @Slot(int, int, str)
-            def on_progress(self, value: int, total: int, message: str) -> None:
-                if total > 0:
-                    if progress_dialog.maximum() != total:
-                        progress_dialog.setRange(0, total)
-                    progress_dialog.setValue(max(0, min(value, total)))
-                else:
-                    progress_dialog.setRange(0, 0)
-                progress_dialog.setLabelText(message)
+        worker = _CheckpointDownloadWorker(artifact_url, artifact_path, _artifact_download_label(model_spec, artifact))
 
-            @Slot(str)
-            def on_failed(self, message: str) -> None:
-                result["error"] = message
-                progress_dialog.close()
-                loop.quit()
+        def _on_finished(payload: dict[str, Any]) -> None:
+            result["path"] = payload.get("path")
+            result["canceled"] = bool(payload.get("canceled", False))
+            loop.quit()
 
-            @Slot(str)
-            def on_finished(self, downloaded_path: str) -> None:
-                result["path"] = downloaded_path
-                progress_dialog.close()
-                loop.quit()
+        def _on_failed(message: str) -> None:
+            result["error"] = message
+            loop.quit()
 
-            @Slot()
-            def on_canceled(self) -> None:
-                result["canceled"] = True
-                progress_dialog.close()
-                loop.quit()
-
-        bridge = _DownloadUiBridge(window)
-
-        from PySide6.QtCore import Qt
-        thread.started.connect(worker.run)
-        worker.progress.connect(bridge.on_progress)
-        worker.failed.connect(bridge.on_failed)
-        worker.finished.connect(bridge.on_finished)
-        worker.canceled.connect(bridge.on_canceled)
-        # DirectConnection is required: worker.run() is a blocking loop that never
-        # yields to the worker thread's event loop, so a queued connection would
-        # never deliver the cancel signal and the flag would never be set.
-        progress_dialog.canceled.connect(
-            worker.request_cancel, Qt.ConnectionType.DirectConnection
+        self._runtime_jobs.submit_worker_with_progress(
+            window=window,
+            worker=worker,
+            category="sam_download",
+            on_finished=_on_finished,
+            on_failed=_on_failed,
+            title="SAM Model Download",
+            preparing_message=f"Preparing {display_label} download...",
+            canceling_message=f"Canceling {display_label} download...",
         )
-
-        thread.start()
-        progress_dialog.show()
         loop.exec()
-
-        thread.quit()
-        thread.wait()
-        worker.deleteLater()
-        thread.deleteLater()
-        progress_dialog.deleteLater()
 
         if result["error"] is not None:
             QMessageBox.critical(window, "SAM", str(result["error"]))
@@ -1043,103 +955,46 @@ class SAMManager(QObject):
     ) -> None:
         """Start async model initialization in background thread."""
         model_name = _model_loading_label(model_spec)
-        progress_dialog = QProgressDialog(
-            f"Loading SAM model: {model_name}…", "Cancel", 0, 0, window
-        )
-        progress_dialog.setObjectName("_sam2LoadProgressDialog")
-        progress_dialog.setWindowTitle("Loading SAM Model")
-        from PySide6.QtCore import Qt
-        progress_dialog.setWindowModality(Qt.WindowModality.WindowModal)
-        progress_dialog.setAutoClose(False)
-        progress_dialog.setAutoReset(False)
-        progress_dialog.setMinimumDuration(0)
-        progress_dialog.setValue(0)
-        progress_dialog.setMinimumWidth(480)
-        self._load_progress_dialog = progress_dialog
-
-        thread = QThread()
         worker = _SAMModelInitWorker(controller)
-        worker.moveToThread(thread)
 
-        class _LoadBridge(QObject):
-            @Slot()
-            def on_finished(inner_self) -> None:
-                self._current_controller = controller
-                self._loaded_model_id = model_spec.model_id
-                self._is_loading = False
-                self._set_runtime_state(window, controller, False)
-                progress_dialog.close()
-                self._load_progress_dialog = None
-                window.statusBar().showMessage(f"SAM model ready: {model_name}", 5000)
-                thread.quit()
-                self.model_ready.emit(model_name)
-                inner_self.deleteLater()
-
-            @Slot()
-            def on_canceled(inner_self) -> None:
+        def _on_finished(payload: dict[str, Any]) -> None:
+            self._load_job_id = None
+            if bool(payload.get("canceled", False)):
                 self._teardown_controller(controller, reason="init_canceled")
                 self._current_controller = None
                 self._loaded_model_id = None
                 self._is_loading = False
                 self._set_runtime_state(window, None, False)
-                progress_dialog.close()
-                self._load_progress_dialog = None
                 window.statusBar().showMessage("SAM model loading canceled.", 4000)
-                thread.quit()
                 self.model_canceled.emit()
-                inner_self.deleteLater()
+                return
 
-            @Slot(str)
-            def on_failed(inner_self, error_msg: str) -> None:
-                _debug_trace(f"model init failed error={error_msg}")
-                self._teardown_controller(controller, reason="init_failed")
-                self._current_controller = None
-                self._loaded_model_id = None
-                self._is_loading = False
-                self._set_runtime_state(window, None, False)
-                progress_dialog.close()
-                self._load_progress_dialog = None
-                window.statusBar().showMessage("SAM model loading failed.", 4000)
-                QMessageBox.critical(window, "SAM Model Load Error", error_msg)
-                thread.quit()
-                self.model_failed.emit(error_msg)
-                inner_self.deleteLater()
+            self._current_controller = controller
+            self._loaded_model_id = model_spec.model_id
+            self._is_loading = False
+            self._set_runtime_state(window, controller, False)
+            window.statusBar().showMessage(f"SAM model ready: {model_name}", 5000)
+            self.model_ready.emit(model_name)
 
-        class _StatusBridge(QObject):
-            @Slot(str)
-            def on_status(inner_self, message: str) -> None:
-                progress_dialog.setLabelText(message)
+        def _on_failed(error_msg: str) -> None:
+            self._load_job_id = None
+            _debug_trace(f"model init failed error={error_msg}")
+            self._teardown_controller(controller, reason="init_failed")
+            self._current_controller = None
+            self._loaded_model_id = None
+            self._is_loading = False
+            self._set_runtime_state(window, None, False)
+            window.statusBar().showMessage("SAM model loading failed.", 4000)
+            QMessageBox.critical(window, "SAM Model Load Error", error_msg)
+            self.model_failed.emit(error_msg)
 
-            @Slot()
-            def on_cancel_requested(inner_self) -> None:
-                progress_dialog.setLabelText("Canceling SAM model load…")
-                worker.cancel()
-
-        status_bridge = _StatusBridge()
-        bridge = _LoadBridge()
-
-        self._load_thread = thread
-        self._load_worker = worker
-        self._load_bridge = bridge
-        self._load_status_bridge = status_bridge
-
-        progress_dialog.canceled.connect(status_bridge.on_cancel_requested)
-        thread.started.connect(worker.run)
-        worker.status.connect(status_bridge.on_status)
-        worker.canceled.connect(bridge.on_canceled)
-        worker.finished.connect(bridge.on_finished)
-        worker.failed.connect(bridge.on_failed)
-
-        def _on_thread_finished() -> None:
-            self._load_thread = None
-            self._load_worker = None
-            self._load_bridge = None
-            self._load_status_bridge = None
-            if isinstance(self._load_progress_dialog, QProgressDialog):
-                self._load_progress_dialog.close()
-            self._load_progress_dialog = None
-
-        thread.finished.connect(_on_thread_finished)
-        thread.finished.connect(worker.deleteLater)
-        thread.finished.connect(thread.deleteLater)
-        thread.start()
+        self._load_job_id = self._runtime_jobs.submit_worker_with_progress(
+            window=window,
+            worker=worker,
+            category="sam_init",
+            on_finished=_on_finished,
+            on_failed=_on_failed,
+            title="Loading SAM Model",
+            preparing_message=f"Loading SAM model: {model_name}…",
+            canceling_message="Canceling SAM model load…",
+        )

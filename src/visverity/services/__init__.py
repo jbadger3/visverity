@@ -1,18 +1,20 @@
 from visverity.services.annotation_sync import AnnotationSyncService, UIRuntimeState
 from visverity.services.runtime_jobs import (
     AnnotationCacheRuntime,
-    JobRegistry,
+    BaseWorker,
+    JobDescriptor,
+    JobState,
     RuntimeDependencies,
     RuntimeJobsService,
-    WorkerRunner,
 )
 
 __all__ = [
     "AnnotationCacheRuntime",
     "AnnotationSyncService",
-    "JobRegistry",
+    "BaseWorker",
+    "JobDescriptor",
+    "JobState",
     "RuntimeDependencies",
     "RuntimeJobsService",
     "UIRuntimeState",
-    "WorkerRunner",
 ]

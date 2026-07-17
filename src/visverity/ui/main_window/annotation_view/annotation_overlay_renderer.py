@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 import numpy as np
@@ -15,6 +14,7 @@ from visverity.ui.main_window.annotation_view.label_primitives import (
     PolygonQGraphicItem,
 )
 from visverity.ui.main_window.annotation_view.label_primitives.item_utils import create_label_badge
+from visverity.services.runtime_jobs import BaseWorker, RuntimeJobsService
 
 
 class MaskRasterBridge(QObject):
@@ -39,16 +39,34 @@ def build_mask_rgba(mask_array: np.ndarray, rgba_color: tuple[int, int, int, int
     return rgba
 
 
+class _MaskRasterBuildWorker(BaseWorker):
+    def __init__(self, mask_array: np.ndarray, rgba_color: tuple[int, int, int, int]) -> None:
+        super().__init__()
+        self._mask_array = np.array(mask_array, copy=True)
+        self._rgba_color = rgba_color
+
+    def run(self) -> None:
+        try:
+            self.check_interruption_points()
+            rgba = build_mask_rgba(self._mask_array, self._rgba_color)
+            self.check_interruption_points()
+            self.finished.emit({"rgba": rgba})
+        except InterruptedError:
+            self.finished.emit({"rgba": None})
+        except Exception as exc:
+            self.failed.emit(str(exc))
+
+
 class AnnotationOverlayRenderer:
     def __init__(
         self,
         scene: QGraphicsScene,
-        mask_raster_executor: ThreadPoolExecutor,
         mask_raster_bridge: MaskRasterBridge,
+        runtime_jobs: RuntimeJobsService | None = None,
     ) -> None:
         self._scene = scene
-        self._mask_raster_executor = mask_raster_executor
         self._mask_raster_bridge = mask_raster_bridge
+        self._runtime_jobs = runtime_jobs or RuntimeJobsService()
 
         self._overlay_items: list[Any] = []
         self._bbox_overlay_items: dict[str, BBoxQGraphicItem] = {}
@@ -60,6 +78,7 @@ class AnnotationOverlayRenderer:
         self._mask_overlay_origins: dict[str, tuple[float, float]] = {}
         self._mask_overlay_state: dict[str, tuple[Any, ...]] = {}
         self._mask_overlay_generation: dict[str, int] = {}
+        self._mask_overlay_job_ids: dict[str, str] = {}
         self._pending_mask_rasters: dict[tuple[str, int], np.ndarray] = {}
         self._point_overlay_items: dict[str, list[Any]] = {}
         self._point_overlay_state: dict[str, tuple[Any, ...]] = {}
@@ -88,6 +107,8 @@ class AnnotationOverlayRenderer:
         self.reset_state()
 
     def reset_state(self) -> None:
+        for job_id in list(self._mask_overlay_job_ids.values()):
+            self._runtime_jobs.cancel_job(job_id)
         self._overlay_items.clear()
         self._bbox_overlay_items.clear()
         self._bbox_overlay_state.clear()
@@ -98,6 +119,7 @@ class AnnotationOverlayRenderer:
         self._mask_overlay_origins.clear()
         self._mask_overlay_state.clear()
         self._mask_overlay_generation.clear()
+        self._mask_overlay_job_ids.clear()
         self._point_overlay_items.clear()
         self._point_overlay_state.clear()
         self._sam_prompt_overlay_items.clear()
@@ -469,17 +491,37 @@ class AnnotationOverlayRenderer:
                 generation = self._mask_overlay_generation.get(key, 0) + 1
                 self._mask_overlay_generation[key] = generation
                 mask_copy = np.array(cropped_mask, copy=True)
-                future = self._mask_raster_executor.submit(build_mask_rgba, mask_copy, rgba_color)
+                previous_job_id = self._mask_overlay_job_ids.get(key)
+                if isinstance(previous_job_id, str) and previous_job_id:
+                    self._runtime_jobs.cancel_job(previous_job_id)
 
-                def _emit_ready(result_future, annotation_key: str = key, generation_id: int = generation) -> None:
-                    try:
-                        rgba_result = result_future.result()
-                    except Exception:
+                def _emit_ready(
+                    payload: dict[str, Any],
+                    annotation_key: str = key,
+                    generation_id: int = generation,
+                ) -> None:
+                    if self._mask_overlay_generation.get(annotation_key) != generation_id:
+                        return
+                    rgba_result = payload.get("rgba")
+                    if not isinstance(rgba_result, np.ndarray):
                         return
                     self._pending_mask_rasters[(annotation_key, generation_id)] = rgba_result
                     self._mask_raster_bridge.raster_ready.emit(annotation_key, generation_id)
 
-                future.add_done_callback(_emit_ready)
+                def _emit_failed(
+                    _message: str,
+                    annotation_key: str = key,
+                    generation_id: int = generation,
+                ) -> None:
+                    if self._mask_overlay_generation.get(annotation_key) != generation_id:
+                        return
+
+                self._mask_overlay_job_ids[key] = self._runtime_jobs.submit_worker(
+                    worker=_MaskRasterBuildWorker(mask_copy, rgba_color),
+                    category="mask_raster",
+                    on_finished=_emit_ready,
+                    on_failed=_emit_failed,
+                )
                 self._mask_overlay_state[key] = state
 
             for label_item_key in ("label_item", "id_item"):
@@ -517,6 +559,9 @@ class AnnotationOverlayRenderer:
                     self._untrack_overlay_item(item)
             self._mask_overlay_state.pop(key, None)
             self._mask_overlay_generation.pop(key, None)
+            existing_job_id = self._mask_overlay_job_ids.pop(key, None)
+            if isinstance(existing_job_id, str) and existing_job_id:
+                self._runtime_jobs.cancel_job(existing_job_id)
             self._mask_overlay_arrays.pop(key, None)
             self._mask_overlay_origins.pop(key, None)
             stale_pending = [pending_key for pending_key in self._pending_mask_rasters.keys() if pending_key[0] == key]

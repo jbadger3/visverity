@@ -273,6 +273,7 @@ class _FakeAppServices:
             update_selected_image=lambda *_args, **_kwargs: None,
             refresh_annotation_visibility=lambda *_args, **_kwargs: None,
             annotation_cache=SimpleNamespace(),
+            shutdown_annotation_cache_jobs=lambda: None,
             shutdown_annotation_cache_executor=lambda: None,
         )
         self._sam_manager = _FakeSAMManager()
@@ -365,7 +366,7 @@ class _FakeAppServices:
     def project_controller(self) -> Any:
         return self._project_controller
 
-    def cancel_tracked_runners(self) -> None:
+    def shutdown_runtime_jobs(self) -> None:
         return None
 
 def test_wire_application_initializes_services_and_bootstrap_wiring(monkeypatch) -> None:

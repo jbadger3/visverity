@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from typing import Any, Callable
 
@@ -11,7 +10,7 @@ from visverity.annotation.annotation_cache import (
 )
 from visverity.annotation.shared.transform_utils import build_annotation_render_cache_from_annotations
 from visverity.annotation.shared.annotation_identity import annotation_visibility_key
-from visverity.services.runtime_jobs import AnnotationCacheRuntime
+from visverity.services.runtime_jobs import AnnotationCacheRuntime, BaseWorker, RuntimeJobsService
 from visverity.state.project_state import ProjectState
 
 
@@ -30,6 +29,28 @@ class _AnnotationCacheBridge(QObject):
     cache_ready = Signal(int, object, object)
 
 
+class _AnnotationCacheBuildWorker(BaseWorker):
+    def __init__(self, annotations: list[dict[str, Any]]) -> None:
+        super().__init__()
+        self._annotations = [dict(annotation) for annotation in annotations]
+
+    def run(self) -> None:
+        try:
+            self.check_interruption_points()
+            built_entries, built_index_map = build_annotation_render_cache_from_annotations(self._annotations)
+            self.check_interruption_points()
+            self.finished.emit(
+                {
+                    "entries": built_entries,
+                    "index_map": built_index_map,
+                }
+            )
+        except InterruptedError:
+            self.finished.emit({"entries": [], "index_map": {}})
+        except Exception as exc:
+            self.failed.emit(str(exc))
+
+
 class AnnotationSyncService:
     """Coordinates annotation visibility refresh and cache rebuild plumbing."""
 
@@ -40,10 +61,12 @@ class AnnotationSyncService:
         project_state: ProjectState,
         runtime_cache: AnnotationCacheRuntime,
         debug_trace: Callable[[str], None],
+        runtime_jobs: RuntimeJobsService | None = None,
     ) -> None:
         self._parent = parent
         self._project_state = project_state
         self._runtime_cache = runtime_cache
+        self._runtime_jobs = runtime_jobs or RuntimeJobsService()
         self._render_annotation_visibility_callback: Callable[[], None] | None = None
         self._debug_trace = debug_trace
         self._state = UIRuntimeState()
@@ -89,17 +112,10 @@ class AnnotationSyncService:
         runtime_cache.bridge = _AnnotationCacheBridge(self._parent)
         return runtime_cache.bridge
 
-    def _ensure_annotation_cache_executor(self) -> ThreadPoolExecutor:
-        runtime_cache = self._runtime_cache
-        if isinstance(runtime_cache.executor, ThreadPoolExecutor):
-            return runtime_cache.executor
-
-        runtime_cache.executor = ThreadPoolExecutor(max_workers=1)
-        return runtime_cache.executor
-
     def queue_annotation_render_cache_rebuild(self) -> None:
         runtime_cache = self._runtime_cache
         runtime_cache.request_id += 1
+        current_request_id = runtime_cache.request_id
 
         annotations = [
             annotation
@@ -116,17 +132,26 @@ class AnnotationSyncService:
             bridge.cache_ready.connect(self._apply_annotation_cache_result)
             runtime_cache.bridge_connected = True
 
-        executor = self._ensure_annotation_cache_executor()
-        runtime_cache.future = executor.submit(build_annotation_render_cache_from_annotations, annotations)
+        active_job_id = runtime_cache.cache_job_id
+        if isinstance(active_job_id, str) and active_job_id:
+            self._runtime_jobs.cancel_job(active_job_id)
 
-        def _emit_cache_ready(result_future: Any, current_id: int = runtime_cache.request_id) -> None:
-            try:
-                built_entries, built_index_map = result_future.result()
-            except Exception:
-                built_entries, built_index_map = [], {}
-            bridge.cache_ready.emit(current_id, built_entries, built_index_map)
+        worker = _AnnotationCacheBuildWorker(annotations)
 
-        runtime_cache.future.add_done_callback(_emit_cache_ready)
+        def _emit_cache_ready(payload: dict[str, Any], current_id: int = current_request_id) -> None:
+            entries = payload.get("entries", [])
+            index_map = payload.get("index_map", {})
+            bridge.cache_ready.emit(current_id, entries, index_map)
+
+        def _emit_cache_failed(_message: str, current_id: int = current_request_id) -> None:
+            bridge.cache_ready.emit(current_id, [], {})
+
+        runtime_cache.cache_job_id = self._runtime_jobs.submit_worker(
+            worker=worker,
+            category="annotation_cache",
+            on_finished=_emit_cache_ready,
+            on_failed=_emit_cache_failed,
+        )
 
     def _apply_annotation_cache_result(
         self,
@@ -143,14 +168,12 @@ class AnnotationSyncService:
         self._annotation_cache.set(entries, index_map)
         self.refresh_annotation_visibility()
 
-    def shutdown_annotation_cache_executor(self) -> None:
+    def shutdown_annotation_cache_jobs(self) -> None:
         runtime_cache = self._runtime_cache
-        if isinstance(runtime_cache.executor, ThreadPoolExecutor):
-            try:
-                runtime_cache.executor.shutdown(wait=False, cancel_futures=True)
-            except Exception:
-                pass
-            runtime_cache.executor = None
+        active_job_id = runtime_cache.cache_job_id
+        if isinstance(active_job_id, str) and active_job_id:
+            self._runtime_jobs.cancel_job(active_job_id)
+        runtime_cache.cache_job_id = None
 
     def set_annotation_visibility(self, annotation_key: str, visible: bool) -> None:
         annotation_visibility = self._project_state.annotation_visibility or {}

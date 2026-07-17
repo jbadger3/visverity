@@ -20,7 +20,7 @@ from PySide6.QtCore import QObject, Signal
 from visverity.importers.coco import CocoImportWorker
 from visverity.importers.import_controller import run_import_worker
 from visverity.importers.raw import RawImportWorker
-from visverity.services.runtime_jobs import JobRegistry
+from visverity.services.runtime_jobs import RuntimeJobsService
 from visverity.state.app_state import app_state
 
 class ImportWizardDialog(QDialog):
@@ -105,11 +105,11 @@ class ImportWizard(QObject):
     def __init__(
         self,
         window: QMainWindow,
-        job_registry: JobRegistry,
+        runtime_jobs: RuntimeJobsService,
     ) -> None:
         super().__init__()
         self._window = window
-        self._job_registry = job_registry
+        self._runtime_jobs = runtime_jobs
         self._import_type = None
 
     def on_job_completed(self, payload: dict[str, Any]) -> None:
@@ -155,7 +155,7 @@ class ImportWizard(QObject):
         worker = RawImportWorker(project.path, source_root, copy_images)
         run_import_worker(
             self._window,
-            self._job_registry,
+            self._runtime_jobs,
             worker,
             self.on_job_completed,
             self.on_job_failed,
@@ -197,7 +197,7 @@ class ImportWizard(QObject):
         worker = CocoImportWorker(project.path, coco_json_path, images_root, copy_images)
         run_import_worker(
             self._window,
-            self._job_registry,
+            self._runtime_jobs,
             worker,
             self.on_job_completed,
             self.on_job_failed,

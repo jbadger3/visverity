@@ -12,10 +12,8 @@ from visverity.services.settings.settings_controller import SettingsController
 from visverity.services.annotation_sync import AnnotationSyncService, UIRuntimeState
 from visverity.services.runtime_jobs import (
     AnnotationCacheRuntime,
-    JobRegistry,
     RuntimeDependencies,
     RuntimeJobsService,
-    WorkerRunner,
 )
 from visverity.services.undo.undo_manager import UndoManager
 
@@ -81,12 +79,14 @@ class AppServices:
         self._debug_trace_callback = None
         self._project_controller = None
         self._extension_signal_hub = ExtensionSignalHub()  
+        self._runtime_jobs = RuntimeJobsService()
 
         self._annotation_sync = AnnotationSyncService(
             parent=self.window,
             project_state=self.app_state.project,
             runtime_cache=self._runtime.cache,
             debug_trace=self.debug_trace,
+            runtime_jobs=self.runtime_jobs,
         )
 
         self._undo_manager = undo_manager or UndoManager()
@@ -94,8 +94,8 @@ class AppServices:
             self.app_state,
             parent=self.window,
             set_runtime_sam_state=self._set_runtime_sam_state,
+            runtime_jobs=self.runtime_jobs,
         )
-        self._runtime_jobs = RuntimeJobsService(self._runtime.jobs)
         from visverity.projects.project_controller import ProjectController
 
         self._project_controller = ProjectController(self)
@@ -150,8 +150,11 @@ class AppServices:
         return self._runtime.cache
 
     @property
-    def job_registry(self) -> JobRegistry:
-        return self._runtime.jobs
+    def runtime_jobs(self) -> RuntimeJobsService:
+        runtime_jobs = self._runtime_jobs
+        if runtime_jobs is None:
+            raise RuntimeError("Runtime jobs service is not initialized")
+        return runtime_jobs
 
     def _set_runtime_sam_state(
         self,
@@ -162,11 +165,11 @@ class AppServices:
         self.runtime.sam_controller = controller
         self.runtime.sam_controller_loading = bool(loading)
 
-    def cancel_tracked_runners(self) -> None:
+    def shutdown_runtime_jobs(self) -> None:
         runtime_jobs = self._runtime_jobs
         if runtime_jobs is None:
             raise RuntimeError("Runtime jobs service is not initialized")
-        runtime_jobs.cancel_tracked_runners()
+        runtime_jobs.cancel_all()
 
     def show_all_annotations(self) -> None:
         self.annotation_sync.set_all_annotations_visibility(True)

@@ -116,7 +116,7 @@ class MainWindowController(QMainWindow):
             lambda: run_export_wizard(
                 self,
                 self._app_state,
-                job_registry=self._require_services().job_registry,
+                runtime_jobs=self._require_services().runtime_jobs,
             )
         )
         app = QApplication.instance()
@@ -298,7 +298,7 @@ class MainWindowController(QMainWindow):
         self._category_controller.set_services(services)
         self._import_wizard = ImportWizard(
             window=self,
-            job_registry=services.job_registry,
+            runtime_jobs=services.runtime_jobs,
         )
         self._import_wizard.importCompleted.connect(self._handle_import_payload)
         self._import_wizard.importFailed.connect(self._handle_import_failure)
@@ -350,8 +350,8 @@ class MainWindowController(QMainWindow):
         
         if app is not None:
             app.aboutToQuit.connect(_save_ui_settings)
-            app.aboutToQuit.connect(services.annotation_sync.shutdown_annotation_cache_executor)
-            app.aboutToQuit.connect(services.cancel_tracked_runners)
+            app.aboutToQuit.connect(services.annotation_sync.shutdown_annotation_cache_jobs)
+            app.aboutToQuit.connect(services.shutdown_runtime_jobs)
             app.aboutToQuit.connect(services.sam_manager.shutdown)
 
 

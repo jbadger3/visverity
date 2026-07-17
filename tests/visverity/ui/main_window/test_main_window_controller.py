@@ -19,8 +19,8 @@ class _FakeSignal:
 
 
 class _FakeImportWizard:
-    def __init__(self, *, window: object, job_registry: object) -> None:
-        del window, job_registry
+    def __init__(self, *, window: object, runtime_jobs: object) -> None:
+        del window, runtime_jobs
         self.importCompleted = _FakeSignal()
         self.importFailed = _FakeSignal()
         self.run_calls = 0
@@ -48,7 +48,7 @@ class _FakeRuntimeServices:
         def _hide_all_annotations(*_args, **_kwargs) -> None:
             self.hide_all_calls += 1
 
-        self.job_registry = object()
+        self.runtime_jobs = object()
         self.workspace_dataset_view = object()
         self.annotation_sync = SimpleNamespace(
             state=SimpleNamespace(last_tool_mode=None),
@@ -57,6 +57,7 @@ class _FakeRuntimeServices:
             refresh_annotation_visibility=_refresh_annotation_visibility,
             request_overlay_refresh=_request_overlay_refresh,
             queue_annotation_render_cache_rebuild=lambda *_args, **_kwargs: None,
+            shutdown_annotation_cache_jobs=lambda *_args, **_kwargs: None,
             shutdown_annotation_cache_executor=lambda *_args, **_kwargs: None,
         )
         self.project_controller = SimpleNamespace(
@@ -85,6 +86,10 @@ class _FakeRuntimeServices:
                 canRedoChanged=_FakeSignal(),
             ),
         )
+        self.extension_signal_hub = SimpleNamespace(
+            requestReplaceImageAnnotations=_FakeSignal(),
+        )
+        self.shutdown_runtime_jobs = lambda *_args, **_kwargs: None
         self.cancel_tracked_runners = lambda *_args, **_kwargs: None
 
     def debug_trace(self, _message: str) -> None:
