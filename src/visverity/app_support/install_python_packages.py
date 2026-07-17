@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+from queue import Empty, Queue
 import subprocess
 import sys
 import threading
@@ -48,6 +49,7 @@ def install_python_packages_to_target(
     extra_index_urls: list[str] | None = None,
     verbose: bool = False,
     should_cancel: Any = None,
+    on_output_line: Any = None,
 ) -> None:
     if not packages:
         return
@@ -104,14 +106,14 @@ def install_python_packages_to_target(
 
     stdout_chunks: list[str] = []
     stderr_chunks: list[str] = []
+    output_queue: Queue[tuple[str, str]] = Queue()
 
-    def _read_stream(stream: Any, sink: list[str], *, echo: bool = False) -> None:
+    def _read_stream(stream: Any, stream_name: str) -> None:
         if stream is None:
             return
         try:
             for line in stream:
-                sink.append(line)
-                _install_log(line, echo=echo, already_newline=True)
+                output_queue.put((stream_name, line))
         finally:
             try:
                 stream.close()
@@ -120,13 +122,12 @@ def install_python_packages_to_target(
 
     stdout_thread = threading.Thread(
         target=_read_stream,
-        args=(process.stdout, stdout_chunks),
-        kwargs={"echo": True},
+        args=(process.stdout, "stdout"),
         daemon=True,
     )
     stderr_thread = threading.Thread(
         target=_read_stream,
-        args=(process.stderr, stderr_chunks),
+        args=(process.stderr, "stderr"),
         daemon=True,
     )
     stdout_thread.start()
@@ -134,6 +135,25 @@ def install_python_packages_to_target(
 
     try:
         while True:
+            while True:
+                try:
+                    stream_name, line = output_queue.get_nowait()
+                except Empty:
+                    break
+
+                if stream_name == "stdout":
+                    stdout_chunks.append(line)
+                    _install_log(line, echo=True, already_newline=True)
+                else:
+                    stderr_chunks.append(line)
+                    _install_log(line, echo=False, already_newline=True)
+
+                if on_output_line is not None:
+                    try:
+                        on_output_line(stream_name, line)
+                    except Exception:
+                        pass
+
             if _is_canceled():
                 process.terminate()
                 try:
@@ -148,6 +168,26 @@ def install_python_packages_to_target(
             if return_code is not None:
                 stdout_thread.join(timeout=2)
                 stderr_thread.join(timeout=2)
+
+                while True:
+                    try:
+                        stream_name, line = output_queue.get_nowait()
+                    except Empty:
+                        break
+
+                    if stream_name == "stdout":
+                        stdout_chunks.append(line)
+                        _install_log(line, echo=True, already_newline=True)
+                    else:
+                        stderr_chunks.append(line)
+                        _install_log(line, echo=False, already_newline=True)
+
+                    if on_output_line is not None:
+                        try:
+                            on_output_line(stream_name, line)
+                        except Exception:
+                            pass
+
                 stdout = "".join(stdout_chunks)
                 stderr = "".join(stderr_chunks)
                 if return_code != 0:

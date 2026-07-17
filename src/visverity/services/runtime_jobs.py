@@ -9,6 +9,17 @@ from uuid import uuid4
 
 from PySide6.QtCore import QMutex, QMutexLocker, QObject, QRunnable, QThreadPool, Qt, QWaitCondition, Signal, Slot
 from PySide6.QtWidgets import QMainWindow, QProgressDialog
+from PySide6.QtWidgets import (
+    QDialog,
+    QHBoxLayout,
+    QLabel,
+    QMainWindow,
+    QPlainTextEdit,
+    QProgressBar,
+    QPushButton,
+    QToolButton,
+    QVBoxLayout,
+)
 
 if TYPE_CHECKING:
     from visverity.sam.sam_controller import SamController
@@ -32,6 +43,96 @@ class ProgressDialogConfig:
     title: str
     preparing_message: str
     canceling_message: str
+    show_output_panel: bool = False
+    output_toggle_text: str = "Show details"
+    output_hide_text: str = "Hide details"
+
+
+class _RuntimeJobProgressDialog(QDialog):
+    """Lightweight progress dialog with optional collapsible output panel."""
+
+    canceled = Signal()
+
+    def __init__(self, config: ProgressDialogConfig, parent: QMainWindow) -> None:
+        super().__init__(parent)
+        self.setWindowTitle(config.title)
+        self.setWindowModality(Qt.WindowModality.WindowModal)
+        self.setMinimumWidth(500)
+
+        self._cancel_button_text = "Cancel"
+        self._output_toggle_text = config.output_toggle_text
+        self._output_hide_text = config.output_hide_text
+
+        root_layout = QVBoxLayout(self)
+        root_layout.setContentsMargins(12, 12, 12, 12)
+
+        self._label = QLabel(config.preparing_message, self)
+        self._label.setWordWrap(True)
+        root_layout.addWidget(self._label)
+
+        self._progress_bar = QProgressBar(self)
+        self._progress_bar.setRange(0, 0)
+        self._progress_bar.setValue(0)
+        root_layout.addWidget(self._progress_bar)
+
+        self._toggle_button: QToolButton | None = None
+        self._output_panel: QPlainTextEdit | None = None
+        if config.show_output_panel:
+            self._toggle_button = QToolButton(self)
+            self._toggle_button.setCheckable(True)
+            self._toggle_button.setText(self._output_toggle_text)
+            self._toggle_button.toggled.connect(self._on_toggle_output)
+            root_layout.addWidget(self._toggle_button)
+
+            self._output_panel = QPlainTextEdit(self)
+            self._output_panel.setReadOnly(True)
+            self._output_panel.setMaximumBlockCount(2000)
+            self._output_panel.setVisible(False)
+            self._output_panel.setMinimumHeight(180)
+            root_layout.addWidget(self._output_panel)
+
+        button_layout = QHBoxLayout()
+        button_layout.addStretch(1)
+        self._cancel_button = QPushButton(self._cancel_button_text, self)
+        self._cancel_button.clicked.connect(self.canceled.emit)
+        button_layout.addWidget(self._cancel_button)
+        root_layout.addLayout(button_layout)
+
+    def _on_toggle_output(self, checked: bool) -> None:
+        output_panel = self._output_panel
+        toggle_button = self._toggle_button
+        if output_panel is None or toggle_button is None:
+            return
+        output_panel.setVisible(checked)
+        toggle_button.setText(self._output_hide_text if checked else self._output_toggle_text)
+        self.adjustSize()
+
+    def setRange(self, minimum: int, maximum: int) -> None:
+        self._progress_bar.setRange(minimum, maximum)
+
+    def setValue(self, value: int) -> None:
+        self._progress_bar.setValue(value)
+
+    def maximum(self) -> int:
+        return self._progress_bar.maximum()
+
+    def setLabelText(self, text: str) -> None:
+        self._label.setText(text)
+
+    def setCancelButtonText(self, text: str) -> None:
+        self._cancel_button_text = text
+        self._cancel_button.setText(text)
+
+    def append_output_line(self, stream: str, line: str) -> None:
+        output_panel = self._output_panel
+        if output_panel is None:
+            return
+
+        cleaned_line = str(line).rstrip("\n")
+        if not cleaned_line:
+            return
+        stream_prefix = "stderr" if str(stream).strip().lower() == "stderr" else "stdout"
+        output_panel.appendPlainText(f"[{stream_prefix}] {cleaned_line}")
 
 
 class JobState(Enum):
@@ -64,6 +165,7 @@ class BaseWorker(QObject):
     """Shared worker protocol with explicit cancellation/pause hooks."""
 
     progress = Signal(int, int, str)
+    output = Signal(str, str)
     finished = Signal(dict)
     failed = Signal(str)
 
@@ -148,6 +250,7 @@ class JobQueueManager(QObject):
     job_submitted = Signal(str)
     job_state_changed = Signal(str, str)
     job_progress = Signal(str, int, int, str)
+    job_output = Signal(str, str, str)
     job_finished = Signal(str, dict)
     job_failed = Signal(str, str)
 
@@ -165,6 +268,7 @@ class JobQueueManager(QObject):
             self._jobs[job_id] = descriptor
 
         worker.progress.connect(partial(self._on_worker_progress, job_id))
+        worker.output.connect(partial(self._on_worker_output, job_id))
         worker.finished.connect(partial(self._on_worker_finished, job_id))
         worker.failed.connect(partial(self._on_worker_failed, job_id))
 
@@ -235,6 +339,15 @@ class JobQueueManager(QObject):
         descriptor.progress_message = str(message)
         self.job_progress.emit(job_id, int(value), int(total), str(message))
 
+    @Slot(str, str, str)
+    def _on_worker_output(self, job_id: str, stream: str, line: str) -> None:
+        descriptor = self.job_descriptor(job_id)
+        if descriptor is None:
+            return
+        if descriptor.state in {JobState.FINISHED, JobState.FAILED}:
+            return
+        self.job_output.emit(job_id, str(stream), str(line))
+
     @Slot(str, dict)
     def _on_worker_finished(self, job_id: str, payload: dict[str, Any]) -> None:
         descriptor = self.job_descriptor(job_id)
@@ -280,20 +393,17 @@ class JobProgressUiManager(QObject):
     def __init__(self, queue_manager: JobQueueManager) -> None:
         super().__init__()
         self._queue_manager = queue_manager
-        self._dialogs: dict[str, QProgressDialog] = {}
+        self._dialogs: dict[str, _RuntimeJobProgressDialog] = {}
         self._canceling_messages: dict[str, str] = {}
         queue_manager.job_progress.connect(self._on_job_progress)
+        queue_manager.job_output.connect(self._on_job_output)
         queue_manager.job_state_changed.connect(self._on_job_state_changed)
         queue_manager.job_finished.connect(self._on_job_terminal)
         queue_manager.job_failed.connect(self._on_job_terminal)
 
     def bind_progress_dialog(self, job_id: str, config: ProgressDialogConfig) -> None:
-        progress_dialog = QProgressDialog(config.preparing_message, "Cancel", 0, 0, config.window)
-        progress_dialog.setWindowTitle(config.title)
-        progress_dialog.setWindowModality(Qt.WindowModality.WindowModal)
-        progress_dialog.setAutoClose(False)
-        progress_dialog.setAutoReset(False)
-        progress_dialog.setMinimumDuration(0)
+        progress_dialog = _RuntimeJobProgressDialog(config, config.window)
+        progress_dialog.setRange(0, 0)
         progress_dialog.setValue(0)
         progress_dialog.canceled.connect(partial(self._on_cancel_requested, job_id))
         progress_dialog.show()
@@ -312,6 +422,13 @@ class JobProgressUiManager(QObject):
         else:
             progress_dialog.setRange(0, 0)
         progress_dialog.setLabelText(message)
+
+    @Slot(str, str, str)
+    def _on_job_output(self, job_id: str, stream: str, line: str) -> None:
+        progress_dialog = self._dialogs.get(job_id)
+        if progress_dialog is None:
+            return
+        progress_dialog.append_output_line(stream, line)
 
     @Slot(str, str)
     def _on_job_state_changed(self, job_id: str, state_value: str) -> None:
@@ -386,6 +503,9 @@ class RuntimeJobsService:
         title: str,
         preparing_message: str,
         canceling_message: str,
+        show_output_panel: bool = False,
+        output_toggle_text: str = "Show details",
+        output_hide_text: str = "Hide details",
     ) -> str:
         queue_manager = self._queue_manager
         ui_manager = self._ensure_progress_ui_manager()
@@ -398,6 +518,9 @@ class RuntimeJobsService:
                 title=title,
                 preparing_message=preparing_message,
                 canceling_message=canceling_message,
+                show_output_panel=show_output_panel,
+                output_toggle_text=output_toggle_text,
+                output_hide_text=output_hide_text,
             ),
         )
 
@@ -462,6 +585,9 @@ def run_tracked_worker_with_progress(
     title: str,
     preparing_message: str,
     canceling_message: str,
+    show_output_panel: bool = False,
+    output_toggle_text: str = "Show details",
+    output_hide_text: str = "Hide details",
 ) -> str:
     """Submit a worker to the centralized queue and attach optional progress UI."""
     return runtime_jobs.submit_worker_with_progress(
@@ -473,4 +599,7 @@ def run_tracked_worker_with_progress(
         title=title,
         preparing_message=preparing_message,
         canceling_message=canceling_message,
+        show_output_panel=show_output_panel,
+        output_toggle_text=output_toggle_text,
+        output_hide_text=output_hide_text,
     )

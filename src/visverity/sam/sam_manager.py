@@ -93,6 +93,7 @@ def _describe_debug_value(name: str, value: Any) -> str:
 def _ensure_linux_sam_runtime_dependencies(
     progress_callback: Any = None,
     should_cancel: Any = None,
+    output_callback: Any = None,
 ) -> None:
     """Install Linux CUDA runtime dependencies for SAM into the app extra_packages dir.
 
@@ -145,6 +146,7 @@ def _ensure_linux_sam_runtime_dependencies(
         extra_packages_dir,
         [LINUX_SAM_ONNXRUNTIME_GPU_SPEC],
         should_cancel=should_cancel,
+        on_output_line=output_callback,
     )
     _status("Installing NVIDIA CUDA runtime libraries…")
     _raise_if_canceled()
@@ -152,6 +154,7 @@ def _ensure_linux_sam_runtime_dependencies(
         extra_packages_dir,
         ["nvidia_cuda_runtime_cu12", "nvidia_cudnn_cu12"],
         should_cancel=should_cancel,
+        on_output_line=output_callback,
     )
 
     marker_file.write_text("ok\n", encoding="utf-8")
@@ -335,6 +338,7 @@ class _SAMModelInitWorker(BaseWorker):
                 _ensure_linux_sam_runtime_dependencies(
                     progress_callback=lambda message: self.progress.emit(0, 0, message),
                     should_cancel=lambda: bool(self._is_cancelled),
+                    output_callback=lambda stream, line: self.output.emit(str(stream), str(line)),
                 )
             self.check_interruption_points()
             self.progress.emit(0, 0, "Loading SAM model…")
@@ -997,4 +1001,6 @@ class SAMManager(QObject):
             title="Loading SAM Model",
             preparing_message=f"Loading SAM model: {model_name}…",
             canceling_message="Canceling SAM model load…",
+            show_output_panel=True,
+
         )
