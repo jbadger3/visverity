@@ -82,7 +82,7 @@ def annotation_segmentation_mask_anchor(payload: dict[str, Any]) -> tuple[float,
     if not isinstance(seg, dict):
         return None
     try:
-        bbox = coco_mask.toBbox(seg)
+        bbox = coco_mask.toBbox(seg) # type: ignore
     except Exception:
         return None
     if bbox is None or len(bbox) != 4:
@@ -95,7 +95,7 @@ def annotation_segmentation_mask_array(payload: dict[str, Any]) -> np.ndarray | 
     if not isinstance(seg, dict):
         return None
     try:
-        mask_array = coco_mask.decode(seg)
+        mask_array = coco_mask.decode(seg) # type: ignore
     except Exception:
         return None
 
