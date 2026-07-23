@@ -27,6 +27,8 @@ class _FakeSelectionState:
 class _FakeWorkspaceDatasetView:
     def __init__(self) -> None:
         self.override_calls: list[tuple[object | None, object | None, DatasetSlice | None]] = []
+        self.get_annotations_snapshot_calls: list[int] = []
+        self.get_annotations_snapshot_value: object = object()
         self.count_media_value = 0
         self.get_media_page_calls: list[tuple[int, int]] = []
         self.get_media_page_value: list[object] = []
@@ -50,6 +52,10 @@ class _FakeWorkspaceDatasetView:
 
     def count_media(self) -> int:
         return self.count_media_value
+
+    def get_annotations_snapshot(self, *, media_id: int) -> object:
+        self.get_annotations_snapshot_calls.append(media_id)
+        return self.get_annotations_snapshot_value
 
     def get_media_page(self, *, limit: int, offset: int = 0) -> list[object]:
         self.get_media_page_calls.append((limit, offset))
@@ -172,6 +178,15 @@ def test_count_media_delegates_to_workspace_dataset_view() -> None:
     workspace_dataset_view.count_media_value = 11
 
     assert facade.count_media() == 11
+
+
+def test_get_annotations_snapshot_delegates_to_workspace_dataset_view() -> None:
+    facade, workspace_dataset_view = _build_facade(None)
+
+    result = facade.get_annotations_snapshot(media_id=17)
+
+    assert result is workspace_dataset_view.get_annotations_snapshot_value
+    assert workspace_dataset_view.get_annotations_snapshot_calls == [17]
 
 
 def test_get_media_page_delegates_to_workspace_dataset_view() -> None:

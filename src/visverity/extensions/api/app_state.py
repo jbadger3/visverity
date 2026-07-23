@@ -56,6 +56,9 @@ class AppStateExtensionFacade(ExtensionAppStateAPI):
     def get_current_annotations_snapshot(self) -> DatasetAnnotationsSnapshot | None:
         return self._app_state.workspace_dataset_view.annotations_snapshot
 
+    def get_annotations_snapshot(self, *, media_id: int) -> DatasetAnnotationsSnapshot:
+        return self._app_state.workspace_dataset_view.get_annotations_snapshot(media_id=media_id)
+
     def count_media(self) -> int:
         return self._app_state.workspace_dataset_view.count_media()
 

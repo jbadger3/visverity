@@ -17,6 +17,7 @@ if TYPE_CHECKING:
         WorkspaceDatasetWriter,
     )
     from visverity.dataset.workspace_dataset_view import WorkspaceDatasetView
+    from visverity.services.runtime_jobs import BaseWorker
 
 
 class UIExtensionAPI(Protocol):
@@ -78,6 +79,10 @@ class ExtensionAppStateAPI(Protocol):
         """Return the current annotations snapshot, or None if no project is open."""
         ...
 
+    def get_annotations_snapshot(self, *, media_id: int) -> DatasetAnnotationsSnapshot:
+        """Return annotations snapshot for a specific media id."""
+        ...
+
     def count_media(self) -> int:
         """Return the number of media rows visible in the current active slice."""
         ...
@@ -131,6 +136,35 @@ class ExtensionServicesAPI(Protocol):
     
     def replace_image_annotations(self, new_annotations: list[dict[str, Any]]) -> None:
         """Replace the current image annotations with the provided list of annotations. Undoable operation under the hood."""
+        ...
+
+    def run_worker_with_progress(
+        self,
+        *,
+        worker: BaseWorker,
+        category: str,
+        on_finished: Callable[[dict[str, Any]], None],
+        on_failed: Callable[[str], None],
+        title: str,
+        preparing_message: str,
+        canceling_message: str,
+        show_output_panel: bool = False,
+        output_toggle_text: str = "Show details",
+        output_hide_text: str = "Hide details",
+    ) -> str:
+        """Run a background worker via centralized runtime jobs with progress UI."""
+        ...
+
+    def show_all_annotations(self) -> None:
+        """Show all annotations for the current image."""
+        ...
+
+    def hide_all_annotations(self) -> None:
+        """Hide all annotations for the current image."""
+        ...
+
+    def set_annotation_visibility(self, annotation_key: str, visible: bool) -> None:
+        """Set the visibility of a specific annotation for the current image."""
         ...
 
 @dataclass(slots=True)

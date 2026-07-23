@@ -201,6 +201,10 @@ class WorkspaceDatasetView(QObject):
     ) -> ImageLoadResult:
         return self._provider.load_media(media_id=media_id, media_path=media_path)
 
+    def get_annotations_snapshot(self, *, media_id: int) -> DatasetAnnotationsSnapshot:
+        """Load annotations snapshot for a media row without changing current selection."""
+        return self._provider.load_annotations_snapshot(media_id=int(media_id))
+
     def replace_annotations(
         self,
         *,
@@ -211,11 +215,14 @@ class WorkspaceDatasetView(QObject):
         target_media_id = self._resolve_target_media_id(media_id)
         if target_media_id is None:
             return WorkspaceDatasetWriteResult(ok=False, error="No media selected")
-        return self._writer.replace_annotations(
+        result = self._writer.replace_annotations(
             media_id=target_media_id,
             annotations=annotations,
             reason=reason,
         )
+        if result.ok:
+            self._refresh_annotations_snapshot_for_selected_media(target_media_id)
+        return result
 
     def update_annotation(
         self,
@@ -227,11 +234,14 @@ class WorkspaceDatasetView(QObject):
         target_media_id = self._resolve_target_media_id(media_id)
         if target_media_id is None:
             return WorkspaceDatasetWriteResult(ok=False, error="No media selected")
-        return self._writer.update_annotation(
+        result = self._writer.update_annotation(
             media_id=target_media_id,
             annotation_key=annotation_key,
             patch=patch,
         )
+        if result.ok:
+            self._refresh_annotations_snapshot_for_selected_media(target_media_id)
+        return result
 
     def delete_annotations(
         self,
@@ -245,11 +255,22 @@ class WorkspaceDatasetView(QObject):
             return WorkspaceDatasetWriteResult(ok=False, error="No media selected")
         if not annotation_keys:
             return WorkspaceDatasetWriteResult(ok=False, error="No annotation keys provided")
-        return self._writer.delete_annotations(
+        result = self._writer.delete_annotations(
             media_id=target_media_id,
             annotation_keys=annotation_keys,
             reason=reason,
         )
+        if result.ok:
+            self._refresh_annotations_snapshot_for_selected_media(target_media_id)
+        return result
+
+    def _refresh_annotations_snapshot_for_selected_media(self, media_id: int) -> None:
+        if self._selected_media_id != int(media_id):
+            return
+        snapshot = self._provider.load_annotations_snapshot(media_id=int(media_id))
+        self._annotations_snapshot = snapshot
+        self.annotationsSnapshotChanged.emit(snapshot)
+        self.changed.emit("annotations_snapshot")
 
     def _resolve_target_media_id(self, media_id: int | None) -> int | None:
         if media_id is not None:
