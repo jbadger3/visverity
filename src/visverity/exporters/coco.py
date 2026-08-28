@@ -197,7 +197,7 @@ class CocoExportWorker(ExportWorkerBase):
                             {
                                 "id": image_id,
                                 "file_name": (
-                                    f"images/{Path(export_file_name).as_posix()}"
+                                    f"{Path(export_file_name).as_posix()}"
                                     if self._include_images
                                     else export_file_name
                                 ),
