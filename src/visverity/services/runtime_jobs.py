@@ -153,6 +153,10 @@ class JobDescriptor:
     job_id: str
     category: str
     worker: BaseWorker
+    progress_callback: Callable[..., Any] | None = None
+    output_callback: Callable[..., Any] | None = None
+    finished_callback: Callable[..., Any] | None = None
+    failed_callback: Callable[..., Any] | None = None
     state: JobState = JobState.PENDING
     progress_value: int = 0
     progress_total: int = 0
@@ -264,13 +268,23 @@ class JobQueueManager(QObject):
         job_id = str(uuid4())
         descriptor = JobDescriptor(job_id=job_id, category=category, worker=worker)
 
+        progress_callback = partial(self._on_worker_progress, job_id)
+        output_callback = partial(self._on_worker_output, job_id)
+        finished_callback = partial(self._on_worker_finished, job_id)
+        failed_callback = partial(self._on_worker_failed, job_id)
+
+        descriptor.progress_callback = progress_callback
+        descriptor.output_callback = output_callback
+        descriptor.finished_callback = finished_callback
+        descriptor.failed_callback = failed_callback
+
         with self._lock:
             self._jobs[job_id] = descriptor
 
-        worker.progress.connect(partial(self._on_worker_progress, job_id))
-        worker.output.connect(partial(self._on_worker_output, job_id))
-        worker.finished.connect(partial(self._on_worker_finished, job_id))
-        worker.failed.connect(partial(self._on_worker_failed, job_id))
+        worker.progress.connect(progress_callback)
+        worker.output.connect(output_callback)
+        worker.finished.connect(finished_callback)
+        worker.failed.connect(failed_callback)
 
         runnable = WorkerRunnable(
             worker=worker,
@@ -356,6 +370,7 @@ class JobQueueManager(QObject):
         descriptor.result_payload = dict(payload)
         self._set_state(job_id, JobState.FINISHED)
         self.job_finished.emit(job_id, dict(payload))
+        self._drop_job(job_id)
 
     @Slot(str, str)
     def _on_worker_failed(self, job_id: str, message: str) -> None:
@@ -367,6 +382,7 @@ class JobQueueManager(QObject):
         descriptor.failure_message = str(message)
         self._set_state(job_id, JobState.FAILED)
         self.job_failed.emit(job_id, str(message))
+        self._drop_job(job_id)
 
     def _mark_implicit_failure(self, job_id: str, message: str) -> None:
         descriptor = self.job_descriptor(job_id)
@@ -385,6 +401,23 @@ class JobQueueManager(QObject):
             return
         descriptor.state = state
         self.job_state_changed.emit(job_id, state.value)
+
+    def _drop_job(self, job_id: str) -> None:
+        with self._lock:
+            descriptor = self._jobs.pop(job_id, None)
+
+        if descriptor is None:
+            return
+
+        worker = descriptor.worker
+        if descriptor.progress_callback is not None:
+            worker.progress.disconnect(descriptor.progress_callback)
+        if descriptor.output_callback is not None:
+            worker.output.disconnect(descriptor.output_callback)
+        if descriptor.finished_callback is not None:
+            worker.finished.disconnect(descriptor.finished_callback)
+        if descriptor.failed_callback is not None:
+            worker.failed.disconnect(descriptor.failed_callback)
 
 
 class JobProgressUiManager(QObject):

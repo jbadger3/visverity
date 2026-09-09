@@ -1,3 +1,4 @@
+from PySide6.QtCore import SignalInstance
 from PySide6.QtWidgets import QCheckBox, QDockWidget, QPushButton, QSlider, QWidget
 
 from visverity.annotation.annotation_workflow_controller import AnnotationWorkflowController
@@ -13,7 +14,53 @@ class AnnotationsDockController(QDockWidget):
     ) -> None:
         super().__init__(parent)
         self._services = services
-    
+        self._app_state: AppState | None = None
+        self._annotation_workflow_controller: AnnotationWorkflowController | None = None
+        self._signal_connections: list[tuple[SignalInstance, object]] = []
+
+    def _disconnect_signal_connections(self) -> None:
+        for signal, slot in self._signal_connections:
+            try:
+                signal.disconnect(slot)
+            except (TypeError, RuntimeError):
+                pass
+        self._signal_connections.clear()
+
+    def _set_show_category_names(self, state: int) -> None:
+        if self._app_state is None:
+            return
+        self._app_state.viewport.show_category_names = bool(state)
+
+    def _sync_show_category_names(self, value: bool) -> None:
+        if hasattr(self, "_show_category_names_checkbox"):
+            self._show_category_names_checkbox.setChecked(value)
+
+    def _set_show_anno_ids(self, state: int) -> None:
+        if self._app_state is None:
+            return
+        self._app_state.viewport.show_annotation_ids = bool(state)
+
+    def _sync_show_anno_ids(self, value: bool) -> None:
+        if hasattr(self, "_show_anno_ids_checkbox"):
+            self._show_anno_ids_checkbox.setChecked(value)
+
+    def _set_marker_opacity(self, value: int) -> None:
+        if self._app_state is None:
+            return
+        self._app_state.viewport.marker_opacity = int(value)
+
+    def _sync_marker_opacity(self, opacity: int) -> None:
+        if hasattr(self, "_marker_opacity_slider"):
+            self._marker_opacity_slider.setValue(opacity)
+
+    def _refresh_annotation_visibility(self) -> None:
+        if self._services is not None:
+            self._services.annotation_sync.refresh_annotation_visibility()
+
+    def closeEvent(self, event) -> None:
+        self._disconnect_signal_connections()
+        super().closeEvent(event)
+
     @property
     def show_category_names_checkbox(self) -> QCheckBox:
         return self._show_category_names_checkbox
@@ -66,32 +113,43 @@ class AnnotationsDockController(QDockWidget):
         self._change_annotation_category_button = change_annotation_category_button
 
     def _wire(self, app_state: AppState, annotation_workflow_controller: AnnotationWorkflowController) -> None:
-        # UI -> State 
-        self.show_category_names_checkbox.stateChanged.connect(lambda state: setattr(app_state.viewport, "show_category_names", bool(state)))
-        # State -> checkbox
-        app_state.viewport.showCategoryNamesChanged.connect(lambda value: self.show_category_names_checkbox.setChecked(value))
-        # Checkbox -> UI Refresh
-        self.show_category_names_checkbox.stateChanged.connect(self._services.annotation_sync.refresh_annotation_visibility)
-        
-        
-        # UI -> State
-        self.show_anno_ids_checkbox.stateChanged.connect(lambda state: setattr(app_state.viewport, "show_annotation_ids", bool(state)))
-        # State -> checkbox
-        app_state.viewport.showAnnotationIdsChanged.connect(lambda value: self.show_anno_ids_checkbox.setChecked(value))
-        # Checkbox -> UI Refresh
-        self.show_anno_ids_checkbox.stateChanged.connect(self._services.annotation_sync.refresh_annotation_visibility)
+        if self._services is None:
+            raise RuntimeError("Services have not been bound!")
 
-        # UI -> State
-        self.marker_opacity_slider.valueChanged.connect(lambda value: setattr(app_state.viewport, "marker_opacity", int(value)))
-        # State -> slider
-        app_state.viewport.markerOpacityChanged.connect(lambda opacity: self.marker_opacity_slider.setValue(opacity))
-        # Slider -> UI Refresh
+        self._disconnect_signal_connections()
+        self._app_state = app_state
+        self._annotation_workflow_controller = annotation_workflow_controller
+
+        self.show_category_names_checkbox.stateChanged.connect(self._set_show_category_names)
+        self._signal_connections.append((self.show_category_names_checkbox.stateChanged, self._set_show_category_names))
+
+        app_state.viewport.showCategoryNamesChanged.connect(self._sync_show_category_names)
+        self._signal_connections.append((app_state.viewport.showCategoryNamesChanged, self._sync_show_category_names))
+
+        self.show_category_names_checkbox.stateChanged.connect(self._refresh_annotation_visibility)
+        self._signal_connections.append((self.show_category_names_checkbox.stateChanged, self._refresh_annotation_visibility))
+
+        self.show_anno_ids_checkbox.stateChanged.connect(self._set_show_anno_ids)
+        self._signal_connections.append((self.show_anno_ids_checkbox.stateChanged, self._set_show_anno_ids))
+
+        app_state.viewport.showAnnotationIdsChanged.connect(self._sync_show_anno_ids)
+        self._signal_connections.append((app_state.viewport.showAnnotationIdsChanged, self._sync_show_anno_ids))
+
+        self.show_anno_ids_checkbox.stateChanged.connect(self._refresh_annotation_visibility)
+        self._signal_connections.append((self.show_anno_ids_checkbox.stateChanged, self._refresh_annotation_visibility))
+
+        self.marker_opacity_slider.valueChanged.connect(self._set_marker_opacity)
+        self._signal_connections.append((self.marker_opacity_slider.valueChanged, self._set_marker_opacity))
+
+        app_state.viewport.markerOpacityChanged.connect(self._sync_marker_opacity)
+        self._signal_connections.append((app_state.viewport.markerOpacityChanged, self._sync_marker_opacity))
+
         self.marker_opacity_slider.valueChanged.connect(self._services.annotation_sync.request_overlay_refresh)
+        self._signal_connections.append((self.marker_opacity_slider.valueChanged, self._services.annotation_sync.request_overlay_refresh))
 
         self.show_all_annotations_button.clicked.connect(self._services.show_all_annotations)
         self.hide_all_annotations_button.clicked.connect(self._services.hide_all_annotations)
         self.change_annotation_category_button.clicked.connect(annotation_workflow_controller.change_selected_annotation_category)
-    
 
     def bind_and_wire(self, services: AppServices, app_state: AppState, annotation_workflow_controller: AnnotationWorkflowController) -> None:
         self._services = services
