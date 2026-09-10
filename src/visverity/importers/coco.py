@@ -19,7 +19,7 @@ def _coco_import_result_payload(
     copied_count: int,
     referenced_count: int,
     missing_count: int,
-    total_assets: int,
+    total_media: int,
     counts: dict[str, int],
     categories: list[dict[str, Any]],
 ) -> dict[str, Any]:
@@ -30,7 +30,7 @@ def _coco_import_result_payload(
         "copied_count": copied_count,
         "referenced_count": referenced_count,
         "missing_count": missing_count,
-        "total_assets": total_assets,
+        "total_media": total_media,
         "counts": counts,
         "categories": categories,
     }
@@ -89,7 +89,7 @@ class CocoImportWorker(ImportWorkerBase):
                         annotation_counts_by_image[image_id] += 1
 
             index = project.get_index()
-            target_root = project.path / "images"
+            target_root = project.media_dir
             resolved_target_root = target_root.resolve()
             if self._copy_images:
                 target_root.mkdir(exist_ok=True)
@@ -162,7 +162,7 @@ class CocoImportWorker(ImportWorkerBase):
                         object_count = annotation_counts_by_image.get(image_id, 0)
                         status = "done" if object_count > 0 else "unstarted"
 
-                        asset_id = index.upsert_asset(
+                        media_id = index.upsert_media(
                             storage_mode=storage_mode,
                             rel_path=rel_path,
                             source_path=source_path,
@@ -170,21 +170,20 @@ class CocoImportWorker(ImportWorkerBase):
                             height=height_value,
                         )
                         index.set_annotation_state(
-                            asset_id,
+                            media_id,
                             status=status,
                             has_annotations=object_count > 0,
                             object_count=object_count,
                         )
                         annotation_file_by_image_id[image_id] = (
-                            project.annotations_dir / f"{Path(indexed_image_path).name}.json"
+                            project.annotations_dir / f"{Path(indexed_image_path).name}.jsonl"
                         )
                         imported_count += 1
 
                 normalized_categories = [
                     category for category in categories if isinstance(category, dict)
                 ]
-                project.categories = normalized_categories
-                project.save_metadata()
+                project.save_categories(normalized_categories)
 
                 annotations_by_image_id: dict[int, list[dict[str, Any]]] = defaultdict(list)
 
@@ -221,10 +220,12 @@ class CocoImportWorker(ImportWorkerBase):
                         for new_id, ann in enumerate(image_annotations, start=1)
                     ]
                     with open(annotation_file_path, "w", encoding="utf-8") as handle:
-                        json.dump(reassigned, handle, indent=2)
+                        for annotation in reassigned:
+                            handle.write(json.dumps(annotation))
+                            handle.write("\n")
 
                 counts = index.counts_by_status()
-                total_assets = index.total_assets()
+                total_media = index.total_media()
             finally:
                 index.close()
 
@@ -235,7 +236,7 @@ class CocoImportWorker(ImportWorkerBase):
                     copied_count=copied_count,
                     referenced_count=referenced_count,
                     missing_count=missing_count,
-                    total_assets=total_assets,
+                    total_media=total_media,
                     counts=counts,
                     categories=normalized_categories,
                 )

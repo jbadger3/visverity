@@ -30,7 +30,7 @@ def test_dataset_media_item_value_equality() -> None:
     first = DatasetMediaItem(
         media_id=1,
         absolute_path=Path("/tmp/image.jpg"),
-        rel_path="images/image.jpg",
+        rel_path="media/image.jpg",
         source_path="/tmp/image.jpg",
         width=640,
         height=480,
@@ -39,7 +39,7 @@ def test_dataset_media_item_value_equality() -> None:
     second = DatasetMediaItem(
         media_id=1,
         absolute_path=Path("/tmp/image.jpg"),
-        rel_path="images/image.jpg",
+        rel_path="media/image.jpg",
         source_path="/tmp/image.jpg",
         width=640,
         height=480,
@@ -50,7 +50,7 @@ def test_dataset_media_item_value_equality() -> None:
 
 
 def test_annotations_snapshot_copies_mutable_inputs() -> None:
-    image_info = {"asset_id": 99, "width": 1280}
+    image_info = {"media_id": 99, "width": 1280}
     annotations = [{"id": 1, "category_id": 2}]
 
     snapshot = DatasetAnnotationsSnapshot(
@@ -65,7 +65,7 @@ def test_annotations_snapshot_copies_mutable_inputs() -> None:
     image_info["width"] = 0
     annotations[0]["category_id"] = -1
 
-    assert snapshot.image_info == {"asset_id": 99, "width": 1280}
+    assert snapshot.image_info == {"media_id": 99, "width": 1280}
     assert snapshot.annotations == ({"id": 1, "category_id": 2},)
 
 

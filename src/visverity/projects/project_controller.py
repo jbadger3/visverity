@@ -56,14 +56,14 @@ class ProjectController(QObject):
 
         index = project.get_index()
         counts = index.counts_by_status()
-        total = index.total_assets()
+        total = index.total_media()
         index.close()
 
         window.setWindowTitle(f"VisVerity - {project.name}")
         window.statusBar().showMessage(
             (
                 f"Opened project: {project.path} "
-                f"| Assets: {total}, Unstarted: {counts['unstarted']}, Done: {counts['done']}"
+                f"| Media: {total}, Unstarted: {counts['unstarted']}, Done: {counts['done']}"
             ),
             7000,
         )
@@ -107,19 +107,13 @@ class ProjectController(QObject):
         services = self._services
         window = services.window
         recent_projects = services.recent_projects
-        if project_path.suffix.lower() != ".slproj":
-            QMessageBox.warning(
-                window,
-                "Open Project",
-                f"Selected folder is not a valid .slproj project:\n{project_path}",
-            )
-            return
 
-        if not (project_path / "metadata.json").exists():
+        # Cheap pre-flight check avoids creating index/db files under an unrelated folder.
+        if not project_path.is_dir() or not (project_path / "annotations").is_dir():
             QMessageBox.warning(
                 window,
                 "Open Project",
-                f"Project metadata not found in:\n{project_path}",
+                f"Selected folder is not a valid VisVerity project:\n{project_path}",
             )
             return
 
@@ -129,6 +123,14 @@ class ProjectController(QObject):
             QMessageBox.critical(window, "Open Project", f"Unable to open project:\n{exc}")
             return
 
+        if not project.is_project_folder:
+            QMessageBox.warning(
+                window,
+                "Open Project",
+                f"Selected folder is not a valid VisVerity project:\n{project_path}",
+            )
+            return
+
         self.set_active_project(project)
         recent_projects.add_project(project.path)
 
@@ -136,7 +138,7 @@ class ProjectController(QObject):
         window = self._services.window
         selected_dir = QFileDialog.getExistingDirectory(
             window,
-            "Select a .slproj folder",
+            "Select a VisVerity project folder",
             str(Path.home()),
         )
         if not selected_dir:
@@ -153,7 +155,7 @@ class ProjectController(QObject):
             return
 
         project_name = dialog.project_name
-        project_folder = dialog.project_location / f"{project_name}.slproj"
+        project_folder = dialog.project_location / project_name
         if project_folder.exists():
             QMessageBox.warning(
                 window,

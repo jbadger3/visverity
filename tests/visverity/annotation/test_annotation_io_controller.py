@@ -19,13 +19,15 @@ def _create_project(tmp_path: Path) -> Project:
 def test_load_annotations_for_image_filters_to_dict_entries(tmp_path: Path) -> None:
     project = _create_project(tmp_path)
     controller = AnnotationIOController()
-    image_path = project.path / "images" / "frame_0001.png"
+    image_path = project.path / "media" / "frame_0001.png"
     image_path.parent.mkdir(parents=True, exist_ok=True)
     image_path.write_bytes(b"fake")
 
-    annotation_path = project.annotations_dir / f"{image_path.name}.json"
+    annotation_path = project.annotations_dir / f"{image_path.name}.jsonl"
     with open(annotation_path, "w", encoding="utf-8") as handle:
-        json.dump([{"id": 1}, "skip", {"id": 2}, 42], handle)
+        handle.write(json.dumps({"id": 1}) + "\n")
+        handle.write("\n")
+        handle.write(json.dumps({"id": 2}) + "\n")
 
     result = controller.load_annotations_for_image(project, image_path)
 
@@ -37,23 +39,23 @@ def test_load_annotations_for_image_filters_to_dict_entries(tmp_path: Path) -> N
 def test_load_annotations_for_image_returns_empty_when_missing(tmp_path: Path) -> None:
     project = _create_project(tmp_path)
     controller = AnnotationIOController()
-    image_path = project.path / "images" / "missing.png"
+    image_path = project.path / "media" / "missing.png"
 
     result = controller.load_annotations_for_image(project, image_path)
 
     assert result.ok is True
     assert result.annotations == []
-    assert result.annotation_path == project.annotations_dir / "missing.png.json"
+    assert result.annotation_path == project.annotations_dir / "missing.png.jsonl"
 
 
 def test_load_annotations_for_image_reports_json_error(tmp_path: Path) -> None:
     project = _create_project(tmp_path)
     controller = AnnotationIOController()
-    image_path = project.path / "images" / "broken.png"
+    image_path = project.path / "media" / "broken.png"
     image_path.parent.mkdir(parents=True, exist_ok=True)
     image_path.write_bytes(b"fake")
 
-    annotation_path = project.annotations_dir / f"{image_path.name}.json"
+    annotation_path = project.annotations_dir / f"{image_path.name}.jsonl"
     annotation_path.write_text("{not valid json", encoding="utf-8")
 
     result = controller.load_annotations_for_image(project, image_path)
@@ -64,16 +66,16 @@ def test_load_annotations_for_image_reports_json_error(tmp_path: Path) -> None:
     assert "Unable to load annotations" in result.error
 
 
-def test_save_annotations_writes_json_payload(tmp_path: Path) -> None:
+def test_save_annotations_writes_jsonl_payload(tmp_path: Path) -> None:
     controller = AnnotationIOController()
-    annotation_path = tmp_path / "nested" / "frame.png.json"
+    annotation_path = tmp_path / "nested" / "frame.png.jsonl"
 
     result = controller.save_annotations(annotation_path, [{"id": 9, "bbox": [1, 2, 3, 4]}])
 
     assert result.ok is True
     assert annotation_path.exists()
-    with open(annotation_path, "r", encoding="utf-8") as handle:
-        payload = json.load(handle)
+    lines = annotation_path.read_text(encoding="utf-8").splitlines()
+    payload = [json.loads(line) for line in lines]
     assert payload == [{"id": 9, "bbox": [1, 2, 3, 4]}]
 
 
@@ -134,13 +136,13 @@ def test_load_image_reports_failure_when_pixmap_is_null(monkeypatch, tmp_path: P
 def test_load_image_info_for_image_prefers_index_record(tmp_path: Path) -> None:
     project = _create_project(tmp_path)
     controller = AnnotationIOController()
-    image_path = project.path / "images" / "frame_0002.png"
+    image_path = project.path / "media" / "frame_0002.png"
     image_path.parent.mkdir(parents=True, exist_ok=True)
     image_path.write_bytes(b"fake")
 
     rel_path = image_path.resolve().relative_to(project.path.resolve()).as_posix()
     index = project.get_index()
-    index.upsert_asset(
+    index.upsert_media(
         storage_mode="reference",
         rel_path=rel_path,
         source_path=str(image_path.resolve()),
@@ -153,7 +155,7 @@ def test_load_image_info_for_image_prefers_index_record(tmp_path: Path) -> None:
 
     assert result.ok is True
     assert result.payload is not None
-    assert result.payload["asset_id"] is not None
+    assert result.payload["media_id"] is not None
     assert result.payload["width"] == 123
     assert result.payload["height"] == 456
 
@@ -168,5 +170,5 @@ def test_load_image_info_for_image_falls_back_when_not_indexed(tmp_path: Path) -
 
     assert result.ok is True
     assert result.payload is not None
-    assert result.payload["asset_id"] is None
+    assert result.payload["media_id"] is None
     assert result.payload["source_path"] == str(image_path)

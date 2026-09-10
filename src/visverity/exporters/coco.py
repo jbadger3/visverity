@@ -142,35 +142,35 @@ class CocoExportWorker(ExportWorkerBase):
             copied_images = 0
             page_size = 200
             offset = 0
-            total_assets = index.total_assets()
-            processed_assets = 0
+            total_media = index.total_media()
+            processed_media = 0
 
             try:
                 while True:
-                    assets = index.list_assets(limit=page_size, offset=offset)
-                    if not assets:
+                    media_records = index.list_media(limit=page_size, offset=offset)
+                    if not media_records:
                         break
 
-                    offset += len(assets)
-                    for asset in assets:
-                        processed_assets += 1
+                    offset += len(media_records)
+                    for media in media_records:
+                        processed_media += 1
                         if self._is_canceled():
                             canceled = True
                             break
 
                         self.progress.emit(
-                            processed_assets,
-                            total_assets,
-                            f"Processing image {processed_assets}/{total_assets}",
+                            processed_media,
+                            total_media,
+                            f"Processing image {processed_media}/{total_media}",
                         )
 
                         image_path = None
                         file_name = None
-                        if asset.rel_path:
-                            file_name = Path(asset.rel_path).as_posix()
-                            image_path = project.path / asset.rel_path
-                        elif asset.source_path:
-                            image_path = Path(asset.source_path)
+                        if media.rel_path:
+                            file_name = Path(media.rel_path).as_posix()
+                            image_path = project.path / media.rel_path
+                        elif media.source_path:
+                            image_path = Path(media.source_path)
                             file_name = image_path.name
 
                         if image_path is None or file_name is None:
@@ -206,15 +206,19 @@ class CocoExportWorker(ExportWorkerBase):
                             }
                         )
 
-                        annotation_path = project.annotations_dir / f"{image_path.name}.json"
+                        annotation_path = project.annotations_dir / f"{image_path.name}.jsonl"
                         if not annotation_path.exists():
                             continue
 
+                        annotation_payload: list[dict[str, Any]] = []
                         with open(annotation_path, "r", encoding="utf-8") as handle:
-                            annotation_payload = json.load(handle)
-
-                        if not isinstance(annotation_payload, list):
-                            continue
+                            for line in handle:
+                                stripped = line.strip()
+                                if not stripped:
+                                    continue
+                                entry = json.loads(stripped)
+                                if isinstance(entry, dict):
+                                    annotation_payload.append(entry)
 
                         for annotation in annotation_payload:
                             if not isinstance(annotation, dict):

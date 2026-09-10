@@ -12,14 +12,19 @@ from visverity.projects.project_index import ProjectIndex
 
 @dataclass
 class Project:
-    """Represents a VisVerity project (.slproj folder).
+    """Represents a VisVerity project folder.
+
+    A project folder is identified by having .oxen/, annotations/, and media/
+    subfolders (see `is_project_folder`); no special folder extension is required.
 
     A project folder contains:
-    - annotations/ : folder containing image annotation JSON files in COCO format
-    - metadata.json : project-level metadata (name, description, categories, etc.)
+    - .oxen/ : Oxen version control repository
+    - annotations/ : folder containing one JSONL file per media item (one JSON annotation object per line)
+    - media/ : root folder for copied source media files
+    - metadata.json : project-level metadata (name, description, etc.)
 
     Attributes:
-        path: Path to the .slproj project folder.
+        path: Path to the VisVerity project folder.
         name: Project name.
         description: Project description.
         categories: List of annotation category definitions.
@@ -38,33 +43,66 @@ class Project:
         return self.path / "annotations"
 
     @property
+    def media_dir(self) -> Path:
+        """Return the media subdirectory path (root for copied source files)."""
+        return self.path / "media"
+
+    @property
     def metadata_path(self) -> Path:
         """Return the metadata.json file path."""
         return self.path / "metadata.json"
 
     @property
     def index_path(self) -> Path:
-        """Return the index.sqlite file path."""
-        return self.path / "index.sqlite"
+        """Return the project_index.duckdb file path."""
+        return self.path / "project_index.duckdb"
 
     @property
     def is_project_folder(self) -> bool:
-        """Return True when this project points to a .slproj folder."""
-        return self.path.suffix.lower() == ".slproj"
+        """Return True when this path has the .oxen/, annotations/, and media/ subfolders of a VisVerity project."""
+        return (
+            (self.path / ".oxen").is_dir()
+            and self.annotations_dir.is_dir()
+            and self.media_dir.is_dir()
+        )
 
     def initialize(self) -> None:
         """Create the project folder structure.
 
         Creates:
-        - .slproj folder
+        - project folder
         - annotations/ subdirectory
+        - media/ subdirectory
+        - .oxen/ placeholder (real Oxen repo init lands with the Oxen wrapper)
         - metadata.json file
         """
         self.path.mkdir(parents=True, exist_ok=True)
         self.annotations_dir.mkdir(exist_ok=True)
+        self.media_dir.mkdir(exist_ok=True)
+        (self.path / ".oxen").mkdir(exist_ok=True)
         self.save_metadata()
         index = self.get_index()
         index.close()
+
+    def migrate_legacy_media_folder(self) -> bool:
+        """Rename a legacy images/ folder to media/ and rewrite index rel_paths.
+
+        Returns True if a migration was performed.
+        """
+        legacy_dir = self.path / "images"
+        if not legacy_dir.is_dir():
+            return False
+        if self.media_dir.exists():
+            # Both exist; leave the legacy folder alone for manual inspection.
+            return False
+
+        legacy_dir.rename(self.media_dir)
+        index = self.get_index()
+        try:
+            index.rewrite_rel_path_prefix("images/", "media/")
+        finally:
+            index.close()
+        return True
 
     def get_index(self) -> ProjectIndex:
         """Return an initialized project index instance."""
@@ -77,7 +115,6 @@ class Project:
         metadata = {
             "name": self.name,
             "description": self.description,
-            "categories": self.categories,
             "images_root": self.images_root,
         }
         with open(self.metadata_path, "w") as f:
@@ -93,8 +130,30 @@ class Project:
 
         self.name = metadata.get("name", "")
         self.description = metadata.get("description", "")
-        self.categories = metadata.get("categories", [])
         self.images_root = metadata.get("images_root", "")
+
+    def load_categories(self) -> list[dict[str, Any]]:
+        """Load categories from the project index and cache them on this instance."""
+        index = self.get_index()
+        try:
+            records = index.list_categories()
+        finally:
+            index.close()
+
+        self.categories = [
+            {"id": record.id, "name": record.name, "color": record.color} for record in records
+        ]
+        return self.categories
+
+    def save_categories(self, categories: list[dict[str, Any]]) -> None:
+        """Persist the full category set to the project index."""
+        index = self.get_index()
+        try:
+            index.replace_categories(categories)
+        finally:
+            index.close()
+
+        self.categories = [dict(category) for category in categories]
 
     def annotation_path(self, image_filename: str) -> Path:
         """Return the annotation path for a given image.
@@ -109,7 +168,7 @@ class Project:
         return self.annotations_dir / f"{name_stem}.json"
 
     def list_annotations(self) -> list[Path]:
-        """List all annotation JSON files in the project.
+        """List all annotation JSONL files in the project.
 
         Returns:
             Sorted list of annotation file paths.
@@ -117,11 +176,11 @@ class Project:
         if not self.annotations_dir.exists():
             return []
 
-        json_files = sorted(self.annotations_dir.glob("*.json"))
-        return json_files
+        jsonl_files = sorted(self.annotations_dir.glob("*.jsonl"))
+        return jsonl_files
 
     def delete_image(self, image_path: Path | str) -> None:
-        """Remove an image asset from index and delete associated annotation files."""
+        """Remove image media from the index and delete associated annotation files."""
         candidate = Path(image_path)
         try:
             normalized_path = candidate.resolve()
@@ -137,14 +196,14 @@ class Project:
 
             deleted = False
             if rel_path:
-                deleted = index.delete_asset_by_rel_path(rel_path)
+                deleted = index.delete_media_by_rel_path(rel_path)
             if not deleted:
-                index.delete_asset_by_source_path(str(normalized_path))
+                index.delete_media_by_source_path(str(normalized_path))
         finally:
             index.close()
 
-        # Current annotation IO uses image filename + ".json"; also clean legacy stem path.
-        primary_annotation_path = self.annotations_dir / f"{normalized_path.name}.json"
+        # Current annotation IO uses image filename + ".jsonl"; also clean legacy stem path.
+        primary_annotation_path = self.annotations_dir / f"{normalized_path.name}.jsonl"
         legacy_annotation_path = self.annotation_path(normalized_path.name)
         for path in (primary_annotation_path, legacy_annotation_path):
             try:
@@ -157,7 +216,7 @@ class Project:
         """Open an existing project.
 
         Args:
-            project_path: Path to the .slproj project folder.
+            project_path: Path to the VisVerity project folder.
 
         Returns:
             Project instance with loaded metadata.
@@ -165,6 +224,11 @@ class Project:
         path = Path(project_path)
         project = cls(path=path)
         project.load_metadata()
+        project.migrate_legacy_media_folder()
+        if project.annotations_dir.is_dir() and project.media_dir.is_dir():
+            # Self-heal projects created before .oxen/ was required for project identity.
+            (project.path / ".oxen").mkdir(exist_ok=True)
+        project.load_categories()
         return project
 
     @classmethod
@@ -172,7 +236,7 @@ class Project:
         """Create a new project.
 
         Args:
-            project_path: Path to the .slproj project folder.
+            project_path: Path to the VisVerity project folder.
             name: Project name.
             description: Project description.
 

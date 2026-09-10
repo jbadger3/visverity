@@ -40,7 +40,7 @@ class _FakeIndex:
     def __init__(self) -> None:
         self.closed = False
 
-    def list_assets(
+    def list_media(
         self,
         *,
         status: str | None,
@@ -53,7 +53,7 @@ class _FakeIndex:
     def counts_by_status(self) -> dict[str, int]:
         return {"unstarted": 4, "done": 2}
 
-    def total_assets(self) -> int:
+    def total_media(self) -> int:
         return 6
 
     def close(self) -> None:
@@ -126,7 +126,7 @@ def test_open_project_activates_project_provider_writer_and_resets_selection_sta
 
     state.selection.selected_image_path = Path("/tmp/old.png")
     state.project.selected_annotation_path = Path("/tmp/old.json")
-    state.project.selected_image_info = {"asset_id": 9}
+    state.project.selected_image_info = {"media_id": 9}
     state.project.selected_image_annotations = [{"id": 9}]
     state.selection.selected_annotation_key = "id:9"
     state.project.annotation_visibility = {"id:9": True}
@@ -162,7 +162,7 @@ def test_close_project_restores_empty_provider_writer_and_clears_selected_media_
 
     state.selection.selected_image_path = Path("/tmp/frame.png")
     state.project.selected_annotation_path = Path("/tmp/frame.png.json")
-    state.project.selected_image_info = {"asset_id": 42}
+    state.project.selected_image_info = {"media_id": 42}
     state.project.selected_image_annotations = [{"id": 1}]
     state.selection.selected_annotation_key = "id:1"
     state.project.annotation_visibility = {"id:1": True}

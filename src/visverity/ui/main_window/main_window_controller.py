@@ -581,7 +581,7 @@ class MainWindowController(QMainWindow):
 
         imported_categories = payload.get("categories", [])
         if isinstance(imported_categories, list):
-            project.categories = [item for item in imported_categories if isinstance(item, dict)]
+            project.save_categories([item for item in imported_categories if isinstance(item, dict)])
             self.category_controller.set_categories_in_state(project.categories)
 
         counts = payload.get("counts", {})

@@ -126,8 +126,7 @@ class CategoryController(QObject):
 
         project = self._app_state.project.current_project
         if project is not None:
-            project.categories = [dict(category) for category in normalized_categories]
-            project.save_metadata()
+            project.save_categories(normalized_categories)
 
         self._category_tableview_controller.set_categories(
             normalized_categories,
@@ -159,7 +158,7 @@ class CategoryController(QObject):
                 if isinstance(category, dict) and category_id_value(category) == category_id:
                     category["id"] = category_id
                     category["color"] = color_hex
-            project.save_metadata()
+            project.save_categories(project.categories)
         self._refresh_annotation_visibility()
 
     def on_category_name_changed(self, category_id: int, name: str) -> None:
@@ -174,7 +173,7 @@ class CategoryController(QObject):
                 if isinstance(category, dict) and category_id_value(category) == category_id:
                     category["id"] = category_id
                     category["name"] = name
-            project.save_metadata()
+            project.save_categories(project.categories)
         self._refresh_annotation_visibility()
 
     def add_category(self) -> None:

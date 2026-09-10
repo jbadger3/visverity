@@ -10,7 +10,7 @@ from visverity.dataset.domain import (
     DatasetSliceKind,
 )
 from visverity.projects.project import Project
-from visverity.projects.project_index import AssetRecord, VALID_STATUSES
+from visverity.projects.project_index import MediaRecord, VALID_STATUSES
 
 
 class ProjectWorkspaceDatasetProvider:
@@ -38,7 +38,7 @@ class ProjectWorkspaceDatasetProvider:
             return []
 
         if active_slice.kind is DatasetSliceKind.MIRROR_ALL:
-            records = self._list_assets_page(
+            records = self._list_media_page(
                 status=None,
                 limit=normalized_limit,
                 offset=normalized_offset,
@@ -49,7 +49,7 @@ class ProjectWorkspaceDatasetProvider:
             status = self._status_from_slice(active_slice)
             if status is None:
                 return []
-            records = self._list_assets_page(
+            records = self._list_media_page(
                 status=status,
                 limit=normalized_limit,
                 offset=normalized_offset,
@@ -62,9 +62,9 @@ class ProjectWorkspaceDatasetProvider:
             ]
             index = self._project.get_index()
             try:
-                records: list[AssetRecord] = []
+                records: list[MediaRecord] = []
                 for media_id in page_media_ids:
-                    record = index.get_asset(int(media_id))
+                    record = index.get_media(int(media_id))
                     if record is not None:
                         records.append(record)
                 return self._records_to_media_items(records)
@@ -77,7 +77,7 @@ class ProjectWorkspaceDatasetProvider:
         if active_slice.kind is DatasetSliceKind.MIRROR_ALL:
             index = self._project.get_index()
             try:
-                return index.total_assets()
+                return index.total_media()
             finally:
                 index.close()
 
@@ -96,7 +96,7 @@ class ProjectWorkspaceDatasetProvider:
             try:
                 found_count = 0
                 for media_id in active_slice.media_ids:
-                    if index.get_asset(int(media_id)) is not None:
+                    if index.get_media(int(media_id)) is not None:
                         found_count += 1
                 return found_count
             finally:
@@ -116,7 +116,7 @@ class ProjectWorkspaceDatasetProvider:
         index = self._project.get_index()
         try:
             if media_id is not None:
-                record = index.get_asset(int(media_id))
+                record = index.get_media(int(media_id))
                 if record is None:
                     return None
                 annotation_state = index.get_annotation_state(record.id)
@@ -135,14 +135,14 @@ class ProjectWorkspaceDatasetProvider:
             record = None
             try:
                 rel_path = normalized.relative_to(self._project.path.resolve()).as_posix()
-                record = index.find_asset_by_rel_path(rel_path)
+                record = index.find_media_by_rel_path(rel_path)
             except ValueError:
                 rel_path = None
 
             if record is None:
-                record = index.find_asset_by_source_path(str(normalized))
+                record = index.find_media_by_source_path(str(normalized))
             if record is None and rel_path is not None:
-                record = index.find_asset_by_source_path(str(self._project.path / rel_path))
+                record = index.find_media_by_source_path(str(self._project.path / rel_path))
             if record is None:
                 return None
 
@@ -157,7 +157,7 @@ class ProjectWorkspaceDatasetProvider:
     def load_annotations_snapshot(self, *, media_id: int) -> DatasetAnnotationsSnapshot:
         index = self._project.get_index()
         try:
-            record = index.get_asset(int(media_id))
+            record = index.get_media(int(media_id))
             annotation_state = index.get_annotation_state(int(media_id))
         finally:
             index.close()
@@ -165,7 +165,7 @@ class ProjectWorkspaceDatasetProvider:
         if record is None:
             raise ValueError(f"Unknown media_id: {media_id}")
 
-        media_path = self._resolve_asset_path(record)
+        media_path = self._resolve_media_path(record)
         annotation_result = self._annotation_io.load_annotations_for_image(self._project, media_path)
         image_info_result = self._annotation_io.load_image_info_for_image(self._project, media_path)
 
@@ -205,16 +205,16 @@ class ProjectWorkspaceDatasetProvider:
 
         return self._annotation_io.load_image(target_path)
 
-    def _list_assets_page(
+    def _list_media_page(
         self,
         *,
         status: str | None,
         limit: int,
         offset: int,
-    ) -> list[AssetRecord]:
+    ) -> list[MediaRecord]:
         index = self._project.get_index()
         try:
-            return index.list_assets(status=status, limit=limit, offset=offset)
+            return index.list_media(status=status, limit=limit, offset=offset)
         finally:
             index.close()
 
@@ -233,7 +233,7 @@ class ProjectWorkspaceDatasetProvider:
 
     def _records_to_media_items(
         self,
-        records: list[AssetRecord],
+        records: list[MediaRecord],
         *,
         status_hint: str | None = None,
     ) -> list[DatasetMediaItem]:
@@ -242,7 +242,7 @@ class ProjectWorkspaceDatasetProvider:
 
         index = self._project.get_index()
         try:
-            status_by_asset_id = (
+            status_by_media_id = (
                 {}
                 if status_hint is not None
                 else index.get_annotation_states([record.id for record in records])
@@ -251,17 +251,17 @@ class ProjectWorkspaceDatasetProvider:
             for record in records:
                 status = status_hint
                 if status is None:
-                    annotation_state = status_by_asset_id.get(record.id)
+                    annotation_state = status_by_media_id.get(record.id)
                     status = annotation_state.status if annotation_state is not None else None
                 media_items.append(self._build_media_item(record, status=status))
             return media_items
         finally:
             index.close()
 
-    def _build_media_item(self, record: AssetRecord, *, status: str | None) -> DatasetMediaItem:
+    def _build_media_item(self, record: MediaRecord, *, status: str | None) -> DatasetMediaItem:
         return DatasetMediaItem(
             media_id=record.id,
-            absolute_path=self._resolve_asset_path(record),
+            absolute_path=self._resolve_media_path(record),
             rel_path=record.rel_path,
             source_path=record.source_path,
             width=record.width,
@@ -269,9 +269,9 @@ class ProjectWorkspaceDatasetProvider:
             status=status,
         )
 
-    def _resolve_asset_path(self, record: AssetRecord) -> Path:
+    def _resolve_media_path(self, record: MediaRecord) -> Path:
         if record.rel_path:
             return self._project.path / record.rel_path
         if record.source_path:
             return Path(record.source_path)
-        return self._project.path / f"asset_{record.id}"
+        return self._project.path / f"media_{record.id}"

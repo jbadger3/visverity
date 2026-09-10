@@ -6,9 +6,11 @@ from pathlib import Path
 
 from PySide6.QtCore import QSettings
 
+from visverity.projects.project import Project
+
 
 class RecentProjectsController:
-    """Stores and retrieves recent .slproj folders via QSettings."""
+    """Stores and retrieves recent VisVerity project folders via QSettings."""
 
     SETTINGS_KEY = "recentProjects"
 
@@ -29,7 +31,7 @@ class RecentProjectsController:
         self._settings.setValue(self.SETTINGS_KEY, current[: self._max_items])
 
     def get_recent_projects(self) -> list[Path]:
-        """Return valid recent .slproj folders in most-recent-first order."""
+        """Return valid recent VisVerity project folders in most-recent-first order."""
         raw_value = self._settings.value(self.SETTINGS_KEY, [])
 
         if isinstance(raw_value, str):
@@ -42,11 +44,9 @@ class RecentProjectsController:
         projects: list[Path] = []
         for raw_path in raw_paths:
             path = Path(raw_path)
-            if path.suffix.lower() != ".slproj":
-                continue
             if not path.exists() or not path.is_dir():
                 continue
-            if not (path / "metadata.json").exists():
+            if not Project(path=path).is_project_folder:
                 continue
             projects.append(path)
 

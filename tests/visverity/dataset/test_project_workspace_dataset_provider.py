@@ -7,7 +7,7 @@ from visverity.dataset.domain import DatasetSlice
 from visverity.dataset.project_workspace_dataset_provider import ProjectWorkspaceDatasetProvider
 from visverity.dataset.workspace_dataset_protocols import WorkspaceDatasetProvider
 from visverity.projects.project import Project
-from visverity.projects.project_index import AssetRecord
+from visverity.projects.project_index import MediaRecord
 
 
 def _create_project(tmp_path: Path) -> Project:
@@ -17,7 +17,7 @@ def _create_project(tmp_path: Path) -> Project:
     return project
 
 
-def _seed_asset(
+def _seed_media(
     project: Project,
     *,
     rel_path: str,
@@ -32,7 +32,7 @@ def _seed_asset(
 
     index = project.get_index()
     try:
-        asset_id = index.upsert_asset(
+        media_id = index.upsert_media(
             storage_mode="reference",
             rel_path=rel_path,
             source_path=str(source_path.resolve()),
@@ -40,7 +40,7 @@ def _seed_asset(
             height=height,
         )
         index.set_annotation_state(
-            asset_id,
+            media_id,
             status=status,
             has_annotations=bool(annotations),
             object_count=len(annotations),
@@ -48,11 +48,13 @@ def _seed_asset(
     finally:
         index.close()
 
-    annotation_path = project.annotations_dir / f"{source_path.name}.json"
+    annotation_path = project.annotations_dir / f"{source_path.name}.jsonl"
     with open(annotation_path, "w", encoding="utf-8") as handle:
-        json.dump(annotations, handle)
+        for annotation in annotations:
+            handle.write(json.dumps(annotation))
+            handle.write("\n")
 
-    return asset_id
+    return media_id
 
 
 def test_project_workspace_dataset_provider_matches_protocol(tmp_path: Path) -> None:
@@ -65,19 +67,19 @@ def test_project_workspace_dataset_provider_matches_protocol(tmp_path: Path) -> 
 
 def test_get_media_page_and_count_media_use_project_index(tmp_path: Path) -> None:
     project = _create_project(tmp_path)
-    first_id = _seed_asset(
+    first_id = _seed_media(
         project,
-        rel_path="images/a.png",
-        source_path=project.path / "images" / "a.png",
+        rel_path="media/a.png",
+        source_path=project.path / "media" / "a.png",
         width=640,
         height=480,
         status="unstarted",
         annotations=[],
     )
-    second_id = _seed_asset(
+    second_id = _seed_media(
         project,
-        rel_path="images/b.png",
-        source_path=project.path / "images" / "b.png",
+        rel_path="media/b.png",
+        source_path=project.path / "media" / "b.png",
         width=1280,
         height=720,
         status="done",
@@ -95,19 +97,19 @@ def test_get_media_page_and_count_media_use_project_index(tmp_path: Path) -> Non
 
 def test_id_subset_slice_preserves_requested_order(tmp_path: Path) -> None:
     project = _create_project(tmp_path)
-    first_id = _seed_asset(
+    first_id = _seed_media(
         project,
-        rel_path="images/a.png",
-        source_path=project.path / "images" / "a.png",
+        rel_path="media/a.png",
+        source_path=project.path / "media" / "a.png",
         width=10,
         height=10,
         status="unstarted",
         annotations=[],
     )
-    second_id = _seed_asset(
+    second_id = _seed_media(
         project,
-        rel_path="images/b.png",
-        source_path=project.path / "images" / "b.png",
+        rel_path="media/b.png",
+        source_path=project.path / "media" / "b.png",
         width=10,
         height=10,
         status="review",
@@ -124,19 +126,19 @@ def test_id_subset_slice_preserves_requested_order(tmp_path: Path) -> None:
 
 def test_predicate_status_slice_filters_rows(tmp_path: Path) -> None:
     project = _create_project(tmp_path)
-    _seed_asset(
+    _seed_media(
         project,
-        rel_path="images/a.png",
-        source_path=project.path / "images" / "a.png",
+        rel_path="media/a.png",
+        source_path=project.path / "media" / "a.png",
         width=10,
         height=10,
         status="unstarted",
         annotations=[],
     )
-    done_id = _seed_asset(
+    done_id = _seed_media(
         project,
-        rel_path="images/b.png",
-        source_path=project.path / "images" / "b.png",
+        rel_path="media/b.png",
+        source_path=project.path / "media" / "b.png",
         width=10,
         height=10,
         status="done",
@@ -157,10 +159,10 @@ def test_predicate_status_slice_filters_rows(tmp_path: Path) -> None:
 
 def test_resolve_media_by_id_and_path(tmp_path: Path) -> None:
     project = _create_project(tmp_path)
-    source_path = project.path / "images" / "a.png"
-    asset_id = _seed_asset(
+    source_path = project.path / "media" / "a.png"
+    media_id = _seed_media(
         project,
-        rel_path="images/a.png",
+        rel_path="media/a.png",
         source_path=source_path,
         width=50,
         height=20,
@@ -170,21 +172,21 @@ def test_resolve_media_by_id_and_path(tmp_path: Path) -> None:
 
     provider = ProjectWorkspaceDatasetProvider(project=project)
 
-    resolved_by_id = provider.resolve_media(media_id=asset_id)
+    resolved_by_id = provider.resolve_media(media_id=media_id)
     resolved_by_path = provider.resolve_media(media_path=source_path)
 
     assert resolved_by_id is not None
-    assert resolved_by_id.media_id == asset_id
+    assert resolved_by_id.media_id == media_id
     assert resolved_by_path is not None
-    assert resolved_by_path.media_id == asset_id
+    assert resolved_by_path.media_id == media_id
 
 
 def test_load_annotations_snapshot_returns_expected_payload(tmp_path: Path) -> None:
     project = _create_project(tmp_path)
-    source_path = project.path / "images" / "annotated.png"
-    asset_id = _seed_asset(
+    source_path = project.path / "media" / "annotated.png"
+    media_id = _seed_media(
         project,
-        rel_path="images/annotated.png",
+        rel_path="media/annotated.png",
         source_path=source_path,
         width=320,
         height=240,
@@ -194,30 +196,30 @@ def test_load_annotations_snapshot_returns_expected_payload(tmp_path: Path) -> N
 
     provider = ProjectWorkspaceDatasetProvider(project=project)
 
-    snapshot = provider.load_annotations_snapshot(media_id=asset_id)
+    snapshot = provider.load_annotations_snapshot(media_id=media_id)
 
-    assert snapshot.media_id == asset_id
+    assert snapshot.media_id == media_id
     assert snapshot.media_path == source_path
-    assert snapshot.annotation_path == project.annotations_dir / "annotated.png.json"
+    assert snapshot.annotation_path == project.annotations_dir / "annotated.png.jsonl"
     assert snapshot.annotations == ({"id": 7, "category_id": 9},)
     assert snapshot.image_info is not None
-    assert snapshot.image_info["asset_id"] == asset_id
+    assert snapshot.image_info["media_id"] == media_id
     assert snapshot.image_info["status"] == "done"
     assert snapshot.source_revision is not None
 
 
-def test_count_media_mirror_all_uses_total_assets_not_list_scan() -> None:
+def test_count_media_mirror_all_uses_total_media_not_list_scan() -> None:
     class _IndexStub:
         def __init__(self) -> None:
-            self.total_assets_calls = 0
+            self.total_media_calls = 0
 
-        def total_assets(self) -> int:
-            self.total_assets_calls += 1
+        def total_media(self) -> int:
+            self.total_media_calls += 1
             return 123
 
-        def list_assets(self, *, status, limit, offset):  # pragma: no cover - must not be called
+        def list_media(self, *, status, limit, offset):  # pragma: no cover - must not be called
             del status, limit, offset
-            raise AssertionError("list_assets should not be called for mirror_all count")
+            raise AssertionError("list_media should not be called for mirror_all count")
 
         def close(self) -> None:
             return
@@ -237,7 +239,7 @@ def test_count_media_mirror_all_uses_total_assets_not_list_scan() -> None:
     count = provider.count_media(active_slice=DatasetSlice.mirror_all())
 
     assert count == 123
-    assert index.total_assets_calls == 1
+    assert index.total_media_calls == 1
 
 
 def test_count_media_status_predicate_uses_counts_by_status() -> None:
@@ -255,9 +257,9 @@ def test_count_media_status_predicate_uses_counts_by_status() -> None:
                 "review": 3,
             }
 
-        def list_assets(self, *, status, limit, offset):  # pragma: no cover - must not be called
+        def list_media(self, *, status, limit, offset):  # pragma: no cover - must not be called
             del status, limit, offset
-            raise AssertionError("list_assets should not be called for status count")
+            raise AssertionError("list_media should not be called for status count")
 
         def close(self) -> None:
             return
@@ -285,23 +287,23 @@ def test_get_media_page_uses_batched_annotation_state_lookup() -> None:
         def __init__(self) -> None:
             self.get_annotation_states_calls = 0
 
-        def list_assets(self, *, status, limit, offset) -> list[AssetRecord]:
+        def list_media(self, *, status, limit, offset) -> list[MediaRecord]:
             del status, limit, offset
             return [
-                AssetRecord(1, "reference", "images/a.png", "/tmp/a.png", 10, 10, None, "now"),
-                AssetRecord(2, "reference", "images/b.png", "/tmp/b.png", 20, 20, None, "now"),
+                MediaRecord(1, "reference", "media/a.png", "/tmp/a.png", 10, 10, None, "now"),
+                MediaRecord(2, "reference", "media/b.png", "/tmp/b.png", 20, 20, None, "now"),
             ]
 
-        def get_annotation_states(self, asset_ids: list[int]) -> dict[int, object]:
+        def get_annotation_states(self, media_ids: list[int]) -> dict[int, object]:
             self.get_annotation_states_calls += 1
-            assert asset_ids == [1, 2]
+            assert media_ids == [1, 2]
             return {
                 1: type("State", (), {"status": "unstarted"})(),
                 2: type("State", (), {"status": "done"})(),
             }
 
-        def get_annotation_state(self, asset_id: int):  # pragma: no cover - must not be called
-            del asset_id
+        def get_annotation_state(self, media_id: int):  # pragma: no cover - must not be called
+            del media_id
             raise AssertionError("get_annotation_state should not be called for paged conversion")
 
         def close(self) -> None:
@@ -327,15 +329,15 @@ def test_get_media_page_uses_batched_annotation_state_lookup() -> None:
 
 def test_get_media_page_status_slice_uses_status_hint_without_state_lookup() -> None:
     class _IndexStub:
-        def list_assets(self, *, status, limit, offset) -> list[AssetRecord]:
+        def list_media(self, *, status, limit, offset) -> list[MediaRecord]:
             del limit, offset
             assert status == "review"
             return [
-                AssetRecord(8, "reference", "images/r.png", "/tmp/r.png", 30, 30, None, "now"),
+                MediaRecord(8, "reference", "media/r.png", "/tmp/r.png", 30, 30, None, "now"),
             ]
 
-        def get_annotation_states(self, asset_ids: list[int]):  # pragma: no cover - must not be called
-            del asset_ids
+        def get_annotation_states(self, media_ids: list[int]):  # pragma: no cover - must not be called
+            del media_ids
             raise AssertionError("get_annotation_states should not be needed for status-sliced page")
 
         def close(self) -> None:

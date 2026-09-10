@@ -16,7 +16,7 @@ def _raw_import_result_payload(
     imported_count: int,
     copied_count: int,
     referenced_count: int,
-    total_assets: int,
+    total_media: int,
     counts: dict[str, int],
 ) -> dict[str, Any]:
     return {
@@ -25,7 +25,7 @@ def _raw_import_result_payload(
         "imported_count": imported_count,
         "copied_count": copied_count,
         "referenced_count": referenced_count,
-        "total_assets": total_assets,
+        "total_media": total_media,
         "counts": counts,
     }
 
@@ -61,7 +61,7 @@ class RawImportWorker(ImportWorkerBase):
             canceled = False
 
             index = project.get_index()
-            target_root = project.path / "images"
+            target_root = project.media_dir
             if self._copy_images:
                 target_root.mkdir(exist_ok=True)
 
@@ -91,13 +91,13 @@ class RawImportWorker(ImportWorkerBase):
                             storage_mode = "reference"
                             referenced_count += 1
 
-                        asset_id = index.upsert_asset(
+                        media_id = index.upsert_media(
                             storage_mode=storage_mode,
                             rel_path=rel_path,
                             source_path=source_path,
                         )
                         index.set_annotation_state(
-                            asset_id,
+                            media_id,
                             status="unstarted",
                             has_annotations=False,
                             object_count=0,
@@ -105,7 +105,7 @@ class RawImportWorker(ImportWorkerBase):
                         imported_count += 1
 
                 counts = index.counts_by_status()
-                total_assets = index.total_assets()
+                total_media = index.total_media()
             finally:
                 index.close()
 
@@ -115,7 +115,7 @@ class RawImportWorker(ImportWorkerBase):
                     imported_count=imported_count,
                     copied_count=copied_count,
                     referenced_count=referenced_count,
-                    total_assets=total_assets,
+                    total_media=total_media,
                     counts=counts,
                 )
             )

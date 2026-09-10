@@ -114,7 +114,7 @@ class ProjectWorkspaceDatasetWriter:
     def _resolve_media_path(self, media_id: int) -> Path | None:
         index = self._project.get_index()
         try:
-            record = index.get_asset(int(media_id))
+            record = index.get_media(int(media_id))
         finally:
             index.close()
 

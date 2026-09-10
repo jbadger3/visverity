@@ -31,15 +31,15 @@ def test_media_listview_controller_sets_project_and_updates_selection_state() ->
         def __init__(self) -> None:
             self.closed = False
 
-        def list_assets(self, *, status=None, limit: int, offset: int):
+        def list_media(self, *, status=None, limit: int, offset: int):
             del status, limit, offset
             return [
                 SimpleNamespace(id=1, rel_path=None, source_path="/tmp/image-a.png", width=None, height=None),
                 SimpleNamespace(id=2, rel_path=None, source_path="/tmp/image-b.png", width=None, height=None),
             ]
 
-        def get_annotation_states(self, asset_ids: list[int]) -> dict[int, object]:
-            del asset_ids
+        def get_annotation_states(self, media_ids: list[int]) -> dict[int, object]:
+            del media_ids
             return {}
 
         def close(self) -> None:

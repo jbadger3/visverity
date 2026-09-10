@@ -14,10 +14,10 @@ from visverity.state.selection_state import SelectionState
 from visverity.ui.main_window.view_controllers._shared import IMAGE_LIST_PAGE_SIZE, IMAGE_PATH_ROLE, _debug_trace
 
 if TYPE_CHECKING:
-    from visverity.projects.project_index import AssetRecord
+    from visverity.projects.project_index import MediaRecord
 
 
-ASSET_ID_ROLE = Qt.ItemDataRole.UserRole + 110
+MEDIA_ID_ROLE = Qt.ItemDataRole.UserRole + 110
 
 
 class MediaListViewController(QListView):
@@ -185,15 +185,15 @@ class MediaListViewController(QListView):
         if self._find_row_by_path(path_value) >= 0:
             return False
 
-        asset = self._find_asset_for_path(path_value)
-        if asset is None:
+        media = self._find_media_for_path(path_value)
+        if media is None:
             return False
 
-        item = self._create_item_from_asset(asset)
+        item = self._create_item_from_media(media)
         insert_row = self._model.rowCount()
         for row in range(self._model.rowCount()):
-            existing_asset_id = self._model.item(row, 0).data(ASSET_ID_ROLE)
-            if isinstance(existing_asset_id, int) and existing_asset_id > asset.id:
+            existing_media_id = self._model.item(row, 0).data(MEDIA_ID_ROLE)
+            if isinstance(existing_media_id, int) and existing_media_id > media.id:
                 insert_row = row
                 break
 
@@ -207,14 +207,14 @@ class MediaListViewController(QListView):
                 return True
         return False
 
-    def _create_item_from_asset(self, asset: AssetRecord) -> QStandardItem:
-        resolved_path = self._resolve_asset_path(asset.rel_path, asset.source_path)
+    def _create_item_from_media(self, media: MediaRecord) -> QStandardItem:
+        resolved_path = self._resolve_asset_path(media.rel_path, media.source_path)
         if resolved_path is not None:
             label = resolved_path.name
             tooltip = str(resolved_path)
             path_value = str(resolved_path)
         else:
-            label = f"asset:{asset.id}"
+            label = f"media:{media.id}"
             tooltip = label
             path_value = None
 
@@ -222,7 +222,7 @@ class MediaListViewController(QListView):
         item.setEditable(False)
         item.setToolTip(tooltip)
         item.setData(path_value, IMAGE_PATH_ROLE)
-        item.setData(asset.id, ASSET_ID_ROLE)
+        item.setData(media.id, MEDIA_ID_ROLE)
         return item
 
     def _create_item_from_media_item(self, media_item: Any) -> QStandardItem:
@@ -234,7 +234,7 @@ class MediaListViewController(QListView):
         item.setEditable(False)
         item.setToolTip(tooltip)
         item.setData(str(resolved_path), IMAGE_PATH_ROLE)
-        item.setData(media_item.media_id, ASSET_ID_ROLE)
+        item.setData(media_item.media_id, MEDIA_ID_ROLE)
         return item
 
     def _create_workspace_dataset_view(self) -> Any:
@@ -248,7 +248,7 @@ class MediaListViewController(QListView):
         provider_cls = getattr(module, "EmptyWorkspaceDatasetProvider")
         return provider_cls()
 
-    def _find_asset_for_path(self, path_value: str) -> AssetRecord | None:
+    def _find_media_for_path(self, path_value: str) -> MediaRecord | None:
         if self._project is None:
             return None
 
@@ -263,10 +263,10 @@ class MediaListViewController(QListView):
 
         index = self._project.get_index()
         try:
-            asset = index.find_asset_by_rel_path(rel_path) if rel_path else None
-            if asset is None:
-                asset = index.find_asset_by_source_path(str(normalized))
-            return asset
+            media = index.find_media_by_rel_path(rel_path) if rel_path else None
+            if media is None:
+                media = index.find_media_by_source_path(str(normalized))
+            return media
         finally:
             index.close()
 

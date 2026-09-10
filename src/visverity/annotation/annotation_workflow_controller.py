@@ -238,7 +238,7 @@ class AnnotationWorkflowController:
         }
 
         selected_image_info = self._app_state.project.selected_image_info or {}
-        image_id = selected_image_info.get("asset_id")
+        image_id = selected_image_info.get("media_id")
         if isinstance(image_id, int):
             bbox_annotation["image_id"] = image_id
 
@@ -306,7 +306,7 @@ class AnnotationWorkflowController:
         }
 
         selected_image_info = self._app_state.project.selected_image_info or {}
-        image_id = selected_image_info.get("asset_id")
+        image_id = selected_image_info.get("media_id")
         if isinstance(image_id, int):
             polygon_annotation["image_id"] = image_id
 
@@ -341,7 +341,7 @@ class AnnotationWorkflowController:
 
     def _selected_media_id_for_writes(self) -> int | None:
         selected_image_info = self._app_state.project.selected_image_info or {}
-        media_id = selected_image_info.get("asset_id")
+        media_id = selected_image_info.get("media_id")
         if isinstance(media_id, int):
             return media_id
         return None
@@ -750,7 +750,7 @@ class AnnotationWorkflowController:
             ]
 
         selected_image_info = self._app_state.project.selected_image_info or {}
-        image_id = selected_image_info.get("asset_id")
+        image_id = selected_image_info.get("media_id")
         if isinstance(image_id, int):
             new_annotation["image_id"] = image_id
 
@@ -1288,7 +1288,7 @@ class AnnotationWorkflowController:
         new_annotations = list(old_annotations)
 
         selected_image_info = self._app_state.project.selected_image_info or {}
-        image_id = selected_image_info.get("asset_id")
+        image_id = selected_image_info.get("media_id")
 
         last_added_annotation: dict[str, Any] | None = None
         next_id = next_annotation_id(annotations)

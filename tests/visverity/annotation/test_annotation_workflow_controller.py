@@ -542,7 +542,7 @@ def test_on_request_add_bbox_shows_message_when_category_missing(monkeypatch) ->
 def test_on_request_add_bbox_pushes_replace_command_for_valid_box() -> None:
     app_state.selection.selected_image_path = Path("/tmp/image.png")
     app_state.selection.selected_annotation_key = "id:1"
-    app_state.project.selected_image_info = {"asset_id": 99}
+    app_state.project.selected_image_info = {"media_id": 99}
     app_state.project.selected_image_annotations = [{"id": 1, "category_id": 1}]
     controller, services = _build_controller(app_state, categories_selected_id=5)
 
@@ -581,7 +581,7 @@ def test_on_request_start_polygon_draw_returns_false_and_shows_message_when_cate
 def test_on_request_add_polygon_pushes_replace_command_for_valid_polygon() -> None:
     app_state.selection.selected_image_path = Path("/tmp/image.png")
     app_state.selection.selected_annotation_key = "id:1"
-    app_state.project.selected_image_info = {"asset_id": 7}
+    app_state.project.selected_image_info = {"media_id": 7}
     app_state.project.selected_image_annotations = [{"id": 1, "category_id": 1}]
     controller, services = _build_controller(app_state, categories_selected_id=4)
 
@@ -767,7 +767,7 @@ def test_load_selected_image_data_populates_state_from_workspace_snapshot() -> N
             42: SimpleNamespace(
                 annotation_path=Path("/tmp/frame.png.json"),
                 annotations=({"id": 1}, {"id": 2}),
-                image_info={"asset_id": 42, "source_path": "/tmp/frame.png"},
+                image_info={"media_id": 42, "source_path": "/tmp/frame.png"},
             )
         },
     )
@@ -784,7 +784,7 @@ def test_load_selected_image_data_populates_state_from_workspace_snapshot() -> N
     assert workspace_dataset_view.select_calls == [42]
     assert app_state.project.selected_annotation_path == Path("/tmp/frame.png.json")
     assert app_state.project.selected_image_annotations == [{"id": 1}, {"id": 2}]
-    assert app_state.project.selected_image_info == {"asset_id": 42, "source_path": "/tmp/frame.png"}
+    assert app_state.project.selected_image_info == {"media_id": 42, "source_path": "/tmp/frame.png"}
     assert window.status_messages == []
 
 
@@ -799,7 +799,7 @@ def test_load_selected_image_data_prefers_workspace_snapshot_when_available() ->
             55: SimpleNamespace(
                 annotation_path=Path("/tmp/frame.png.json"),
                 annotations=({"id": 10}, {"id": 11}),
-                image_info={"asset_id": 55, "source_path": "/tmp/frame.png"},
+                image_info={"media_id": 55, "source_path": "/tmp/frame.png"},
             )
         },
     )
@@ -814,7 +814,7 @@ def test_load_selected_image_data_prefers_workspace_snapshot_when_available() ->
     assert workspace_dataset_view.select_calls == [55]
     assert app_state.project.selected_annotation_path == Path("/tmp/frame.png.json")
     assert app_state.project.selected_image_annotations == [{"id": 10}, {"id": 11}]
-    assert app_state.project.selected_image_info == {"asset_id": 55, "source_path": "/tmp/frame.png"}
+    assert app_state.project.selected_image_info == {"media_id": 55, "source_path": "/tmp/frame.png"}
 
 
 def test_load_selected_image_data_returns_when_workspace_has_no_media_match() -> None:
@@ -857,7 +857,7 @@ def test_load_selected_image_data_with_no_workspace_snapshot_keeps_empty_state()
 
 def test_load_selected_image_data_returns_early_without_selection_or_project() -> None:
     app_state.project.selected_annotation_path = Path("/tmp/old.json")
-    app_state.project.selected_image_info = {"asset_id": 9}
+    app_state.project.selected_image_info = {"media_id": 9}
     app_state.project.selected_image_annotations = [{"id": 9}]
     controller, _ = _build_controller(app_state)
 
@@ -872,7 +872,7 @@ def test_update_selected_image_resets_state_and_calls_render_refresh_load_and_qu
     app_state.project.current_project = _typed_project_stub(Path("/tmp/project.slproj"))
     app_state.selection.selected_annotation_key = "id:old"
     app_state.project.selected_annotation_path = Path("/tmp/old.json")
-    app_state.project.selected_image_info = {"asset_id": 99}
+    app_state.project.selected_image_info = {"media_id": 99}
     app_state.project.selected_image_annotations = [{"id": 9}]
     app_state.project.annotation_visibility = {"id:9": True}
     app_state.sam.sam_point_prompts = [(1.0, 2.0, "pos")]
@@ -897,7 +897,7 @@ def test_update_selected_image_resets_state_and_calls_render_refresh_load_and_qu
             42: SimpleNamespace(
                 annotation_path=Path("/tmp/frame.png.json"),
                 annotations=({"id": 1},),
-                image_info={"asset_id": 42},
+                image_info={"media_id": 42},
             )
         },
     )
@@ -927,7 +927,7 @@ def test_update_selected_image_resets_state_and_calls_render_refresh_load_and_qu
     assert app_state.selection.selected_image_path == image_path
     assert app_state.selection.selected_annotation_key is None
     assert app_state.project.selected_annotation_path == Path("/tmp/frame.png.json")
-    assert app_state.project.selected_image_info == {"asset_id": 42}
+    assert app_state.project.selected_image_info == {"media_id": 42}
     assert app_state.project.selected_image_annotations == [{"id": 1}]
     assert app_state.project.annotation_visibility == {}
     assert workspace_dataset_view.load_media_calls == [(None, image_path)]
@@ -980,7 +980,7 @@ def test_update_selected_image_clears_view_for_none_path_and_still_runs_callback
 
 def test_apply_annotation_bbox_change_uses_workspace_dataset_view_update_writer() -> None:
     app_state.selection.selected_image_path = Path("/tmp/frame.png")
-    app_state.project.selected_image_info = {"asset_id": 42}
+    app_state.project.selected_image_info = {"media_id": 42}
     app_state.project.selected_image_annotations = [{"id": 1, "bbox": [0.0, 0.0, 10.0, 10.0]}]
     workspace_dataset_view = _FakeWorkspaceDatasetView()
     controller, _services = _build_controller(
@@ -1016,7 +1016,7 @@ def test_apply_annotation_bbox_change_uses_none_media_id_when_asset_missing() ->
 
 def test_apply_annotation_polygon_change_uses_workspace_dataset_view_update_writer() -> None:
     app_state.selection.selected_image_path = Path("/tmp/frame.png")
-    app_state.project.selected_image_info = {"asset_id": 21}
+    app_state.project.selected_image_info = {"media_id": 21}
     app_state.project.selected_image_annotations = [
         {
             "id": 1,
@@ -1052,7 +1052,7 @@ def test_apply_annotation_polygon_change_uses_workspace_dataset_view_update_writ
 
 def test_apply_annotation_polygon_change_reports_workspace_write_error() -> None:
     app_state.selection.selected_image_path = Path("/tmp/frame.png")
-    app_state.project.selected_image_info = {"asset_id": 21}
+    app_state.project.selected_image_info = {"media_id": 21}
     app_state.project.selected_image_annotations = [
         {
             "id": 1,
@@ -1094,7 +1094,7 @@ def test_apply_annotation_polygon_change_reports_workspace_write_error() -> None
 
 def test_apply_annotation_mask_change_uses_workspace_dataset_view_update_writer(monkeypatch) -> None:
     app_state.selection.selected_image_path = Path("/tmp/frame.png")
-    app_state.project.selected_image_info = {"asset_id": 64}
+    app_state.project.selected_image_info = {"media_id": 64}
     app_state.project.selected_image_annotations = [
         {
             "id": 1,
@@ -1133,7 +1133,7 @@ def test_apply_annotation_mask_change_uses_workspace_dataset_view_update_writer(
 
 def test_apply_annotation_mask_change_reports_workspace_write_error(monkeypatch) -> None:
     app_state.selection.selected_image_path = Path("/tmp/frame.png")
-    app_state.project.selected_image_info = {"asset_id": 64}
+    app_state.project.selected_image_info = {"media_id": 64}
     app_state.project.selected_image_annotations = [
         {
             "id": 1,
@@ -1195,7 +1195,7 @@ def test_apply_annotations_snapshot_uses_none_media_id_when_asset_missing() -> N
 
 def test_apply_annotations_snapshot_reports_workspace_write_error() -> None:
     app_state.selection.selected_image_path = Path("/tmp/frame.png")
-    app_state.project.selected_image_info = {"asset_id": 5}
+    app_state.project.selected_image_info = {"media_id": 5}
     workspace_dataset_view = _FakeWorkspaceDatasetView(
         replace_ok=False,
         replace_error="disk full",
@@ -1218,7 +1218,7 @@ def test_apply_annotations_snapshot_reports_workspace_write_error() -> None:
 
 def test_apply_annotations_snapshot_reports_default_workspace_write_error_when_missing_error_text() -> None:
     app_state.selection.selected_image_path = Path("/tmp/frame.png")
-    app_state.project.selected_image_info = {"asset_id": 5}
+    app_state.project.selected_image_info = {"media_id": 5}
     workspace_dataset_view = _FakeWorkspaceDatasetView(
         replace_ok=False,
     )
@@ -1237,7 +1237,7 @@ def test_apply_annotations_snapshot_reports_default_workspace_write_error_when_m
 
 def test_apply_annotation_bbox_change_reports_workspace_write_error() -> None:
     app_state.selection.selected_image_path = Path("/tmp/frame.png")
-    app_state.project.selected_image_info = {"asset_id": 42}
+    app_state.project.selected_image_info = {"media_id": 42}
     app_state.project.selected_image_annotations = [{"id": 1, "bbox": [0.0, 0.0, 10.0, 10.0]}]
     workspace_dataset_view = _FakeWorkspaceDatasetView(
         update_ok=False,
@@ -1261,7 +1261,7 @@ def test_apply_annotation_bbox_change_reports_workspace_write_error() -> None:
 
 def test_apply_annotation_bbox_change_reports_default_workspace_write_error_when_missing_error_text() -> None:
     app_state.selection.selected_image_path = Path("/tmp/frame.png")
-    app_state.project.selected_image_info = {"asset_id": 42}
+    app_state.project.selected_image_info = {"media_id": 42}
     app_state.project.selected_image_annotations = [{"id": 1, "bbox": [0.0, 0.0, 10.0, 10.0]}]
     workspace_dataset_view = _FakeWorkspaceDatasetView(
         update_ok=False,
@@ -1281,7 +1281,7 @@ def test_apply_annotation_bbox_change_reports_default_workspace_write_error_when
 
 def test_apply_deleted_annotations_reports_workspace_write_error() -> None:
     app_state.selection.selected_image_path = Path("/tmp/frame.png")
-    app_state.project.selected_image_info = {"asset_id": 7}
+    app_state.project.selected_image_info = {"media_id": 7}
     app_state.project.selected_image_annotations = [{"id": 1}, {"id": 2}]
     workspace_dataset_view = _FakeWorkspaceDatasetView(
         replace_ok=False,
@@ -1309,7 +1309,7 @@ def test_apply_deleted_annotations_reports_workspace_write_error() -> None:
 
 def test_apply_deleted_annotations_reports_default_workspace_write_error_when_missing_error_text() -> None:
     app_state.selection.selected_image_path = Path("/tmp/frame.png")
-    app_state.project.selected_image_info = {"asset_id": 7}
+    app_state.project.selected_image_info = {"media_id": 7}
     app_state.project.selected_image_annotations = [{"id": 1}, {"id": 2}]
     workspace_dataset_view = _FakeWorkspaceDatasetView(
         replace_ok=False,
@@ -1376,7 +1376,7 @@ def test_commit_sam_preview_shows_message_when_category_missing(monkeypatch) -> 
 def test_commit_sam_preview_pushes_replace_command_and_resets_state(monkeypatch) -> None:
     app_state.selection.selected_annotation_key = "id:existing"
     app_state.project.selected_image_annotations = [{"id": 7, "category_id": 1}]
-    app_state.project.selected_image_info = {"asset_id": 42}
+    app_state.project.selected_image_info = {"media_id": 42}
     app_state.sam.sam_current_masks = np.array([[[0, 1], [1, 1]]], dtype=np.uint8)
     app_state.sam.sam_current_scores = [0.75]
     app_state.sam.sam_review_selection = [True]
@@ -1576,7 +1576,7 @@ def test_delete_selected_annotations_pushes_plural_command_and_preserves_selecti
 def test_bbox_undo_redo_cycle_uses_workspace_dataset_view_and_restores_geometry() -> None:
     app_state.project.current_project = _typed_project_stub(Path("/tmp/project.slproj"))
     app_state.selection.selected_image_path = Path("/tmp/image.png")
-    app_state.project.selected_image_info = {"asset_id": 42}
+    app_state.project.selected_image_info = {"media_id": 42}
     app_state.project.selected_image_annotations = [{"id": 1, "bbox": [0.0, 0.0, 10.0, 10.0]}]
     controller, services = _build_controller(app_state)
 
@@ -1603,7 +1603,7 @@ def test_bbox_undo_redo_cycle_uses_workspace_dataset_view_and_restores_geometry(
 def test_polygon_undo_redo_cycle_uses_workspace_dataset_view_and_restores_geometry() -> None:
     app_state.project.current_project = _typed_project_stub(Path("/tmp/project.slproj"))
     app_state.selection.selected_image_path = Path("/tmp/image.png")
-    app_state.project.selected_image_info = {"asset_id": 21}
+    app_state.project.selected_image_info = {"media_id": 21}
     app_state.project.selected_image_annotations = [
         {
             "id": 1,
@@ -1659,7 +1659,7 @@ def test_polygon_undo_redo_cycle_uses_workspace_dataset_view_and_restores_geomet
 
 def test_mask_undo_redo_cycle_uses_workspace_dataset_view_and_restores_segmentation(monkeypatch) -> None:
     app_state.selection.selected_image_path = Path("/tmp/image.png")
-    app_state.project.selected_image_info = {"asset_id": 64}
+    app_state.project.selected_image_info = {"media_id": 64}
     app_state.project.selected_image_annotations = [
         {
             "id": 1,
@@ -1731,7 +1731,7 @@ def test_mask_undo_redo_cycle_uses_workspace_dataset_view_and_restores_segmentat
 
 def test_change_category_command_redo_undo_restores_annotations_and_selection(monkeypatch) -> None:
     app_state.selection.selected_image_path = Path("/tmp/image.png")
-    app_state.project.selected_image_info = {"asset_id": 11}
+    app_state.project.selected_image_info = {"media_id": 11}
     app_state.selection.selected_annotation_key = "id:1"
     app_state.project.categories = [{"id": 1, "name": "A"}, {"id": 2, "name": "B"}]
     app_state.project.selected_image_annotations = [{"id": 1, "category_id": 1}]
@@ -1763,7 +1763,7 @@ def test_change_category_command_redo_undo_restores_annotations_and_selection(mo
 
 def test_delete_annotations_command_redo_undo_restores_selection_and_rows() -> None:
     app_state.selection.selected_image_path = Path("/tmp/image.png")
-    app_state.project.selected_image_info = {"asset_id": 7}
+    app_state.project.selected_image_info = {"media_id": 7}
     app_state.project.selected_image_annotations = [{"id": 1}, {"id": 2}]
     app_state.selection.selected_annotation_key = "id:2"
     controller, services = _build_controller(app_state, selected_keys=["id:2"])
@@ -1789,7 +1789,7 @@ def test_delete_annotations_command_redo_undo_restores_selection_and_rows() -> N
 
 def test_sam_command_redo_undo_restores_selection_and_annotations(monkeypatch) -> None:
     app_state.selection.selected_image_path = Path("/tmp/image.png")
-    app_state.project.selected_image_info = {"asset_id": 42}
+    app_state.project.selected_image_info = {"media_id": 42}
     app_state.selection.selected_annotation_key = "id:existing"
     app_state.project.selected_image_annotations = [{"id": 7, "category_id": 1}]
     app_state.sam.sam_current_masks = np.array([[[0, 1], [1, 1]]], dtype=np.uint8)

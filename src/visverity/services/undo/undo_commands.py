@@ -11,7 +11,7 @@ from PySide6.QtGui import QUndoCommand
 if TYPE_CHECKING:
     from visverity.state.app_state import AppState
     from visverity.projects.project import Project
-    from visverity.projects.project_index import AnnotationStateRecord, AssetRecord
+    from visverity.projects.project_index import AnnotationStateRecord, MediaRecord
 
 
 class VisverityCommand(QUndoCommand):
@@ -420,7 +420,7 @@ class DeleteImageAnnotationsCommand(AnnotationCommand):
 
 
 class DeleteProjectImageCommand(VisverityCommand):
-    """Undoable delete for project image assets and associated annotation files."""
+    """Undoable delete for project image media and associated annotation files."""
 
     def __init__(
         self,
@@ -435,7 +435,7 @@ class DeleteProjectImageCommand(VisverityCommand):
         self._on_after_apply = on_after_apply
         self._image_path = self._normalize_path(target_path)
 
-        self._asset_snapshot: AssetRecord | None = None
+        self._media_snapshot: MediaRecord | None = None
         self._annotation_state_snapshot: AnnotationStateRecord | None = None
         self._annotation_file_snapshots: dict[Path, str] = {}
         self._capture_snapshot()
@@ -448,7 +448,7 @@ class DeleteProjectImageCommand(VisverityCommand):
             return path
 
     def _annotation_paths(self) -> tuple[Path, Path]:
-        primary = self._project.annotations_dir / f"{self._image_path.name}.json"
+        primary = self._project.annotations_dir / f"{self._image_path.name}.jsonl"
         legacy = self._project.annotation_path(self._image_path.name)
         return (primary, legacy)
 
@@ -462,12 +462,12 @@ class DeleteProjectImageCommand(VisverityCommand):
 
         index = self._project.get_index()
         try:
-            asset = index.find_asset_by_rel_path(rel_path) if rel_path else None
-            if asset is None:
-                asset = index.find_asset_by_source_path(str(self._image_path))
-            self._asset_snapshot = asset
-            if asset is not None:
-                self._annotation_state_snapshot = index.get_annotation_state(asset.id)
+            media = index.find_media_by_rel_path(rel_path) if rel_path else None
+            if media is None:
+                media = index.find_media_by_source_path(str(self._image_path))
+            self._media_snapshot = media
+            if media is not None:
+                self._annotation_state_snapshot = index.get_annotation_state(media.id)
         finally:
             index.close()
 
@@ -489,15 +489,15 @@ class DeleteProjectImageCommand(VisverityCommand):
         self._after_apply("redo")
 
     def undo(self) -> None:
-        asset = self._asset_snapshot
-        if asset is not None:
+        media = self._media_snapshot
+        if media is not None:
             index = self._project.get_index()
             try:
-                restored_asset_id = index.restore_asset(asset)
+                restored_media_id = index.restore_media(media)
                 annotation_state = self._annotation_state_snapshot
                 if annotation_state is not None:
                     index.set_annotation_state(
-                        restored_asset_id,
+                        restored_media_id,
                         status=annotation_state.status,
                         has_annotations=annotation_state.has_annotations,
                         object_count=annotation_state.object_count,

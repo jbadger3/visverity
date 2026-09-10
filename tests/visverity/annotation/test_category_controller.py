@@ -108,6 +108,10 @@ class _FakeProject:
     def save_metadata(self) -> None:
         self.save_calls += 1
 
+    def save_categories(self, categories: list[dict[str, Any]]) -> None:
+        self.categories = [dict(category) for category in categories]
+        self.save_calls += 1
+
 
 class _FakeUndoManager:
     def __init__(self, pushed: list[Any]) -> None:

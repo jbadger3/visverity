@@ -16,6 +16,8 @@ dependencies = [
     "pillow",
     "ftfy",
     "regex",
+    "duckdb>=1.5.5",
+    "oxenai>=0.56.1",
 ]
 
 [project.optional-dependencies]
@@ -58,6 +60,8 @@ requires = [
     "numpy>=1.26",
     "pycocotools>=2.0.7",
     "pillow=12.2.2",
+    "duckdb>=1.5.5",
+    "oxenai>=0.56.1",
 ]
 
 [tool.briefcase.app.visverity.macOS]

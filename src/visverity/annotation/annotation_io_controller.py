@@ -70,7 +70,7 @@ class AnnotationIOController:
         return ImageLoadResult(image_path=image_path, pixmap=pixmap)
 
     def annotation_path_for_image(self, project: Project, image_path: Path) -> Path:
-        return project.annotations_dir / f"{image_path.name}.json"
+        return project.annotations_dir / f"{image_path.name}.jsonl"
 
     def load_annotations_for_image(self, project: Project, image_path: Path) -> AnnotationLoadResult:
         annotation_path = self.annotation_path_for_image(project, image_path)
@@ -78,8 +78,15 @@ class AnnotationIOController:
             return AnnotationLoadResult(annotation_path=annotation_path, annotations=[])
 
         try:
+            annotations: list[dict[str, Any]] = []
             with open(annotation_path, "r", encoding="utf-8") as handle:
-                annotation_payload = json.load(handle)
+                for line in handle:
+                    stripped = line.strip()
+                    if not stripped:
+                        continue
+                    entry = json.loads(stripped)
+                    if isinstance(entry, dict):
+                        annotations.append(entry)
         except Exception as exc:
             return AnnotationLoadResult(
                 annotation_path=annotation_path,
@@ -87,17 +94,15 @@ class AnnotationIOController:
                 error=f"Unable to load annotations: {annotation_path} ({exc})",
             )
 
-        if not isinstance(annotation_payload, list):
-            return AnnotationLoadResult(annotation_path=annotation_path, annotations=[])
-
-        annotations = [entry for entry in annotation_payload if isinstance(entry, dict)]
         return AnnotationLoadResult(annotation_path=annotation_path, annotations=annotations)
 
     def save_annotations(self, annotation_path: Path, annotations: list[dict[str, Any]]) -> SaveResult:
         try:
             annotation_path.parent.mkdir(parents=True, exist_ok=True)
             with open(annotation_path, "w", encoding="utf-8") as handle:
-                json.dump(annotations, handle, indent=2)
+                for annotation in annotations:
+                    handle.write(json.dumps(annotation))
+                    handle.write("\n")
         except OSError as exc:
             return SaveResult(
                 annotation_path=annotation_path,
@@ -111,14 +116,14 @@ class AnnotationIOController:
             record = None
             try:
                 rel_path = image_path.resolve().relative_to(project.path.resolve())
-                record = index.find_asset_by_rel_path(rel_path.as_posix())
+                record = index.find_media_by_rel_path(rel_path.as_posix())
             except ValueError:
-                record = index.find_asset_by_source_path(str(image_path.resolve()))
+                record = index.find_media_by_source_path(str(image_path.resolve()))
 
             if record is not None:
                 return ImageInfoResult(
                     payload={
-                        "asset_id": record.id,
+                        "media_id": record.id,
                         "storage_mode": record.storage_mode,
                         "rel_path": record.rel_path,
                         "source_path": record.source_path,
@@ -129,7 +134,7 @@ class AnnotationIOController:
 
             return ImageInfoResult(
                 payload={
-                    "asset_id": None,
+                    "media_id": None,
                     "storage_mode": None,
                     "rel_path": None,
                     "source_path": str(image_path),

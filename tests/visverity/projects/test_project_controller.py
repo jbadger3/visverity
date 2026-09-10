@@ -79,10 +79,10 @@ class _FakeIndex:
     def counts_by_status(self) -> dict[str, int]:
         return {"unstarted": 3, "done": 2}
 
-    def total_assets(self) -> int:
+    def total_media(self) -> int:
         return 5
 
-    def list_assets(self, *, status: str | None = None, limit: int = 0, offset: int = 0) -> list[Any]:
+    def list_media(self, *, status: str | None = None, limit: int = 0, offset: int = 0) -> list[Any]:
         del status, limit, offset
         return []
 
