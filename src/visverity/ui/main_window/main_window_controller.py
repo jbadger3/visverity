@@ -552,18 +552,17 @@ class MainWindowController(QMainWindow):
             return
 
         counts = payload.get("counts", {})
-        total_assets = int(payload.get("total_assets", 0))
+        total_media = int(payload.get("total_media", 0))
         imported_count = int(payload.get("imported_count", 0))
         copied_count = int(payload.get("copied_count", 0))
-        referenced_count = int(payload.get("referenced_count", 0))
         canceled = bool(payload.get("canceled", False))
         prefix = "Import canceled. " if canceled else "Import complete. "
 
         self.statusBar().showMessage(
             (
                 f"{prefix}Processed {imported_count} images "
-                f"({referenced_count} referenced, {copied_count} copied). "
-                f"Total assets: {total_assets}, Unstarted: {counts.get('unstarted', 0)}, "
+                f"({copied_count} copied). "
+                f"Total media: {total_media}, Unstarted: {counts.get('unstarted', 0)}, "
                 f"Done: {counts.get('done', 0)}"
             ),
             12000,
@@ -585,10 +584,9 @@ class MainWindowController(QMainWindow):
             self.category_controller.set_categories_in_state(project.categories)
 
         counts = payload.get("counts", {})
-        total_assets = int(payload.get("total_assets", 0))
+        total_media = int(payload.get("total_media", 0))
         imported_count = int(payload.get("imported_count", 0))
         copied_count = int(payload.get("copied_count", 0))
-        referenced_count = int(payload.get("referenced_count", 0))
         missing_count = int(payload.get("missing_count", 0))
         canceled = bool(payload.get("canceled", False))
         prefix = "Import canceled. " if canceled else "Import complete. "
@@ -596,8 +594,8 @@ class MainWindowController(QMainWindow):
         self.statusBar().showMessage(
             (
                 f"{prefix}Processed COCO images: {imported_count} "
-                f"({referenced_count} referenced, {copied_count} copied, {missing_count} missing). "
-                f"Total assets: {total_assets}, Unstarted: {counts.get('unstarted', 0)}, "
+                f"({copied_count} copied, {missing_count} missing). "
+                f"Total media: {total_media}, Unstarted: {counts.get('unstarted', 0)}, "
                 f"Done: {counts.get('done', 0)}"
             ),
             12000,

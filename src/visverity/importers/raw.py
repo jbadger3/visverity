@@ -15,7 +15,6 @@ def _raw_import_result_payload(
     canceled: bool,
     imported_count: int,
     copied_count: int,
-    referenced_count: int,
     total_media: int,
     counts: dict[str, int],
 ) -> dict[str, Any]:
@@ -24,7 +23,6 @@ def _raw_import_result_payload(
         "canceled": canceled,
         "imported_count": imported_count,
         "copied_count": copied_count,
-        "referenced_count": referenced_count,
         "total_media": total_media,
         "counts": counts,
     }
@@ -40,11 +38,10 @@ def _collect_image_paths(images_root: Path) -> list[Path]:
 
 
 class RawImportWorker(ImportWorkerBase):
-    def __init__(self, project_path: Path, source_root: Path, copy_images: bool) -> None:
+    def __init__(self, project_path: Path, source_root: Path) -> None:
         super().__init__()
         self._project_path = Path(project_path)
         self._source_root = Path(source_root)
-        self._copy_images = copy_images
 
     @Slot()
     def run(self) -> None:
@@ -56,14 +53,14 @@ class RawImportWorker(ImportWorkerBase):
                 return
 
             copied_count = 0
-            referenced_count = 0
             imported_count = 0
             canceled = False
 
             index = project.get_index()
-            target_root = project.media_dir
-            if self._copy_images:
-                target_root.mkdir(exist_ok=True)
+            # Nest copies under the selected source folder's own name so imports
+            # from different batches don't collide and stay easy to trace.
+            import_root = project.media_dir / self._source_root.name
+            import_root.mkdir(parents=True, exist_ok=True)
 
             try:
                 with index.transaction():
@@ -75,24 +72,17 @@ class RawImportWorker(ImportWorkerBase):
 
                         self.progress.emit(offset, total, f"Importing image {offset}/{total}")
 
-                        if self._copy_images:
-                            relative_from_source = image_path.relative_to(self._source_root)
-                            destination = target_root / relative_from_source
-                            destination.parent.mkdir(parents=True, exist_ok=True)
-                            if not destination.exists():
-                                shutil.copy2(image_path, destination)
-                            rel_path = str(destination.relative_to(project.path).as_posix())
-                            source_path = str(image_path.resolve())
-                            storage_mode = "copied"
-                            copied_count += 1
-                        else:
-                            rel_path = None
-                            source_path = str(image_path.resolve())
-                            storage_mode = "reference"
-                            referenced_count += 1
+                        relative_from_source = image_path.relative_to(self._source_root)
+                        destination = import_root / relative_from_source
+                        destination.parent.mkdir(parents=True, exist_ok=True)
+                        if not destination.exists():
+                            shutil.copy2(image_path, destination)
+                        rel_path = str(destination.relative_to(project.path).as_posix())
+                        source_path = str(image_path.resolve())
+                        copied_count += 1
 
                         media_id = index.upsert_media(
-                            storage_mode=storage_mode,
+                            storage_mode="copied",
                             rel_path=rel_path,
                             source_path=source_path,
                         )
@@ -114,7 +104,6 @@ class RawImportWorker(ImportWorkerBase):
                     canceled=canceled,
                     imported_count=imported_count,
                     copied_count=copied_count,
-                    referenced_count=referenced_count,
                     total_media=total_media,
                     counts=counts,
                 )

@@ -17,7 +17,6 @@ def _coco_import_result_payload(
     canceled: bool,
     imported_count: int,
     copied_count: int,
-    referenced_count: int,
     missing_count: int,
     total_media: int,
     counts: dict[str, int],
@@ -28,7 +27,6 @@ def _coco_import_result_payload(
         "canceled": canceled,
         "imported_count": imported_count,
         "copied_count": copied_count,
-        "referenced_count": referenced_count,
         "missing_count": missing_count,
         "total_media": total_media,
         "counts": counts,
@@ -42,13 +40,11 @@ class CocoImportWorker(ImportWorkerBase):
         project_path: Path,
         coco_json_path: Path,
         images_root: Path,
-        copy_images: bool,
     ) -> None:
         super().__init__()
         self._project_path = Path(project_path)
         self._coco_json_path = Path(coco_json_path)
         self._images_root = Path(images_root)
-        self._copy_images = copy_images
 
     @Slot()
     def run(self) -> None:
@@ -76,7 +72,6 @@ class CocoImportWorker(ImportWorkerBase):
 
             project = Project.open(self._project_path)
             copied_count = 0
-            referenced_count = 0
             imported_count = 0
             missing_count = 0
             canceled = False
@@ -89,10 +84,11 @@ class CocoImportWorker(ImportWorkerBase):
                         annotation_counts_by_image[image_id] += 1
 
             index = project.get_index()
-            target_root = project.media_dir
-            resolved_target_root = target_root.resolve()
-            if self._copy_images:
-                target_root.mkdir(exist_ok=True)
+            # Nest copies under the selected images root's own name so imports
+            # from different batches don't collide and stay easy to trace.
+            import_root = project.media_dir / self._images_root.name
+            resolved_import_root = import_root.resolve()
+            import_root.mkdir(parents=True, exist_ok=True)
 
             annotation_file_by_image_id: dict[int, Path] = {}
 
@@ -140,30 +136,22 @@ class CocoImportWorker(ImportWorkerBase):
                             else None
                         )
 
-                        if self._copy_images:
-                            destination = (target_root / normalized_file_name).resolve()
-                            if not destination.is_relative_to(resolved_target_root):
-                                continue
-                            destination.parent.mkdir(parents=True, exist_ok=True)
-                            if not destination.exists():
-                                shutil.copy2(source_candidate, destination)
-                            rel_path = str(destination.relative_to(project.path).as_posix())
-                            source_path = str(source_candidate)
-                            storage_mode = "copied"
-                            indexed_image_path = str(destination)
-                            copied_count += 1
-                        else:
-                            rel_path = None
-                            source_path = str(source_candidate)
-                            storage_mode = "reference"
-                            indexed_image_path = str(source_candidate)
-                            referenced_count += 1
+                        destination = (import_root / normalized_file_name).resolve()
+                        if not destination.is_relative_to(resolved_import_root):
+                            continue
+                        destination.parent.mkdir(parents=True, exist_ok=True)
+                        if not destination.exists():
+                            shutil.copy2(source_candidate, destination)
+                        rel_path = str(destination.relative_to(project.path).as_posix())
+                        source_path = str(source_candidate)
+                        indexed_image_path = str(destination)
+                        copied_count += 1
 
                         object_count = annotation_counts_by_image.get(image_id, 0)
                         status = "done" if object_count > 0 else "unstarted"
 
                         media_id = index.upsert_media(
-                            storage_mode=storage_mode,
+                            storage_mode="copied",
                             rel_path=rel_path,
                             source_path=source_path,
                             width=width_value,
@@ -234,7 +222,6 @@ class CocoImportWorker(ImportWorkerBase):
                     canceled=canceled,
                     imported_count=imported_count,
                     copied_count=copied_count,
-                    referenced_count=referenced_count,
                     missing_count=missing_count,
                     total_media=total_media,
                     counts=counts,
