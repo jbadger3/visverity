@@ -5,10 +5,15 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass, field
 from pathlib import Path
+
 from typing import Any
+
+from numpy.strings import index
 
 from visverity.projects.project_index import ProjectIndex
 
+#MIGRATE
+import sqlite3
 
 @dataclass
 class Project:
@@ -27,14 +32,14 @@ class Project:
         path: Path to the VisVerity project folder.
         name: Project name.
         description: Project description.
-        categories: List of annotation category definitions.
+        classes: List of annotation class definitions.
         images_root: Root directory for underlying source images.
     """
 
     path: Path
     name: str = ""
     description: str = ""
-    categories: list[dict[str, Any]] = field(default_factory=list)
+    classes: list[dict[str, Any]] = field(default_factory=list)
     images_root: str = ""
 
     @property
@@ -60,6 +65,11 @@ class Project:
     @property
     def is_project_folder(self) -> bool:
         """Return True when this path has the .oxen/, annotations/, and media/ subfolders of a VisVerity project."""
+        # MIGRATE
+        # temp code for legacy .slproj support
+        if (self.path.suffix == ".slproj") and self.path.is_dir():
+            return True
+        ## 
         return (
             (self.path / ".oxen").is_dir()
             and self.annotations_dir.is_dir()
@@ -132,28 +142,28 @@ class Project:
         self.description = metadata.get("description", "")
         self.images_root = metadata.get("images_root", "")
 
-    def load_categories(self) -> list[dict[str, Any]]:
-        """Load categories from the project index and cache them on this instance."""
+    def load_classes(self) -> list[dict[str, Any]]:
+        """Load classes from the project index and cache them on this instance."""
         index = self.get_index()
         try:
-            records = index.list_categories()
+            records = index.list_classes()
         finally:
             index.close()
 
-        self.categories = [
+        self.classes = [
             {"id": record.id, "name": record.name, "color": record.color} for record in records
         ]
-        return self.categories
+        return self.classes
 
-    def save_categories(self, categories: list[dict[str, Any]]) -> None:
-        """Persist the full category set to the project index."""
+    def save_classes(self, classes: list[dict[str, Any]]) -> None:
+        """Persist the full class set to the project index."""
         index = self.get_index()
         try:
-            index.replace_categories(categories)
+            index.replace_classes(classes)
         finally:
             index.close()
 
-        self.categories = [dict(category) for category in categories]
+        self.classes = [dict(class_def) for class_def in classes]
 
     def annotation_path(self, image_filename: str) -> Path:
         """Return the annotation path for a given image.
@@ -211,6 +221,40 @@ class Project:
             except OSError:
                 pass
 
+    def migrate_legacy_project(self) -> None:
+        """Migrate legacy project structure to the current format."""
+        print("Legacy project detected.  Starting migration.")
+        print("Making missing dirs")
+        # ensure media dir exists
+        self.media_dir.mkdir(parents=True, exist_ok=True)
+        # make fake .oxen dir
+        (self.path / ".oxen").mkdir(exist_ok=True)
+        print("Loading metadata")
+        with open(self.path / "metadata.json", "r") as fh:
+            metadata = json.load(fh)
+        self.name = metadata.get("name", self.path.stem)
+        self.description = metadata.get("description", "")
+        self.images_root = metadata.get("images_root", "")
+        self.save_metadata()
+
+        #write all the legacy categories to the duck db index
+        legacy_categories = metadata.get("categories", [])
+
+        index = self.get_index()
+        old_index_path = self.path / "index.sqlite"
+        if not old_index_path.exists():
+            print("Old index not found.")
+
+        old_index = sqlite3.connect(old_index_path)
+        cursor = old_index.cursor()
+        cursor.execute('SELECT * from assets')
+        asset_rows = cursor.fetchall()
+        #get all old assets
+        
+        
+        
+        index.close()
+
     @classmethod
     def open(cls, project_path: Path | str) -> Project:
         """Open an existing project.
@@ -223,12 +267,13 @@ class Project:
         """
         path = Path(project_path)
         project = cls(path=path)
+        # MIGRATE
+        if project.path.suffix == ".slproj" and project.path.is_dir():
+            project.migrate_legacy_project()
+
         project.load_metadata()
-        project.migrate_legacy_media_folder()
-        if project.annotations_dir.is_dir() and project.media_dir.is_dir():
-            # Self-heal projects created before .oxen/ was required for project identity.
-            (project.path / ".oxen").mkdir(exist_ok=True)
-        project.load_categories()
+
+        project.load_classes()
         return project
 
     @classmethod

@@ -8,7 +8,7 @@ from PySide6.QtWidgets import QApplication, QMainWindow, QMenu, QMessageBox
 
 
 from visverity.annotation.annotation_workflow_controller import AnnotationWorkflowController
-from visverity.ui.main_window.category_controller import CategoryController
+from visverity.ui.main_window.class_controller import ClassController
 from visverity.annotation.shared.annotation_view_controller import AnnotationViewController
 from visverity.exporters.export_wizard import run_export_wizard
 from visverity.importers.import_wizard import ImportWizard
@@ -21,7 +21,7 @@ from visverity.ui.main_window.sam_dock_controller import SamDockController
 from visverity.ui.main_window.sam_tableview_controller import SamTableViewController
 from visverity.ui.main_window.toolbar_controller import ToolbarController
 from visverity.ui.main_window.view_controllers.annotation_tableview_controller import AnnotationTableViewController
-from visverity.ui.main_window.view_controllers.category_tableview_controller import CategoryTableViewController
+from visverity.ui.main_window.view_controllers.classes_tableview_controller import ClassesTableViewController
 
 if TYPE_CHECKING:
     from visverity.services.app_services import AppServices
@@ -50,11 +50,11 @@ class MainWindowController(QMainWindow):
         
         
 
-        self._category_controller = CategoryController(
+        self._class_controller = ClassController(
             window=self,
             app_state=app_state,
             app_services=self._services,  # type: ignore
-            category_tableview_controller=self.ui.categoriesTableViewController,
+            class_tableview_controller=self.ui.classesTableViewController,
         )
         self._annotation_view_controller = AnnotationViewController(self.ui.annotationView)
         self.ui.mediaListViewController.deleteSelectedImage.connect(self.on_deleteSelectedImage)
@@ -73,12 +73,12 @@ class MainWindowController(QMainWindow):
         return self._annotation_view_controller
 
     @property
-    def category_controller(self) -> CategoryController:
-        return self._category_controller
+    def class_controller(self) -> ClassController:
+        return self._class_controller
 
     @property
-    def categories_tableview_controller(self) -> CategoryTableViewController:
-        return self.ui.categoriesTableViewController
+    def classes_tableview_controller(self) -> ClassesTableViewController:
+        return self.ui.classesTableViewController
 
     @property
     def annotations_tableview_controller(self) -> AnnotationTableViewController:
@@ -295,7 +295,7 @@ class MainWindowController(QMainWindow):
     def bind_and_wire(self, services: AppServices) -> None:
         self._services = services
         self.ui.mediaListViewController.set_workspace_dataset_view(self._app_state.workspace_dataset_view)
-        self._category_controller.set_services(services)
+        self._class_controller.set_services(services)
         self._import_wizard = ImportWizard(
             window=self,
             runtime_jobs=services.runtime_jobs,
@@ -366,7 +366,7 @@ class MainWindowController(QMainWindow):
             self,
             self._app_state,
             app_services=services,
-            categories_tableview_controller=self.categories_tableview_controller,
+            classes_tableview_controller=self.classes_tableview_controller,
             annotations_tableview_controller=self.annotations_tableview_controller,
             annotation_view_controller=self.annotation_view_controller,
         )
@@ -422,10 +422,10 @@ class MainWindowController(QMainWindow):
     
     def _handle_active_project_changed(self, project: Project | None) -> None:
         if project is not None:
-            self.category_controller.set_categories_in_state(project.categories)
+            self.class_controller.set_classes_in_state(project.classes)
             self.annotations_tableview_controller.clear()
         else:
-            self.category_controller.set_categories_in_state([])
+            self.class_controller.set_classes_in_state([])
             self.annotations_tableview_controller.clear()
             self.ui.mediaListViewController.clear()
         self.ui.mediaListViewController.set_project(project)
@@ -578,10 +578,10 @@ class MainWindowController(QMainWindow):
 
         project.load_metadata()
 
-        imported_categories = payload.get("categories", [])
-        if isinstance(imported_categories, list):
-            project.save_categories([item for item in imported_categories if isinstance(item, dict)])
-            self.category_controller.set_categories_in_state(project.categories)
+        imported_classes = payload.get("classes", [])
+        if isinstance(imported_classes, list):
+            project.save_classes([item for item in imported_classes if isinstance(item, dict)])
+            self.class_controller.set_classes_in_state(project.classes)
 
         counts = payload.get("counts", {})
         total_media = int(payload.get("total_media", 0))

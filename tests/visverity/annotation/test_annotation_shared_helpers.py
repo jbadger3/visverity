@@ -2,8 +2,8 @@ from __future__ import annotations
 
 from visverity.annotation.shared import annotation_identity
 from visverity.annotation.shared import annotation_modalities
-from visverity.annotation.shared import category_colors
-from visverity.annotation.shared import category_helpers
+from visverity.annotation.shared import class_colors
+from visverity.annotation.shared import class_helpers
 from visverity.state.app_state import app_state
 
 def test_identity_helpers_match_facade_behavior() -> None:
@@ -49,12 +49,12 @@ def test_modality_helpers_match_facade_behavior() -> None:
     ) is False
 
 
-def test_category_color_helpers_match_facade_behavior() -> None:
-    app_state.project.category_colors = {3: "#12AB34"}
+def test_class_color_helpers_match_facade_behavior() -> None:
+    app_state.project.class_colors = {3: "#12AB34"}
 
-    default_hex = category_colors.default_category_color(3).name().upper()
-    normalized_hex = category_colors.normalize_category_color([255, 0, 0], 3)
-    parsed_state_color = category_colors.category_color_from_state(app_state, 3)
+    default_hex = class_colors.default_class_color(3).name().upper()
+    normalized_hex = class_colors.normalize_class_color([255, 0, 0], 3)
+    parsed_state_color = class_colors.class_color_from_state(app_state, 3)
 
     assert default_hex.startswith("#")
     assert normalized_hex == "#FF0000"
@@ -62,9 +62,9 @@ def test_category_color_helpers_match_facade_behavior() -> None:
     assert parsed_state_color.alpha() == 220
 
 
-def test_category_helpers_behave_as_expected() -> None:
-    assert category_helpers.category_id_value({"id": 5}) == 5
-    assert category_helpers.category_id_value({"id": " 12 "}) == 12
-    assert category_helpers.category_id_value({"id": True}) is None
-    assert category_helpers.category_label({"name": " Person "}, 9) == "Person"
-    assert category_helpers.category_label({}, 9) == "Category 9"
+def test_class_helpers_behave_as_expected() -> None:
+    assert class_helpers.class_id_value({"id": 5}) == 5
+    assert class_helpers.class_id_value({"id": " 12 "}) == 12
+    assert class_helpers.class_id_value({"id": True}) is None
+    assert class_helpers.class_label({"name": " Person "}, 9) == "Person"
+    assert class_helpers.class_label({}, 9) == "Class 9"

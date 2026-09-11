@@ -1,4 +1,4 @@
-"""DuckDB-backed project index for media, annotation status, and categories."""
+"""DuckDB-backed project index for media, annotation status, and classes."""
 
 from __future__ import annotations
 
@@ -41,7 +41,7 @@ class AnnotationStateRecord:
 
 
 @dataclass(slots=True)
-class CategoryRecord:
+class ClassRecord:
     id: int
     name: str
     color: str | None
@@ -49,7 +49,7 @@ class CategoryRecord:
 
 
 class ProjectIndex:
-    """Stores project media index, annotation progress, and categories in DuckDB."""
+    """Stores project media index, annotation progress, and classes in DuckDB."""
 
     def __init__(self, db_path: Path | str) -> None:
         self._db_path = Path(db_path)
@@ -87,7 +87,7 @@ class ProjectIndex:
 
             CREATE INDEX IF NOT EXISTS idx_annotation_state_status ON annotation_state(status);
 
-            CREATE TABLE IF NOT EXISTS categories (
+            CREATE TABLE IF NOT EXISTS classes (
               id INTEGER PRIMARY KEY,
               name TEXT NOT NULL,
               color TEXT,
@@ -511,58 +511,58 @@ class ProjectIndex:
             self.delete_media(media_id)
         return len(to_delete)
 
-    # -- Categories -----------------------------------------------------
+    # -- Classes -----------------------------------------------------
 
-    def list_categories(self) -> list[CategoryRecord]:
+    def list_classes(self) -> list[ClassRecord]:
         conn = self._get_connection()
         rows = conn.execute(
-            "SELECT id, name, color, sort_order FROM categories ORDER BY sort_order, id"
+            "SELECT id, name, color, sort_order FROM classes ORDER BY sort_order, id"
         ).fetchall()
         return [
-            CategoryRecord(id=int(row[0]), name=str(row[1]), color=row[2], sort_order=int(row[3]))
+            ClassRecord(id=int(row[0]), name=str(row[1]), color=row[2], sort_order=int(row[3]))
             for row in rows
         ]
 
-    def replace_categories(self, categories: Sequence[dict[str, Any]]) -> None:
-        """Replace the full category set, preserving list order via sort_order."""
+    def replace_classes(self, classes: Sequence[dict[str, Any]]) -> None:
+        """Replace the full class set, preserving list order via sort_order."""
         conn = self._get_connection()
-        conn.execute("DELETE FROM categories")
-        for sort_order, category in enumerate(categories):
-            category_id = int(category["id"])
-            name = str(category.get("name") or f"Category {category_id}")
-            color = category.get("color")
+        conn.execute("DELETE FROM classes")
+        for sort_order, class_def in enumerate(classes):
+            class_id = int(class_def["id"])
+            name = str(class_def.get("name") or f"Class {class_id}")
+            color = class_def.get("color")
             conn.execute(
-                "INSERT INTO categories (id, name, color, sort_order) VALUES (?, ?, ?, ?)",
-                (category_id, name, color, sort_order),
+                "INSERT INTO classes (id, name, color, sort_order) VALUES (?, ?, ?, ?)",
+                (class_id, name, color, sort_order),
             )
 
-    def upsert_category(self, *, category_id: int, name: str, color: str | None) -> None:
+    def upsert_class(self, *, class_id: int, name: str, color: str | None) -> None:
         conn = self._get_connection()
-        existing = conn.execute("SELECT id FROM categories WHERE id = ?", (category_id,)).fetchone()
+        existing = conn.execute("SELECT id FROM classes WHERE id = ?", (class_id,)).fetchone()
         if existing is None:
-            sort_order = self._next_category_sort_order(conn)
+            sort_order = self._next_class_sort_order(conn)
             conn.execute(
-                "INSERT INTO categories (id, name, color, sort_order) VALUES (?, ?, ?, ?)",
-                (category_id, name, color, sort_order),
+                "INSERT INTO classes (id, name, color, sort_order) VALUES (?, ?, ?, ?)",
+                (class_id, name, color, sort_order),
             )
         else:
             conn.execute(
-                "UPDATE categories SET name = ?, color = ? WHERE id = ?",
-                (name, color, category_id),
+                "UPDATE classes SET name = ?, color = ? WHERE id = ?",
+                (name, color, class_id),
             )
 
-    def delete_category(self, category_id: int) -> bool:
+    def delete_class(self, class_id: int) -> bool:
         conn = self._get_connection()
-        before = conn.execute("SELECT COUNT(*) FROM categories WHERE id = ?", (category_id,)).fetchone()
-        conn.execute("DELETE FROM categories WHERE id = ?", (category_id,))
+        before = conn.execute("SELECT COUNT(*) FROM classes WHERE id = ?", (class_id,)).fetchone()
+        conn.execute("DELETE FROM classes WHERE id = ?", (class_id,))
         return bool(before and int(before[0]) > 0)
 
-    def next_category_id(self) -> int:
+    def next_class_id(self) -> int:
         conn = self._get_connection()
-        return self._next_id(conn, "categories")
+        return self._next_id(conn, "classes")
 
-    def _next_category_sort_order(self, conn: duckdb.DuckDBPyConnection) -> int:
-        row = conn.execute("SELECT COALESCE(MAX(sort_order), -1) + 1 FROM categories").fetchone()
+    def _next_class_sort_order(self, conn: duckdb.DuckDBPyConnection) -> int:
+        row = conn.execute("SELECT COALESCE(MAX(sort_order), -1) + 1 FROM classes").fetchone()
         return int(row[0]) if row is not None else 0
 
     # -- Internal helpers -------------------------------------------------

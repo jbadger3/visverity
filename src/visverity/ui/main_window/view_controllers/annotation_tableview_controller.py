@@ -15,7 +15,7 @@ class AnnotationTableRow:
     annotation_key: str
     visible: bool
     row_id: str
-    category: str
+    class_name: str
     annotype: str
     score: str
 
@@ -29,7 +29,7 @@ class AnnotationTableModel(QStandardItemModel):
         super().__init__(parent)
         self._suppress_visibility_changes = False
         self.setColumnCount(5)
-        self.setHorizontalHeaderLabels(["Visibility", "ID", "Category", "Type", "Score"])
+        self.setHorizontalHeaderLabels(["Visibility", "ID", "Class", "Type", "Score"])
         self.itemChanged.connect(self._on_item_changed)
         self.rowsAboutToBeReplaced.connect(self._on_model_rows_about_to_be_replaced)
         self.rowsReplaced.connect(self._on_model_rows_replaced)
@@ -57,11 +57,11 @@ class AnnotationTableModel(QStandardItemModel):
                 annotation_key=annotation_key,
                 visible=visible,
                 row_id=row_id,
-                category=category,
+                class_name=class_name,
                 annotype=annotype,
                 score=score,
             )
-            for annotation_key, visible, row_id, category, annotype, score in rows
+            for annotation_key, visible, row_id, class_name, annotype, score in rows
         ]
         self.set_annotation_rows(model_rows)
         self.rowsReplaced.emit(selected_annotation_keys)
@@ -75,13 +75,13 @@ class AnnotationTableModel(QStandardItemModel):
 
         id_item = QStandardItem(row.row_id)
         id_item.setEditable(False)
-        category_item = QStandardItem(row.category)
-        category_item.setEditable(False)
+        class_item = QStandardItem(row.class_name)
+        class_item.setEditable(False)
         type_item = QStandardItem(row.annotype)
         type_item.setEditable(False)
         score_item = QStandardItem(row.score)
         score_item.setEditable(False)
-        self.appendRow([visible_item, id_item, category_item, type_item, score_item])
+        self.appendRow([visible_item, id_item, class_item, type_item, score_item])
 
     def annotation_key_for_source_index(self, source_index: QModelIndex) -> str | None:
         if not source_index.isValid():

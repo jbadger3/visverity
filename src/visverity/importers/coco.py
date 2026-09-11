@@ -20,7 +20,7 @@ def _coco_import_result_payload(
     missing_count: int,
     total_media: int,
     counts: dict[str, int],
-    categories: list[dict[str, Any]],
+    classes: list[dict[str, Any]],
 ) -> dict[str, Any]:
     return {
         "kind": "coco",
@@ -30,7 +30,7 @@ def _coco_import_result_payload(
         "missing_count": missing_count,
         "total_media": total_media,
         "counts": counts,
-        "categories": categories,
+        "classes": classes,
     }
 
 
@@ -168,10 +168,10 @@ class CocoImportWorker(ImportWorkerBase):
                         )
                         imported_count += 1
 
-                normalized_categories = [
-                    category for category in categories if isinstance(category, dict)
+                normalized_classes = [
+                    class_def for class_def in categories if isinstance(class_def, dict)
                 ]
-                project.save_categories(normalized_categories)
+                project.save_classes(normalized_classes)
 
                 annotations_by_image_id: dict[int, list[dict[str, Any]]] = defaultdict(list)
 
@@ -225,7 +225,7 @@ class CocoImportWorker(ImportWorkerBase):
                     missing_count=missing_count,
                     total_media=total_media,
                     counts=counts,
-                    categories=normalized_categories,
+                    classes=normalized_classes,
                 )
             )
         except Exception as exc:

@@ -9,10 +9,10 @@ from PySide6.QtWidgets import QAbstractItemView
 
 from visverity.dataset.project_workspace_dataset_provider import ProjectWorkspaceDatasetProvider
 from visverity.dataset.workspace_dataset_view import WorkspaceDatasetView
-import visverity.ui.main_window.view_controllers.category_tableview_controller as category_controller_module
+import visverity.ui.main_window.view_controllers.classes_tableview_controller as class_controller_module
 from visverity.state.app_state import app_state
 from visverity.ui.main_window.view_controllers.annotation_tableview_controller import AnnotationTableViewController
-from visverity.ui.main_window.view_controllers.category_tableview_controller import CategoryTableViewController
+from visverity.ui.main_window.view_controllers.classes_tableview_controller import ClassesTableViewController
 from visverity.ui.main_window.view_controllers.media_listview_controller import MediaListViewController
 
 
@@ -71,37 +71,37 @@ def test_media_listview_controller_sets_project_and_updates_selection_state() ->
     assert app_state.selection.selected_image_path is None
 
 
-def test_category_tableview_controller_sets_rows_and_updates_callbacks(monkeypatch) -> None:
+def test_class_tableview_controller_sets_rows_and_updates_callbacks(monkeypatch) -> None:
     _ensure_app()
 
     visibility_events: list[tuple[int, bool]] = []
     name_events: list[tuple[int, str]] = []
     color_events: list[tuple[int, str]] = []
-    controller = CategoryTableViewController()
-    controller.categoryVisibilityChanged.connect(
-        lambda category_id, visible: visibility_events.append((category_id, visible))
+    controller = ClassesTableViewController()
+    controller.classVisibilityChanged.connect(
+        lambda class_id, visible: visibility_events.append((class_id, visible))
     )
-    controller.categoryNameChanged.connect(
-        lambda category_id, name: name_events.append((category_id, name))
+    controller.classNameChanged.connect(
+        lambda class_id, name: name_events.append((class_id, name))
     )
-    controller.categoryColorChanged.connect(
-        lambda category_id, color_hex: color_events.append((category_id, color_hex))
+    controller.classColorChanged.connect(
+        lambda class_id, color_hex: color_events.append((class_id, color_hex))
     )
 
-    controller.set_categories(
+    controller.set_classes(
         [{"id": 1, "name": "Cat", "color": "#ff0000"}],
         {1: True},
         {1: "#00ff00"},
     )
 
-    assert controller.select_category_id(1) is True
-    assert controller.selected_category_id() == 1
+    assert controller.select_class_id(1) is True
+    assert controller.selected_class_id() == 1
 
-    controller.category_table_model.item(0, 0).setCheckState(Qt.CheckState.Unchecked)
-    controller.category_table_model.item(0, 2).setText("Updated Cat")
+    controller.class_table_model.item(0, 0).setCheckState(Qt.CheckState.Unchecked)
+    controller.class_table_model.item(0, 2).setText("Updated Cat")
 
     monkeypatch.setattr(
-        category_controller_module.QColorDialog,
+        class_controller_module.QColorDialog,
         "getColor",
         lambda *_args, **_kwargs: QColor("#123456"),
     )

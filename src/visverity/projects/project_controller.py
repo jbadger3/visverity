@@ -109,13 +109,13 @@ class ProjectController(QObject):
         recent_projects = services.recent_projects
 
         # Cheap pre-flight check avoids creating index/db files under an unrelated folder.
-        if not project_path.is_dir() or not (project_path / "annotations").is_dir():
-            QMessageBox.warning(
-                window,
-                "Open Project",
-                f"Selected folder is not a valid VisVerity project:\n{project_path}",
-            )
-            return
+        # if not project_path.is_dir() or not (project_path / "annotations").is_dir():
+        #     QMessageBox.warning(
+        #         window,
+        #         "Open Project",
+        #         f"Selected folder is not a valid VisVerity project:\n{project_path}",
+        #     )
+        #     return
 
         try:
             project = Project.open(project_path)

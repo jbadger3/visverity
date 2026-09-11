@@ -69,10 +69,10 @@ class _FakeWindow:
         self._annotation_workflow_controller = _FakeWorkflowController()
         self.toolbar_controller = SimpleNamespace()
         self.sam_dock_controller = SimpleNamespace()
-        self.categories_tableview_controller = SimpleNamespace(selected_category_id=lambda: 1)
+        self.classes_tableview_controller = SimpleNamespace(selected_class_id=lambda: 1)
         self.annotations_tableview_controller = SimpleNamespace(selected_annotation_keys=lambda: [])
-        self.category_controller = SimpleNamespace(
-            wire_category_buttons=lambda: _FakeAppServices.category_wire_calls.append(("wired",)),
+        self.class_controller = SimpleNamespace(
+            wire_class_buttons=lambda: _FakeAppServices.class_wire_calls.append(("wired",)),
         )
         self.annotation_view_controller = SimpleNamespace(
             annotation_view=annotation_view,
@@ -115,13 +115,13 @@ class _FakeWindow:
 
 
 class _FakeDispatcher:
-    def on_category_visibility_changed(self, *_args: Any) -> None:
+    def on_class_visibility_changed(self, *_args: Any) -> None:
         return None
 
-    def on_category_name_changed(self, *_args: Any) -> None:
+    def on_class_name_changed(self, *_args: Any) -> None:
         return None
 
-    def on_category_color_changed(self, *_args: Any) -> None:
+    def on_class_color_changed(self, *_args: Any) -> None:
         return None
 
     def on_annotation_visibility_changed(self, *_args: Any) -> None:
@@ -178,7 +178,7 @@ class _FakeWorkflowController:
     def on_request_apply_mask_erase(self, *_args: Any, **_kwargs: Any) -> None:
         return None
 
-    def change_selected_annotation_category(self) -> None:
+    def change_selected_annotation_class(self) -> None:
         return None
 
     def commit_sam_preview_annotations(self) -> None:
@@ -237,7 +237,7 @@ class _FakeToolbarController:
 
 class _FakeAppServices:
     latest: "_FakeAppServices | None" = None
-    category_wire_calls: list[tuple[Any, Any]] = []
+    class_wire_calls: list[tuple[Any, Any]] = []
     project_controller_factory: Any = None
 
     def __init__(
@@ -257,15 +257,15 @@ class _FakeAppServices:
         self.settings_controller = SettingsController()
         self.ui_state = SimpleNamespace(overlay_refresh_timer=None)
         self.refresh_annotation_visibility = lambda *_args, **_kwargs: None
-        self.refresh_category_hotkeys = lambda *_args, **_kwargs: None
+        self.refresh_class_hotkeys = lambda *_args, **_kwargs: None
         self.show_all_annotations = lambda *_args, **_kwargs: None
         self.hide_all_annotations = lambda *_args, **_kwargs: None
         self.on_overlay_annotation_clicked = lambda *_args, **_kwargs: None
         self.render_selected_image = lambda *_args, **_kwargs: None
         self._media_list_controller = SimpleNamespace(clear=lambda: None)
-        self._categories_list_controller = SimpleNamespace(selected_category_id=lambda: 1, clear=lambda: None)
+        self._classes_list_controller = SimpleNamespace(selected_class_id=lambda: 1, clear=lambda: None)
         self._annotations_list_controller = SimpleNamespace(selected_annotation_keys=lambda: [], clear=lambda: None)
-        self.set_categories_in_state = lambda *_args, **_kwargs: None
+        self.set_classes_in_state = lambda *_args, **_kwargs: None
         self.undo_manager = SimpleNamespace(push_command=lambda *_args, **_kwargs: None, clear=lambda: None)
         self.runtime = SimpleNamespace(sam_controller=None)
         self.annotation_sync = SimpleNamespace(
@@ -284,9 +284,9 @@ class _FakeAppServices:
             self._project_controller = project_controller_factory(self)
         else:
             self._project_controller = SimpleNamespace(wire_actions=lambda _app: None)
-        self.category_controller = SimpleNamespace(
-            bind_buttons=lambda **kwargs: _FakeAppServices.category_bind_calls.append(kwargs),
-            wire_category_buttons=lambda: _FakeAppServices.category_wire_calls.append(("wired",)),
+        self.class_controller = SimpleNamespace(
+            bind_buttons=lambda **kwargs: _FakeAppServices.class_bind_calls.append(kwargs),
+            wire_class_buttons=lambda: _FakeAppServices.class_wire_calls.append(("wired",)),
         )
         _FakeAppServices.latest = self
 
@@ -302,8 +302,8 @@ class _FakeAppServices:
     def media_listview_controller(self) -> Any:
         return self._media_list_controller
 
-    def categories_tableview_controller(self) -> Any:
-        return self._categories_list_controller
+    def classes_tableview_controller(self) -> Any:
+        return self._classes_list_controller
 
     def annotations_list_controller(self) -> Any:
         return self._annotations_list_controller

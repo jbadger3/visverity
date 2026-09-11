@@ -47,31 +47,31 @@ def _coerce_int(value: Any) -> int | None:
     return None
 
 
-def _normalize_categories(raw_categories: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def _normalize_classes(raw_classes: list[dict[str, Any]]) -> list[dict[str, Any]]:
     normalized: list[dict[str, Any]] = []
     seen_ids: set[int] = set()
     next_id = 1
 
-    for category in raw_categories:
-        if not isinstance(category, dict):
+    for class_def in raw_classes:
+        if not isinstance(class_def, dict):
             continue
 
-        category_id = _coerce_int(category.get("id"))
-        if category_id is None or category_id in seen_ids:
+        class_id = _coerce_int(class_def.get("id"))
+        if class_id is None or class_id in seen_ids:
             while next_id in seen_ids:
                 next_id += 1
-            category_id = next_id
+            class_id = next_id
 
-        seen_ids.add(category_id)
-        if category_id >= next_id:
-            next_id = category_id + 1
+        seen_ids.add(class_id)
+        if class_id >= next_id:
+            next_id = class_id + 1
 
-        normalized_category = dict(category)
-        normalized_category["id"] = category_id
-        raw_name = normalized_category.get("name")
+        normalized_class = dict(class_def)
+        normalized_class["id"] = class_id
+        raw_name = normalized_class.get("name")
         if not isinstance(raw_name, str) or not raw_name.strip():
-            normalized_category["name"] = f"Category {category_id}"
-        normalized.append(normalized_category)
+            normalized_class["name"] = f"Class {class_id}"
+        normalized.append(normalized_class)
 
     return normalized
 
@@ -125,8 +125,8 @@ class CocoExportWorker(ExportWorkerBase):
     def run(self) -> None:
         try:
             project = Project.open(self._project_path)
-            categories = _normalize_categories(
-                [item for item in project.categories if isinstance(item, dict)]
+            categories = _normalize_classes(
+                [item for item in project.classes if isinstance(item, dict)]
             )
             dataset_path = self._dataset_path()
             output_json_path = self._output_json_path()

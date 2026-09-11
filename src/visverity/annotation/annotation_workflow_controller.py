@@ -15,15 +15,15 @@ from visverity.annotation.shared.annotation_identity import (
 from visverity.annotation.shared.annotation_modalities import (
     annotation_primary_modality,
 )
-from visverity.annotation.shared.category_colors import (
-    category_color_from_state,
+from visverity.annotation.shared.class_colors import (
+    class_color_from_state,
 )
 from visverity.annotation.shared.transform_utils import (
     mask_array_to_coco_rle,
     polygon_area,
     polygon_bbox,
 )
-from visverity.annotation.shared.category_helpers import category_id_value, category_label
+from visverity.annotation.shared.class_helpers import class_id_value, class_label
 from visverity.annotation.shared.annotation_view_controller import AnnotationViewController
 if TYPE_CHECKING:
     from visverity.services.app_services import AppServices
@@ -40,7 +40,7 @@ from visverity.services.undo.undo_commands import (
     ReplaceImageAnnotationsCommand,
 )
 from visverity.ui.main_window.view_controllers.annotation_tableview_controller import AnnotationTableViewController
-from visverity.ui.main_window.view_controllers.category_tableview_controller import CategoryTableViewController
+from visverity.ui.main_window.view_controllers.classes_tableview_controller import ClassesTableViewController
 
 _WRITE_FAILURE_MESSAGE = "Unable to save annotation changes."
 _STATUS_MESSAGE_TIMEOUT_MS = 5000
@@ -61,14 +61,14 @@ class AnnotationWorkflowController:
         app_state: AppState,
         *,
         app_services: AppServices,
-        categories_tableview_controller: CategoryTableViewController,
+        classes_tableview_controller: ClassesTableViewController,
         annotations_tableview_controller: AnnotationTableViewController,
         annotation_view_controller: AnnotationViewController,
     ) -> None:
         self._window = window
         self._app_state = app_state
         self._app_services = app_services
-        self._categories_tableview_controller = categories_tableview_controller
+        self._classes_tableview_controller = classes_tableview_controller
         self._annotations_tableview_controller = annotations_tableview_controller
         self._annotation_view_controller = annotation_view_controller
        
@@ -131,8 +131,8 @@ class AnnotationWorkflowController:
             self._annotation_view_controller.annotation_view,
         )
 
-    def get_categories_list_controller(self) -> CategoryTableViewController:
-        return self._categories_tableview_controller
+    def get_classes_list_controller(self) -> ClassesTableViewController:
+        return self._classes_tableview_controller
     @staticmethod
     def _coerce_sam_score(value: Any) -> float | None:
         if isinstance(value, bool):
@@ -208,12 +208,12 @@ class AnnotationWorkflowController:
         if self._app_state.selection.selected_image_path is None:
             return
 
-        selected_category_id = self._categories_tableview_controller.selected_category_id()
-        if selected_category_id is None:
+        selected_class_id = self._classes_tableview_controller.selected_class_id()
+        if selected_class_id is None:
             QMessageBox.information(
                 self._window,
                 "Bounding Box",
-                "Please select a category for this annotation.",
+                "Please select a class for this annotation.",
             )
             return
 
@@ -231,7 +231,7 @@ class AnnotationWorkflowController:
 
         bbox_annotation: dict[str, Any] = {
             "id": new_id,
-            "category_id": int(selected_category_id),
+            "category_id": int(selected_class_id),
             "bbox": [float(x0), float(y0), float(width), float(height)],
             "area": float(width * height),
             "iscrowd": 0,
@@ -261,12 +261,12 @@ class AnnotationWorkflowController:
         if self._app_state.selection.selected_image_path is None:
             return False
 
-        selected_category_id = self._categories_tableview_controller.selected_category_id()
-        if selected_category_id is None:
+        selected_class_id = self._classes_tableview_controller.selected_class_id()
+        if selected_class_id is None:
             QMessageBox.information(
                 self._window,
                 "Polygon",
-                "Please select a category for this annotation.",
+                "Please select a class for this annotation.",
             )
             return False
 
@@ -279,8 +279,8 @@ class AnnotationWorkflowController:
         if len(points) < 3:
             return
 
-        selected_category_id = self._categories_tableview_controller.selected_category_id()
-        if selected_category_id is None:
+        selected_class_id = self._classes_tableview_controller.selected_class_id()
+        if selected_class_id is None:
             return
 
         bbox = polygon_bbox([points])
@@ -298,7 +298,7 @@ class AnnotationWorkflowController:
 
         polygon_annotation: dict[str, Any] = {
             "id": new_id,
-            "category_id": int(selected_category_id),
+            "category_id": int(selected_class_id),
             "segmentation": segmentation,
             "bbox": [bbox[0], bbox[1], bbox[2], bbox[3]],
             "area": float(polygon_area(points)),
@@ -709,8 +709,8 @@ class AnnotationWorkflowController:
         if not np.any(after_mask > 0):
             return None
 
-        selected_category_id = self._categories_tableview_controller.selected_category_id()
-        if selected_category_id is None:
+        selected_class_id = self._classes_tableview_controller.selected_class_id()
+        if selected_class_id is None:
             return None
 
         annotations = [
@@ -735,7 +735,7 @@ class AnnotationWorkflowController:
         new_id = next_annotation_id(annotations)
         new_annotation: dict[str, Any] = {
             "id": new_id,
-            "category_id": int(selected_category_id),
+            "category_id": int(selected_class_id),
             "segmentation": segmentation,
             "iscrowd": 1,
             "area": float(area),
@@ -803,12 +803,12 @@ class AnnotationWorkflowController:
             return []
 
         entries = self._ensure_annotation_cache(allow_rebuild=False)
-        category_visibility = self._app_state.project.category_visibility or {}
+        class_visibility = self._app_state.project.class_visibility or {}
         annotation_visibility = self._app_state.project.annotation_visibility or {}
         visible_annotations: list[tuple[str, dict[str, Any]]] = []
         for entry in entries:
-            category_id = entry.get("category_id")
-            if category_id is not None and not category_visibility.get(category_id, True):
+            class_id = entry.get("category_id")
+            if class_id is not None and not class_visibility.get(class_id, True):
                 continue
             annotation_key = entry.get("annotation_key")
             if not isinstance(annotation_key, str):
@@ -831,12 +831,12 @@ class AnnotationWorkflowController:
             self._annotation_view_controller.clear_overlays()
             return
 
-        category_names = {
-            category_id_value(category): category_label(category, category_id_value(category) or 0)
-            for category in (self._app_state.project.categories or [])
-            if category_id_value(category) is not None
+        class_names = {
+            class_id_value(class_def): class_label(class_def, class_id_value(class_def) or 0)
+            for class_def in (self._app_state.project.classes or [])
+            if class_id_value(class_def) is not None
         }
-        show_category_names = self._app_state.viewport.show_category_names
+        show_class_names = self._app_state.viewport.show_class_names
         show_anno_ids = self._app_state.viewport.show_annotation_ids
         marker_alpha = round((self._app_state.viewport.marker_opacity / 100.0) * 255)
         entries = self._ensure_annotation_cache(allow_rebuild=False)
@@ -850,8 +850,8 @@ class AnnotationWorkflowController:
             if not isinstance(annotation_key, str):
                 continue
             entry_by_key[annotation_key] = entry
-            category_id = entry.get("category_id")
-            category_name = category_names.get(category_id, "?!")
+            class_id = entry.get("category_id")
+            class_name = class_names.get(class_id, "?!")
             annotation_visible = annotation_visibility.setdefault(annotation_key, True)
             annotation_id = entry.get("annotation_id")
             if not isinstance(annotation_id, str):
@@ -871,7 +871,7 @@ class AnnotationWorkflowController:
                     annotation_key,
                     annotation_visible,
                     annotation_id,
-                    category_name,
+                    class_name,
                     annotation_type,
                     score_text,
                 )
@@ -904,16 +904,16 @@ class AnnotationWorkflowController:
             entry = entry_by_key.get(annotation_key)
             if entry is None:
                 continue
-            category_id = entry.get("category_id")
-            category_name = category_names.get(category_id, "?!") if show_category_names else ""
-            color = category_color_from_state(self._app_state, category_id)
+            class_id = entry.get("category_id")
+            class_name = class_names.get(class_id, "?!") if show_class_names else ""
+            color = class_color_from_state(self._app_state, class_id)
             color.setAlpha(marker_alpha)
             anno_id = entry.get("annotation_id")
             anno_id_label = anno_id if show_anno_ids and isinstance(anno_id, str) else ""
             annotation_payload = entry.get("annotation")
             source_type = annotation_payload.get("source_type") if isinstance(annotation_payload, dict) else None
             _ = source_type == "sam_annotation"
-            label_text = category_name if show_category_names else ""
+            label_text = class_name if show_class_names else ""
             is_selected = annotation_key in selected_annotation_key_set
             overlay_color = QColor(color)
             if is_selected:
@@ -1143,7 +1143,7 @@ class AnnotationWorkflowController:
             else None
         )
 
-    def change_selected_annotation_category(self) -> None:
+    def change_selected_annotation_class(self) -> None:
         selected_key = self._app_state.selection.selected_annotation_key
         if not isinstance(selected_key, str):
             selected_keys = self._annotations_tableview_controller.selected_annotation_keys()
@@ -1152,24 +1152,24 @@ class AnnotationWorkflowController:
             selected_key = selected_keys[0]
             self._app_state.selection.selected_annotation_key = selected_key
 
-        categories = [
-            category
-            for category in (self._app_state.project.categories or [])
-            if isinstance(category, dict)
+        classes = [
+            class_label
+            for class_label in (self._app_state.project.classes or [])
+            if isinstance(class_label, dict)
         ]
-        category_options: list[tuple[str, int]] = []
-        for category in categories:
-            category_id = category_id_value(category)
-            if category_id is None:
+        class_options: list[tuple[str, int]] = []
+        for class_def in classes:
+            class_id = class_id_value(class_def)
+            if class_id is None:
                 continue
-            category_name = category_label(category, category_id)
-            category_options.append((f"{category_id}: {category_name}", int(category_id)))
+            class_name = class_label(class_def, class_id)
+            class_options.append((f"{class_id}: {class_name}", int(class_id)))
 
-        if not category_options:
+        if not class_options:
             QMessageBox.information(
                 self._window,
-                "Change Category",
-                "No categories are available.",
+                "Change Class",
+                "No classes are available.",
             )
             return
 
@@ -1186,19 +1186,19 @@ class AnnotationWorkflowController:
             return
 
         selected_annotation = annotations[annotation_index]
-        current_category_id = category_id_value(selected_annotation)
+        current_class_id = class_id_value(selected_annotation)
 
-        labels = [option[0] for option in category_options]
+        labels = [option[0] for option in class_options]
         selected_index = 0
-        for index, (_, category_id) in enumerate(category_options):
-            if current_category_id == category_id:
+        for index, (_, class_id) in enumerate(class_options):
+            if current_class_id == class_id:
                 selected_index = index
                 break
 
         selected_label, accepted = QInputDialog.getItem(
             self._window,
-            "Change Category",
-            "Select a new category:",
+            "Change Class",
+            "Select a new class:",
             labels,
             selected_index,
             False,
@@ -1206,18 +1206,18 @@ class AnnotationWorkflowController:
         if not accepted:
             return
 
-        selected_category_id: int | None = None
-        for label, category_id in category_options:
+        selected_class_id: int | None = None
+        for label, class_id in class_options:
             if label == selected_label:
-                selected_category_id = category_id
+                selected_class_id = class_id
                 break
-        if selected_category_id is None or selected_category_id == current_category_id:
+        if selected_class_id is None or selected_class_id == current_class_id:
             return
 
         old_annotations = [dict(annotation) for annotation in annotations]
         new_annotations = [dict(annotation) for annotation in annotations]
         updated_annotation = dict(new_annotations[annotation_index])
-        updated_annotation["category_id"] = int(selected_category_id)
+        updated_annotation["category_id"] = int(selected_class_id)
         new_annotations[annotation_index] = updated_annotation
         selected_annotation_key = self._app_state.selection.selected_annotation_key
 
@@ -1227,7 +1227,7 @@ class AnnotationWorkflowController:
             selected_annotation_key,
             selected_annotation_key,
             self._apply_annotations_snapshot,
-            description="Change Annotation Category",
+            description="Change Annotation Class",
         )
         self._app_services.undo_manager.push_command(command)
 
@@ -1269,12 +1269,12 @@ class AnnotationWorkflowController:
         if not selected_preview_masks:
             return
 
-        selected_category_id = self._categories_tableview_controller.selected_category_id()
-        if selected_category_id is None:
+        selected_class_id = self._classes_tableview_controller.selected_class_id()
+        if selected_class_id is None:
             QMessageBox.information(
                 self._window,
                 "SAM",
-                "Please select a category for this annotation.",
+                "Please select a class for this annotation.",
             )
             return
 
@@ -1307,7 +1307,7 @@ class AnnotationWorkflowController:
 
             sam_annotation: dict[str, Any] = {
                 "id": int(next_id),
-                "category_id": int(selected_category_id),
+                "category_id": int(selected_class_id),
                 "segmentation": segmentation,
                 "iscrowd": 1,
                 "area": float(area),

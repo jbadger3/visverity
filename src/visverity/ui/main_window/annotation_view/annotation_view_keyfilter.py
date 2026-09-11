@@ -8,7 +8,7 @@ from PySide6.QtWidgets import QApplication, QLineEdit, QTextEdit, QWidget
 from visverity.state.project_state import ProjectState
 
 
-CATEGORY_HOTKEY_SEQUENCE_TIMEOUT_MS = 2000
+CLASS_HOTKEY_SEQUENCE_TIMEOUT_MS = 2000
 
 
 class AnnotationViewKeyFilter(QObject):
@@ -27,8 +27,8 @@ class AnnotationViewKeyFilter(QObject):
         self._timer = QTimer(self)
         self._timer.setSingleShot(True)
         self._timer.timeout.connect(self._clear_buffer)
-        self.project_state.categoriesChanged.connect(self.on_categories_changed)
-        self.on_categories_changed(self.project_state.categories)
+        self.project_state.classesChanged.connect(self.on_classes_changed)
+        self.on_classes_changed(self.project_state.classes)
 
     def eventFilter(self, watched: QObject, event: QEvent) -> bool:
         if isinstance(watched, QWidget):
@@ -41,9 +41,9 @@ class AnnotationViewKeyFilter(QObject):
         if isinstance(focus_widget, QLineEdit | QTextEdit):
             return False
 
-        category_key_result = self._handle_category_number_press(event)
-        if category_key_result is not None:
-            return category_key_result
+        class_key_result = self._handle_class_number_press(event)
+        if class_key_result is not None:
+            return class_key_result
 
         active_tool = self._resolve_active_tool()
         if active_tool is None:
@@ -61,19 +61,19 @@ class AnnotationViewKeyFilter(QObject):
             return get_active_tool()
         return None
 
-    def on_categories_changed(self, categories: list[dict[str, Any]]) -> None:
+    def on_classes_changed(self, classes: list[dict[str, Any]]) -> None:
         ids_by_text: dict[str, int] = {}
-        for category in (categories or []):
-            if not isinstance(category, dict):
+        for class_def in (classes or []):
+            if not isinstance(class_def, dict):
                 continue
-            raw_id = category.get("id")
+            raw_id = class_def.get("id")
             if isinstance(raw_id, int) and raw_id >= 0:
                 ids_by_text[str(raw_id)] = raw_id
         self._available_ids_by_text = ids_by_text
         if self._digit_buffer and not self._has_prefix(self._digit_buffer):
             self._clear_buffer()
 
-    def _handle_category_number_press(self, event: QEvent) -> bool | None:
+    def _handle_class_number_press(self, event: QEvent) -> bool | None:
         digit = self._digit_for_event(event)
         if digit is None:
             return None
@@ -96,7 +96,7 @@ class AnnotationViewKeyFilter(QObject):
         if self._select_if_exists(combined):
             if self._has_longer_prefix(combined):
                 self._digit_buffer = combined
-                self._timer.start(CATEGORY_HOTKEY_SEQUENCE_TIMEOUT_MS)
+                self._timer.start(CLASS_HOTKEY_SEQUENCE_TIMEOUT_MS)
             else:
                 self._clear_buffer()
             return True
@@ -104,19 +104,19 @@ class AnnotationViewKeyFilter(QObject):
         if self._select_if_exists(digit):
             if self._has_longer_prefix(digit):
                 self._digit_buffer = digit
-                self._timer.start(CATEGORY_HOTKEY_SEQUENCE_TIMEOUT_MS)
+                self._timer.start(CLASS_HOTKEY_SEQUENCE_TIMEOUT_MS)
             else:
                 self._clear_buffer()
             return True
 
         if self._has_prefix(combined):
             self._digit_buffer = combined
-            self._timer.start(CATEGORY_HOTKEY_SEQUENCE_TIMEOUT_MS)
+            self._timer.start(CLASS_HOTKEY_SEQUENCE_TIMEOUT_MS)
             return True
 
         if self._has_prefix(digit):
             self._digit_buffer = digit
-            self._timer.start(CATEGORY_HOTKEY_SEQUENCE_TIMEOUT_MS)
+            self._timer.start(CLASS_HOTKEY_SEQUENCE_TIMEOUT_MS)
             return True
 
         return False
@@ -126,29 +126,29 @@ class AnnotationViewKeyFilter(QObject):
         self._timer.stop()
 
     def _has_prefix(self, prefix: str) -> bool:
-        for category_id_text in self._available_ids_by_text:
-            if category_id_text.startswith(prefix):
+        for class_id_text in self._available_ids_by_text:
+            if class_id_text.startswith(prefix):
                 return True
         return False
 
     def _has_longer_prefix(self, prefix: str) -> bool:
-        for category_id_text in self._available_ids_by_text:
-            if category_id_text.startswith(prefix) and len(category_id_text) > len(prefix):
+        for class_id_text in self._available_ids_by_text:
+            if class_id_text.startswith(prefix) and len(class_id_text) > len(prefix):
                 return True
         return False
 
-    def _select_if_exists(self, category_id_text: str) -> bool:
-        category_id = self._available_ids_by_text.get(category_id_text)
-        if category_id is None:
+    def _select_if_exists(self, class_id_text: str) -> bool:
+        class_id = self._available_ids_by_text.get(class_id_text)
+        if class_id is None:
             return False
-        get_categories_list_controller = getattr(self.workflow_controller, "get_categories_list_controller", None)
-        if not callable(get_categories_list_controller):
+        get_classes_list_controller = getattr(self.workflow_controller, "get_classes_list_controller", None)
+        if not callable(get_classes_list_controller):
             return False
-        controller = get_categories_list_controller()
-        select_category_id = getattr(controller, "select_category_id", None)
-        if not callable(select_category_id):
+        controller = get_classes_list_controller()
+        select_class_id = getattr(controller, "select_class_id", None)
+        if not callable(select_class_id):
             return False
-        selected = bool(select_category_id(category_id))
+        selected = bool(select_class_id(class_id))
         if selected:
             self._restore_annotation_view_focus()
         return selected
@@ -157,7 +157,7 @@ class AnnotationViewKeyFilter(QObject):
         annotation_view = self._annotation_view_target
         if annotation_view is None:
             return
-        # Queue focus restore so it wins after category-table selection side effects.
+        # Queue focus restore so it wins after class-table selection side effects.
         QTimer.singleShot(0, lambda: annotation_view.setFocus(Qt.FocusReason.ShortcutFocusReason))
 
     @staticmethod

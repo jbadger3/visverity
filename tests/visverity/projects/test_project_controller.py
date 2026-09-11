@@ -94,7 +94,7 @@ class _FakeProject:
     def __init__(self, path: Path, *, name: str = "Demo") -> None:
         self.path = path
         self.name = name
-        self.categories = [{"id": 1, "name": "A"}]
+        self.classes = [{"id": 1, "name": "A"}]
         self._index = _FakeIndex()
 
     def get_index(self) -> _FakeIndex:
@@ -141,7 +141,7 @@ def _build_services() -> tuple[Any, _FakeWindow, AppState, Any, Any, Any]:
 
     trace = SimpleNamespace(
         cache_clears=0,
-        categories_sets=[],
+        classes_sets=[],
         hotkeys_refreshes=0,
         undo_clears=0,
         provider_swaps=0,
@@ -157,12 +157,12 @@ def _build_services() -> tuple[Any, _FakeWindow, AppState, Any, Any, Any]:
         annotation_sync=SimpleNamespace(
             clear_annotation_render_cache=lambda: setattr(trace, "cache_clears", trace.cache_clears + 1)
         ),
-        category_controller=SimpleNamespace(
-            set_categories_in_state=lambda categories: trace.categories_sets.append(categories)
+        class_controller=SimpleNamespace(
+            set_classes_in_state=lambda classes: trace.classes_sets.append(classes)
         ),
         annotations_tableview_controller=lambda: annotations_controller,
         media_listview_controller=lambda: media_controller,
-        refresh_category_hotkeys=lambda: setattr(trace, "hotkeys_refreshes", trace.hotkeys_refreshes + 1),
+        refresh_class_hotkeys=lambda: setattr(trace, "hotkeys_refreshes", trace.hotkeys_refreshes + 1),
         undo_manager=SimpleNamespace(clear=lambda: setattr(trace, "undo_clears", trace.undo_clears + 1)),
         workspace_dataset_view=workspace_dataset_view,
         runtime_jobs=object(),

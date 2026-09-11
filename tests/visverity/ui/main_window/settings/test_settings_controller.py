@@ -124,7 +124,7 @@ def test_restore_or_apply_default_dock_layout_applies_defaults_when_no_state() -
         def __init__(self) -> None:
             self.docks = {
                 "mediaDockWidget": _FakeDock("media"),
-                "categoriesDockWidget": _FakeDock("categories"),
+                "classesDockWidget": _FakeDock("classes"),
                 "annotationsDockWidget": _FakeDock("annotations"),
                 "samDockWidget": _FakeDock("sam"),
             }
@@ -147,10 +147,10 @@ def test_restore_or_apply_default_dock_layout_applies_defaults_when_no_state() -
 
     controller._restore_or_apply_default_dock_layout(window, _FakeSettings())
 
-    assert ("media", "categories") == window.split_calls[0][:2]
+    assert ("media", "classes") == window.split_calls[0][:2]
     assert ("annotations", "sam") == window.split_calls[1][:2]
     assert window.docks["mediaDockWidget"].visible_values == [True]
-    assert window.docks["categoriesDockWidget"].visible_values == [True]
+    assert window.docks["classesDockWidget"].visible_values == [True]
     assert window.docks["annotationsDockWidget"].visible_values == [True]
     assert window.docks["samDockWidget"].visible_values == [True]
 

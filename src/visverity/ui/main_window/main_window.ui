@@ -158,7 +158,7 @@ QAbstractItemView:focus {
      <string>&amp;View</string>
     </property>
     <addaction name="actionShowMedia"/>
-    <addaction name="actionShowCategories"/>
+    <addaction name="actionShowClasses"/>
     <addaction name="actionShowAnnotations"/>
     <addaction name="actionShowSAM"/>
    </widget>
@@ -242,9 +242,9 @@ QAbstractItemView:focus {
          </widget>
         </item>
         <item>
-         <widget class="QCheckBox" name="showCategoryNamesCheckBox">
+         <widget class="QCheckBox" name="showClassNamesCheckBox">
           <property name="text">
-           <string>Show category names</string>
+           <string>Show class names</string>
           </property>
           <property name="checked">
            <bool>true</bool>
@@ -295,9 +295,9 @@ QAbstractItemView:focus {
            </widget>
           </item>
           <item>
-           <widget class="QPushButton" name="changeAnnotationCategoryButton">
+           <widget class="QPushButton" name="changeAnnotationClassButton">
             <property name="text">
-             <string>Change category</string>
+             <string>Change class</string>
             </property>
            </widget>
           </item>
@@ -309,9 +309,9 @@ QAbstractItemView:focus {
     </layout>
    </widget>
   </widget>
-  <widget class="QDockWidget" name="categoriesDockWidget">
+  <widget class="QDockWidget" name="classesDockWidget">
    <property name="windowTitle">
-    <string>Categories</string>
+    <string>Classes</string>
    </property>
    <property name="dockLocation">
     <enum>Qt::DockWidgetArea::LeftDockWidgetArea</enum>
@@ -322,7 +322,7 @@ QAbstractItemView:focus {
    <widget class="QWidget" name="dockWidgetContents_2">
     <layout class="QVBoxLayout" name="verticalLayout_7">
      <item>
-      <widget class="QGroupBox" name="categoriesGroupBox">
+      <widget class="QGroupBox" name="classesGroupBox">
        <property name="title">
         <string/>
        </property>
@@ -331,26 +331,26 @@ QAbstractItemView:focus {
        </property>
        <layout class="QVBoxLayout" name="verticalLayout_2">
         <item>
-         <widget class="CategoryTableViewController" name="categoriesTableViewController"/>
+         <widget class="ClassesTableViewController" name="classesTableViewController"/>
         </item>
         <item>
-         <layout class="QHBoxLayout" name="categoriesButtonsLayout">
+         <layout class="QHBoxLayout" name="classesButtonsLayout">
           <item>
-           <widget class="QPushButton" name="addCategoryButton">
+           <widget class="QPushButton" name="addClassButton">
             <property name="text">
              <string>+</string>
             </property>
            </widget>
           </item>
           <item>
-           <widget class="QPushButton" name="removeCategoryButton">
+           <widget class="QPushButton" name="removeClassButton">
             <property name="text">
              <string>-</string>
             </property>
            </widget>
           </item>
           <item>
-           <spacer name="categoriesButtonsSpacer">
+           <spacer name="classesButtonsSpacer">
             <property name="orientation">
              <enum>Qt::Orientation::Horizontal</enum>
             </property>
@@ -823,7 +823,7 @@ QAbstractItemView:focus {
     <string>annotations</string>
    </property>
   </action>
-  <action name="actionShowCategories">
+  <action name="actionShowClasses">
    <property name="checkable">
     <bool>true</bool>
    </property>
@@ -831,7 +831,7 @@ QAbstractItemView:focus {
     <bool>true</bool>
    </property>
    <property name="text">
-    <string>categories</string>
+    <string>classes</string>
    </property>
   </action>
   <action name="actionShowMedia">
@@ -874,9 +874,9 @@ QAbstractItemView:focus {
    <header>visverity.ui.main_window.annotation_view.annotation_view</header>
   </customwidget>
   <customwidget>
-   <class>CategoryTableViewController</class>
+   <class>ClassesTableViewController</class>
    <extends>QTableView</extends>
-   <header>visverity.ui.main_window.view_controllers.category_tableview_controller</header>
+   <header>visverity.ui.main_window.view_controllers.classes_tableview_controller</header>
   </customwidget>
   <customwidget>
    <class>MediaListViewController</class>
@@ -946,9 +946,9 @@ QAbstractItemView:focus {
    </hints>
   </connection>
   <connection>
-   <sender>actionShowCategories</sender>
+   <sender>actionShowClasses</sender>
    <signal>toggled(bool)</signal>
-   <receiver>categoriesDockWidget</receiver>
+   <receiver>classesDockWidget</receiver>
    <slot>setVisible(bool)</slot>
    <hints>
     <hint type="sourcelabel">
@@ -962,9 +962,9 @@ QAbstractItemView:focus {
    </hints>
   </connection>
   <connection>
-   <sender>categoriesDockWidget</sender>
+   <sender>classesDockWidget</sender>
    <signal>visibilityChanged(bool)</signal>
-   <receiver>actionShowCategories</receiver>
+   <receiver>actionShowClasses</receiver>
    <slot>setChecked(bool)</slot>
    <hints>
     <hint type="sourcelabel">

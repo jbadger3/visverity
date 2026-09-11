@@ -2,11 +2,11 @@ from __future__ import annotations
 
 from visverity.services.undo.undo_manager import UndoManager
 from visverity.services.undo.undo_commands import (
-    AddCategoryCommand,
+    AddClassCommand,
     DeleteImageAnnotationsCommand,
     MacroCommand,
     PropertyChangeCommand,
-    RemoveCategoryCommand,
+    RemoveClassCommand,
     ReplaceImageAnnotationsCommand,
     UpdateAnnotationBBoxCommand,
     UpdateAnnotationMaskCommand,

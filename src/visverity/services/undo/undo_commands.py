@@ -251,11 +251,11 @@ class UpdateAnnotationPolygonCommand(AnnotationCommand):
         )
 
 
-class CategoryCommand(VisverityCommand):
-    """Base class for category-related undo commands."""
+class ClassCommand(VisverityCommand):
+    """Base class for class-related undo commands."""
 
-    def __init__(self, description: str = "Modify Category"):
-        """Initialize category command.
+    def __init__(self, description: str = "Modify Class"):
+        """Initialize class command.
         
         Args:
             description: Human-readable description.
@@ -263,87 +263,87 @@ class CategoryCommand(VisverityCommand):
         super().__init__(description)
 
     def redo(self) -> None:
-        """Execute the category change."""
+        """Execute the class change."""
         raise NotImplementedError("Subclasses must implement redo()")
 
     def undo(self) -> None:
-        """Undo the category change."""
+        """Undo the class change."""
         raise NotImplementedError("Subclasses must implement undo()")
 
 
-class AddCategoryCommand(CategoryCommand):
-    """Command for adding a new category."""
+class AddClassCommand(ClassCommand):
+    """Command for adding a new class."""
 
     def __init__(
         self,
         app_state: AppState,
-        category: dict[str, Any],
+        class_def: dict[str, Any],
         on_apply: Callable[[list[dict[str, Any]]], None],
     ):
-        """Initialize add category command.
+        """Initialize add class command.
         
         Args:
             app_state: The application state.
-            category: The category dict to add.
-            on_apply: Callback to apply category changes (typically _set_categories_in_state).
+            class_def: The class dict to add.
+            on_apply: Callback to apply class changes (typically _set_classes_in_state).
         """
-        super().__init__(f"Add Category '{category.get('name', 'New Category')}'")
-        self.category = category
+        super().__init__(f"Add Class '{class_def.get('name', 'New Class')}'")
+        self.class_def = class_def
         self.on_apply = on_apply
         # Store the state before this command
-        self.old_categories = [dict(c) for c in (app_state.project.categories or [])]
+        self.old_classes = [dict(c) for c in (app_state.project.classes or [])]
 
     def redo(self) -> None:
-        """Add the category."""
-        new_categories = [dict(c) for c in self.old_categories]
-        new_categories.append(dict(self.category))
-        self.on_apply(new_categories)
+        """Add the class."""
+        new_classes = [dict(c) for c in self.old_classes]
+        new_classes.append(dict(self.class_def))
+        self.on_apply(new_classes)
 
     def undo(self) -> None:
-        """Remove the category."""
-        self.on_apply(self.old_categories)
+        """Remove the class."""
+        self.on_apply(self.old_classes)
 
 
-class RemoveCategoryCommand(CategoryCommand):
-    """Command for removing a category."""
+class RemoveClassCommand(ClassCommand):
+    """Command for removing a class."""
 
     def __init__(
         self,
         app_state: AppState,
-        category_id: int,
+        class_id: int,
         on_apply: Callable[[list[dict[str, Any]]], None],
     ):
-        """Initialize remove category command.
+        """Initialize remove class command.
         
         Args:
             app_state: The application state.
-            category_id: The ID of the category to remove.
-            on_apply: Callback to apply category changes (typically _set_categories_in_state).
+            class_id: The ID of the class to remove.
+            on_apply: Callback to apply class changes (typically _set_classes_in_state).
         """
-        # Find category name for better description
-        category_name = "Unknown"
-        for cat in (app_state.project.categories or []):
-            if isinstance(cat, dict) and cat.get("id") == category_id:
-                category_name = cat.get("name", "Unknown")
+        # Find class name for better description
+        class_name = "Unknown"
+        for cls_def in (app_state.project.classes or []):
+            if isinstance(cls_def, dict) and cls_def.get("id") == class_id:
+                class_name = cls_def.get("name", "Unknown")
                 break
         
-        super().__init__(f"Remove Category '{category_name}'")
-        self.category_id = category_id
+        super().__init__(f"Remove Class '{class_name}'")
+        self.class_id = class_id
         self.on_apply = on_apply
         # Store the state before this command
-        self.old_categories = [dict(c) for c in (app_state.project.categories or [])]
+        self.old_classes = [dict(c) for c in (app_state.project.classes or [])]
 
     def redo(self) -> None:
-        """Remove the category."""
-        new_categories = [
-            dict(c) for c in self.old_categories
-            if c.get("id") != self.category_id
+        """Remove the class."""
+        new_classes = [
+            dict(c) for c in self.old_classes
+            if c.get("id") != self.class_id
         ]
-        self.on_apply(new_categories)
+        self.on_apply(new_classes)
 
     def undo(self) -> None:
-        """Restore the category."""
-        self.on_apply(self.old_categories)
+        """Restore the class."""
+        self.on_apply(self.old_classes)
 
 
 class ReplaceImageAnnotationsCommand(AnnotationCommand):

@@ -12,12 +12,12 @@ def _sample_mask() -> np.ndarray:
     return mask
 
 
-def test_annotation_category_id_handles_common_types() -> None:
-    assert transform_utils.annotation_category_id({"category_id": 7}) == 7
-    assert transform_utils.annotation_category_id({"category_id": 7.9}) == 7
-    assert transform_utils.annotation_category_id({"category_id": " 12 "}) == 12
-    assert transform_utils.annotation_category_id({"category_id": True}) is None
-    assert transform_utils.annotation_category_id({"category_id": "abc"}) is None
+def test_annotation_class_id_handles_common_types() -> None:
+    assert transform_utils.annotation_class_id({"category_id": 7}) == 7
+    assert transform_utils.annotation_class_id({"category_id": 7.9}) == 7
+    assert transform_utils.annotation_class_id({"category_id": " 12 "}) == 12
+    assert transform_utils.annotation_class_id({"category_id": True}) is None
+    assert transform_utils.annotation_class_id({"category_id": "abc"}) is None
 
 
 def test_annotation_bbox_validates_payload() -> None:

@@ -13,7 +13,7 @@ from visverity.projects.project import Project
 class ProjectState(QObject):
     """Persistent and project-scoped runtime state."""
 
-    categoriesChanged = Signal(list)
+    classesChanged = Signal(list)
 
     def __init__(
         self,
@@ -22,9 +22,9 @@ class ProjectState(QObject):
         selected_image_info: dict[str, Any] | None = None,
         selected_image_annotations: list[dict[str, Any]] | None = None,
         annotation_visibility: dict[str, bool] | None = None,
-        categories: list[dict[str, Any]] | None = None,
-        category_visibility: dict[int, bool] | None = None,
-        category_colors: dict[int, str] | None = None,
+        classes: list[dict[str, Any]] | None = None,
+        class_visibility: dict[int, bool] | None = None,
+        class_colors: dict[int, str] | None = None,
         is_dirty: bool = False,
         parent: QObject | None = None,
     ) -> None:
@@ -34,20 +34,20 @@ class ProjectState(QObject):
         self.selected_image_info = selected_image_info
         self.selected_image_annotations = list(selected_image_annotations or [])
         self.annotation_visibility = dict(annotation_visibility or {})
-        self._categories: list[dict[str, Any]] = []
-        self.categories = list(categories or [])
-        self.category_visibility = dict(category_visibility or {})
-        self.category_colors = dict(category_colors or {})
+        self._classes: list[dict[str, Any]] = []
+        self.classes = list(classes or [])
+        self.class_visibility = dict(class_visibility or {})
+        self.class_colors = dict(class_colors or {})
         self.is_dirty = bool(is_dirty)
 
     @property
-    def categories(self) -> list[dict[str, Any]]:
-        return self._categories
+    def classes(self) -> list[dict[str, Any]]:
+        return self._classes
 
-    @categories.setter
-    def categories(self, value: list[dict[str, Any]] | None) -> None:
+    @classes.setter
+    def classes(self, value: list[dict[str, Any]] | None) -> None:
         normalized = list(value or [])
-        if normalized == self._categories:
+        if normalized == self._classes:
             return
-        self._categories = normalized
-        self.categoriesChanged.emit(list(normalized))
+        self._classes = normalized
+        self.classesChanged.emit(list(normalized))

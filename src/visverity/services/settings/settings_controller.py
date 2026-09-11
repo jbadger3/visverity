@@ -14,14 +14,14 @@ from visverity.services.settings.settings_keys import SettingKeys, WINDOW_STATE_
 
 _DOCK_VISIBILITY_KEY_BY_OBJECT = {
     "mediaDockWidget": "window/docks/media_visible",
-    "categoriesDockWidget": "window/docks/categories_visible",
+    "classesDockWidget": "window/docks/classes_visible",
     "annotationsDockWidget": "window/docks/annotations_visible",
     "samDockWidget": "window/docks/sam_visible",
 }
 
 _DOCK_ACTION_KEYS: tuple[tuple[str, str, str], ...] = (
     ("mediaDockWidget", "actionShowMedia", SettingKeys.dock_media_visible),
-    ("categoriesDockWidget", "actionShowCategories", SettingKeys.dock_categories_visible),
+    ("classesDockWidget", "actionShowClasses", SettingKeys.dock_classes_visible),
     ("annotationsDockWidget", "actionShowAnnotations", SettingKeys.dock_annotations_visible),
     ("samDockWidget", "actionShowSAM", SettingKeys.dock_sam_visible),
 )
@@ -72,8 +72,8 @@ class SettingsController:
         app_state.sam.pointLabelChanged.connect(
             lambda label_name: self.save_setting("tools/sam_point_label", label_name)
         )
-        app_state.viewport.showCategoryNamesChanged.connect(
-            lambda checked: self.save_setting("display/show_category_names", checked)
+        app_state.viewport.showClassNamesChanged.connect(
+            lambda checked: self.save_setting("display/show_class_names", checked)
         )
         app_state.viewport.showAnnotationIdsChanged.connect(
             lambda checked: self.save_setting("display/show_annotation_ids", checked)
@@ -86,7 +86,7 @@ class SettingsController:
 
     def _apply_default_dock_layout(self, window: QMainWindow) -> None:
         media_dock = window.findChild(QDockWidget, "mediaDockWidget")
-        categories_dock = window.findChild(QDockWidget, "categoriesDockWidget")
+        classes_dock = window.findChild(QDockWidget, "classesDockWidget")
         annotations_dock = window.findChild(QDockWidget, "annotationsDockWidget")
         sam_dock = window.findChild(QDockWidget, "samDockWidget")
         if sam_dock is None:
@@ -95,11 +95,11 @@ class SettingsController:
         if media_dock is not None:
             window.addDockWidget(Qt.DockWidgetArea.LeftDockWidgetArea, media_dock)
             media_dock.setVisible(True)
-        if categories_dock is not None:
-            window.addDockWidget(Qt.DockWidgetArea.LeftDockWidgetArea, categories_dock)
-            categories_dock.setVisible(True)
-        if media_dock is not None and categories_dock is not None:
-            window.splitDockWidget(media_dock, categories_dock, Qt.Orientation.Vertical)
+        if classes_dock is not None:
+            window.addDockWidget(Qt.DockWidgetArea.LeftDockWidgetArea, classes_dock)
+            classes_dock.setVisible(True)
+        if media_dock is not None and classes_dock is not None:
+            window.splitDockWidget(media_dock, classes_dock, Qt.Orientation.Vertical)
 
         if annotations_dock is not None:
             window.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, annotations_dock)
@@ -154,15 +154,15 @@ class SettingsController:
         self._restore_or_apply_default_dock_layout(window, settings)
         self._restore_explicit_dock_visibility(window, settings)
 
-        show_names_cb = window.findChild(QCheckBox, "showCategoryNamesCheckBox")
+        show_names_cb = window.findChild(QCheckBox, "showClassNamesCheckBox")
         if show_names_cb is not None:
             saved_value = settings.value(
-                SettingKeys.show_category_names,
+                SettingKeys.show_class_names,
                 show_names_cb.isChecked(),
                 type=bool,
             )
             show_names_cb.setChecked(saved_value)
-            app_state.viewport.show_category_names = saved_value
+            app_state.viewport.show_class_names = saved_value
 
         show_ids_cb = window.findChild(QCheckBox, "showAnnoIdsCheckBox")
         if show_ids_cb is not None:
