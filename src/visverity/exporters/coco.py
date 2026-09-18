@@ -169,9 +169,6 @@ class CocoExportWorker(ExportWorkerBase):
                         if media.rel_path:
                             file_name = Path(media.rel_path).as_posix()
                             image_path = project.path / media.rel_path
-                        elif media.source_path:
-                            image_path = Path(media.source_path)
-                            file_name = image_path.name
 
                         if image_path is None or file_name is None:
                             continue
@@ -201,12 +198,12 @@ class CocoExportWorker(ExportWorkerBase):
                                     if self._include_images
                                     else export_file_name
                                 ),
-                                "width": int(asset.width or 0),
-                                "height": int(asset.height or 0),
+                                "width": int(media.width or 0),
+                                "height": int(media.height or 0),
                             }
                         )
 
-                        annotation_path = project.annotations_dir / f"{image_path.name}.jsonl"
+                        annotation_path = project.annotation_path_for_image(image_path)
                         if not annotation_path.exists():
                             continue
 

@@ -78,14 +78,9 @@ class RawImportWorker(ImportWorkerBase):
                         if not destination.exists():
                             shutil.copy2(image_path, destination)
                         rel_path = str(destination.relative_to(project.path).as_posix())
-                        source_path = str(image_path.resolve())
                         copied_count += 1
 
-                        media_id = index.upsert_media(
-                            storage_mode="copied",
-                            rel_path=rel_path,
-                            source_path=source_path,
-                        )
+                        media_id = index.upsert_media(rel_path=rel_path)
                         index.set_annotation_state(
                             media_id,
                             status="unstarted",

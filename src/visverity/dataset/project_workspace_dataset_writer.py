@@ -120,11 +120,7 @@ class ProjectWorkspaceDatasetWriter:
 
         if record is None:
             return None
-        if record.rel_path:
-            return self._project.path / record.rel_path
-        if record.source_path:
-            return Path(record.source_path)
-        return self._project.path / f"asset_{record.id}"
+        return self._project.path / record.rel_path
 
     def _resolve_annotation_index(
         self,

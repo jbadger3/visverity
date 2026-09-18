@@ -1,10 +1,11 @@
 from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any, Callable, ClassVar
-from visverity.services.extension_signal_hub import ExtensionSignalHub
 
 from PySide6.QtWidgets import QMainWindow
 
+from visverity.oxen.oxen_manager import OxenManager
+from visverity.services.extension_signal_hub import ExtensionSignalHub
 from visverity.state.app_state import AppState
 from visverity.projects.recent_projects_controller import RecentProjectsController
 from visverity.sam import SAMManager
@@ -34,6 +35,7 @@ class AppServices:
     recent_projects: RecentProjectsController
     _undo_manager: UndoManager | None = None
     _sam_manager: SAMManager | None = None
+    _oxen_manager: OxenManager | None = None
     _runtime: RuntimeDependencies = RuntimeDependencies()
     _settings_controller: SettingsController = SettingsController()
     _annotation_sync: AnnotationSyncService | None = None
@@ -55,6 +57,7 @@ class AppServices:
         *,
         undo_manager: UndoManager | None = None,
         sam_manager: SAMManager | None = None,
+        oxen_manager: OxenManager | None = None,
     ) -> None:
         if type(self)._initialized:
             return
@@ -72,8 +75,7 @@ class AppServices:
         self.window = window
         self.app_state = app_state
         self.recent_projects = recent_projects
-        self._undo_manager = None
-        self._sam_manager = None
+
         self._runtime = RuntimeDependencies()
         self._settings_controller = SettingsController()
         self._debug_trace_callback = None
@@ -96,6 +98,8 @@ class AppServices:
             set_runtime_sam_state=self._set_runtime_sam_state,
             runtime_jobs=self.runtime_jobs,
         )
+        self._oxen_manager = oxen_manager or OxenManager()
+
         from visverity.projects.project_controller import ProjectController
 
         self._project_controller = ProjectController(self)
@@ -125,6 +129,12 @@ class AppServices:
         if self._sam_manager is None:
             raise RuntimeError("SAM manager is not initialized")
         return self._sam_manager
+
+    @property
+    def oxen_manager(self) -> OxenManager:
+        if self._oxen_manager is None:
+            raise RuntimeError("Oxen manager is not initialized")
+        return self._oxen_manager
 
     @property
     def ui_state(self) -> UIRuntimeState:

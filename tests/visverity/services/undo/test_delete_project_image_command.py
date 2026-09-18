@@ -10,17 +10,15 @@ def _new_project(tmp_path: Path) -> Project:
     return Project.create(tmp_path / "demo.slproj", "Demo")
 
 
-def test_delete_project_image_command_redo_undo_for_reference_asset(tmp_path: Path) -> None:
+def test_delete_project_image_command_redo_undo_for_root_level_asset(tmp_path: Path) -> None:
     project = _new_project(tmp_path)
-    image_path = (tmp_path / "frame_a.png").resolve()
+    image_path = (project.media_dir / "frame_a.png").resolve()
     image_path.write_bytes(b"img")
+    rel_path = image_path.relative_to(project.path).as_posix()
 
     index = project.get_index()
     try:
-        media_id = index.upsert_media(
-            storage_mode="reference",
-            source_path=str(image_path),
-        )
+        media_id = index.upsert_media(rel_path=rel_path)
         index.set_annotation_state(
             media_id,
             status="review",
@@ -38,7 +36,7 @@ def test_delete_project_image_command_redo_undo_for_reference_asset(tmp_path: Pa
 
     index = project.get_index()
     try:
-        assert index.find_media_by_source_path(str(image_path)) is None
+        assert index.find_media_by_rel_path(rel_path) is None
     finally:
         index.close()
     assert not annotation_path.exists()
@@ -47,7 +45,7 @@ def test_delete_project_image_command_redo_undo_for_reference_asset(tmp_path: Pa
 
     index = project.get_index()
     try:
-        restored = index.find_media_by_source_path(str(image_path))
+        restored = index.find_media_by_rel_path(rel_path)
         assert restored is not None
         state = index.get_annotation_state(restored.id)
         assert state is not None
@@ -67,11 +65,7 @@ def test_delete_project_image_command_redo_undo_for_copied_asset(tmp_path: Path)
 
     index = project.get_index()
     try:
-        media_id = index.upsert_media(
-            storage_mode="copied",
-            rel_path=copied_rel.as_posix(),
-            source_path=str(copied_abs),
-        )
+        media_id = index.upsert_media(rel_path=copied_rel.as_posix())
         index.set_annotation_state(
             media_id,
             status="done",
@@ -81,7 +75,8 @@ def test_delete_project_image_command_redo_undo_for_copied_asset(tmp_path: Path)
     finally:
         index.close()
 
-    annotation_path = project.annotations_dir / f"{copied_abs.name}.jsonl"
+    annotation_path = project.annotation_path_for_image(copied_abs)
+    annotation_path.parent.mkdir(parents=True, exist_ok=True)
     annotation_path.write_text('', encoding="utf-8")
 
     command = DeleteProjectImageCommand(project=project, image_path=copied_abs)

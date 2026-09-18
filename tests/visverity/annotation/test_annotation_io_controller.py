@@ -133,6 +133,28 @@ def test_load_image_reports_failure_when_pixmap_is_null(monkeypatch, tmp_path: P
     assert result.error == f"Unable to load image: {image_path}"
 
 
+def test_annotation_path_for_image_mirrors_subdirectory_structure(tmp_path: Path) -> None:
+    project = _create_project(tmp_path)
+    controller = AnnotationIOController()
+
+    # Image in a subdirectory: media/batch_1/sub/image.jpg
+    image_path = project.path / "media" / "batch_1" / "sub" / "image.jpg"
+    expected = project.annotations_dir / "batch_1" / "sub" / "image.jpg.jsonl"
+
+    annotation_path = controller.annotation_path_for_image(project, image_path)
+    assert annotation_path == expected
+
+    # Relative path starting with media/
+    rel_path = Path("media/batch_1/image.jpg")
+    expected_rel = project.annotations_dir / "batch_1" / "image.jpg.jsonl"
+    assert controller.annotation_path_for_image(project, rel_path) == expected_rel
+
+    # Image directly under media/
+    flat_image = project.path / "media" / "flat.jpg"
+    expected_flat = project.annotations_dir / "flat.jpg.jsonl"
+    assert controller.annotation_path_for_image(project, flat_image) == expected_flat
+
+
 def test_load_image_info_for_image_prefers_index_record(tmp_path: Path) -> None:
     project = _create_project(tmp_path)
     controller = AnnotationIOController()
@@ -143,9 +165,7 @@ def test_load_image_info_for_image_prefers_index_record(tmp_path: Path) -> None:
     rel_path = image_path.resolve().relative_to(project.path.resolve()).as_posix()
     index = project.get_index()
     index.upsert_media(
-        storage_mode="reference",
         rel_path=rel_path,
-        source_path=str(image_path.resolve()),
         width=123,
         height=456,
     )
@@ -171,4 +191,4 @@ def test_load_image_info_for_image_falls_back_when_not_indexed(tmp_path: Path) -
     assert result.ok is True
     assert result.payload is not None
     assert result.payload["media_id"] is None
-    assert result.payload["source_path"] == str(image_path)
+    assert result.payload["rel_path"] is None

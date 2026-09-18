@@ -143,7 +143,6 @@ class CocoImportWorker(ImportWorkerBase):
                         if not destination.exists():
                             shutil.copy2(source_candidate, destination)
                         rel_path = str(destination.relative_to(project.path).as_posix())
-                        source_path = str(source_candidate)
                         indexed_image_path = str(destination)
                         copied_count += 1
 
@@ -151,9 +150,7 @@ class CocoImportWorker(ImportWorkerBase):
                         status = "done" if object_count > 0 else "unstarted"
 
                         media_id = index.upsert_media(
-                            storage_mode="copied",
                             rel_path=rel_path,
-                            source_path=source_path,
                             width=width_value,
                             height=height_value,
                         )
@@ -164,7 +161,7 @@ class CocoImportWorker(ImportWorkerBase):
                             object_count=object_count,
                         )
                         annotation_file_by_image_id[image_id] = (
-                            project.annotations_dir / f"{Path(indexed_image_path).name}.jsonl"
+                            project.annotation_path_for_image(Path(indexed_image_path))
                         )
                         imported_count += 1
 
@@ -207,6 +204,7 @@ class CocoImportWorker(ImportWorkerBase):
                         {**ann, "id": new_id}
                         for new_id, ann in enumerate(image_annotations, start=1)
                     ]
+                    annotation_file_path.parent.mkdir(parents=True, exist_ok=True)
                     with open(annotation_file_path, "w", encoding="utf-8") as handle:
                         for annotation in reassigned:
                             handle.write(json.dumps(annotation))

@@ -122,7 +122,7 @@ class ProjectWorkspaceDatasetProvider:
                 annotation_state = index.get_annotation_state(record.id)
                 return self._build_media_item(
                     record,
-                    status=annotation_state.status if annotation_state is not None else None,
+                    status=annotation_state.annotation_status if annotation_state is not None else None,
                 )
 
             assert media_path is not None
@@ -132,24 +132,19 @@ class ProjectWorkspaceDatasetProvider:
             except OSError:
                 normalized = candidate
 
-            record = None
             try:
                 rel_path = normalized.relative_to(self._project.path.resolve()).as_posix()
-                record = index.find_media_by_rel_path(rel_path)
             except ValueError:
-                rel_path = None
+                return None
 
-            if record is None:
-                record = index.find_media_by_source_path(str(normalized))
-            if record is None and rel_path is not None:
-                record = index.find_media_by_source_path(str(self._project.path / rel_path))
+            record = index.find_media_by_rel_path(rel_path)
             if record is None:
                 return None
 
             annotation_state = index.get_annotation_state(record.id)
             return self._build_media_item(
                 record,
-                status=annotation_state.status if annotation_state is not None else None,
+                status=annotation_state.annotation_status if annotation_state is not None else None,
             )
         finally:
             index.close()
@@ -173,7 +168,7 @@ class ProjectWorkspaceDatasetProvider:
         if image_info is not None and annotation_state is not None:
             image_info = {
                 **image_info,
-                "status": annotation_state.status,
+                "status": annotation_state.annotation_status,
             }
 
         source_revision = None
@@ -252,7 +247,12 @@ class ProjectWorkspaceDatasetProvider:
                 status = status_hint
                 if status is None:
                     annotation_state = status_by_media_id.get(record.id)
-                    status = annotation_state.status if annotation_state is not None else None
+                    status = (
+                        getattr(annotation_state, "annotation_status", None)
+                        or getattr(annotation_state, "status", None)
+                        if annotation_state is not None
+                        else None
+                    )
                 media_items.append(self._build_media_item(record, status=status))
             return media_items
         finally:
@@ -263,15 +263,11 @@ class ProjectWorkspaceDatasetProvider:
             media_id=record.id,
             absolute_path=self._resolve_media_path(record),
             rel_path=record.rel_path,
-            source_path=record.source_path,
             width=record.width,
             height=record.height,
             status=status,
         )
 
     def _resolve_media_path(self, record: MediaRecord) -> Path:
-        if record.rel_path:
-            return self._project.path / record.rel_path
-        if record.source_path:
-            return Path(record.source_path)
-        return self._project.path / f"media_{record.id}"
+        assert record.rel_path is not None, "Media record must have a relative path"
+        return self._project.path / record.rel_path

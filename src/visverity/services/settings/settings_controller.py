@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from typing import Any
+from typing import Any, cast
 
 from PySide6.QtCore import QByteArray, QSettings, Qt
 from PySide6.QtGui import QAction
@@ -54,7 +54,7 @@ class SettingsController:
             return
 
         for dock_name, key in _DOCK_VISIBILITY_KEY_BY_OBJECT.items():
-            dock = find_child(QDockWidget, dock_name)
+            dock = cast(QDockWidget | None, find_child(QDockWidget, dock_name))
             if dock is None:
                 continue
             self.save_setting(key, bool(dock.isVisible()))
@@ -146,8 +146,8 @@ class SettingsController:
     def restore_application_settings(self, window: QMainWindow, app_state: AppState) -> None:
         settings = QSettings()
 
-        width = settings.value(SettingKeys.window_width, window.width(), type=int)
-        height = settings.value(SettingKeys.window_height, window.height(), type=int)
+        width = cast(int, settings.value(SettingKeys.window_width, window.width(), type=int))
+        height = cast(int, settings.value(SettingKeys.window_height, window.height(), type=int))
         if width > 0 and height > 0:
             window.resize(width, height)
 
@@ -156,74 +156,74 @@ class SettingsController:
 
         show_names_cb = window.findChild(QCheckBox, "showClassNamesCheckBox")
         if show_names_cb is not None:
-            saved_value = settings.value(
+            saved_value = cast(bool,settings.value(
                 SettingKeys.show_class_names,
                 show_names_cb.isChecked(),
                 type=bool,
-            )
+            ))
             show_names_cb.setChecked(saved_value)
             app_state.viewport.show_class_names = saved_value
 
         show_ids_cb = window.findChild(QCheckBox, "showAnnoIdsCheckBox")
         if show_ids_cb is not None:
-            saved_value = settings.value(
+            saved_value = cast(bool,settings.value(
                 SettingKeys.show_annotation_ids,
                 show_ids_cb.isChecked(),
                 type=bool,
-            )
+            ))
             show_ids_cb.setChecked(saved_value)
             app_state.viewport.show_annotation_ids = saved_value
 
         opacity_slider = window.findChild(QSlider, "markerOpacitySlider")
         if opacity_slider is not None:
-            opacity_value = settings.value(
+            opacity_value = cast(int, settings.value(
                 SettingKeys.marker_opacity,
                 opacity_slider.value(),
                 type=int,
-            )
+            ))
             opacity_value = max(opacity_slider.minimum(), min(opacity_slider.maximum(), opacity_value))
             opacity_slider.setValue(opacity_value)
             app_state.viewport.marker_opacity = opacity_value
 
-        eraser_size = settings.value(
+        eraser_size = cast(int, settings.value(
             SettingKeys.eraser_size,
             app_state.tool.eraser_size_px,
             type=int,
-        )
+        ))
         app_state.tool.eraser_size_px = max(TOOL_SIZE_MIN, min(TOOL_SIZE_MAX, int(eraser_size)))
 
-        brush_size = settings.value(
+        brush_size = cast(int, settings.value(
             SettingKeys.brush_size,
             app_state.tool.brush_size_px,
             type=int,
-        )
+        ))
         app_state.tool.brush_size_px = max(TOOL_SIZE_MIN, min(TOOL_SIZE_MAX, int(brush_size)))
 
-        sam_model = settings.value(
+        sam_model = cast(str, settings.value(
             SettingKeys.sam_model,
             app_state.sam.sam_model,
             type=str,
-        )
+        ))
         current_sam_model = app_state.sam.sam_model
         app_state.sam.sam_model = (sam_model or current_sam_model).strip() or current_sam_model
 
-        sam_input_mode = settings.value(
+        sam_input_mode = cast(str, settings.value(
             SettingKeys.sam_input_mode,
             app_state.sam.sam_input_mode,
             type=str,
-        )
+        ))
         app_state.sam.sam_input_mode = "box" if sam_input_mode == "box" else "point"
 
-        sam_point_label = settings.value(
+        sam_point_label = cast(str, settings.value(
             SettingKeys.sam_point_label,
             app_state.sam.sam_point_label,
             type=str,
-        )
+        ))
         app_state.sam.sam_point_label = "neg" if sam_point_label == "neg" else "pos"
 
-        sam_prompt = settings.value(
+        sam_prompt = cast(str, settings.value(
             SettingKeys.sam_prompt,
             app_state.sam.sam_prompt,
             type=str,
-        )
+        ))
         app_state.sam.sam_prompt = sam_prompt or ""

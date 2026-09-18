@@ -5,16 +5,15 @@ from pathlib import Path
 from PySide6.QtWidgets import QDialog, QFileDialog, QMenu, QMessageBox
 from PySide6.QtCore import QObject, Signal
 
-from visverity.annotation.annotation_io_controller import AnnotationIOController
 from visverity.dataset.empty_workspace_dataset_provider import EmptyWorkspaceDatasetProvider
 from visverity.dataset.empty_workspace_dataset_writer import EmptyWorkspaceDatasetWriter
+from visverity.oxen.oxen_exceptions import OxenNoUserConfiguredError
 from visverity.dataset.project_workspace_dataset_provider import ProjectWorkspaceDatasetProvider
 from visverity.dataset.project_workspace_dataset_writer import ProjectWorkspaceDatasetWriter
 from visverity.services.app_services import AppServices
 from visverity.projects.project import Project
 from visverity.projects.recent_projects_controller import RecentProjectsController
-from visverity.ui.dialogs import NewProjectDialog
-
+from visverity.ui.dialogs import NewProjectDialog, OxenUserConfigInputDialog
 
 
 class ProjectController(QObject):
@@ -108,17 +107,29 @@ class ProjectController(QObject):
         window = services.window
         recent_projects = services.recent_projects
 
-        # Cheap pre-flight check avoids creating index/db files under an unrelated folder.
-        # if not project_path.is_dir() or not (project_path / "annotations").is_dir():
-        #     QMessageBox.warning(
-        #         window,
-        #         "Open Project",
-        #         f"Selected folder is not a valid VisVerity project:\n{project_path}",
-        #     )
-        #     return
+        project_path = Path(project_path)
+        is_legacy_project = project_path.suffix == ".slproj" and project_path.is_dir()
+        if not is_legacy_project and not (
+            (project_path / ".oxen").is_dir()
+            and (project_path / "annotations").is_dir()
+            and (project_path / "media").is_dir()
+        ):
+            QMessageBox.warning(
+                window,
+                "Open Project",
+                f"Selected folder is not a valid VisVerity project:\n{project_path}",
+            )
+            return
 
         try:
-            project = Project.open(project_path)
+            if is_legacy_project:
+                project = Project(path=project_path)
+                migrated = project.migrate_legacy_project()
+                project.load_metadata()
+                project.load_classes()
+            else:
+                project = Project.open(project_path)
+                migrated = False
         except OSError as exc:
             QMessageBox.critical(window, "Open Project", f"Unable to open project:\n{exc}")
             return
@@ -130,6 +141,15 @@ class ProjectController(QObject):
                 f"Selected folder is not a valid VisVerity project:\n{project_path}",
             )
             return
+
+        if not self.require_oxen_user_configured(project):
+            return
+
+        if migrated:
+            oxen_manager = services.oxen_manager
+            self._create_initial_oxen_commit(project)
+            oxen_manager.add(project.media_dir)
+            oxen_manager.add(project.annotations_dir)
 
         self.set_active_project(project)
         recent_projects.add_project(project.path)
@@ -150,6 +170,15 @@ class ProjectController(QObject):
         services = self._services
         window = services.window
         recent_projects = services.recent_projects
+
+        if not self.require_oxen_user_configured():
+            QMessageBox.warning(
+                window,
+                "New Project",
+                "A valid Oxen user configuration (name and email) is required to create a project.",
+            )
+            return
+
         dialog = NewProjectDialog(window)
         if dialog.exec() != QDialog.DialogCode.Accepted:
             return
@@ -166,6 +195,9 @@ class ProjectController(QObject):
 
         try:
             project = Project.create(project_folder, name=project_name)
+            if not self.require_oxen_user_configured(project):
+                return
+            self._create_initial_oxen_commit(project)
         except OSError as exc:
             QMessageBox.critical(window, "New Project", f"Unable to create project:\n{exc}")
             return
@@ -173,6 +205,13 @@ class ProjectController(QObject):
         self.set_active_project(project)
         recent_projects.add_project(project.path)
         window.statusBar().showMessage(f"Created project: {project.path}", 5000)
+
+    def _create_initial_oxen_commit(self, project: Project) -> None:
+        """Init the Oxen repo and commit .oxenignore so the branch exists before further add/commit calls."""
+        oxen_manager = self._services.oxen_manager
+        oxen_manager.init(project.path)
+        oxen_manager.add(project.oxenignore_path)
+        oxen_manager.commit("Initial project commit.")
 
     def close_active_project(self) -> None:
         services = self._services
@@ -197,3 +236,39 @@ class ProjectController(QObject):
         self.activeProjectChanged.emit(None)
         window.setWindowTitle("VisVerity")
         window.statusBar().showMessage(f"Closed project: {closed_project_path}", 5000)
+
+    def require_oxen_user_configured(self, project: Project | None = None) -> bool:
+        """
+        Checks to make sure that the user has configured Oxen with a name
+        and email for tracking commits."""
+        oxen_manager = self._services.oxen_manager
+        try:
+            user = oxen_manager.get_current_user()
+        except (OSError, OxenNoUserConfiguredError):
+            user = None
+
+        index = project.get_index() if project is not None else None
+        try:
+            if user is not None and index is not None:
+                if index.find_user_by_identity(name=user.name, email=user.email) is not None:
+                    return True
+                users = index.list_users()
+            else:
+                users = index.list_users() if index is not None else []
+
+            config_dialog = OxenUserConfigInputDialog(
+                name=user.name if user is not None else "",
+                email=user.email if user is not None else "",
+                user_ids=[record.user_id for record in users],
+                parent=self._services.window,
+            )
+            if config_dialog.exec() != QDialog.DialogCode.Accepted:
+                return False
+            user_id, name, email = config_dialog.get_data()
+            oxen_manager.set_user_config(name, email)
+            if index is not None:
+                index.upsert_user(user_id=user_id, name=name, email=email)
+            return True
+        finally:
+            if index is not None:
+                index.close()

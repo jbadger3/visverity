@@ -33,9 +33,7 @@ def _seed_media(
     index = project.get_index()
     try:
         media_id = index.upsert_media(
-            storage_mode="reference",
             rel_path=rel_path,
-            source_path=str(source_path.resolve()),
             width=width,
             height=height,
         )
@@ -290,8 +288,8 @@ def test_get_media_page_uses_batched_annotation_state_lookup() -> None:
         def list_media(self, *, status, limit, offset) -> list[MediaRecord]:
             del status, limit, offset
             return [
-                MediaRecord(1, "reference", "media/a.png", "/tmp/a.png", 10, 10, None, "now"),
-                MediaRecord(2, "reference", "media/b.png", "/tmp/b.png", 20, 20, None, "now"),
+                MediaRecord(1, "media/a.png", 10, 10, "image"),
+                MediaRecord(2, "media/b.png", 20, 20, "image"),
             ]
 
         def get_annotation_states(self, media_ids: list[int]) -> dict[int, object]:
@@ -333,7 +331,7 @@ def test_get_media_page_status_slice_uses_status_hint_without_state_lookup() -> 
             del limit, offset
             assert status == "review"
             return [
-                MediaRecord(8, "reference", "media/r.png", "/tmp/r.png", 30, 30, None, "now"),
+                MediaRecord(8, "media/r.png", 30, 30, "image"),
             ]
 
         def get_annotation_states(self, media_ids: list[int]):  # pragma: no cover - must not be called

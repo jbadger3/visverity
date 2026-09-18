@@ -208,7 +208,7 @@ class MediaListViewController(QListView):
         return False
 
     def _create_item_from_media(self, media: MediaRecord) -> QStandardItem:
-        resolved_path = self._resolve_asset_path(media.rel_path, media.source_path)
+        resolved_path = self._resolve_asset_path(media.rel_path)
         if resolved_path is not None:
             label = resolved_path.name
             tooltip = str(resolved_path)
@@ -263,10 +263,7 @@ class MediaListViewController(QListView):
 
         index = self._project.get_index()
         try:
-            media = index.find_media_by_rel_path(rel_path) if rel_path else None
-            if media is None:
-                media = index.find_media_by_source_path(str(normalized))
-            return media
+            return index.find_media_by_rel_path(rel_path) if rel_path else None
         finally:
             index.close()
 
@@ -276,7 +273,7 @@ class MediaListViewController(QListView):
         if value >= threshold:
             self.load_next_page()
 
-    def _on_current_changed(self, current, previous) -> None:
+    def _on_current_changed(self, current: QModelIndex, previous: QModelIndex) -> None:
         del previous
         _debug_trace(
             f"MediaListViewController._on_current_changed valid={current.isValid() if current is not None else False} row={current.row() if current is not None and current.isValid() else -1}"
@@ -301,15 +298,9 @@ class MediaListViewController(QListView):
 
         self.selectedImageChanged.emit(None)
 
-    def _resolve_asset_path(
-        self,
-        rel_path: str | None,
-        source_path: str | None,
-    ) -> Path | None:
+    def _resolve_asset_path(self, rel_path: str | None) -> Path | None:
         if self._project is None:
             return None
         if rel_path:
             return self._project.path / rel_path
-        if source_path:
-            return Path(source_path)
         return None

@@ -70,7 +70,7 @@ class AnnotationIOController:
         return ImageLoadResult(image_path=image_path, pixmap=pixmap)
 
     def annotation_path_for_image(self, project: Project, image_path: Path) -> Path:
-        return project.annotations_dir / f"{image_path.name}.jsonl"
+        return project.annotation_path_for_image(image_path)
 
     def load_annotations_for_image(self, project: Project, image_path: Path) -> AnnotationLoadResult:
         annotation_path = self.annotation_path_for_image(project, image_path)
@@ -118,15 +118,13 @@ class AnnotationIOController:
                 rel_path = image_path.resolve().relative_to(project.path.resolve())
                 record = index.find_media_by_rel_path(rel_path.as_posix())
             except ValueError:
-                record = index.find_media_by_source_path(str(image_path.resolve()))
+                record = None
 
             if record is not None:
                 return ImageInfoResult(
                     payload={
                         "media_id": record.id,
-                        "storage_mode": record.storage_mode,
                         "rel_path": record.rel_path,
-                        "source_path": record.source_path,
                         "width": record.width,
                         "height": record.height,
                     }
@@ -135,9 +133,7 @@ class AnnotationIOController:
             return ImageInfoResult(
                 payload={
                     "media_id": None,
-                    "storage_mode": None,
                     "rel_path": None,
-                    "source_path": str(image_path),
                     "width": None,
                     "height": None,
                 }

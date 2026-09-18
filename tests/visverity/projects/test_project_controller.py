@@ -150,6 +150,15 @@ def _build_services() -> tuple[Any, _FakeWindow, AppState, Any, Any, Any]:
     workspace_dataset_view = _FakeWorkspaceDatasetView()
 
     app_state.workspace_dataset_view = workspace_dataset_view  # type: ignore[assignment]
+    oxen_manager = SimpleNamespace(
+        oxen_configured=lambda: True,
+        init_calls=[],
+        add_calls=[],
+        commit_calls=[],
+        init=lambda path: oxen_manager.init_calls.append(path),
+        add=lambda path: oxen_manager.add_calls.append(path),
+        commit=lambda message: oxen_manager.commit_calls.append(message),
+    )
     services = SimpleNamespace(
         window=window,
         app_state=app_state,
@@ -166,6 +175,7 @@ def _build_services() -> tuple[Any, _FakeWindow, AppState, Any, Any, Any]:
         undo_manager=SimpleNamespace(clear=lambda: setattr(trace, "undo_clears", trace.undo_clears + 1)),
         workspace_dataset_view=workspace_dataset_view,
         runtime_jobs=object(),
+        oxen_manager=oxen_manager,
     )
     return services, window, app_state, media_controller, annotations_controller, trace
 

@@ -1,11 +1,9 @@
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
-import duckdb
-
 from visverity.projects.project import Project
-from visverity.projects.project_index import ProjectIndex
 
 
 def _new_project(tmp_path: Path) -> Project:
@@ -24,7 +22,7 @@ def test_migrate_legacy_media_folder_renames_and_rewrites_rel_paths(tmp_path: Pa
 
     index = project.get_index()
     try:
-        index.upsert_media(storage_mode="copied", rel_path="images/sub/a.png")
+        index.upsert_media(rel_path="images/sub/a.png")
     finally:
         index.close()
 
@@ -54,61 +52,17 @@ def test_migrate_legacy_media_folder_is_noop_when_media_already_exists(tmp_path:
     assert legacy_dir.exists()
 
 
-def test_project_index_migrates_legacy_assets_table_to_media(tmp_path: Path) -> None:
-    db_path = tmp_path / "project.duckdb"
-    conn = duckdb.connect(str(db_path))
-    try:
-        conn.execute(
-            """
-            CREATE TABLE assets (
-                id INTEGER PRIMARY KEY,
-                storage_mode TEXT NOT NULL,
-                rel_path TEXT,
-                source_path TEXT,
-                width INTEGER,
-                height INTEGER,
-                checksum TEXT,
-                discovered_at TEXT NOT NULL
-            );
-            CREATE TABLE annotation_state (
-                asset_id INTEGER PRIMARY KEY REFERENCES assets(id),
-                status TEXT NOT NULL,
-                has_annotations BOOLEAN NOT NULL,
-                object_count INTEGER NOT NULL,
-                updated_at TEXT NOT NULL
-            );
-            INSERT INTO assets VALUES (1, 'reference', NULL, '/tmp/image.png', 10, 20, NULL, 'now');
-            INSERT INTO annotation_state VALUES (1, 'done', TRUE, 1, 'now');
-            """
-        )
-    finally:
-        conn.close()
-
-    index = ProjectIndex(db_path)
-    try:
-        index.initialize()
-        media = index.get_media(1)
-        annotation_state = index.get_annotation_state(1)
-        assert media is not None
-        assert media.source_path == "/tmp/image.png"
-        assert annotation_state is not None
-        assert annotation_state.media_id == 1
-        assert index.total_media() == 1
-    finally:
-        index.close()
 
 
-def test_delete_image_removes_reference_media_and_annotation_file(tmp_path: Path) -> None:
+def test_delete_image_removes_media_and_annotation_file(tmp_path: Path) -> None:
     project = _new_project(tmp_path)
-    source_image = (tmp_path / "image_a.png").resolve()
-    source_image.write_bytes(b"image")
+    image_path = (project.media_dir / "image_a.png").resolve()
+    image_path.write_bytes(b"image")
+    rel_path = image_path.relative_to(project.path).as_posix()
 
     index = project.get_index()
     try:
-        media_id = index.upsert_media(
-            storage_mode="reference",
-            source_path=str(source_image),
-        )
+        media_id = index.upsert_media(rel_path=rel_path)
         index.set_annotation_state(
             media_id,
             status="unstarted",
@@ -118,20 +72,20 @@ def test_delete_image_removes_reference_media_and_annotation_file(tmp_path: Path
     finally:
         index.close()
 
-    annotation_path = project.annotations_dir / f"{source_image.name}.jsonl"
+    annotation_path = project.annotations_dir / f"{image_path.name}.jsonl"
     annotation_path.write_text("", encoding="utf-8")
 
-    project.delete_image(source_image)
+    project.delete_image(image_path)
 
     index = project.get_index()
     try:
-        assert index.find_media_by_source_path(str(source_image)) is None
+        assert index.find_media_by_rel_path(rel_path) is None
     finally:
         index.close()
     assert not annotation_path.exists()
 
 
-def test_delete_image_removes_copied_media_and_legacy_annotation_file(tmp_path: Path) -> None:
+def test_delete_image_removes_nested_media_and_legacy_annotation_file(tmp_path: Path) -> None:
     project = _new_project(tmp_path)
     copied_image_rel = Path("media") / "sub" / "image_b.jpg"
     copied_image_abs = (project.path / copied_image_rel).resolve()
@@ -140,11 +94,7 @@ def test_delete_image_removes_copied_media_and_legacy_annotation_file(tmp_path: 
 
     index = project.get_index()
     try:
-        media_id = index.upsert_media(
-            storage_mode="copied",
-            rel_path=copied_image_rel.as_posix(),
-            source_path=str(copied_image_abs),
-        )
+        media_id = index.upsert_media(rel_path=copied_image_rel.as_posix())
         index.set_annotation_state(
             media_id,
             status="unstarted",
@@ -165,3 +115,59 @@ def test_delete_image_removes_copied_media_and_legacy_annotation_file(tmp_path: 
     finally:
         index.close()
     assert not legacy_annotation_path.exists()
+
+
+def test_list_annotations_finds_nested_files(tmp_path: Path) -> None:
+    project = _new_project(tmp_path)
+    ann1 = project.annotations_dir / "root.jsonl"
+    ann2 = project.annotations_dir / "batch_1" / "nested.jsonl"
+    ann1.write_text("", encoding="utf-8")
+    ann2.parent.mkdir(parents=True, exist_ok=True)
+    ann2.write_text("", encoding="utf-8")
+
+    listed = project.list_annotations()
+    assert listed == sorted([ann1, ann2])
+
+
+def test_project_index_jsonb_unknown_fields_preservation(tmp_path: Path) -> None:
+    project = _new_project(tmp_path)
+    index = project.get_index()
+    try:
+        # Inject unknown media fields directly into the stored JSON document.
+        media_id = index.upsert_media(rel_path="media/test.png", width=1920, height=1080)
+        connection = index._get_connection()
+        connection.execute(
+            "UPDATE media SET jsondata = json_set(jsondata, '$.custom_tag', ?, '$.camera_id', ?) WHERE id = ?",
+            ("test_tag", 42, media_id),
+        )
+
+        # Updating a known field preserves unknown fields in storage.
+        index.upsert_media(rel_path="media/test.png", width=2048)
+        payload = connection.execute(
+            "SELECT jsondata FROM media WHERE id = ?", (media_id,)
+        ).fetchone()
+        assert payload is not None
+        stored_media = json.loads(payload[0])
+        assert stored_media["custom_tag"] == "test_tag"
+        assert stored_media["camera_id"] == 42
+        assert index.get_media(media_id).width == 2048  # type: ignore[union-attr]
+
+        # The public record remains explicit and does not expose unknown fields.
+        assert not hasattr(index.get_media(media_id), "extra")
+
+        # Class unknown fields survive class updates too.
+        index.replace_classes([
+            {"id": 1, "name": "car", "color": "#FF0000", "description": "Automobile class", "tags": ["vehicle"]},
+        ])
+        index.upsert_class(class_id=1, name="vehicle", color="#00FF00")
+        classes = index.list_classes()
+        assert len(classes) == 1
+        assert classes[0].name == "vehicle"
+        assert not hasattr(classes[0], "extra")
+        class_payload = connection.execute(
+            "SELECT jsondata FROM classes WHERE id = 1"
+        ).fetchone()
+        assert class_payload is not None
+        assert json.loads(class_payload[0])["description"] == "Automobile class"
+    finally:
+        index.close()

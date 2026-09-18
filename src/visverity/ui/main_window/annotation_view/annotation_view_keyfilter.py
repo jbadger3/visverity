@@ -3,6 +3,7 @@ from __future__ import annotations
 from typing import Any
 
 from PySide6.QtCore import QEvent, QObject, QTimer, Qt
+from PySide6.QtGui import QKeyEvent
 from PySide6.QtWidgets import QApplication, QLineEdit, QTextEdit, QWidget
 
 from visverity.state.project_state import ProjectState
@@ -78,6 +79,8 @@ class AnnotationViewKeyFilter(QObject):
         if digit is None:
             return None
 
+        assert isinstance(event, QKeyEvent)
+        
         modifiers = event.modifiers()
         if modifiers & (
             Qt.KeyboardModifier.ControlModifier
@@ -162,6 +165,7 @@ class AnnotationViewKeyFilter(QObject):
 
     @staticmethod
     def _digit_for_event(event: QEvent) -> str | None:
+        assert isinstance(event, QKeyEvent)
         event_text = event.text()
         if len(event_text) == 1 and event_text.isdigit():
             return event_text

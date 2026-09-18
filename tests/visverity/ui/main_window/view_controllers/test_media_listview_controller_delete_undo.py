@@ -24,9 +24,9 @@ def test_remove_image_path_removes_selected_row_and_keeps_neighbor_selected() ->
         def list_media(self, *, status=None, limit: int, offset: int):
             del status, limit, offset
             return [
-                    SimpleNamespace(id=1, rel_path=None, source_path="/tmp/image-a.png", width=None, height=None),
-                    SimpleNamespace(id=2, rel_path=None, source_path="/tmp/image-b.png", width=None, height=None),
-                    SimpleNamespace(id=3, rel_path=None, source_path="/tmp/image-c.png", width=None, height=None),
+                    SimpleNamespace(id=1, rel_path="image-a.png", width=None, height=None),
+                    SimpleNamespace(id=2, rel_path="image-b.png", width=None, height=None),
+                    SimpleNamespace(id=3, rel_path="image-c.png", width=None, height=None),
             ]
 
         def get_annotation_states(self, media_ids: list[int]) -> dict[int, object]:
@@ -38,7 +38,7 @@ def test_remove_image_path_removes_selected_row_and_keeps_neighbor_selected() ->
 
     class _FakeProject:
         def __init__(self) -> None:
-            self.path = Path("/tmp/project")
+            self.path = Path("/tmp")
             self._index = _FakeIndex()
 
         def get_index(self) -> _FakeIndex:
@@ -65,8 +65,8 @@ def test_restore_image_path_inserts_row_in_media_id_order() -> None:
         def list_media(self, *, status=None, limit: int, offset: int):
             del status, limit, offset
             return [
-                    SimpleNamespace(id=1, rel_path=None, source_path="/tmp/image-a.png", width=None, height=None),
-                    SimpleNamespace(id=3, rel_path=None, source_path="/tmp/image-c.png", width=None, height=None),
+                    SimpleNamespace(id=1, rel_path="image-a.png", width=None, height=None),
+                    SimpleNamespace(id=3, rel_path="image-c.png", width=None, height=None),
             ]
 
         def get_annotation_states(self, media_ids: list[int]) -> dict[int, object]:
@@ -74,12 +74,8 @@ def test_restore_image_path_inserts_row_in_media_id_order() -> None:
             return {}
 
         def find_media_by_rel_path(self, rel_path: str):
-            del rel_path
-            return None
-
-        def find_media_by_source_path(self, source_path: str):
-            if source_path == str(Path("/tmp/image-b.png").resolve()):
-                return SimpleNamespace(id=2, rel_path=None, source_path="/tmp/image-b.png")
+            if rel_path == "image-b.png":
+                return SimpleNamespace(id=2, rel_path="image-b.png")
             return None
 
         def close(self) -> None:
@@ -87,7 +83,7 @@ def test_restore_image_path_inserts_row_in_media_id_order() -> None:
 
     class _FakeProject:
         def __init__(self) -> None:
-            self.path = Path("/tmp/project")
+            self.path = Path("/tmp")
             self._index = _FakeIndex()
 
         def get_index(self) -> _FakeIndex:

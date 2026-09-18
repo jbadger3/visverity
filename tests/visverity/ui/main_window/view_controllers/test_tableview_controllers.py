@@ -34,8 +34,8 @@ def test_media_listview_controller_sets_project_and_updates_selection_state() ->
         def list_media(self, *, status=None, limit: int, offset: int):
             del status, limit, offset
             return [
-                SimpleNamespace(id=1, rel_path=None, source_path="/tmp/image-a.png", width=None, height=None),
-                SimpleNamespace(id=2, rel_path=None, source_path="/tmp/image-b.png", width=None, height=None),
+                SimpleNamespace(id=1, rel_path="image-a.png", width=None, height=None),
+                SimpleNamespace(id=2, rel_path="image-b.png", width=None, height=None),
             ]
 
         def get_annotation_states(self, media_ids: list[int]) -> dict[int, object]:
@@ -47,7 +47,7 @@ def test_media_listview_controller_sets_project_and_updates_selection_state() ->
 
     class _FakeProject:
         def __init__(self) -> None:
-            self.path = Path("/tmp/project")
+            self.path = Path("/tmp")
             self._index = _FakeIndex()
 
         def get_index(self) -> _FakeIndex:

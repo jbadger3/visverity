@@ -11,7 +11,7 @@ from PySide6.QtGui import QUndoCommand
 if TYPE_CHECKING:
     from visverity.state.app_state import AppState
     from visverity.projects.project import Project
-    from visverity.projects.project_index import AnnotationStateRecord, MediaRecord
+    from visverity.projects.project_index import MediaRecord
 
 
 class VisverityCommand(QUndoCommand):
@@ -436,7 +436,7 @@ class DeleteProjectImageCommand(VisverityCommand):
         self._image_path = self._normalize_path(target_path)
 
         self._media_snapshot: MediaRecord | None = None
-        self._annotation_state_snapshot: AnnotationStateRecord | None = None
+        self._annotation_state_snapshot: MediaRecord | None = None
         self._annotation_file_snapshots: dict[Path, str] = {}
         self._capture_snapshot()
 
@@ -447,38 +447,29 @@ class DeleteProjectImageCommand(VisverityCommand):
         except OSError:
             return path
 
-    def _annotation_paths(self) -> tuple[Path, Path]:
-        primary = self._project.annotations_dir / f"{self._image_path.name}.jsonl"
-        legacy = self._project.annotation_path(self._image_path.name)
-        return (primary, legacy)
-
     def _capture_snapshot(self) -> None:
         project_root = self._project.path.resolve()
-        rel_path: str | None
-        try:
-            rel_path = self._image_path.relative_to(project_root).as_posix()
-        except ValueError:
-            rel_path = None
-
         index = self._project.get_index()
         try:
-            media = index.find_media_by_rel_path(rel_path) if rel_path else None
-            if media is None:
-                media = index.find_media_by_source_path(str(self._image_path))
+            try:
+                rel_path = self._image_path.relative_to(project_root).as_posix()
+                media = index.find_media_by_rel_path(rel_path)
+            except ValueError:
+                media = None
             self._media_snapshot = media
             if media is not None:
                 self._annotation_state_snapshot = index.get_annotation_state(media.id)
         finally:
             index.close()
 
-        for annotation_path in self._annotation_paths():
-            if annotation_path.exists() and annotation_path.is_file():
-                try:
-                    self._annotation_file_snapshots[annotation_path] = annotation_path.read_text(
-                        encoding="utf-8"
-                    )
-                except OSError:
-                    continue
+        annotation_path = self._project.annotation_path_for_image(self._image_path)
+        if annotation_path.exists() and annotation_path.is_file():
+            try:
+                self._annotation_file_snapshots[annotation_path] = annotation_path.read_text(
+                    encoding="utf-8"
+                )
+            except OSError:
+                pass
 
     def _after_apply(self, phase: Literal["redo", "undo"]) -> None:
         if self._on_after_apply is not None:
@@ -498,8 +489,8 @@ class DeleteProjectImageCommand(VisverityCommand):
                 if annotation_state is not None:
                     index.set_annotation_state(
                         restored_media_id,
-                        status=annotation_state.status,
-                        has_annotations=annotation_state.has_annotations,
+                        status=annotation_state.annotation_status,
+                        has_annotations=annotation_state.object_count > 0,
                         object_count=annotation_state.object_count,
                     )
             finally:

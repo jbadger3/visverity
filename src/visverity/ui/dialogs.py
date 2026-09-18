@@ -3,6 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from PySide6.QtWidgets import (
+    QComboBox,
     QDialog,
     QDialogButtonBox,
     QFileDialog,
@@ -14,6 +15,54 @@ from PySide6.QtWidgets import (
     QPushButton,
     QVBoxLayout,
 )
+
+
+class OxenUserConfigInputDialog(QDialog):
+    """Collect a project user identity while prefilling the Oxen identity."""
+
+    def __init__(self, *, name: str = "", email: str = "", user_ids: list[str] | None = None, parent=None) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("Configure Oxen User")
+        self.setMinimumWidth(480)
+        layout = QFormLayout(self)
+
+        self._user_id_edit = QComboBox()
+        self._user_id_edit.setEditable(True)
+        self._user_id_edit.addItems(user_ids or [])
+        layout.addRow("User ID:", self._user_id_edit)
+
+        self._name_edit = QLineEdit(name)
+        self._email_edit = QLineEdit(email)
+        layout.addRow("Name:", self._name_edit)
+        layout.addRow("Email:", self._email_edit)
+
+        buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
+        )
+        buttons.accepted.connect(self._validate_and_accept)
+        buttons.rejected.connect(self.reject)
+        layout.addRow(buttons)
+
+    def _validate_and_accept(self) -> None:
+        if not all((self.user_id, self.name, self.email)):
+            QMessageBox.warning(self, "Configure Oxen User", "User ID, name, and email are required.")
+            return
+        self.accept()
+
+    @property
+    def user_id(self) -> str:
+        return self._user_id_edit.currentText().strip()
+
+    @property
+    def name(self) -> str:
+        return self._name_edit.text().strip()
+
+    @property
+    def email(self) -> str:
+        return self._email_edit.text().strip()
+
+    def get_data(self) -> tuple[str, str, str]:
+        return self.user_id, self.name, self.email
 
 
 class NewProjectDialog(QDialog):

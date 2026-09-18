@@ -59,7 +59,6 @@ class DatasetMediaItem:
     media_id: int
     absolute_path: Path
     rel_path: str | None = None
-    source_path: str | None = None
     display_name: str = ""
     width: int | None = None
     height: int | None = None
