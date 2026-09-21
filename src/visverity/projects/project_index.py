@@ -5,19 +5,22 @@ from __future__ import annotations
 from contextlib import contextmanager
 from datetime import UTC, datetime
 import hashlib
-import json
 from pathlib import Path
 import sqlite3
 from typing import Any, Iterator, Sequence
 
-from visverity.projects.schema import SCHEMA, VALID_MEDIA_TYPES, VALID_STATUSES, VALID_RUN_STATUSES
+import orjson
+import polars as pl
+
+from visverity.projects.schema import SCHEMA, VALID_MEDIA_TYPES, VALID_STATUSES, VALID_RUN_STATUSES, TABLE_NAMES
 from visverity.projects.index_models import ClassRecord, MediaRecord, UserRecord
+
+# columns computed by SQLite (GENERATED ALWAYS) that must be excluded from rehydration inserts
+_GENERATED_COLUMNS: dict[str, frozenset[str]] = {"media": frozenset({"has_annotations"})}
 
 
 def _utc_now_iso() -> str:
     return datetime.now(UTC).isoformat(timespec="seconds")
-
-
 class ProjectIndex:
     """Stores the local, rebuildable SQLite index for an Oxen-versioned project."""
 
@@ -63,13 +66,13 @@ class ProjectIndex:
         if existing is None:
             media_id = self._next_id(conn, "media")
             payload = MediaRecord(media_id, rel_path, width, height, media_type).to_dict()
-            conn.execute("INSERT INTO media(id, rel_path, media_type, width, height, jsondata, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)", (media_id, rel_path, media_type, width, height, json.dumps(payload), _utc_now_iso()))
+            conn.execute("INSERT INTO media(id, rel_path, media_type, width, height, jsondata, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)", (media_id, rel_path, media_type, width, height, orjson.dumps(payload).decode("utf-8"), _utc_now_iso()))
             return media_id
         media_id = existing.id
         stored = conn.execute("SELECT jsondata FROM media WHERE id = ?", (media_id,)).fetchone()
-        payload = json.loads(stored[0]) if stored and stored[0] else existing.to_dict()
+        payload = orjson.loads(stored[0]) if stored and stored[0] else existing.to_dict()
         payload.update({"width": width if width is not None else existing.width, "height": height if height is not None else existing.height, "media_type": media_type})
-        conn.execute("UPDATE media SET media_type = ?, width = ?, height = ?, jsondata = ?, updated_at = ? WHERE id = ?", (media_type, payload["width"], payload["height"], json.dumps(payload), _utc_now_iso(), media_id))
+        conn.execute("UPDATE media SET media_type = ?, width = ?, height = ?, jsondata = ?, updated_at = ? WHERE id = ?", (media_type, payload["width"], payload["height"], orjson.dumps(payload).decode("utf-8"), _utc_now_iso(), media_id))
         return media_id
 
     def restore_media(
@@ -80,10 +83,10 @@ class ProjectIndex:
         discovered_at: str | None = None,
     ) -> int:
         conn = self._get_connection()
-        extra_metadata = json.dumps({"discovered_at": discovered_at}) if discovered_at else None
+        extra_metadata = orjson.dumps({"discovered_at": discovered_at}).decode("utf-8") if discovered_at else None
         conn.execute("UPDATE media SET rel_path = ?, media_type = ?, width = ?, height = ?, checksum = ?, extra_metadata = COALESCE(?, extra_metadata), is_deleted = 0, deleted_at = NULL, deleted_in_run_id = NULL, deleted_commit_hash = NULL, deletion_reason = NULL, updated_at = ? WHERE id = ?", (media.rel_path, media.media_type, media.width, media.height, checksum, extra_metadata, _utc_now_iso(), media.id))
         if conn.execute("SELECT changes()").fetchone()[0] == 0:
-            conn.execute("INSERT INTO media(id, rel_path, media_type, width, height, checksum, extra_metadata, jsondata, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", (media.id, media.rel_path, media.media_type, media.width, media.height, checksum, extra_metadata, json.dumps(media.to_dict()), _utc_now_iso()))
+            conn.execute("INSERT INTO media(id, rel_path, media_type, width, height, checksum, extra_metadata, jsondata, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", (media.id, media.rel_path, media.media_type, media.width, media.height, checksum, extra_metadata, orjson.dumps(media.to_dict()).decode("utf-8"), _utc_now_iso()))
         return media.id
 
     def rewrite_rel_path_prefix(self, old_prefix: str, new_prefix: str) -> int:
@@ -248,7 +251,7 @@ class ProjectIndex:
             "previous_entry_hash": previous_entry_hash,
         }
         entry_hash = hashlib.sha256(
-            json.dumps(canonical_payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
+            orjson.dumps(canonical_payload, option=orjson.OPT_SORT_KEYS)
         ).hexdigest()
         cursor = conn.execute(
             """
@@ -262,7 +265,7 @@ class ProjectIndex:
                 previous_commit,
                 oxen_commit_hash,
                 event_timestamp,
-                json.dumps(summary, sort_keys=True) if summary is not None else None,
+                orjson.dumps(summary, option=orjson.OPT_SORT_KEYS).decode("utf-8") if summary is not None else None,
                 previous_entry_hash,
                 entry_hash,
             ),
@@ -330,7 +333,7 @@ class ProjectIndex:
                 with path.open("r", encoding="utf-8") as handle:
                     for line in handle:
                         if line.strip():
-                            value = json.loads(line)
+                            value = orjson.loads(line)
                             if isinstance(value, dict):
                                 annotations.append(value)
                 counts: dict[int, int] = {}
@@ -361,15 +364,15 @@ class ProjectIndex:
             class_id = int(class_def["id"])
             name = str(class_def.get("name") or f"Class {class_id}")
             color = class_def.get("color")
-            conn.execute("INSERT INTO classes(id, name, color, sort_order, jsondata) VALUES (?, ?, ?, ?, ?)", (class_id, name, color, sort_order, json.dumps(dict(class_def, name=name, color=color, sort_order=sort_order))))
+            conn.execute("INSERT INTO classes(id, name, color, sort_order, jsondata) VALUES (?, ?, ?, ?, ?)", (class_id, name, color, sort_order, orjson.dumps(dict(class_def, name=name, color=color, sort_order=sort_order)).decode("utf-8")))
 
     def upsert_class(self, *, class_id: int, name: str, color: str | None) -> None:
         conn = self._get_connection()
         row = conn.execute("SELECT sort_order, jsondata FROM classes WHERE id = ?", (class_id,)).fetchone()
         sort_order = int(row[0]) if row else self._next_class_sort_order(conn)
-        existing = json.loads(row[1]) if row and row[1] else {}
+        existing = orjson.loads(row[1]) if row and row[1] else {}
         existing.update({"name": name, "color": color, "sort_order": sort_order})
-        conn.execute("INSERT INTO classes(id, name, color, sort_order, jsondata) VALUES (?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET name=excluded.name, color=excluded.color, sort_order=excluded.sort_order, jsondata=excluded.jsondata", (class_id, name, color, sort_order, json.dumps(existing)))
+        conn.execute("INSERT INTO classes(id, name, color, sort_order, jsondata) VALUES (?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET name=excluded.name, color=excluded.color, sort_order=excluded.sort_order, jsondata=excluded.jsondata", (class_id, name, color, sort_order, orjson.dumps(existing).decode("utf-8")))
 
     def delete_class(self, class_id: int) -> bool:
         conn = self._get_connection()
@@ -395,3 +398,120 @@ class ProjectIndex:
             self._conn.execute("PRAGMA foreign_keys = ON")
         return self._conn
 
+    def export_table(self, table_name: str, export_dir: Path, cursor: sqlite3.Cursor, chunk_size: int = 100_000) -> None:
+        """Exports the specified table to the given directory as a | separated csv in chunks."""
+        assert table_name in TABLE_NAMES, f"Invalid table name: {table_name}"
+        export_dir.mkdir(parents=True, exist_ok=True)
+        export_path = export_dir / f"{table_name}.csv"
+
+        cursor.execute(f"SELECT COUNT(*) FROM {table_name}")
+        total_rows = cursor.fetchone()[0]
+
+        if total_rows == 0:
+            print(f"{table_name} is empty. Skipping export.")
+            export_path.unlink(missing_ok=True)  # drop a stale export left over from a prior non-empty state
+            return
+
+        #ensure clean overwrite by truncating 
+        with open(export_path, "w") as fh:
+            for chunk_index, offset in enumerate(range(0, total_rows, chunk_size)):
+                query = f"SELECT * FROM {table_name} LIMIT {chunk_size} OFFSET {offset}"
+                df_chunk = pl.read_database(query=query, connection=cursor.connection)
+                df_chunk.write_csv(fh, separator="|", include_header=chunk_index == 0)
+
+
+    def archive(self, export_dir: Path, chunk_size: int = 100_000) -> None:
+        """Archives all tables in the project index to the specified directory."""
+        cursor = self._get_connection().cursor()
+        for table_name in TABLE_NAMES:
+            self.export_table(table_name, export_dir, cursor, chunk_size=chunk_size)
+        cursor.close()
+
+    def rehydrate_table(self, table_name: str, import_dir: Path, cursor: sqlite3.Cursor, chunk_size: int = 100_000) -> None:
+        assert table_name in TABLE_NAMES, f"Invalid table name: {table_name}"
+        import_path = import_dir / f"{table_name}.csv"
+
+        if not import_path.exists():
+            print(f"{table_name} import file does not exist. Skipping rehydration.")
+            return
+
+        csv_reader = pl.scan_csv(import_path, separator="|", has_header=True, infer_schema_length=0, null_values=["", "NULL", "null", "None"])
+        total_rows = csv_reader.select(pl.len()).collect().item()
+        if total_rows == 0:
+            print(f"File '{import_path}' is empty. Skipping rehydration.")
+            return
+
+        # generated columns (e.g. media.has_annotations) are computed by SQLite and cannot be inserted
+        generated_columns = _GENERATED_COLUMNS.get(table_name, frozenset())
+        columns = [name for name in csv_reader.collect_schema().names() if name not in generated_columns]
+        col_name = ", ".join([f'"{col}"' for col in columns])
+        placeholders = ", ".join(["?" for _ in columns])
+        insert_query = f"INSERT INTO {table_name} ({col_name}) VALUES ({placeholders})"
+
+        for offset in range(0, total_rows, chunk_size):
+            df_chunk = csv_reader.select(columns).slice(offset, chunk_size).collect()
+            rows = df_chunk.rows()
+            cursor.executemany(insert_query, rows)
+
+
+    
+
+    def rehydrate(self, metadata_dir: Path) -> None:
+        """Creates a clean project index by rehydrating it from the specified metadata directory.
+        
+        Args:
+            metadata_dir: Directory containing the exported project index tables.
+        
+        """
+        self.close()
+
+        if self._db_path.exists(): #delete old index
+            self._db_path.unlink()
+
+        self.initialize() #Automatically re-creates the index and schema
+        conn = self._get_connection()
+        cursor = conn.cursor()
+        #optimize for speed
+        cursor.execute("PRAGMA foreign_keys = OFF;")
+        cursor.execute("PRAGMA synchronous = OFF;")
+        cursor.execute("PRAGMA journal_mode = MEMORY;")
+        cursor.execute("BEGIN TRANSACTION;")
+        print("\nBeginning bulk import...")
+        try:
+            for table_name in TABLE_NAMES:
+                print(f"Rehydrating table: {table_name}")
+                self.rehydrate_table(table_name, metadata_dir, cursor)
+            cursor.execute("COMMIT;")
+            print("\nRebuilding FTS5 search index...")
+            cursor.execute("BEGIN TRANSACTION;")
+            cursor.execute(
+                """
+                INSERT INTO media_fts(rowid, media_id, rel_path, filename, tags_concat)
+                SELECT 
+                    m.id,
+                    m.id,
+                    m.rel_path,
+                    replace(m.rel_path, rtrim(m.rel_path, replace(m.rel_path, '/', '')), ''),
+                    COALESCE(GROUP_CONCAT(t.name, ' '), '')
+                FROM media m
+                LEFT JOIN media_tags mt ON m.id = mt.media_id
+                LEFT JOIN tags t ON mt.tag_id = t.id
+                WHERE m.is_deleted = 0
+                GROUP BY m.id;
+            """
+            )
+            cursor.execute("COMMIT;")
+
+            cursor.execute("PRAGMA foreign_keys = ON;")
+            fk_errors = cursor.execute("PRAGMA foreign_key_check;").fetchall()
+            if fk_errors:
+                print(f"WARNING: Foreign key violations detected: {fk_errors}")
+            else:
+                print("Foreign key check passed successfully.")
+            cursor.execute("PRAGMA SYNCHRONOUS = NORMAL;")
+            cursor.execute("PRAGMA JOURNAL_MODE = WAL;")
+            print("Analyzing table statistics for query planner...")
+            cursor.execute("ANALYZE;")
+            cursor.execute("PRAGMA optimize;")
+        finally:
+            self.close()

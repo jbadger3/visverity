@@ -1,9 +1,10 @@
 from __future__ import annotations
 
-import json
 import sqlite3
 from pathlib import Path
 
+import orjson
+import polars as pl
 import pytest
 
 from visverity.projects.project import Project
@@ -36,12 +37,12 @@ def test_migrate_legacy_project_derives_annotation_state_and_class_counts(tmp_pa
     (project_path / "media").mkdir()
     (project_path / ".oxen").mkdir()
     (project_path / "metadata.json").write_text(
-        json.dumps({"name": "Legacy", "description": "Old project", "categories": [{"id": 1, "name": "car"}]}),
+        orjson.dumps({"name": "Legacy", "description": "Old project", "categories": [{"id": 1, "name": "car"}]}).decode("utf-8"),
         encoding="utf-8",
     )
     (project_path / "media" / "car.png").write_bytes(b"image")
     (project_path / "annotations" / "car.png.json").write_text(
-        json.dumps([{"id": 1, "category_id": 1}, {"id": 2, "category_id": 1}, "ignored"]),
+        orjson.dumps([{"id": 1, "category_id": 1}, {"id": 2, "category_id": 1}, "ignored"]).decode("utf-8"),
         encoding="utf-8",
     )
 
@@ -84,9 +85,13 @@ def test_migrate_legacy_project_derives_annotation_state_and_class_counts(tmp_pa
         ).fetchone()
         assert metadata is not None
         assert metadata[0] == "sha256"
-        assert json.loads(metadata[1])["discovered_at"] == "2026-09-18T10:00:00+00:00"
+        assert orjson.loads(metadata[1])["discovered_at"] == "2026-09-18T10:00:00+00:00"
     finally:
         index.close()
+
+    assert project.metadata_dir.is_dir()
+    media_csv = pl.read_csv(project.metadata_dir / "media.csv", separator="|")
+    assert media_csv.filter(pl.col("id") == 7).select("rel_path").item() == "media/car.png"
 
 
 def test_migrate_legacy_project_preserves_database_when_reference_is_missing(tmp_path: Path) -> None:

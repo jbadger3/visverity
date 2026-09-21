@@ -1,8 +1,8 @@
 from __future__ import annotations
 
-import json
 from pathlib import Path
 
+import orjson
 from visverity.dataset.domain import DatasetSlice
 from visverity.dataset.project_workspace_dataset_provider import ProjectWorkspaceDatasetProvider
 from visverity.dataset.workspace_dataset_protocols import WorkspaceDatasetProvider
@@ -49,7 +49,7 @@ def _seed_media(
     annotation_path = project.annotations_dir / f"{source_path.name}.jsonl"
     with open(annotation_path, "w", encoding="utf-8") as handle:
         for annotation in annotations:
-            handle.write(json.dumps(annotation))
+            handle.write(orjson.dumps(annotation).decode("utf-8"))
             handle.write("\n")
 
     return media_id

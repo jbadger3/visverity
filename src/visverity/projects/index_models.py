@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-import json
 from dataclasses import dataclass
 import sqlite3
 from typing import Any
 
+import orjson
 
 @dataclass(slots=True)
 class MediaRecord:
@@ -214,7 +214,7 @@ class DatasetTraceabilityLogRecord:
             row[2] if row[2] is not None else None,
             row[3] if row[3] is not None else None,
             str(row[4]),
-            json.loads(row[5]) if row[5] is not None else None,
+            orjson.loads(row[5]) if row[5] is not None else None,
             row[6] if row[6] is not None else None,
             str(row[7]),
         )

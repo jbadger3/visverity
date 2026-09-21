@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
-import json
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 import os
 from pathlib import Path
 
+import orjson
 from typing import Any
 
 from visverity.projects.project_index import ProjectIndex
@@ -52,6 +52,11 @@ class Project:
         return self.path / "media"
 
     @property
+    def metadata_dir(self) -> Path:
+        """Return the metadata subdirectory path."""
+        return self.path / "metadata"
+
+    @property
     def metadata_path(self) -> Path:
         """Return the metadata.json file path."""
         return self.path / "metadata.json"
@@ -84,11 +89,13 @@ class Project:
         self.path.mkdir(parents=True, exist_ok=True)
         self.annotations_dir.mkdir(exist_ok=True)
         self.media_dir.mkdir(exist_ok=True)
+        self.metadata_dir.mkdir(exist_ok=True)
         (self.path / ".oxen").mkdir(exist_ok=True)
         self.write_oxenignore()
         self.save_metadata()
         index = self.get_index()
         index.close()
+        self.archive_project_index()
 
     def write_oxenignore(self) -> None:
         self.oxenignore_path.write_text(
@@ -135,7 +142,7 @@ class Project:
             "description": self.description,
         }
         with open(self.metadata_path, "w") as f:
-            json.dump(metadata, f, indent=2)
+            f.write(orjson.dumps(metadata, option=orjson.OPT_INDENT_2).decode("utf-8"))
 
     def load_metadata(self) -> None:
         """Load metadata.json from the project folder."""
@@ -143,7 +150,7 @@ class Project:
             return
 
         with open(self.metadata_path, "r") as f:
-            metadata = json.load(f)
+            metadata = orjson.loads(f.read())
 
         self.name = metadata.get("name", "")
         self.description = metadata.get("description", "")
@@ -290,7 +297,7 @@ class Project:
         self.write_oxenignore()
         print("Loading metadata")
         with open(self.path / "metadata.json", "r") as fh:
-            metadata = json.load(fh)
+            metadata = orjson.loads(fh.read())
         self.name = metadata.get("name", self.path.stem)
         self.description = metadata.get("description", "")
 
@@ -316,6 +323,7 @@ class Project:
                 self._store_legacy_class_counts(index, asset_id, annotations)
                 index.set_annotation_state(asset_id, status=record.annotation_status, has_annotations=bool(annotations), object_count=len(annotations), updated_at=record.updated_at or None)
             self._recompute_summary_stats(index)
+            index.archive(export_dir=self.metadata_dir)
             old_index.close()
             old_index = None
             old_index_path.rename(old_index_path.with_suffix(".sqlite.migrated"))
@@ -362,8 +370,8 @@ class Project:
         if not legacy_path.exists():
             return []
         try:
-            payload = json.loads(legacy_path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError) as exc:
+            payload = orjson.loads(legacy_path.read_bytes())
+        except (OSError, orjson.JSONDecodeError) as exc:
             raise ValueError(f"Unable to read legacy annotations: {legacy_path}") from exc
         if not isinstance(payload, list):
             raise ValueError(f"Legacy annotations must be a list: {legacy_path}")
@@ -377,7 +385,7 @@ class Project:
         new_path.parent.mkdir(parents=True, exist_ok=True)
         with new_path.open("w", encoding="utf-8") as handle:
             for annotation in annotations:
-                handle.write(json.dumps(annotation))
+                handle.write(orjson.dumps(annotation).decode("utf-8"))
                 handle.write("\n")
 
     @staticmethod
@@ -436,8 +444,8 @@ class Project:
 
         try:
             with open(legacy_path, "r", encoding="utf-8") as fh:
-                legacy_annotations = json.load(fh)
-        except (OSError, json.JSONDecodeError):
+                legacy_annotations = orjson.loads(fh.read())
+        except (OSError, orjson.JSONDecodeError):
             print(f"Skipping unreadable legacy annotation file: {legacy_path}")
             return
         if not isinstance(legacy_annotations, list):
@@ -448,7 +456,7 @@ class Project:
         with open(new_path, "w", encoding="utf-8") as fh:
             for entry in legacy_annotations:
                 if isinstance(entry, dict):
-                    fh.write(json.dumps(entry) + "\n")
+                    fh.write(orjson.dumps(entry).decode("utf-8") + "\n")
 
     @classmethod
     def open(cls, project_path: Path | str) -> Project:
@@ -482,3 +490,25 @@ class Project:
         project = cls(path=path, name=name, description=description)
         project.initialize()
         return project
+
+    def archive_project_index(self, metadata_dir: Path | None = None, chunk_size: int = 100_000) -> None:
+        """Archives all tables in the project index to the specified path."""
+        if metadata_dir is None:
+            metadata_dir = self.metadata_dir
+
+        index = self.get_index()
+        index.archive(export_dir=metadata_dir, chunk_size=chunk_size)
+        index.close()
+
+    def rehydrate_project_index(self, metadata_dir: Path | None = None) -> None:
+        """Rehydrates the project index from the specified path.
+        
+        Args:
+            metadata_dir: Directory containing the exported project index tables.
+        
+        """
+        if metadata_dir is None:
+            metadata_dir = self.metadata_dir
+        index = self.get_index()
+        index.rehydrate(metadata_dir)
+        index.close()

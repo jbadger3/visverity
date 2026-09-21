@@ -5,6 +5,21 @@ The current schema for all the tables used by the ProjectIndex.
 VALID_MEDIA_TYPES = {"image", "video"}
 VALID_STATUSES = {"unstarted", "in_progress", "done", "skipped", "review"}
 VALID_RUN_STATUSES = {"active", "completed"}
+TABLE_NAMES = tuple(
+    [
+        "users",
+        "annotation_runs",
+        "tags",
+        "classes",
+        "media",
+        "media_tags",
+        "media_class_counts",
+        "dataset_traceability_logs",
+        "dataset_splits",
+        "dataset_summary_stats"
+    ]
+)
+
 
 SCHEMA="""
     PRAGMA foreign_keys = ON;

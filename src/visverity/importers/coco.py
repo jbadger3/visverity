@@ -1,11 +1,11 @@
 from __future__ import annotations
 
-import json
 import shutil
 from collections import defaultdict
 from pathlib import Path
 from typing import Any
 
+import orjson
 from PySide6.QtCore import Slot
 
 from visverity.importers.base import IMAGE_EXTENSIONS, ImportWorkerBase
@@ -50,7 +50,7 @@ class CocoImportWorker(ImportWorkerBase):
     def run(self) -> None:
         try:
             with open(self._coco_json_path, "r", encoding="utf-8") as handle:
-                coco_data = json.load(handle)
+                coco_data = orjson.loads(handle.read())
 
             if not isinstance(coco_data, dict):
                 self.failed.emit("COCO JSON must be a dictionary object.")
@@ -207,7 +207,7 @@ class CocoImportWorker(ImportWorkerBase):
                     annotation_file_path.parent.mkdir(parents=True, exist_ok=True)
                     with open(annotation_file_path, "w", encoding="utf-8") as handle:
                         for annotation in reassigned:
-                            handle.write(json.dumps(annotation))
+                            handle.write(orjson.dumps(annotation).decode("utf-8"))
                             handle.write("\n")
 
                 counts = index.counts_by_status()

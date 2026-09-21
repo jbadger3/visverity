@@ -1,9 +1,9 @@
 from __future__ import annotations
 
-import json
 from pathlib import Path
 from typing import Any
 
+import orjson
 from visverity.annotation import annotation_io_controller as io_module
 from visverity.annotation.annotation_io_controller import AnnotationIOController
 from visverity.projects.project import Project
@@ -25,9 +25,9 @@ def test_load_annotations_for_image_filters_to_dict_entries(tmp_path: Path) -> N
 
     annotation_path = project.annotations_dir / f"{image_path.name}.jsonl"
     with open(annotation_path, "w", encoding="utf-8") as handle:
-        handle.write(json.dumps({"id": 1}) + "\n")
+        handle.write(orjson.dumps({"id": 1}).decode("utf-8") + "\n")
         handle.write("\n")
-        handle.write(json.dumps({"id": 2}) + "\n")
+        handle.write(orjson.dumps({"id": 2}).decode("utf-8") + "\n")
 
     result = controller.load_annotations_for_image(project, image_path)
 
@@ -75,7 +75,7 @@ def test_save_annotations_writes_jsonl_payload(tmp_path: Path) -> None:
     assert result.ok is True
     assert annotation_path.exists()
     lines = annotation_path.read_text(encoding="utf-8").splitlines()
-    payload = [json.loads(line) for line in lines]
+    payload = [orjson.loads(line) for line in lines]
     assert payload == [{"id": 9, "bbox": [1, 2, 3, 4]}]
 
 

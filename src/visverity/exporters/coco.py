@@ -1,10 +1,10 @@
 from __future__ import annotations
 
-import json
 import shutil
 from pathlib import Path
 from typing import Any
 
+import orjson
 from PySide6.QtCore import Slot
 
 from visverity.exporters.base import ExportWorkerBase
@@ -213,7 +213,7 @@ class CocoExportWorker(ExportWorkerBase):
                                 stripped = line.strip()
                                 if not stripped:
                                     continue
-                                entry = json.loads(stripped)
+                                entry = orjson.loads(stripped)
                                 if isinstance(entry, dict):
                                     annotation_payload.append(entry)
 
@@ -242,7 +242,9 @@ class CocoExportWorker(ExportWorkerBase):
                 }
                 output_json_path.parent.mkdir(parents=True, exist_ok=True)
                 with open(output_json_path, "w", encoding="utf-8") as handle:
-                    json.dump(coco_payload, handle, indent=2)
+                    handle.write(
+                        orjson.dumps(coco_payload, option=orjson.OPT_INDENT_2).decode("utf-8")
+                    )
 
             self.finished.emit(
                 _export_result_payload(

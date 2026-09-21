@@ -1,8 +1,8 @@
 from __future__ import annotations
 
-import json
 from pathlib import Path
 
+import orjson
 from visverity.projects.project import Project
 
 
@@ -147,7 +147,7 @@ def test_project_index_jsonb_unknown_fields_preservation(tmp_path: Path) -> None
             "SELECT jsondata FROM media WHERE id = ?", (media_id,)
         ).fetchone()
         assert payload is not None
-        stored_media = json.loads(payload[0])
+        stored_media = orjson.loads(payload[0])
         assert stored_media["custom_tag"] == "test_tag"
         assert stored_media["camera_id"] == 42
         assert index.get_media(media_id).width == 2048  # type: ignore[union-attr]
@@ -168,6 +168,47 @@ def test_project_index_jsonb_unknown_fields_preservation(tmp_path: Path) -> None
             "SELECT jsondata FROM classes WHERE id = 1"
         ).fetchone()
         assert class_payload is not None
-        assert json.loads(class_payload[0])["description"] == "Automobile class"
+        assert orjson.loads(class_payload[0])["description"] == "Automobile class"
     finally:
         index.close()
+
+
+def test_create_initializes_metadata_dir_and_archives_index(tmp_path: Path) -> None:
+    project = _new_project(tmp_path)
+
+    assert project.metadata_dir.is_dir()
+    # a brand-new project has no rows to export yet, so no csv files are expected
+    assert list(project.metadata_dir.glob("*.csv")) == []
+
+
+def test_oxenignore_does_not_ignore_metadata_dir(tmp_path: Path) -> None:
+    project = _new_project(tmp_path)
+
+    contents = project.oxenignore_path.read_text(encoding="utf-8")
+    assert "metadata" not in contents
+
+
+def test_archive_and_rehydrate_project_index_round_trip(tmp_path: Path) -> None:
+    project = _new_project(tmp_path)
+    index = project.get_index()
+    try:
+        index.upsert_class(class_id=1, name="car", color="#ff0000")
+        index.upsert_media(rel_path="media/a.png", width=640, height=480)
+    finally:
+        index.close()
+
+    project.archive_project_index()
+    assert (project.metadata_dir / "media.csv").exists()
+    assert (project.metadata_dir / "classes.csv").exists()
+
+    project.rehydrate_project_index()
+
+    index = project.get_index()
+    try:
+        media = index.find_media_by_rel_path("media/a.png")
+        assert media is not None and media.width == 640
+        classes = {record.id: record.name for record in index.list_classes()}
+        assert classes == {1: "car"}
+    finally:
+        index.close()
+

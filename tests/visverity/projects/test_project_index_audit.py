@@ -1,9 +1,9 @@
 from __future__ import annotations
 
 import hashlib
-import json
 from pathlib import Path
 
+import orjson
 import pytest
 
 from visverity.projects.project_index import ProjectIndex
@@ -34,7 +34,7 @@ def test_record_audit_event_creates_user_and_first_hash_chain_entry(tmp_path: Pa
         assert row[0] == "annotator-1"
         assert row[1] is None
         assert row[2] == "commit-1"
-        assert json.loads(row[4]) == {"object_count": 2}
+        assert orjson.loads(row[4]) == {"object_count": 2}
         assert row[5] is None
         assert len(row[6]) == hashlib.sha256().digest_size * 2
         assert index._get_connection().execute(

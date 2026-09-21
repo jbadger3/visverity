@@ -1,10 +1,10 @@
 from __future__ import annotations
 
-import json
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+import orjson
 from PySide6.QtGui import QPixmap
 
 from visverity.projects.project import Project
@@ -84,7 +84,7 @@ class AnnotationIOController:
                     stripped = line.strip()
                     if not stripped:
                         continue
-                    entry = json.loads(stripped)
+                    entry = orjson.loads(stripped)
                     if isinstance(entry, dict):
                         annotations.append(entry)
         except Exception as exc:
@@ -101,7 +101,7 @@ class AnnotationIOController:
             annotation_path.parent.mkdir(parents=True, exist_ok=True)
             with open(annotation_path, "w", encoding="utf-8") as handle:
                 for annotation in annotations:
-                    handle.write(json.dumps(annotation))
+                    handle.write(orjson.dumps(annotation).decode("utf-8"))
                     handle.write("\n")
         except OSError as exc:
             return SaveResult(

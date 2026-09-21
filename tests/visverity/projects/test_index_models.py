@@ -1,9 +1,9 @@
 from __future__ import annotations
 
-import json
 import sqlite3
 from collections.abc import Iterator
 
+import orjson
 import pytest
 
 from visverity.projects.index_models import (
@@ -48,7 +48,7 @@ def test_media_record_round_trips_all_fields_through_json() -> None:
         updated_at="2026-09-18T10:00:00+00:00",
     )
 
-    payload = json.loads(json.dumps(record.to_dict()))
+    payload = orjson.loads(orjson.dumps(record.to_dict()))
 
     assert MediaRecord.from_dict(None, payload) == record
     assert MediaRecord.from_dict(99, payload).id == 99
@@ -93,7 +93,7 @@ def test_media_record_from_row_accepts_null() -> None:
 def test_class_record_round_trips_through_json() -> None:
     record = ClassRecord(12, "vehicle", "#ff0000", 2)
 
-    payload = json.loads(json.dumps(record.to_dict()))
+    payload = orjson.loads(orjson.dumps(record.to_dict()))
 
     assert ClassRecord.from_dict(None, payload) == record
     assert ClassRecord.from_dict(99, payload).id == 99
@@ -225,7 +225,7 @@ def test_jsonl_payload_can_contain_each_index_model() -> None:
         ClassRecord(1, "car", None, 0),
     ]
 
-    jsonl = "\n".join(json.dumps(record.to_dict()) for record in records)
+    jsonl = "\n".join(orjson.dumps(record.to_dict()).decode("utf-8") for record in records)
 
-    assert [json.loads(line)["id"] for line in jsonl.splitlines()[:1]] == [1]
-    assert json.loads(jsonl.splitlines()[1])["name"] == "car"
+    assert [orjson.loads(line)["id"] for line in jsonl.splitlines()[:1]] == [1]
+    assert orjson.loads(jsonl.splitlines()[1])["name"] == "car"

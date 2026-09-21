@@ -241,3 +241,22 @@ def test_open_project_path_rejects_non_project_folder(monkeypatch) -> None:
 
     assert len(warnings) == 1
     assert warnings[0][0] == "Open Project"
+
+
+def test_create_initial_oxen_commit_stages_oxenignore_and_metadata_dir() -> None:
+    services, _window, _app_state, _media_controller, _annotations_controller, _trace = _build_services()
+    controller = ProjectController(services)
+    project_path = Path("/tmp/demo.slproj")
+    project = SimpleNamespace(
+        path=project_path,
+        oxenignore_path=project_path / ".oxenignore",
+        metadata_dir=project_path / "metadata",
+    )
+
+    controller._create_initial_oxen_commit(project)
+
+    oxen_manager = services.oxen_manager
+    assert oxen_manager.init_calls == [project_path]
+    assert oxen_manager.add_calls == [project.oxenignore_path, project.metadata_dir]
+    assert oxen_manager.commit_calls == ["Initial project commit."]
+

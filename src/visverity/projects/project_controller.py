@@ -150,6 +150,7 @@ class ProjectController(QObject):
             self._create_initial_oxen_commit(project)
             oxen_manager.add(project.media_dir)
             oxen_manager.add(project.annotations_dir)
+            oxen_manager.add(project.metadata_dir)
 
         self.set_active_project(project)
         recent_projects.add_project(project.path)
@@ -211,6 +212,7 @@ class ProjectController(QObject):
         oxen_manager = self._services.oxen_manager
         oxen_manager.init(project.path)
         oxen_manager.add(project.oxenignore_path)
+        oxen_manager.add(project.metadata_dir)
         oxen_manager.commit("Initial project commit.")
 
     def close_active_project(self) -> None:
@@ -272,3 +274,4 @@ class ProjectController(QObject):
         finally:
             if index is not None:
                 index.close()
+
