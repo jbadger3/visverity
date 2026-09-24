@@ -12,6 +12,7 @@ from visverity.dataset import (
 )
 from visverity.dataset.project_workspace_dataset_provider import ProjectWorkspaceDatasetProvider
 from visverity.dataset.project_workspace_dataset_writer import ProjectWorkspaceDatasetWriter
+from visverity.projects.index_models import MediaRecord
 from visverity.projects.project_controller import ProjectController
 from visverity.state.app_state import AppState
 
@@ -95,6 +96,10 @@ class _FakeServices:
             clear_annotation_render_cache=self._clear_annotation_cache,
         )
         self.undo_manager = _FakeUndoManager(self.trace)
+        self.oxen_manager = SimpleNamespace(
+            open=lambda path: None,
+            close=lambda: None,
+        )
 
     def _clear_annotation_cache(self) -> None:
         self.trace.cache_clears += 1
@@ -126,7 +131,7 @@ def test_open_project_activates_project_provider_writer_and_resets_selection_sta
 
     state.selection.selected_image_path = Path("/tmp/old.png")
     state.project.selected_annotation_path = Path("/tmp/old.json")
-    state.project.selected_image_info = {"media_id": 9}
+    state.project.selected_image_info = MediaRecord(id=9, rel_path=None, width=None, height=None, media_type="image")
     state.project.selected_image_annotations = [{"id": 9}]
     state.selection.selected_annotation_key = "id:9"
     state.project.annotation_visibility = {"id:9": True}
@@ -162,7 +167,7 @@ def test_close_project_restores_empty_provider_writer_and_clears_selected_media_
 
     state.selection.selected_image_path = Path("/tmp/frame.png")
     state.project.selected_annotation_path = Path("/tmp/frame.png.json")
-    state.project.selected_image_info = {"media_id": 42}
+    state.project.selected_image_info = MediaRecord(id=42, rel_path=None, width=None, height=None, media_type="image")
     state.project.selected_image_annotations = [{"id": 1}]
     state.selection.selected_annotation_key = "id:1"
     state.project.annotation_visibility = {"id:1": True}

@@ -201,8 +201,8 @@ def test_load_annotations_snapshot_returns_expected_payload(tmp_path: Path) -> N
     assert snapshot.annotation_path == project.annotations_dir / "annotated.png.jsonl"
     assert snapshot.annotations == ({"id": 7, "category_id": 9},)
     assert snapshot.image_info is not None
-    assert snapshot.image_info["media_id"] == media_id
-    assert snapshot.image_info["status"] == "done"
+    assert snapshot.image_info.id == media_id
+    assert snapshot.image_info.annotation_status == "done"
     assert snapshot.source_revision is not None
 
 

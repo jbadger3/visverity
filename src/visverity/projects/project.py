@@ -16,6 +16,28 @@ from visverity.projects.project_index import ProjectIndex
 import sqlite3, shutil
 from visverity.projects.project_index import MediaRecord
 
+
+@dataclass(slots=True)
+class AnnotationLoadResult:
+    annotation_path: Path
+    annotations: list[dict[str, Any]] = field(default_factory=list)
+    error: str | None = None
+
+    @property
+    def ok(self) -> bool:
+        return self.error is None
+
+
+@dataclass(slots=True)
+class SaveResult:
+    annotation_path: Path
+    error: str | None = None
+
+    @property
+    def ok(self) -> bool:
+        return self.error is None
+
+
 @dataclass
 class Project:
     """Represents a VisVerity project folder.
@@ -232,6 +254,45 @@ class Project:
         """Return the legacy flat annotation path for an image filename."""
         return self.annotations_dir / f"{Path(image_name).name}.jsonl"
 
+    def load_annotations_for_image(self, image_path: Path) -> AnnotationLoadResult:
+        """Load the JSONL annotation payload for a given image path."""
+        annotation_path = self.annotation_path_for_image(image_path)
+        if not annotation_path.exists():
+            return AnnotationLoadResult(annotation_path=annotation_path, annotations=[])
+
+        try:
+            annotations: list[dict[str, Any]] = []
+            with open(annotation_path, "r", encoding="utf-8") as handle:
+                for line in handle:
+                    stripped = line.strip()
+                    if not stripped:
+                        continue
+                    entry = orjson.loads(stripped)
+                    if isinstance(entry, dict):
+                        annotations.append(entry)
+        except Exception as exc:
+            return AnnotationLoadResult(
+                annotation_path=annotation_path,
+                annotations=[],
+                error=f"Unable to load annotations: {annotation_path} ({exc})",
+            )
+
+        return AnnotationLoadResult(annotation_path=annotation_path, annotations=annotations)
+
+    def save_annotations(self, annotation_path: Path, annotations: list[dict[str, Any]]) -> SaveResult:
+        """Write the JSONL annotation payload for a given annotation path."""
+        try:
+            annotation_path.parent.mkdir(parents=True, exist_ok=True)
+            with open(annotation_path, "w", encoding="utf-8") as handle:
+                for annotation in annotations:
+                    handle.write(orjson.dumps(annotation).decode("utf-8"))
+                    handle.write("\n")
+        except OSError as exc:
+            return SaveResult(
+                annotation_path=annotation_path,
+                error=f"Unable to save annotations: {annotation_path} ({exc})",
+            )
+        return SaveResult(annotation_path=annotation_path)
 
     def list_annotations(self) -> list[Path]:
         """List all annotation JSONL files in the project.

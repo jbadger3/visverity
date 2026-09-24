@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
 
-from visverity.annotation.annotation_io_controller import ImageLoadResult
+from visverity.annotation.image_loader import ImageLoadResult
 from visverity.dataset.domain import (
     DatasetAnnotationsSnapshot,
     DatasetMediaItem,

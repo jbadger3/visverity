@@ -6,7 +6,7 @@ from typing import Any, Generator
 
 from PySide6.QtCore import QObject, Signal
 
-from visverity.annotation.annotation_io_controller import ImageLoadResult
+from visverity.annotation.image_loader import ImageLoadResult
 from visverity.dataset.domain import DatasetAnnotationsSnapshot, DatasetMediaItem, DatasetSlice
 from visverity.dataset.empty_workspace_dataset_writer import EmptyWorkspaceDatasetWriter
 from visverity.dataset.project_workspace_dataset_provider import ProjectWorkspaceDatasetProvider

@@ -1,8 +1,9 @@
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 
-from visverity.annotation.annotation_io_controller import AnnotationIOController, ImageLoadResult
+from visverity.annotation.image_loader import ImageLoadResult, load_image
 from visverity.dataset.domain import (
     DatasetAnnotationsSnapshot,
     DatasetMediaItem,
@@ -20,10 +21,8 @@ class ProjectWorkspaceDatasetProvider:
         self,
         *,
         project: Project,
-        annotation_io: AnnotationIOController | None = None,
     ) -> None:
         self._project = project
-        self._annotation_io = annotation_io or AnnotationIOController()
 
     def get_media_page(
         self,
@@ -161,15 +160,11 @@ class ProjectWorkspaceDatasetProvider:
             raise ValueError(f"Unknown media_id: {media_id}")
 
         media_path = self._resolve_media_path(record)
-        annotation_result = self._annotation_io.load_annotations_for_image(self._project, media_path)
-        image_info_result = self._annotation_io.load_image_info_for_image(self._project, media_path)
+        annotation_result = self._project.load_annotations_for_image(media_path)
 
-        image_info = image_info_result.payload if image_info_result.ok else None
-        if image_info is not None and annotation_state is not None:
-            image_info = {
-                **image_info,
-                "status": annotation_state.annotation_status,
-            }
+        image_info = record
+        if annotation_state is not None and annotation_state.annotation_status != record.annotation_status:
+            image_info = replace(record, annotation_status=annotation_state.annotation_status)
 
         source_revision = None
         if annotation_result.annotation_path.exists():
@@ -198,7 +193,7 @@ class ProjectWorkspaceDatasetProvider:
         elif media_path is not None:
             target_path = Path(media_path)
 
-        return self._annotation_io.load_image(target_path)
+        return load_image(target_path)
 
     def _list_media_page(
         self,

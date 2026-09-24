@@ -11,6 +11,7 @@ from visverity.dataset.domain import (
     DatasetSlice,
     DatasetSliceKind,
 )
+from visverity.projects.index_models import MediaRecord
 
 
 def test_dataset_media_item_uses_path_name_as_default_display_name() -> None:
@@ -48,7 +49,7 @@ def test_dataset_media_item_value_equality() -> None:
 
 
 def test_annotations_snapshot_copies_mutable_inputs() -> None:
-    image_info = {"media_id": 99, "width": 1280}
+    image_info = MediaRecord(id=99, rel_path=None, width=1280, height=None, media_type="image")
     annotations = [{"id": 1, "category_id": 2}]
 
     snapshot = DatasetAnnotationsSnapshot(
@@ -60,10 +61,9 @@ def test_annotations_snapshot_copies_mutable_inputs() -> None:
         source_revision="rev-1",
     )
 
-    image_info["width"] = 0
     annotations[0]["category_id"] = -1
 
-    assert snapshot.image_info == {"media_id": 99, "width": 1280}
+    assert snapshot.image_info == MediaRecord(id=99, rel_path=None, width=1280, height=None, media_type="image")
     assert snapshot.annotations == ({"id": 1, "category_id": 2},)
 
 

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from visverity.annotation.annotation_io_controller import ImageLoadResult
+from visverity.annotation.image_loader import ImageLoadResult
 from visverity.dataset.domain import DatasetAnnotationsSnapshot, DatasetMediaItem, DatasetSlice
 
 

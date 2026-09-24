@@ -5,6 +5,8 @@ from enum import Enum
 from pathlib import Path
 from typing import Any, Iterable
 
+from visverity.projects.index_models import MediaRecord
+
 
 class DatasetSliceKind(str, Enum):
     """Kinds of slice filters that can be applied to the workspace dataset."""
@@ -79,7 +81,7 @@ class DatasetAnnotationsSnapshot:
     media_id: int
     media_path: Path
     annotation_path: Path | None = None
-    image_info: dict[str, Any] | None = None
+    image_info: MediaRecord | None = None
     annotations: tuple[dict[str, Any], ...] = field(default_factory=tuple)
     source_revision: str | None = None
 
@@ -89,9 +91,6 @@ class DatasetAnnotationsSnapshot:
         annotation_path = self.annotation_path
         if annotation_path is not None:
             object.__setattr__(self, "annotation_path", Path(annotation_path))
-
-        if self.image_info is not None:
-            object.__setattr__(self, "image_info", dict(self.image_info))
 
         object.__setattr__(
             self,

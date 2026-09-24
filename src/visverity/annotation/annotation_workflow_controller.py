@@ -237,8 +237,8 @@ class AnnotationWorkflowController:
             "iscrowd": 0,
         }
 
-        selected_image_info = self._app_state.project.selected_image_info or {}
-        image_id = selected_image_info.get("media_id")
+        selected_image_info = self._app_state.project.selected_image_info
+        image_id = selected_image_info.id if selected_image_info is not None else None
         if isinstance(image_id, int):
             bbox_annotation["image_id"] = image_id
 
@@ -305,8 +305,8 @@ class AnnotationWorkflowController:
             "iscrowd": 0,
         }
 
-        selected_image_info = self._app_state.project.selected_image_info or {}
-        image_id = selected_image_info.get("media_id")
+        selected_image_info = self._app_state.project.selected_image_info
+        image_id = selected_image_info.id if selected_image_info is not None else None
         if isinstance(image_id, int):
             polygon_annotation["image_id"] = image_id
 
@@ -340,11 +340,8 @@ class AnnotationWorkflowController:
         return False
 
     def _selected_media_id_for_writes(self) -> int | None:
-        selected_image_info = self._app_state.project.selected_image_info or {}
-        media_id = selected_image_info.get("media_id")
-        if isinstance(media_id, int):
-            return media_id
-        return None
+        selected_image_info = self._app_state.project.selected_image_info
+        return selected_image_info.id if selected_image_info is not None else None
 
     def _persist_annotations_replace(self, *, reason: str) -> bool:
         annotations = self._app_state.project.selected_image_annotations
@@ -749,8 +746,8 @@ class AnnotationWorkflowController:
                 float(bbox[3]),
             ]
 
-        selected_image_info = self._app_state.project.selected_image_info or {}
-        image_id = selected_image_info.get("media_id")
+        selected_image_info = self._app_state.project.selected_image_info
+        image_id = selected_image_info.id if selected_image_info is not None else None
         if isinstance(image_id, int):
             new_annotation["image_id"] = image_id
 
@@ -1137,11 +1134,7 @@ class AnnotationWorkflowController:
             dict(annotation)
             for annotation in snapshot.annotations
         ]
-        self._app_state.project.selected_image_info = (
-            dict(snapshot.image_info)
-            if snapshot.image_info is not None
-            else None
-        )
+        self._app_state.project.selected_image_info = snapshot.image_info
 
     def change_selected_annotation_class(self) -> None:
         selected_key = self._app_state.selection.selected_annotation_key
@@ -1287,8 +1280,8 @@ class AnnotationWorkflowController:
         old_selected_key = self._app_state.selection.selected_annotation_key
         new_annotations = list(old_annotations)
 
-        selected_image_info = self._app_state.project.selected_image_info or {}
-        image_id = selected_image_info.get("media_id")
+        selected_image_info = self._app_state.project.selected_image_info
+        image_id = selected_image_info.id if selected_image_info is not None else None
 
         last_added_annotation: dict[str, Any] | None = None
         next_id = next_annotation_id(annotations)
