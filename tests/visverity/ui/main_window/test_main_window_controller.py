@@ -67,6 +67,12 @@ class _FakeRuntimeServices:
             populate_open_recent_menu=lambda _menu: None,
             close_active_project=lambda: None,
         )
+        self.oxen_manager = SimpleNamespace(
+            oxenSnapshotChanged=_FakeSignal(),
+            refresh_oxen_snapshot=lambda: None,
+            add=lambda *_args, **_kwargs: None,
+            commit=lambda *_args, **_kwargs: None,
+        )
         self.settings_controller = SimpleNamespace(
             wire_display_settings_bindings=lambda _app_state: None,
             save_window_settings=lambda *_args, **_kwargs: None,
@@ -130,7 +136,7 @@ def test_bind_and_wire_binds_media_list_to_app_state_workspace_dataset_view(monk
 
     controller.bind_and_wire(services)
 
-    assert controller.ui.mediaListViewController._workspace_dataset_view is app_state.workspace_dataset_view
+    assert controller.ui.mediaDockWidget.media_list_view._workspace_dataset_view is app_state.workspace_dataset_view
 
 
 def test_bind_and_wire_is_idempotent(monkeypatch) -> None:
@@ -242,7 +248,7 @@ def test_on_delete_selected_image_pushes_undoable_command_and_refreshes(monkeypa
     app_state.project.selected_image_annotations = [{"id": 1}]
 
     remove_calls: list[str] = []
-    controller.ui.mediaListViewController.remove_image_path = lambda value: remove_calls.append(value) or True
+    controller.ui.mediaDockWidget.media_list_view.remove_image_path = lambda value: remove_calls.append(value) or True
 
     captured: dict[str, object] = {}
 

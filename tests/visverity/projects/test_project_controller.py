@@ -155,9 +155,13 @@ def _build_services() -> tuple[Any, _FakeWindow, AppState, Any, Any, Any]:
         init_calls=[],
         add_calls=[],
         commit_calls=[],
+        open_calls=[],
+        close_calls=[],
         init=lambda path: oxen_manager.init_calls.append(path),
         add=lambda path: oxen_manager.add_calls.append(path),
         commit=lambda message: oxen_manager.commit_calls.append(message),
+        open=lambda path: oxen_manager.open_calls.append(path),
+        close=lambda: oxen_manager.close_calls.append(True),
     )
     services = SimpleNamespace(
         window=window,

@@ -47,6 +47,17 @@ class OxenManager(QObject):
         except Exception as e:
             raise OxenInitializationError(str(path), str(e))
 
+    def open(self, path: Path) -> None:
+        """Attach to an already-initialized Oxen repository without re-initializing it."""
+        try:
+            self._repo = Repo(str(path))
+        except Exception as e:
+            raise OxenInitializationError(str(path), str(e))
+
+    def close(self) -> None:
+        """Detach the currently open Oxen repository."""
+        self._repo = None
+
     def oxen_configured(self) -> bool:
         """Checks the status of Oxen configuration. Returns True if both the user and auth are configured."""
         return oxen.is_configured()

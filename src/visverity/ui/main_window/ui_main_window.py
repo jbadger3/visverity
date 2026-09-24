@@ -20,17 +20,19 @@ from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDockWidget,
     QGroupBox, QHBoxLayout, QHeaderView, QLabel,
     QLineEdit, QMainWindow, QMenu, QMenuBar,
     QPushButton, QRadioButton, QSizePolicy, QSlider,
-    QSpacerItem, QStatusBar, QToolButton, QVBoxLayout,
-    QWidget)
+    QSpacerItem, QStatusBar, QTabWidget, QToolButton,
+    QVBoxLayout, QWidget)
 
+from visverity.oxen.oxen_controller import OxenController
 from visverity.ui.main_window.annotation_view.annotation_view import AnnotationView
 from visverity.ui.main_window.annotations_dock_controller import AnnotationsDockController
+from visverity.ui.main_window.media_dock_controller import MediaDockController
 from visverity.ui.main_window.sam_dock_controller import SamDockController
 from visverity.ui.main_window.sam_tableview_controller import SamTableViewController
 from visverity.ui.main_window.toolbar_controller import ToolbarController
 from visverity.ui.main_window.view_controllers.annotation_tableview_controller import AnnotationTableViewController
 from visverity.ui.main_window.view_controllers.classes_tableview_controller import ClassesTableViewController
-from visverity.ui.main_window.view_controllers.media_listview_controller import MediaListViewController
+from visverity.ui.main_window.view_controllers.media_view_widget_controller import MediaViewWidgetController
 
 class Ui_MainWindow(object):
     def setupUi(self, MainWindow):
@@ -332,25 +334,24 @@ class Ui_MainWindow(object):
 
         self.classesDockWidget.setWidget(self.dockWidgetContents_2)
         MainWindow.addDockWidget(Qt.DockWidgetArea.LeftDockWidgetArea, self.classesDockWidget)
-        self.mediaDockWidget = QDockWidget(MainWindow)
+        self.mediaDockWidget = MediaDockController(MainWindow)
         self.mediaDockWidget.setObjectName(u"mediaDockWidget")
         self.dockWidgetContents_3 = QWidget()
         self.dockWidgetContents_3.setObjectName(u"dockWidgetContents_3")
         self.verticalLayout_8 = QVBoxLayout(self.dockWidgetContents_3)
         self.verticalLayout_8.setObjectName(u"verticalLayout_8")
-        self.mediaGroupBox = QGroupBox(self.dockWidgetContents_3)
-        self.mediaGroupBox.setObjectName(u"mediaGroupBox")
-        self.mediaGroupBox.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.verticalLayout_3 = QVBoxLayout(self.mediaGroupBox)
-        self.verticalLayout_3.setObjectName(u"verticalLayout_3")
-        self.mediaListViewController = MediaListViewController(self.mediaGroupBox)
-        self.mediaListViewController.setObjectName(u"mediaListViewController")
-        self.mediaListViewController.setAlternatingRowColors(True)
+        self.mediaTabWidget = QTabWidget(self.dockWidgetContents_3)
+        self.mediaTabWidget.setObjectName(u"mediaTabWidget")
+        self.mediaTabWidget.setTabsClosable(False)
+        self.mediaTabWidget.setMovable(False)
+        self.mediaViewWidgetController = MediaViewWidgetController()
+        self.mediaViewWidgetController.setObjectName(u"mediaViewWidgetController")
+        self.mediaTabWidget.addTab(self.mediaViewWidgetController, "")
+        self.oxenController = OxenController()
+        self.oxenController.setObjectName(u"oxenController")
+        self.mediaTabWidget.addTab(self.oxenController, "")
 
-        self.verticalLayout_3.addWidget(self.mediaListViewController)
-
-
-        self.verticalLayout_8.addWidget(self.mediaGroupBox)
+        self.verticalLayout_8.addWidget(self.mediaTabWidget)
 
         self.mediaDockWidget.setWidget(self.dockWidgetContents_3)
         MainWindow.addDockWidget(Qt.DockWidgetArea.LeftDockWidgetArea, self.mediaDockWidget)
@@ -636,7 +637,8 @@ class Ui_MainWindow(object):
         self.addClassButton.setText(QCoreApplication.translate("MainWindow", u"+", None))
         self.removeClassButton.setText(QCoreApplication.translate("MainWindow", u"-", None))
         self.mediaDockWidget.setWindowTitle(QCoreApplication.translate("MainWindow", u"Media", None))
-        self.mediaGroupBox.setTitle("")
+        self.mediaTabWidget.setTabText(self.mediaTabWidget.indexOf(self.mediaViewWidgetController), QCoreApplication.translate("MainWindow", u"Files", None))
+        self.mediaTabWidget.setTabText(self.mediaTabWidget.indexOf(self.oxenController), QCoreApplication.translate("MainWindow", u"Oxen", None))
         self.samDockController.setWindowTitle(QCoreApplication.translate("MainWindow", u"SAM", None))
         self.samGroupBox.setTitle("")
         self.samModelLabel.setText(QCoreApplication.translate("MainWindow", u"Model:", None))

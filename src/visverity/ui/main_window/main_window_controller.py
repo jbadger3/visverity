@@ -15,7 +15,7 @@ from visverity.importers.import_wizard import ImportWizard
 from visverity.projects.project import Project
 from visverity.state.app_state import AppState
 from visverity.services.undo.undo_commands import DeleteProjectImageCommand
-from visverity.ui.main_window.main_window import Ui_MainWindow
+from visverity.ui.main_window.ui_main_window import Ui_MainWindow
 from visverity.ui.main_window.annotation_view.annotation_view_keyfilter import AnnotationViewKeyFilter
 from visverity.ui.main_window.sam_dock_controller import SamDockController
 from visverity.ui.main_window.sam_tableview_controller import SamTableViewController
@@ -57,8 +57,8 @@ class MainWindowController(QMainWindow):
             class_tableview_controller=self.ui.classesTableViewController,
         )
         self._annotation_view_controller = AnnotationViewController(self.ui.annotationView)
-        self.ui.mediaListViewController.deleteSelectedImage.connect(self.on_deleteSelectedImage)
-        self.ui.mediaListViewController.selectedImageChanged.connect(lambda path: setattr(self._app_state.selection, 'selected_image_path', path))
+        self.ui.mediaDockWidget.media_list_view.deleteSelectedImage.connect(self.on_deleteSelectedImage)
+        self.ui.mediaDockWidget.media_list_view.selectedImageChanged.connect(lambda path: setattr(self._app_state.selection, 'selected_image_path', path))
 
     @property
     def toolbar_controller(self) -> ToolbarController:
@@ -294,7 +294,8 @@ class MainWindowController(QMainWindow):
 
     def bind_and_wire(self, services: AppServices) -> None:
         self._services = services
-        self.ui.mediaListViewController.set_workspace_dataset_view(self._app_state.workspace_dataset_view)
+        self.ui.mediaDockWidget.bind_and_wire(services=services, app_state=self._app_state)
+        self.ui.mediaDockWidget.media_list_view.set_workspace_dataset_view(self._app_state.workspace_dataset_view)
         self._class_controller.set_services(services)
         self._import_wizard = ImportWizard(
             window=self,
@@ -427,8 +428,8 @@ class MainWindowController(QMainWindow):
         else:
             self.class_controller.set_classes_in_state([])
             self.annotations_tableview_controller.clear()
-            self.ui.mediaListViewController.clear()
-        self.ui.mediaListViewController.set_project(project)
+            self.ui.mediaDockWidget.media_list_view.clear()
+        self.ui.mediaDockWidget.media_list_view.set_project(project)
 
     def on_overlay_annotation_clicked(
         self,
@@ -568,7 +569,7 @@ class MainWindowController(QMainWindow):
             12000,
         )
 
-        self.ui.mediaListViewController.set_project(project)
+        self.ui.mediaDockWidget.media_list_view.set_project(project)
         self._require_services().annotation_sync.refresh_annotation_visibility()
     
     def _handle_coco_import_payload(self, payload: dict[str, Any]) -> None:
@@ -601,7 +602,7 @@ class MainWindowController(QMainWindow):
             12000,
         )
 
-        self.ui.mediaListViewController.set_project(project)
+        self.ui.mediaDockWidget.media_list_view.set_project(project)
         self._require_services().annotation_sync.refresh_annotation_visibility()
 
     def on_deleteSelectedImage(self, path: str) -> None:
@@ -619,7 +620,7 @@ class MainWindowController(QMainWindow):
 
         def _refresh_after_delete(phase: str) -> None:
             if phase == "redo":
-                changed_selection = self.ui.mediaListViewController.remove_image_path(path)
+                changed_selection = self.ui.mediaDockWidget.media_list_view.remove_image_path(path)
                 selected_image_path = self._app_state.selection.selected_image_path
                 if (
                     not changed_selection
@@ -634,7 +635,7 @@ class MainWindowController(QMainWindow):
                     self._app_state.project.selected_image_annotations = []
                 return
 
-            self.ui.mediaListViewController.restore_image_path(path)
+            self.ui.mediaDockWidget.media_list_view.restore_image_path(path)
 
         command = DeleteProjectImageCommand(
             project=project,

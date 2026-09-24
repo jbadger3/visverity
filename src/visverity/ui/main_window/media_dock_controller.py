@@ -1,0 +1,86 @@
+from __future__ import annotations
+
+from typing import Any
+
+from PySide6.QtWidgets import QDockWidget, QTabWidget, QWidget
+
+from visverity.oxen.oxen_controller import OxenController
+from visverity.services.app_services import AppServices
+from visverity.state.app_state import AppState
+from visverity.ui.main_window.view_controllers.media_view_widget_controller import MediaViewWidgetController
+
+FILES_TAB_INDEX = 0
+OXEN_TAB_INDEX = 1
+
+
+class MediaDockController(QDockWidget):
+    """Context-switching media dock: toggles between Files and Oxen tabs."""
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._ui_wired = False
+        self._services: AppServices | None = None
+        self._app_state: AppState | None = None
+        # In-memory scaffolding for per-tab UI state preservation across switches.
+        self._tab_view_states: dict[int, dict[str, Any]] = {}
+        self._current_tab_index: int | None = None
+
+    def bind_and_wire(self, services: AppServices, app_state: AppState) -> None:
+        self._services = services
+        self._app_state = app_state
+        self._wire_ui()
+        self._oxen_controller.bind_and_wire(services=services, app_state=app_state)
+
+    def _wire_ui(self) -> None:
+        if self._ui_wired:
+            return
+        tab_widget = self.findChild(QTabWidget, "mediaTabWidget")
+        if tab_widget is None:
+            raise RuntimeError("mediaTabWidget not found in UI")
+        self._tab_widget = tab_widget
+        tab_widget.setTabsClosable(False)
+        tab_widget.setMovable(False)
+
+        media_view_widget_controller = self.findChild(MediaViewWidgetController, "mediaViewWidgetController")
+        if media_view_widget_controller is None:
+            raise RuntimeError("mediaViewWidgetController not found in UI")
+        self._media_view_widget_controller = media_view_widget_controller
+
+        oxen_controller = self.findChild(OxenController, "oxenController")
+        if oxen_controller is None:
+            raise RuntimeError("oxenController not found in UI")
+        self._oxen_controller = oxen_controller
+
+        tab_widget.currentChanged.connect(self._on_current_tab_changed)
+        self._current_tab_index = tab_widget.currentIndex()
+        self._ui_wired = True
+
+    def _on_current_tab_changed(self, index: int) -> None:
+        previous_index = self._current_tab_index
+        if previous_index is not None and previous_index != index:
+            self._tab_view_states[previous_index] = self._page_for_tab(previous_index).capture_view_state()
+
+        page = self._page_for_tab(index)
+        page.restore_view_state(self._tab_view_states.get(index, {}))
+        self._current_tab_index = index
+
+    def _page_for_tab(self, index: int) -> MediaViewWidgetController | OxenController:
+        if index == OXEN_TAB_INDEX:
+            return self._oxen_controller
+        return self._media_view_widget_controller
+
+    @property
+    def media_list_view(self):
+        self._wire_ui()
+        return self._media_view_widget_controller.media_list_view
+
+    @property
+    def media_view_widget_controller(self) -> MediaViewWidgetController:
+        self._wire_ui()
+        return self._media_view_widget_controller
+
+    @property
+    def oxen_controller(self) -> OxenController:
+        self._wire_ui()
+        return self._oxen_controller
+

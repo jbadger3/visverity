@@ -370,7 +370,7 @@ QAbstractItemView:focus {
     </layout>
    </widget>
   </widget>
-  <widget class="QDockWidget" name="mediaDockWidget">
+  <widget class="MediaDockController" name="mediaDockWidget">
    <property name="windowTitle">
     <string>Media</string>
    </property>
@@ -380,22 +380,23 @@ QAbstractItemView:focus {
    <widget class="QWidget" name="dockWidgetContents_3">
     <layout class="QVBoxLayout" name="verticalLayout_8">
      <item>
-      <widget class="QGroupBox" name="mediaGroupBox">
-       <property name="title">
-        <string/>
+      <widget class="QTabWidget" name="mediaTabWidget">
+       <property name="tabsClosable">
+        <bool>false</bool>
        </property>
-       <property name="alignment">
-        <set>Qt::AlignmentFlag::AlignCenter</set>
+       <property name="movable">
+        <bool>false</bool>
        </property>
-       <layout class="QVBoxLayout" name="verticalLayout_3">
-        <item>
-         <widget class="MediaListViewController" name="mediaListViewController">
-          <property name="alternatingRowColors">
-           <bool>true</bool>
-          </property>
-         </widget>
-        </item>
-       </layout>
+       <widget class="MediaViewWidgetController" name="mediaViewWidgetController">
+        <attribute name="title">
+         <string>Files</string>
+        </attribute>
+       </widget>
+       <widget class="OxenController" name="oxenController">
+        <attribute name="title">
+         <string>Oxen</string>
+        </attribute>
+       </widget>
       </widget>
      </item>
     </layout>
@@ -879,11 +880,6 @@ QAbstractItemView:focus {
    <header>visverity.ui.main_window.view_controllers.classes_tableview_controller</header>
   </customwidget>
   <customwidget>
-   <class>MediaListViewController</class>
-   <extends>QListView</extends>
-   <header>visverity.ui.main_window.view_controllers.media_listview_controller</header>
-  </customwidget>
-  <customwidget>
    <class>AnnotationTableViewController</class>
    <extends>QTableView</extends>
    <header>visverity.ui.main_window.view_controllers.annotation_tableview_controller</header>
@@ -909,6 +905,22 @@ QAbstractItemView:focus {
    <extends>QDockWidget</extends>
    <header>visverity.ui.main_window.annotations_dock_controller</header>
    <container>1</container>
+  </customwidget>
+  <customwidget>
+   <class>MediaDockController</class>
+   <extends>QDockWidget</extends>
+   <header>visverity.ui.main_window.media_dock_controller</header>
+   <container>1</container>
+  </customwidget>
+  <customwidget>
+   <class>MediaViewWidgetController</class>
+   <extends>QWidget</extends>
+   <header>visverity.ui.main_window.view_controllers.media_view_widget_controller</header>
+  </customwidget>
+  <customwidget>
+   <class>OxenController</class>
+   <extends>QWidget</extends>
+   <header>visverity.oxen.oxen_controller</header>
   </customwidget>
  </customwidgets>
  <resources/>

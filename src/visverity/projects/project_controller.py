@@ -42,6 +42,7 @@ class ProjectController(QObject):
                 project=project,
             )
         )
+        services.oxen_manager.open(project.path)
         app_state.project.current_project = project
         app_state.selection.selected_image_path = None
         app_state.project.selected_annotation_path = None
@@ -228,6 +229,7 @@ class ProjectController(QObject):
         closed_project_path = project.path
         app_state.workspace_dataset_view.set_provider(EmptyWorkspaceDatasetProvider())
         app_state.workspace_dataset_view.set_writer(EmptyWorkspaceDatasetWriter())
+        services.oxen_manager.close()
         app_state.project.current_project = None
 
         # Clearing selection drives image/sam cleanup through state signal orchestration.
