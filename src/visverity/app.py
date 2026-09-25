@@ -3,11 +3,11 @@ from __future__ import annotations
 import faulthandler
 import sys
 
-from PySide6.QtWidgets import (
-    QApplication,
-)
+import qdarktheme
+from PySide6.QtGui import QPalette
+from PySide6.QtWidgets import QApplication
 
-from PySide6.QtCore import QCoreApplication
+from PySide6.QtCore import QCoreApplication, Qt
 
 from visverity.services.app_services import AppServices
 from visverity.extensions import (
@@ -38,12 +38,24 @@ def _debug_trace(message: str) -> None:
     print(f"[TRACE app {_DEBUG_TRACE_COUNTER:05d}] {message}", flush=True)
 
 
+def _system_theme(app: QApplication) -> str:
+    color_scheme = app.styleHints().colorScheme()
+    if color_scheme == Qt.ColorScheme.Dark:
+        return "dark"
+    if color_scheme == Qt.ColorScheme.Light:
+        return "light"
+
+    window_color = app.palette().color(QPalette.ColorRole.Window)
+    return "dark" if window_color.lightnessF() < 0.5 else "light"
+
+
 def setup_app() -> QCoreApplication:
     sys.argv = configure_from_argv(sys.argv)
 
     app = QApplication(sys.argv)
-
-    app.setStyle("Fusion") #enable automatic support for dark mode
+    theme = _system_theme(app)
+    app.setStyleSheet(qdarktheme.load_stylesheet(theme))
+    app.setPalette(qdarktheme.load_palette(theme))
 
     if is_debug_trace_enabled():
         faulthandler.enable(all_threads=True)

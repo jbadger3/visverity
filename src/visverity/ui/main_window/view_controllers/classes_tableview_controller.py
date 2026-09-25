@@ -1,10 +1,17 @@
 from __future__ import annotations
 
 from typing import Any, Callable
-
+from PySide6.QtCore import QPersistentModelIndex
 from PySide6.QtCore import QItemSelectionModel, QModelIndex, Qt, Signal
-from PySide6.QtGui import QColor, QStandardItem, QStandardItemModel
-from PySide6.QtWidgets import QAbstractItemView, QColorDialog, QHeaderView, QTableView, QWidget
+from PySide6.QtGui import QColor, QPainter, QStandardItem, QStandardItemModel
+from PySide6.QtWidgets import (
+    QAbstractItemView,
+    QColorDialog,
+    QHeaderView,
+    QStyledItemDelegate,
+    QTableView,
+    QWidget,
+)
 
 from visverity.annotation.shared.class_colors import default_class_color, normalize_class_color
 from visverity.annotation.shared.class_helpers import class_id_value, class_label
@@ -15,6 +22,19 @@ class ClassesTableModel(QStandardItemModel):
     def __init__(self, parent: Any = None) -> None:
         super().__init__(0, 4, parent)
         self.setHorizontalHeaderLabels(["Visibility", "ID", "Name", "Color"])
+
+
+class _ClassColorDelegate(QStyledItemDelegate):
+    def paint(self, painter: QPainter, option: Any, index: QModelIndex | QPersistentModelIndex) -> None:
+        super().paint(painter, option, index)
+
+        color = QColor(index.data(CLASS_COLOR_ROLE))
+        if not color.isValid():
+            return
+
+        painter.save()
+        painter.fillRect(option.rect, color)
+        painter.restore()
 
 
 class ClassesTableViewController(QTableView):
@@ -37,6 +57,7 @@ class ClassesTableViewController(QTableView):
         self._proxy_model.setSourceModel(self.class_table_model)
         self._proxy_model.setDynamicSortFilter(True)
         self.setModel(self._proxy_model)
+        self.setItemDelegateForColumn(3, _ClassColorDelegate(self))
         self.setAlternatingRowColors(True)
         self.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)

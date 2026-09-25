@@ -13,83 +13,6 @@
   <property name="windowTitle">
    <string>Visverity</string>
   </property>
-  <property name="styleSheet">
-   <string notr="true">/* ==================================================================== */
-/* MODERN LIGHT SLATE THEME                                             */
-/* ==================================================================== */
-
-/* --- Global &amp; Main Window Layout --- */
-QMainWindow {
-    background-color: #f1f3f5; /* Light slate background */
-}
-
-/* --- Splitters / Separator Lines between Panels --- */
-QMainWindow::separator {
-    background-color: #cbd5e1; /* Subtle border line between sections */
-    width: 3px;                 /* Visible spacing thickness */
-    height: 3px;
-}
-
-QMainWindow::separator:hover {
-    background-color: #3b82f6; /* Accent blue glow when dragging panels */
-}
-
-/* --- Dock Widgets --- */
-QDockWidget {
-    color: #1e293b;            /* Deep charcoal text */
-    font-size: 14px;
-    font-weight: 500;
-}
-
-/* The structural wrapper inside the dock */
-QDockWidget &gt; QWidget {
-    background-color: #ffffff; /* Clean white interior workspace */
-    border: 1px solid #e2e8f0; /* Crisp outer edge border */
-    border-radius: 6px;        /* Smooth modern corners */
-}
-
-/* --- Standard Controls Inside Docks --- */
-/* Text inputs, dropdowns, buttons */
-QLineEdit, QComboBox, QSpinBox {
-    background-color: #f8fafc;
-    border: 1px solid #cbd5e1;
-    border-radius: 4px;
-    padding: 4px 8px;
-    color: #1e293b;
-}
-
-QLineEdit:focus, QComboBox:focus, QSpinBox:focus {
-    border: 1px solid #3b82f6; /* Modern blue focus ring */
-    background-color: #ffffff;
-}
-
-QPushButton {
-    background-color: #e2e8f0;
-    color: #334155;
-    border: 1px solid #cbd5e1;
-    border-radius: 4px;
-    padding: 5px 12px;
-    font-weight: 500;
-}
-
-QPushButton:hover {
-    background-color: #cbd5e1;
-}
-
-QPushButton:pressed {
-    background-color: #94a3b8;
-}
-
-*:focus {
-    border: 2px solid #FF5500;
-    background-color: #FFF8F5;
-}
-
-QAbstractItemView:focus {
-    border: 2px solid #FF5500;
-    background-color: transparent;
-}</string>
-  </property>
   <property name="dockOptions">
    <set>QMainWindow::DockOption::AllowTabbedDocks|QMainWindow::DockOption::AnimatedDocks</set>
   </property>
@@ -166,6 +89,7 @@ QAbstractItemView:focus {
     <property name="title">
      <string>&amp;Oxen</string>
     </property>
+    <addaction name="actionOxenServer"/>
    </widget>
    <addaction name="menuFile"/>
    <addaction name="menuEdit"/>
@@ -196,7 +120,7 @@ QAbstractItemView:focus {
    <addaction name="actionModePan"/>
    <addaction name="actionModeSelect"/>
    <addaction name="actionModeBBox"/>
-   <addaction name="actionModePoint"/>
+   <addaction name="actionModeKeyPoint"/>
    <addaction name="actionModePolygon"/>
    <addaction name="actionModeBrush"/>
    <addaction name="actionModeEraser"/>
@@ -205,7 +129,6 @@ QAbstractItemView:focus {
   <widget class="AnnotationsDockController" name="annotationsDockController">
    <property name="font">
     <font>
-     <pointsize>-1</pointsize>
      <fontweight>Medium</fontweight>
     </font>
    </property>
@@ -742,15 +665,15 @@ QAbstractItemView:focus {
     <string>Bounding Box (R)</string>
    </property>
   </action>
-  <action name="actionModePoint">
+  <action name="actionModeKeyPoint">
    <property name="checkable">
     <bool>true</bool>
    </property>
    <property name="text">
-    <string>Point</string>
+    <string>KeyPoint</string>
    </property>
    <property name="toolTip">
-    <string>Keypoint Skeleton (K) - K for Keypoint (CVAT and Label Studio standard).</string>
+    <string>Keypoint Skeleton (K)</string>
    </property>
   </action>
   <action name="actionModePolygon">
@@ -865,6 +788,11 @@ QAbstractItemView:focus {
   <action name="actionImage_Quality_Assessment">
    <property name="text">
     <string>Image Quality Assessment</string>
+   </property>
+  </action>
+  <action name="actionOxenServer">
+   <property name="text">
+    <string>Server...</string>
    </property>
   </action>
  </widget>

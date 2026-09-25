@@ -2,15 +2,20 @@ from __future__ import annotations
 
 from typing import Any
 
-from PySide6.QtWidgets import QDockWidget, QTabWidget, QWidget
+from PySide6.QtCore import QSize, Qt
+from PySide6.QtGui import QPalette
+from PySide6.QtWidgets import QDockWidget, QLabel, QTabBar, QTabWidget, QWidget
 
 from visverity.oxen.oxen_controller import OxenController
+from visverity.resources.icon_utils import load_themed_icon
 from visverity.services.app_services import AppServices
 from visverity.state.app_state import AppState
 from visverity.ui.main_window.view_controllers.media_view_widget_controller import MediaViewWidgetController
 
 FILES_TAB_INDEX = 0
 OXEN_TAB_INDEX = 1
+TAB_ICON_SIZE = 20
+TAB_FONT_POINT_SIZE = 11
 
 
 class MediaDockController(QDockWidget):
@@ -51,9 +56,36 @@ class MediaDockController(QDockWidget):
             raise RuntimeError("oxenController not found in UI")
         self._oxen_controller = oxen_controller
 
+        self._apply_tab_icons(tab_widget.tabBar())
+
         tab_widget.currentChanged.connect(self._on_current_tab_changed)
         self._current_tab_index = tab_widget.currentIndex()
         self._ui_wired = True
+
+    def _apply_tab_icons(self, tab_bar: QTabBar) -> None:
+        # QTabWidget's built-in tab icon renders to the left of the text; use tab
+        # buttons on the right side to place the icons after the text instead.
+        font = tab_bar.font()
+        font.setPointSize(TAB_FONT_POINT_SIZE)
+        tab_bar.setFont(font)
+
+        icon_paths = {
+            FILES_TAB_INDEX: ":/icons/files.svg",
+            OXEN_TAB_INDEX: ":/icons/git-branch.svg",
+        }
+        icon_color = tab_bar.palette().color(QPalette.ColorRole.WindowText)
+        for index, icon_path in icon_paths.items():
+            icon_label = QLabel(tab_bar)
+            icon_label.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+            icon_label.setAutoFillBackground(False)
+            icon_label.setPixmap(
+                load_themed_icon(
+                    icon_path,
+                    icon_color,
+                    QSize(TAB_ICON_SIZE, TAB_ICON_SIZE),
+                ).pixmap(QSize(TAB_ICON_SIZE, TAB_ICON_SIZE))
+            )
+            tab_bar.setTabButton(index, QTabBar.ButtonPosition.RightSide, icon_label)
 
     def _on_current_tab_changed(self, index: int) -> None:
         previous_index = self._current_tab_index

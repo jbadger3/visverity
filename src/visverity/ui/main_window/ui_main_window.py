@@ -39,83 +39,6 @@ class Ui_MainWindow(object):
         if not MainWindow.objectName():
             MainWindow.setObjectName(u"MainWindow")
         MainWindow.resize(1070, 813)
-        MainWindow.setStyleSheet(u"/* ==================================================================== */\n"
-"/* MODERN LIGHT SLATE THEME                                             */\n"
-"/* ==================================================================== */\n"
-"\n"
-"/* --- Global & Main Window Layout --- */\n"
-"QMainWindow {\n"
-"    background-color: #f1f3f5; /* Light slate background */\n"
-"}\n"
-"\n"
-"/* --- Splitters / Separator Lines between Panels --- */\n"
-"QMainWindow::separator {\n"
-"    background-color: #cbd5e1; /* Subtle border line between sections */\n"
-"    width: 3px;                 /* Visible spacing thickness */\n"
-"    height: 3px;\n"
-"}\n"
-"\n"
-"QMainWindow::separator:hover {\n"
-"    background-color: #3b82f6; /* Accent blue glow when dragging panels */\n"
-"}\n"
-"\n"
-"/* --- Dock Widgets --- */\n"
-"QDockWidget {\n"
-"    color: #1e293b;            /* Deep charcoal text */\n"
-"    font-size: 14px;\n"
-"    font-weight: 500;\n"
-"}\n"
-"\n"
-"/* The structural wrapper inside the dock */\n"
-"QDockWidget > QWidget {\n"
-"    "
-                        "background-color: #ffffff; /* Clean white interior workspace */\n"
-"    border: 1px solid #e2e8f0; /* Crisp outer edge border */\n"
-"    border-radius: 6px;        /* Smooth modern corners */\n"
-"}\n"
-"\n"
-"/* --- Standard Controls Inside Docks --- */\n"
-"/* Text inputs, dropdowns, buttons */\n"
-"QLineEdit, QComboBox, QSpinBox {\n"
-"    background-color: #f8fafc;\n"
-"    border: 1px solid #cbd5e1;\n"
-"    border-radius: 4px;\n"
-"    padding: 4px 8px;\n"
-"    color: #1e293b;\n"
-"}\n"
-"\n"
-"QLineEdit:focus, QComboBox:focus, QSpinBox:focus {\n"
-"    border: 1px solid #3b82f6; /* Modern blue focus ring */\n"
-"    background-color: #ffffff;\n"
-"}\n"
-"\n"
-"QPushButton {\n"
-"    background-color: #e2e8f0;\n"
-"    color: #334155;\n"
-"    border: 1px solid #cbd5e1;\n"
-"    border-radius: 4px;\n"
-"    padding: 5px 12px;\n"
-"    font-weight: 500;\n"
-"}\n"
-"\n"
-"QPushButton:hover {\n"
-"    background-color: #cbd5e1;\n"
-"}\n"
-"\n"
-"QPushButton:pressed {\n"
-"    background-color: #94a3b8;\n"
-"}\n"
-"\n"
-"*:focus {\n"
-"    bo"
-                        "rder: 2px solid #FF5500;\n"
-"    background-color: #FFF8F5;\n"
-"}\n"
-"\n"
-"QAbstractItemView:focus {\n"
-"    border: 2px solid #FF5500;\n"
-"    background-color: transparent;\n"
-"}")
         MainWindow.setDockOptions(QMainWindow.DockOption.AllowTabbedDocks|QMainWindow.DockOption.AnimatedDocks)
         self.actionQuit = QAction(MainWindow)
         self.actionQuit.setObjectName(u"actionQuit")
@@ -141,9 +64,9 @@ class Ui_MainWindow(object):
         self.actionModeBBox = QAction(MainWindow)
         self.actionModeBBox.setObjectName(u"actionModeBBox")
         self.actionModeBBox.setCheckable(True)
-        self.actionModePoint = QAction(MainWindow)
-        self.actionModePoint.setObjectName(u"actionModePoint")
-        self.actionModePoint.setCheckable(True)
+        self.actionModeKeyPoint = QAction(MainWindow)
+        self.actionModeKeyPoint.setObjectName(u"actionModeKeyPoint")
+        self.actionModeKeyPoint.setCheckable(True)
         self.actionModePolygon = QAction(MainWindow)
         self.actionModePolygon.setObjectName(u"actionModePolygon")
         self.actionModePolygon.setCheckable(True)
@@ -180,6 +103,8 @@ class Ui_MainWindow(object):
         self.actionTIDE.setObjectName(u"actionTIDE")
         self.actionImage_Quality_Assessment = QAction(MainWindow)
         self.actionImage_Quality_Assessment.setObjectName(u"actionImage_Quality_Assessment")
+        self.actionOxenServer = QAction(MainWindow)
+        self.actionOxenServer.setObjectName(u"actionOxenServer")
         self.centralwidget = QWidget(MainWindow)
         self.centralwidget.setObjectName(u"centralwidget")
         self.verticalLayout = QVBoxLayout(self.centralwidget)
@@ -516,6 +441,7 @@ class Ui_MainWindow(object):
         self.menuView.addAction(self.actionShowClasses)
         self.menuView.addAction(self.actionShowAnnotations)
         self.menuView.addAction(self.actionShowSAM)
+        self.menuOxen.addAction(self.actionOxenServer)
         self.toolBarController.addAction(self.actionNew)
         self.toolBarController.addAction(self.actionOpen)
         self.toolBarController.addAction(self.actionUndo)
@@ -524,7 +450,7 @@ class Ui_MainWindow(object):
         self.toolBarController.addAction(self.actionModePan)
         self.toolBarController.addAction(self.actionModeSelect)
         self.toolBarController.addAction(self.actionModeBBox)
-        self.toolBarController.addAction(self.actionModePoint)
+        self.toolBarController.addAction(self.actionModeKeyPoint)
         self.toolBarController.addAction(self.actionModePolygon)
         self.toolBarController.addAction(self.actionModeBrush)
         self.toolBarController.addAction(self.actionModeEraser)
@@ -582,9 +508,9 @@ class Ui_MainWindow(object):
 #if QT_CONFIG(tooltip)
         self.actionModeBBox.setToolTip(QCoreApplication.translate("MainWindow", u"Bounding Box (R)", None))
 #endif // QT_CONFIG(tooltip)
-        self.actionModePoint.setText(QCoreApplication.translate("MainWindow", u"Point", None))
+        self.actionModeKeyPoint.setText(QCoreApplication.translate("MainWindow", u"KeyPoint", None))
 #if QT_CONFIG(tooltip)
-        self.actionModePoint.setToolTip(QCoreApplication.translate("MainWindow", u"Keypoint Skeleton (K) - K for Keypoint (CVAT and Label Studio standard).", None))
+        self.actionModeKeyPoint.setToolTip(QCoreApplication.translate("MainWindow", u"Keypoint Skeleton (K)", None))
 #endif // QT_CONFIG(tooltip)
         self.actionModePolygon.setText(QCoreApplication.translate("MainWindow", u"Polygon", None))
 #if QT_CONFIG(tooltip)
@@ -616,6 +542,7 @@ class Ui_MainWindow(object):
         self.actionShowSAM.setText(QCoreApplication.translate("MainWindow", u"SAM", None))
         self.actionTIDE.setText(QCoreApplication.translate("MainWindow", u"TIDE...", None))
         self.actionImage_Quality_Assessment.setText(QCoreApplication.translate("MainWindow", u"Image Quality Assessment", None))
+        self.actionOxenServer.setText(QCoreApplication.translate("MainWindow", u"Server...", None))
         self.menuFile.setTitle(QCoreApplication.translate("MainWindow", u"&File", None))
         self.menuEdit.setTitle(QCoreApplication.translate("MainWindow", u"&Edit", None))
         self.menuHelp.setTitle(QCoreApplication.translate("MainWindow", u"&Help", None))
