@@ -57,6 +57,47 @@ def setup_app() -> QCoreApplication:
     app.setStyleSheet(qdarktheme.load_stylesheet(theme))
     app.setPalette(qdarktheme.load_palette(theme))
 
+
+    #Update qdarktheme styling so that unfocused selected items still appear highlighted
+    palette = app.palette()
+    
+   
+    active_accent = palette.color(palette.ColorGroup.Active, QPalette.ColorRole.Highlight)
+    r, g, b, _ = active_accent.getRgb() # type: ignore
+    
+ 
+    white_text = palette.color(palette.ColorGroup.Active, QPalette.ColorRole.HighlightedText).name()
+    
+    # Grab the precise text color the theme uses for standard non-selected elements
+    # This automatically provides the correct matching "Gray" for the active theme mode
+    matching_gray_text = palette.color(palette.ColorGroup.Active, QPalette.ColorRole.Text).name()
+
+    # Create the multi-component separate styling maps
+    custom_qss = f"""
+    /* --- 1. LISTS & TREES: 100% Solid Opacity & White Highlight Text --- */
+    QListView:!active, QTreeView:!active {{
+        selection-background-color: rgba({r}, {g}, {b}, 1.0) !important;
+        selection-color: {white_text} !important;
+    }}
+    QListView::item:selected:!active, QTreeView::item:selected:!active {{
+        background-color: rgba({r}, {g}, {b}, 1.0) !important;
+        color: {white_text} !important;
+    }}
+
+    /* --- 2. TABLES: 35% Transparent Opacity & Matching Gray Highlight Text --- */
+    QTableView:!active {{
+        selection-background-color: rgba({r}, {g}, {b}, 0.35) !important;
+        selection-color: {matching_gray_text} !important;
+    }}
+    QTableView::item:selected:!active {{
+        background-color: rgba({r}, {g}, {b}, 0.35) !important;
+        color: {matching_gray_text} !important;
+    }}
+    """
+
+    # Append styling    
+    app.setStyleSheet(app.styleSheet() + custom_qss)
+
     if is_debug_trace_enabled():
         faulthandler.enable(all_threads=True)
         _debug_trace("faulthandler enabled")
