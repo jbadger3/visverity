@@ -158,7 +158,7 @@ class OxenManager(QObject):
             branches= tuple([(str(branch.name), str(branch.commit_id)) for branch in  self._repo.branches()])
             if oxen.is_configured():
                 oxen_user = current_user()
-                current_oxen_user = OxenUser(name=oxen_user.username, email=oxen_user.email)
+                current_oxen_user = OxenUser(name=oxen_user.name, email=oxen_user.email)
             else:
                 current_oxen_user = None
             status = self._repo.status()
