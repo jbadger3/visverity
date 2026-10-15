@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Any, TYPE_CHECKING
 
-from PySide6.QtWidgets import QInputDialog, QMainWindow, QMessageBox, QPushButton, QTableView
+from PySide6.QtWidgets import QInputDialog, QMessageBox, QPushButton, QWidget
 from PySide6.QtCore import QObject
 
 from visverity.annotation.shared.class_colors import normalize_class_color
@@ -19,14 +19,13 @@ class ClassController(QObject):
 
     def __init__(
         self,
-        window: QMainWindow,
+        window: QWidget,
         app_state: AppState,
         app_services: AppServices | None = None,
         *,
         class_tableview_controller: ClassesTableViewController,
         add_class_button: QPushButton | None = None,
         remove_class_button: QPushButton | None = None,
-        change_annotation_class_button: QPushButton | None = None,
     ) -> None:
         super().__init__(window)
         self._window = window
@@ -35,7 +34,6 @@ class ClassController(QObject):
         self._class_tableview_controller = class_tableview_controller
         self._add_class_button = add_class_button
         self._remove_class_button = remove_class_button
-        self._change_annotation_class_button = change_annotation_class_button
 
         self._wire()
 
@@ -45,7 +43,6 @@ class ClassController(QObject):
         self._class_tableview_controller.classNameChanged.connect(self.on_class_name_changed)
         self._class_tableview_controller.classColorChanged.connect(self.on_class_color_changed)
         self._class_tableview_controller.classVisibilityChanged.connect(self.on_class_visibility_changed)
-        self._app_state.selection.selectedAnnotationKeyChanged.connect(self.update_change_annotation_class_button_state)
 
 
     def _wire_class_buttons(self) -> None:
@@ -57,11 +54,6 @@ class ClassController(QObject):
             if remove_class_button is None:
                 raise RuntimeError("removeClassButton not found in main window UI")
             self._remove_class_button = remove_class_button
-            change_annotation_class_button = self._window.findChild(QPushButton, "changeAnnotationClassButton")
-            if change_annotation_class_button is None:
-                raise RuntimeError("changeAnnotationClassButton not found in main window UI")
-            self._change_annotation_class_button = change_annotation_class_button
-
             def _on_class_selection_changed(_selected: Any, _deselected: Any) -> None:
                 self.update_remove_class_button_state()
 
@@ -75,7 +67,6 @@ class ClassController(QObject):
             classes_table.selectionModel().selectionChanged.connect(_on_class_selection_changed)
 
             self.update_remove_class_button_state()
-            self.update_change_annotation_class_button_state()
 
     def set_services(self, app_services: AppServices) -> None:
         self._app_services = app_services
@@ -229,18 +220,6 @@ class ClassController(QObject):
 
         selected_id = self._class_tableview_controller.selected_class_id()
         self._remove_class_button.setEnabled(selected_id is not None)
-
-    def update_change_annotation_class_button_state(self) -> None:
-        """
-        Updates the enabled state of the 'Change Class' button based on whether an annotation is selected."
-        """
-        button = self._change_annotation_class_button
-        if button is None:
-            return
-        button.setEnabled(isinstance(self._app_state.selection.selected_annotation_key, str))
-
-    
-
 
 def _next_class_id(classes: list[dict[str, Any]]) -> int:
     max_id = 0

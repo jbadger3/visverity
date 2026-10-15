@@ -4,6 +4,9 @@ from PySide6.QtWidgets import QCheckBox, QDockWidget, QPushButton, QSlider, QWid
 from visverity.annotation.annotation_workflow_controller import AnnotationWorkflowController
 from visverity.services.app_services import AppServices
 from visverity.state.app_state import AppState
+from visverity.ui.main_window.view_controllers.annotation_tableview_controller import (
+    AnnotationTableViewController,
+)
 
 
 class AnnotationsDockController(QDockWidget):
@@ -16,6 +19,7 @@ class AnnotationsDockController(QDockWidget):
         self._services = services
         self._app_state: AppState | None = None
         self._annotation_workflow_controller: AnnotationWorkflowController | None = None
+        self._annotations_tableview_controller: AnnotationTableViewController | None = None
         self._signal_connections: list[tuple[SignalInstance, object]] = []
 
     def _disconnect_signal_connections(self) -> None:
@@ -52,6 +56,15 @@ class AnnotationsDockController(QDockWidget):
     def _sync_marker_opacity(self, opacity: int) -> None:
         if hasattr(self, "_marker_opacity_slider"):
             self._marker_opacity_slider.setValue(opacity)
+
+    def _sync_change_annotation_class_button_state(self, *_args: object) -> None:
+        if hasattr(self, "_change_annotation_class_button"):
+            tableview_controller = self._annotations_tableview_controller
+            has_selection = bool(
+                tableview_controller is not None
+                and tableview_controller.selected_annotation_keys()
+            )
+            self._change_annotation_class_button.setEnabled(has_selection)
 
     def _refresh_annotation_visibility(self) -> None:
         if self._services is not None:
@@ -112,13 +125,19 @@ class AnnotationsDockController(QDockWidget):
             raise RuntimeError("Could not find 'changeAnnotationClassButton' in the UI.")
         self._change_annotation_class_button = change_annotation_class_button
 
-    def _wire(self, app_state: AppState, annotation_workflow_controller: AnnotationWorkflowController) -> None:
+    def _wire(
+        self,
+        app_state: AppState,
+        annotation_workflow_controller: AnnotationWorkflowController,
+        annotation_tableview_controller: AnnotationTableViewController,
+    ) -> None:
         if self._services is None:
             raise RuntimeError("Services have not been bound!")
 
         self._disconnect_signal_connections()
         self._app_state = app_state
         self._annotation_workflow_controller = annotation_workflow_controller
+        self._annotations_tableview_controller = annotation_tableview_controller
 
         self.show_class_names_checkbox.stateChanged.connect(self._set_show_class_names)
         self._signal_connections.append((self.show_class_names_checkbox.stateChanged, self._set_show_class_names))
@@ -135,6 +154,15 @@ class AnnotationsDockController(QDockWidget):
         app_state.viewport.showAnnotationIdsChanged.connect(self._sync_show_anno_ids)
         self._signal_connections.append((app_state.viewport.showAnnotationIdsChanged, self._sync_show_anno_ids))
 
+        annotation_tableview_controller.selectedAnnotationsChanged.connect(self._sync_change_annotation_class_button_state)
+        self._signal_connections.append(
+            (
+                annotation_tableview_controller.selectedAnnotationsChanged,
+                self._sync_change_annotation_class_button_state,
+            )
+        )
+
+
         self.show_anno_ids_checkbox.stateChanged.connect(self._refresh_annotation_visibility)
         self._signal_connections.append((self.show_anno_ids_checkbox.stateChanged, self._refresh_annotation_visibility))
 
@@ -150,9 +178,18 @@ class AnnotationsDockController(QDockWidget):
         self.show_all_annotations_button.clicked.connect(self._services.show_all_annotations)
         self.hide_all_annotations_button.clicked.connect(self._services.hide_all_annotations)
         self.change_annotation_class_button.clicked.connect(annotation_workflow_controller.change_selected_annotation_class)
+        self._sync_change_annotation_class_button_state(
+            app_state.selection.selected_annotation_keys
+        )
 
-    def bind_and_wire(self, services: AppServices, app_state: AppState, annotation_workflow_controller: AnnotationWorkflowController) -> None:
+    def bind_and_wire(
+        self,
+        services: AppServices,
+        app_state: AppState,
+        annotation_workflow_controller: AnnotationWorkflowController,
+        annotation_tableview_controller: AnnotationTableViewController,
+    ) -> None:
         self._services = services
         self._app_state = app_state
         self._set_and_ensure_ui_components()
-        self._wire(app_state, annotation_workflow_controller)
+        self._wire(app_state, annotation_workflow_controller, annotation_tableview_controller)

@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from PySide6.QtCore import QModelIndex, Qt, Signal
-from PySide6.QtGui import QStandardItem, QStandardItemModel
+from PySide6.QtGui import QStandardItem, QStandardItemModel, QPalette
 from PySide6.QtWidgets import QListView, QWidget
 
 from visverity.projects.project import Project
@@ -44,6 +44,9 @@ class MediaListViewController(QListView):
         self.setModel(self._model)
         scrollbar = self.verticalScrollBar()
         scrollbar.valueChanged.connect(self._on_scroll)
+
+
+
 
     def setModel(self, model) -> None:
         previous_selection_model = self.selectionModel()

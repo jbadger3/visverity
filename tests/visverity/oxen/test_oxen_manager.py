@@ -176,7 +176,7 @@ def test_refresh_oxen_snapshot_includes_current_user_when_configured(tmp_path, m
     from visverity.oxen import oxen_manager as oxen_manager_module
 
     class _FakeOxenUser:
-        username = "test-user"
+        name = "test-user"
         email = "test-user@example.com"
 
     monkeypatch.setattr(oxen_manager_module.oxen, "is_configured", lambda: True)

@@ -190,7 +190,7 @@ def test_set_active_project_updates_state_and_ui() -> None:
     project = _FakeProject(Path("/tmp/demo.slproj"), name="Demo")
 
     app_state.selection.selected_image_path = Path("/tmp/old.png")
-    app_state.selection.selected_annotation_key = "id:1"
+    app_state.selection.selected_annotation_keys = ["id:1"]
     app_state.project.selected_image_annotations = [{"id": 9}]
     app_state.project.annotation_visibility = {"id:1": True}
     app_state.project.is_dirty = True
@@ -199,7 +199,7 @@ def test_set_active_project_updates_state_and_ui() -> None:
 
     assert app_state.project.current_project is project
     assert app_state.selection.selected_image_path is None
-    assert app_state.selection.selected_annotation_key is None
+    assert app_state.selection.selected_annotation_keys == []
     assert app_state.project.selected_image_annotations == []
     assert app_state.project.annotation_visibility == {}
     assert app_state.project.is_dirty is False

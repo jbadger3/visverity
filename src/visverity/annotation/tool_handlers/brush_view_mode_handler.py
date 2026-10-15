@@ -135,6 +135,7 @@ class BrushModeHandler(ToolModeHandler):
         )
 
         if dirty:
+            assert after is not None and isinstance(after, np.ndarray), "After mask must be a valid numpy array"
             _ = self._owner.request_apply_mask_brush(key if isinstance(key, str) else None, before, after)
         elif isinstance(key, str):
             cropped = view.overlay_renderer.mask_overlay_array(key)
@@ -166,6 +167,10 @@ class BrushModeHandler(ToolModeHandler):
             return True
 
         selected_key = view.overlay_renderer.selected_mask_annotation_key
+        if not isinstance(selected_key, str) and not self._owner.can_create_mask():
+            event.accept()
+            return True
+
         if not self._ensure_session(view, selected_key if isinstance(selected_key, str) else None):
             event.accept()
             return True

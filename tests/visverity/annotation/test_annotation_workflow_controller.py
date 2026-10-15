@@ -372,7 +372,7 @@ def _build_controller(
         target_window, # type: ignore
         app_state,
         app_services=services, # type: ignore
-        classes_tableview_controller=_classes_list_controller(), # type: ignore
+        selected_class_id=_classes_list_controller().selected_class_id, # type: ignore
         annotations_tableview_controller=_annotations_list_controller(), # type: ignore
         annotation_view_controller=target_view_controller, # type: ignore
     )
@@ -387,7 +387,7 @@ def _build_controller(
 # -----------------------------------------------------------------------------
 
 def test_change_class_returns_when_selection_key_invalid(monkeypatch) -> None:
-    app_state.selection.selected_annotation_key = None
+    app_state.selection.selected_annotation_keys = []
     controller, services = _build_controller(app_state)
 
     controller.change_selected_annotation_class()
@@ -396,9 +396,9 @@ def test_change_class_returns_when_selection_key_invalid(monkeypatch) -> None:
 
 
 def test_change_class_shows_message_when_no_classes(monkeypatch) -> None:
-    app_state.selection.selected_annotation_key = "id:1"
+    app_state.selection.selected_annotation_keys = ["id:1"]
     app_state.project.classes = []
-    controller, services = _build_controller(app_state)
+    controller, services = _build_controller(app_state, selected_keys=["id:1"])
     info_calls: list[tuple[Any, str, str]] = []
 
     monkeypatch.setattr(
@@ -427,9 +427,9 @@ def test_on_request_add_sam_point_ignored_for_sam3_model() -> None:
 
 
 def test_change_class_returns_when_selected_annotation_missing(monkeypatch) -> None:
-    app_state.selection.selected_annotation_key = "id:1"
+    app_state.selection.selected_annotation_keys = ["id:1"]
     app_state.project.classes = [{"id": 1, "name": "Cat"}]
-    controller, services = _build_controller(app_state)
+    controller, services = _build_controller(app_state, selected_keys=["id:1"])
 
     controller.change_selected_annotation_class()
 
@@ -437,11 +437,11 @@ def test_change_class_returns_when_selected_annotation_missing(monkeypatch) -> N
 
 
 def test_change_class_returns_when_selected_key_not_found() -> None:
-    app_state.selection.selected_annotation_key = "id:1"
+    app_state.selection.selected_annotation_keys = ["id:1"]
     app_state.project.classes = [{"id": 1, "name": "Cat"}]
     app_state.project.selected_image_annotations = [{"id": 1, "category_id": 1}]
-    app_state.selection.selected_annotation_key = "id:2"
-    controller, services = _build_controller(app_state)
+    app_state.selection.selected_annotation_keys = ["id:2"]
+    controller, services = _build_controller(app_state, selected_keys=["id:2"])
 
     controller.change_selected_annotation_class()
 
@@ -449,10 +449,10 @@ def test_change_class_returns_when_selected_key_not_found() -> None:
 
 
 def test_change_class_returns_when_dialog_cancelled(monkeypatch) -> None:
-    app_state.selection.selected_annotation_key = "id:1"
+    app_state.selection.selected_annotation_keys = ["id:1"]
     app_state.project.classes = [{"id": 1, "name": "Cat"}, {"id": 2, "name": "Dog"}]
     app_state.project.selected_image_annotations = [{"id": 1, "category_id": 1}]
-    controller, services = _build_controller(app_state)
+    controller, services = _build_controller(app_state, selected_keys=["id:1"])
 
     monkeypatch.setattr(
         workflow_module.QInputDialog,
@@ -466,10 +466,10 @@ def test_change_class_returns_when_dialog_cancelled(monkeypatch) -> None:
 
 
 def test_change_class_returns_when_same_class_selected(monkeypatch) -> None:
-    app_state.selection.selected_annotation_key = "id:1"
+    app_state.selection.selected_annotation_keys = ["id:1"]
     app_state.project.classes = [{"id": 1, "name": "Cat"}, {"id": 2, "name": "Dog"}]
     app_state.project.selected_image_annotations = [{"id": 1, "category_id": 1}]
-    controller, services = _build_controller(app_state)
+    controller, services = _build_controller(app_state, selected_keys=["id:1"])
 
     monkeypatch.setattr(
         workflow_module.QInputDialog,
@@ -483,31 +483,7 @@ def test_change_class_returns_when_same_class_selected(monkeypatch) -> None:
 
 
 def test_change_class_pushes_replace_command_on_valid_selection(monkeypatch) -> None:
-    app_state.selection.selected_annotation_key = "id:1"
-    app_state.project.classes = [{"id": 1, "name": "Cat"}, {"id": 2, "name": "Dog"}]
-    app_state.project.selected_image_annotations = [{"id": 1, "category_id": 1}]
-    controller, services = _build_controller(app_state)
-
-    monkeypatch.setattr(
-        workflow_module.QInputDialog,
-        "getItem",
-        lambda *_args, **_kwargs: ("2: Dog", True),
-    )
-
-    controller.change_selected_annotation_class()
-
-    assert len(services.undo_manager.commands) == 1
-    command = services.undo_manager.commands[0]
-    assert isinstance(command, ReplaceImageAnnotationsCommand)
-    assert command.text() == "Change Annotation Class"
-    assert command.old_selected_key == "id:1"
-    assert command.new_selected_key == "id:1"
-    assert command.old_annotations[0]["category_id"] == 1
-    assert command.new_annotations[0]["category_id"] == 2
-
-
-def test_change_class_uses_table_selection_when_state_key_missing(monkeypatch) -> None:
-    app_state.selection.selected_annotation_key = None
+    app_state.selection.selected_annotation_keys = ["id:1"]
     app_state.project.classes = [{"id": 1, "name": "Cat"}, {"id": 2, "name": "Dog"}]
     app_state.project.selected_image_annotations = [{"id": 1, "category_id": 1}]
     controller, services = _build_controller(app_state, selected_keys=["id:1"])
@@ -523,8 +499,32 @@ def test_change_class_uses_table_selection_when_state_key_missing(monkeypatch) -
     assert len(services.undo_manager.commands) == 1
     command = services.undo_manager.commands[0]
     assert isinstance(command, ReplaceImageAnnotationsCommand)
-    assert command.old_selected_key == "id:1"
-    assert command.new_selected_key == "id:1"
+    assert command.text() == "Change Annotation Class"
+    assert command.old_selected_keys == ["id:1"]
+    assert command.new_selected_keys == ["id:1"]
+    assert command.old_annotations[0]["category_id"] == 1
+    assert command.new_annotations[0]["category_id"] == 2
+
+
+def test_change_class_uses_table_selection_when_state_key_missing(monkeypatch) -> None:
+    app_state.selection.selected_annotation_keys = []
+    app_state.project.classes = [{"id": 1, "name": "Cat"}, {"id": 2, "name": "Dog"}]
+    app_state.project.selected_image_annotations = [{"id": 1, "category_id": 1}]
+    controller, services = _build_controller(app_state, selected_keys=["id:1"])
+
+    monkeypatch.setattr(
+        workflow_module.QInputDialog,
+        "getItem",
+        lambda *_args, **_kwargs: ("2: Dog", True),
+    )
+
+    controller.change_selected_annotation_class()
+
+    assert len(services.undo_manager.commands) == 1
+    command = services.undo_manager.commands[0]
+    assert isinstance(command, ReplaceImageAnnotationsCommand)
+    assert command.old_selected_keys == []
+    assert command.new_selected_keys == []
 
 
 def test_on_request_add_bbox_shows_message_when_class_missing(monkeypatch) -> None:
@@ -546,7 +546,7 @@ def test_on_request_add_bbox_shows_message_when_class_missing(monkeypatch) -> No
 
 def test_on_request_add_bbox_pushes_replace_command_for_valid_box() -> None:
     app_state.selection.selected_image_path = Path("/tmp/image.png")
-    app_state.selection.selected_annotation_key = "id:1"
+    app_state.selection.selected_annotation_keys = ["id:1"]
     app_state.project.selected_image_info = _media_record(99)
     app_state.project.selected_image_annotations = [{"id": 1, "category_id": 1}]
     controller, services = _build_controller(app_state, classes_selected_id=5)
@@ -557,8 +557,8 @@ def test_on_request_add_bbox_pushes_replace_command_for_valid_box() -> None:
     command = services.undo_manager.commands[0]
     assert isinstance(command, ReplaceImageAnnotationsCommand)
     assert command.text() == "Add Bounding Box"
-    assert command.old_selected_key == "id:1"
-    assert command.new_selected_key == "id:2"
+    assert command.old_selected_keys == ["id:1"]
+    assert command.new_selected_keys == ["id:2"]
     new_annotation = command.new_annotations[-1]
     assert new_annotation["category_id"] == 5
     assert new_annotation["bbox"] == [10.0, 20.0, 20.0, 30.0]
@@ -585,7 +585,7 @@ def test_on_request_start_polygon_draw_returns_false_and_shows_message_when_clas
 
 def test_on_request_add_polygon_pushes_replace_command_for_valid_polygon() -> None:
     app_state.selection.selected_image_path = Path("/tmp/image.png")
-    app_state.selection.selected_annotation_key = "id:1"
+    app_state.selection.selected_annotation_keys = ["id:1"]
     app_state.project.selected_image_info = _media_record(7)
     app_state.project.selected_image_annotations = [{"id": 1, "category_id": 1}]
     controller, services = _build_controller(app_state, classes_selected_id=4)
@@ -596,8 +596,8 @@ def test_on_request_add_polygon_pushes_replace_command_for_valid_polygon() -> No
     command = services.undo_manager.commands[0]
     assert isinstance(command, ReplaceImageAnnotationsCommand)
     assert command.text() == "Add Polygon"
-    assert command.old_selected_key == "id:1"
-    assert command.new_selected_key == "id:2"
+    assert command.old_selected_keys == ["id:1"]
+    assert command.new_selected_keys == ["id:2"]
     new_annotation = command.new_annotations[-1]
     assert new_annotation["category_id"] == 4
     assert new_annotation["bbox"] == [0.0, 0.0, 10.0, 5.0]
@@ -641,7 +641,7 @@ def test_on_request_update_polygon_geometry_pushes_mergeable_command_with_contex
 
 
 def test_on_request_apply_mask_erase_commits_when_selection_changed() -> None:
-    app_state.selection.selected_annotation_key = "id:other"
+    app_state.selection.selected_annotation_keys = ["id:other"]
     controller, _services = _build_controller(app_state)
 
     before_mask = np.array([[1, 1], [0, 0]], dtype=np.uint8)
@@ -661,7 +661,7 @@ def test_on_request_apply_mask_erase_commits_when_selection_changed() -> None:
 
 
 def test_on_request_apply_mask_brush_commits_existing_annotation_when_guard_blocks() -> None:
-    app_state.selection.selected_annotation_key = "id:other"
+    app_state.selection.selected_annotation_keys = ["id:other"]
     controller, _services = _build_controller(app_state)
 
     before_mask = np.array([[1, 0], [0, 0]], dtype=np.uint8)
@@ -875,7 +875,7 @@ def test_load_selected_image_data_returns_early_without_selection_or_project() -
 
 def test_update_selected_image_resets_state_and_calls_render_refresh_load_and_queue() -> None:
     app_state.project.current_project = _typed_project_stub(Path("/tmp/project.slproj"))
-    app_state.selection.selected_annotation_key = "id:old"
+    app_state.selection.selected_annotation_keys = ["id:old"]
     app_state.project.selected_annotation_path = Path("/tmp/old.json")
     app_state.project.selected_image_info = _media_record(99)
     app_state.project.selected_image_annotations = [{"id": 9}]
@@ -930,7 +930,7 @@ def test_update_selected_image_resets_state_and_calls_render_refresh_load_and_qu
     )
 
     assert app_state.selection.selected_image_path == image_path
-    assert app_state.selection.selected_annotation_key is None
+    assert app_state.selection.selected_annotation_keys == []
     assert app_state.project.selected_annotation_path == Path("/tmp/frame.png.json")
     assert app_state.project.selected_image_info == _media_record(42)
     assert app_state.project.selected_image_annotations == [{"id": 1}]
@@ -1301,7 +1301,7 @@ def test_apply_deleted_annotations_reports_workspace_write_error() -> None:
 
     saved = controller._apply_deleted_annotations(
         removed_entries=[(0, {"id": 1})],
-        selected_annotation_key=None,
+        selected_annotation_keys=[],
         restore=False,
     )
 
@@ -1328,7 +1328,7 @@ def test_apply_deleted_annotations_reports_default_workspace_write_error_when_mi
 
     saved = controller._apply_deleted_annotations(
         removed_entries=[(0, {"id": 1})],
-        selected_annotation_key=None,
+        selected_annotation_keys=[],
         restore=False,
     )
 
@@ -1379,7 +1379,7 @@ def test_commit_sam_preview_shows_message_when_class_missing(monkeypatch) -> Non
 
 
 def test_commit_sam_preview_pushes_replace_command_and_resets_state(monkeypatch) -> None:
-    app_state.selection.selected_annotation_key = "id:existing"
+    app_state.selection.selected_annotation_keys = ["id:existing"]
     app_state.project.selected_image_annotations = [{"id": 7, "category_id": 1}]
     app_state.project.selected_image_info = _media_record(42)
     app_state.sam.sam_current_masks = np.array([[[0, 1], [1, 1]]], dtype=np.uint8)
@@ -1415,8 +1415,8 @@ def test_commit_sam_preview_pushes_replace_command_and_resets_state(monkeypatch)
     command = services.undo_manager.commands[0]
     assert isinstance(command, ReplaceImageAnnotationsCommand)
     assert command.text() == "Add SAM Annotation"
-    assert command.old_selected_key == "id:existing"
-    assert command.new_selected_key == "id:8"
+    assert command.old_selected_keys == ["id:existing"]
+    assert command.new_selected_keys == ["id:8"]
     assert len(command.new_annotations) == 2
     new_annotation = command.new_annotations[-1]
     assert new_annotation["id"] == 8
@@ -1538,7 +1538,7 @@ def test_delete_selected_annotations_returns_when_no_annotations(monkeypatch) ->
 
 def test_delete_selected_annotations_returns_when_selection_does_not_match(monkeypatch) -> None:
     app_state.project.selected_image_annotations = [{"id": 1}, {"id": 2}]
-    app_state.selection.selected_annotation_key = "id:2"
+    app_state.selection.selected_annotation_keys = ["id:2"]
     controller, services = _build_controller(app_state, selected_keys=["id:99"])
 
     controller.delete_selected_annotations()
@@ -1548,7 +1548,7 @@ def test_delete_selected_annotations_returns_when_selection_does_not_match(monke
 
 def test_delete_selected_annotations_pushes_singular_command_and_clears_selection(monkeypatch) -> None:
     app_state.project.selected_image_annotations = [{"id": 1}, {"id": 2}]
-    app_state.selection.selected_annotation_key = "id:2"
+    app_state.selection.selected_annotation_keys = ["id:2"]
     controller, services = _build_controller(app_state, selected_keys=["id:2"])
 
     controller.delete_selected_annotations()
@@ -1557,14 +1557,14 @@ def test_delete_selected_annotations_pushes_singular_command_and_clears_selectio
     command = services.undo_manager.commands[0]
     assert isinstance(command, DeleteImageAnnotationsCommand)
     assert command.text() == "Delete Annotation"
-    assert command.old_selected_key == "id:2"
-    assert command.new_selected_key is None
+    assert command.old_selected_keys == ["id:2"]
+    assert command.new_selected_keys == []
     assert command.removed_entries == [(1, {"id": 2})]
 
 
 def test_delete_selected_annotations_pushes_plural_command_and_preserves_selection(monkeypatch) -> None:
     app_state.project.selected_image_annotations = [{"id": 1}, {"id": 2}, {"id": 3}]
-    app_state.selection.selected_annotation_key = "id:3"
+    app_state.selection.selected_annotation_keys = ["id:3"]
     controller, services = _build_controller(app_state, selected_keys=["id:1", "id:2"])
 
     controller.delete_selected_annotations()
@@ -1573,8 +1573,8 @@ def test_delete_selected_annotations_pushes_plural_command_and_preserves_selecti
     command = services.undo_manager.commands[0]
     assert isinstance(command, DeleteImageAnnotationsCommand)
     assert command.text() == "Delete 2 Annotations"
-    assert command.old_selected_key == "id:3"
-    assert command.new_selected_key == "id:3"
+    assert command.old_selected_keys == ["id:3"]
+    assert command.new_selected_keys == ["id:3"]
     assert command.removed_entries == [(0, {"id": 1}), (1, {"id": 2})]
 
 
@@ -1737,10 +1737,10 @@ def test_mask_undo_redo_cycle_uses_workspace_dataset_view_and_restores_segmentat
 def test_change_class_command_redo_undo_restores_annotations_and_selection(monkeypatch) -> None:
     app_state.selection.selected_image_path = Path("/tmp/image.png")
     app_state.project.selected_image_info = _media_record(11)
-    app_state.selection.selected_annotation_key = "id:1"
+    app_state.selection.selected_annotation_keys = ["id:1"]
     app_state.project.classes = [{"id": 1, "name": "A"}, {"id": 2, "name": "B"}]
     app_state.project.selected_image_annotations = [{"id": 1, "category_id": 1}]
-    controller, services = _build_controller(app_state)
+    controller, services = _build_controller(app_state, selected_keys=["id:1"])
 
     monkeypatch.setattr(
         workflow_module.QInputDialog,
@@ -1762,7 +1762,7 @@ def test_change_class_command_redo_undo_restores_annotations_and_selection(monke
         (11, [{"id": 1, "category_id": 2}], "Replace annotations"),
         (11, [{"id": 1, "category_id": 1}], "Replace annotations"),
     ]
-    assert app_state.selection.selected_annotation_key == "id:1"
+    assert app_state.selection.selected_annotation_keys == ["id:1"]
     assert app_state.project.selected_image_annotations == [{"id": 1, "category_id": 1}]
 
 
@@ -1770,7 +1770,7 @@ def test_delete_annotations_command_redo_undo_restores_selection_and_rows() -> N
     app_state.selection.selected_image_path = Path("/tmp/image.png")
     app_state.project.selected_image_info = _media_record(7)
     app_state.project.selected_image_annotations = [{"id": 1}, {"id": 2}]
-    app_state.selection.selected_annotation_key = "id:2"
+    app_state.selection.selected_annotation_keys = ["id:2"]
     controller, services = _build_controller(app_state, selected_keys=["id:2"])
 
     controller.delete_selected_annotations()
@@ -1780,7 +1780,7 @@ def test_delete_annotations_command_redo_undo_restores_selection_and_rows() -> N
     assert isinstance(command, DeleteImageAnnotationsCommand)
 
     command.redo()
-    assert app_state.selection.selected_annotation_key is None
+    assert app_state.selection.selected_annotation_keys == []
     assert app_state.project.selected_image_annotations == [{"id": 1}]
 
     command.undo()
@@ -1788,14 +1788,14 @@ def test_delete_annotations_command_redo_undo_restores_selection_and_rows() -> N
         (7, [{"id": 1}], "Delete annotations"),
         (7, [{"id": 1}, {"id": 2}], "Delete annotations"),
     ]
-    assert app_state.selection.selected_annotation_key == "id:2"
+    assert app_state.selection.selected_annotation_keys == ["id:2"]
     assert app_state.project.selected_image_annotations == [{"id": 1}, {"id": 2}]
 
 
 def test_sam_command_redo_undo_restores_selection_and_annotations(monkeypatch) -> None:
     app_state.selection.selected_image_path = Path("/tmp/image.png")
     app_state.project.selected_image_info = _media_record(42)
-    app_state.selection.selected_annotation_key = "id:existing"
+    app_state.selection.selected_annotation_keys = ["id:existing"]
     app_state.project.selected_image_annotations = [{"id": 7, "category_id": 1}]
     app_state.sam.sam_current_masks = np.array([[[0, 1], [1, 1]]], dtype=np.uint8)
     app_state.sam.sam_current_scores = [0.75]
@@ -1813,7 +1813,7 @@ def test_sam_command_redo_undo_restores_selection_and_annotations(monkeypatch) -
     assert command.text() == "Add SAM Annotation"
 
     command.redo()
-    assert app_state.selection.selected_annotation_key == "id:8"
+    assert app_state.selection.selected_annotation_keys == ["id:8"]
     assert len(app_state.project.selected_image_annotations) == 2
 
     command.undo()
@@ -1821,5 +1821,5 @@ def test_sam_command_redo_undo_restores_selection_and_annotations(monkeypatch) -
         (42, command.new_annotations, "Replace annotations"),
         (42, [{"id": 7, "category_id": 1}], "Replace annotations"),
     ]
-    assert app_state.selection.selected_annotation_key == "id:existing"
+    assert app_state.selection.selected_annotation_keys == ["id:existing"]
     assert app_state.project.selected_image_annotations == [{"id": 7, "category_id": 1}]

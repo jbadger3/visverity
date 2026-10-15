@@ -10,7 +10,7 @@ from PySide6.QtWidgets import QAbstractItemView
 from visverity.dataset.project_workspace_dataset_provider import ProjectWorkspaceDatasetProvider
 from visverity.dataset.workspace_dataset_view import WorkspaceDatasetView
 import visverity.ui.main_window.view_controllers.classes_tableview_controller as class_controller_module
-from visverity.state.app_state import app_state
+from visverity.state.app_state import AppState
 from visverity.ui.main_window.view_controllers.annotation_tableview_controller import AnnotationTableViewController
 from visverity.ui.main_window.view_controllers.classes_tableview_controller import ClassesTableViewController
 from visverity.ui.main_window.view_controllers.media_listview_controller import MediaListViewController
@@ -55,20 +55,20 @@ def test_media_listview_controller_sets_project_and_updates_selection_state() ->
 
     project = _FakeProject()
     data_view = WorkspaceDatasetView(provider=ProjectWorkspaceDatasetProvider(project=project))
-    app_state.selection.selected_image_path = None
+    state = AppState()
     controller = MediaListViewController(workspace_dataset_view=data_view)
     controller.selectedImageChanged.connect(
-        lambda path: setattr(app_state.selection, "selected_image_path", path)
+        lambda path: setattr(state.selection, "selected_image_path", path)
     )
 
     controller.set_project(project)
 
     assert controller._model.rowCount() == 2
-    assert app_state.selection.selected_image_path == Path("/tmp/image-a.png")
+    assert state.selection.selected_image_path == Path("/tmp/image-a.png")
 
     controller.clear()
 
-    assert app_state.selection.selected_image_path is None
+    assert state.selection.selected_image_path is None
 
 
 def test_class_tableview_controller_sets_rows_and_updates_callbacks(monkeypatch) -> None:
@@ -116,12 +116,12 @@ def test_annotation_tableview_controller_updates_visibility_and_selection() -> N
     _ensure_app()
 
     visibility_events: list[tuple[str, bool]] = []
-    selection_events: list[str | None] = []
+    selection_events: list[list[str]] = []
     controller = AnnotationTableViewController()
     controller.annotation_table_model.annotationVisibilityChanged.connect(
         lambda annotation_key, visible: visibility_events.append((annotation_key, visible))
     )
-    controller.selectedAnnotationChanged.connect(selection_events.append)
+    controller.selectedAnnotationsChanged.connect(selection_events.append)
 
     controller.annotation_table_model.set_rows(
         [
@@ -135,7 +135,7 @@ def test_annotation_tableview_controller_updates_visibility_and_selection() -> N
 
     assert visibility_events == [("id:2", True)]
     assert controller.selected_annotation_keys() == ["id:2"]
-    assert selection_events[-1] == "id:2"
+    assert selection_events[-1] == ["id:2"]
 
 
 def test_annotation_tableview_controller_scrolls_selected_row_to_top() -> None:

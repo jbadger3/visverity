@@ -48,7 +48,7 @@ class ProjectController(QObject):
         app_state.project.selected_annotation_path = None
         app_state.project.selected_image_info = None
         app_state.project.selected_image_annotations = []
-        app_state.selection.selected_annotation_key = None
+        app_state.selection.selected_annotation_keys = []
         app_state.project.annotation_visibility = {}
         services.annotation_sync.clear_annotation_render_cache()
         app_state.project.is_dirty = False

@@ -116,7 +116,7 @@ def _build_isolated_state() -> AppState:
         state.project.selected_annotation_path = None
         state.project.selected_image_info = None
         state.project.selected_image_annotations = []
-        state.selection.selected_annotation_key = None
+        state.selection.selected_annotation_keys = []
         state.project.annotation_visibility = {}
 
     state.selection.selectedImagePathChanged.connect(_on_selected_image_changed)
@@ -133,7 +133,7 @@ def test_open_project_activates_project_provider_writer_and_resets_selection_sta
     state.project.selected_annotation_path = Path("/tmp/old.json")
     state.project.selected_image_info = MediaRecord(id=9, rel_path=None, width=None, height=None, media_type="image")
     state.project.selected_image_annotations = [{"id": 9}]
-    state.selection.selected_annotation_key = "id:9"
+    state.selection.selected_annotation_keys = ["id:9"]
     state.project.annotation_visibility = {"id:9": True}
     state.project.is_dirty = True
 
@@ -149,7 +149,7 @@ def test_open_project_activates_project_provider_writer_and_resets_selection_sta
     assert state.project.selected_annotation_path is None
     assert state.project.selected_image_info is None
     assert state.project.selected_image_annotations == []
-    assert state.selection.selected_annotation_key is None
+    assert state.selection.selected_annotation_keys == []
     assert state.project.annotation_visibility == {}
     assert state.project.is_dirty is False
     assert services.trace.cache_clears == 1
@@ -169,7 +169,7 @@ def test_close_project_restores_empty_provider_writer_and_clears_selected_media_
     state.project.selected_annotation_path = Path("/tmp/frame.png.json")
     state.project.selected_image_info = MediaRecord(id=42, rel_path=None, width=None, height=None, media_type="image")
     state.project.selected_image_annotations = [{"id": 1}]
-    state.selection.selected_annotation_key = "id:1"
+    state.selection.selected_annotation_keys = ["id:1"]
     state.project.annotation_visibility = {"id:1": True}
     state.project.is_dirty = True
 
@@ -185,7 +185,7 @@ def test_close_project_restores_empty_provider_writer_and_clears_selected_media_
     assert state.project.selected_annotation_path is None
     assert state.project.selected_image_info is None
     assert state.project.selected_image_annotations == []
-    assert state.selection.selected_annotation_key is None
+    assert state.selection.selected_annotation_keys == []
     assert state.project.annotation_visibility == {}
     assert state.project.is_dirty is False
     assert services.trace.undo_clears == 1

@@ -73,31 +73,31 @@ def test_polygon_command_does_not_merge_when_annotation_key_differs() -> None:
 
 
 def test_replace_image_annotations_command_redo_undo_use_callback_signature_without_window() -> None:
-    calls: list[tuple[list[dict[str, Any]], str | None]] = []
+    calls: list[tuple[list[dict[str, Any]], list[str]]] = []
 
     command = ReplaceImageAnnotationsCommand(
         old_annotations=[{"id": 1}],
         new_annotations=[{"id": 1}, {"id": 2}],
-        old_selected_key="id:1",
-        new_selected_key="id:2",
-        on_apply=lambda annotations, selected_key: calls.append((annotations, selected_key)) or True,
+        old_selected_keys=["id:1"],
+        new_selected_keys=["id:2"],
+        on_apply=lambda annotations, selected_keys: calls.append((annotations, selected_keys)) or True,
         description="Replace",
     )
 
     command.redo()
     command.undo()
 
-    assert calls == [([{"id": 1}, {"id": 2}], "id:2"), ([{"id": 1}], "id:1")]
+    assert calls == [([{"id": 1}, {"id": 2}], ["id:2"]), ([{"id": 1}], ["id:1"])]
 
 
 def test_delete_image_annotations_command_redo_undo_use_callback_signature_without_window() -> None:
-    calls: list[tuple[list[tuple[int, dict[str, Any]]], str | None, bool]] = []
+    calls: list[tuple[list[tuple[int, dict[str, Any]]], list[str], bool]] = []
 
     command = DeleteImageAnnotationsCommand(
         removed_entries=[(3, {"id": 4}), (1, {"id": 2})],
-        old_selected_key="id:4",
-        new_selected_key=None,
-        on_apply=lambda entries, selected_key, restore: calls.append((entries, selected_key, restore)) or True,
+        old_selected_keys=["id:4"],
+        new_selected_keys=[],
+        on_apply=lambda entries, selected_keys, restore: calls.append((entries, selected_keys, restore)) or True,
         description="Delete",
     )
 
@@ -105,6 +105,6 @@ def test_delete_image_annotations_command_redo_undo_use_callback_signature_witho
     command.undo()
 
     assert calls == [
-        ([(1, {"id": 2}), (3, {"id": 4})], None, False),
-        ([(1, {"id": 2}), (3, {"id": 4})], "id:4", True),
+        ([(1, {"id": 2}), (3, {"id": 4})], [], False),
+        ([(1, {"id": 2}), (3, {"id": 4})], ["id:4"], True),
     ]

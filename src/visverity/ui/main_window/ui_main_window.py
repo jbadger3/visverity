@@ -16,16 +16,17 @@ from PySide6.QtGui import (QAction, QBrush, QColor, QConicalGradient,
     QIcon, QImage, QKeySequence, QLinearGradient,
     QPainter, QPalette, QPixmap, QRadialGradient,
     QTransform)
-from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDockWidget,
-    QGroupBox, QHBoxLayout, QHeaderView, QLabel,
-    QLineEdit, QMainWindow, QMenu, QMenuBar,
-    QPushButton, QRadioButton, QSizePolicy, QSlider,
-    QSpacerItem, QStatusBar, QTabWidget, QToolButton,
-    QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QGroupBox,
+    QHBoxLayout, QHeaderView, QLabel, QLineEdit,
+    QMainWindow, QMenu, QMenuBar, QPushButton,
+    QRadioButton, QSizePolicy, QSlider, QSpacerItem,
+    QStatusBar, QTabWidget, QToolButton, QVBoxLayout,
+    QWidget)
 
 from visverity.oxen.oxen_controller import OxenController
 from visverity.ui.main_window.annotation_view.annotation_view import AnnotationView
 from visverity.ui.main_window.annotations_dock_controller import AnnotationsDockController
+from visverity.ui.main_window.classes_dock_controller import ClassesDockController
 from visverity.ui.main_window.media_dock_controller import MediaDockController
 from visverity.ui.main_window.sam_dock_controller import SamDockController
 from visverity.ui.main_window.sam_tableview_controller import SamTableViewController
@@ -218,7 +219,7 @@ class Ui_MainWindow(object):
 
         self.annotationsDockController.setWidget(self.dockWidgetContents)
         MainWindow.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, self.annotationsDockController)
-        self.classesDockWidget = QDockWidget(MainWindow)
+        self.classesDockWidget = ClassesDockController(MainWindow)
         self.classesDockWidget.setObjectName(u"classesDockWidget")
         self.classesDockWidget.setDockLocation(Qt.DockWidgetArea.LeftDockWidgetArea)
         self.dockWidgetContents_2 = QWidget()

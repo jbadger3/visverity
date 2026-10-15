@@ -40,7 +40,6 @@ from visverity.services.undo.undo_commands import (
     ReplaceImageAnnotationsCommand,
 )
 from visverity.ui.main_window.view_controllers.annotation_tableview_controller import AnnotationTableViewController
-from visverity.ui.main_window.view_controllers.classes_tableview_controller import ClassesTableViewController
 
 _WRITE_FAILURE_MESSAGE = "Unable to save annotation changes."
 _STATUS_MESSAGE_TIMEOUT_MS = 5000
@@ -61,14 +60,14 @@ class AnnotationWorkflowController:
         app_state: AppState,
         *,
         app_services: AppServices,
-        classes_tableview_controller: ClassesTableViewController,
+        selected_class_id: Callable[[], int | None],
         annotations_tableview_controller: AnnotationTableViewController,
         annotation_view_controller: AnnotationViewController,
     ) -> None:
         self._window = window
         self._app_state = app_state
         self._app_services = app_services
-        self._classes_tableview_controller = classes_tableview_controller
+        self._selected_class_id = selected_class_id
         self._annotations_tableview_controller = annotations_tableview_controller
         self._annotation_view_controller = annotation_view_controller
        
@@ -103,6 +102,7 @@ class AnnotationWorkflowController:
         )
         self._annotation_view_controller.set_mask_edit_handlers(
             can_edit_mask=lambda: self.allow_mask_tool_action(show_popup=True),
+            can_create_mask=self.allow_mask_creation,
             on_request_apply_mask_brush=self.on_request_apply_mask_brush,
             on_request_apply_mask_erase=self.on_request_apply_mask_erase,
             on_request_commit_sam=self.commit_sam_preview_annotations,
@@ -131,8 +131,6 @@ class AnnotationWorkflowController:
             self._annotation_view_controller.annotation_view,
         )
 
-    def get_classes_list_controller(self) -> ClassesTableViewController:
-        return self._classes_tableview_controller
     @staticmethod
     def _coerce_sam_score(value: Any) -> float | None:
         if isinstance(value, bool):
@@ -194,8 +192,9 @@ class AnnotationWorkflowController:
         if previous_mode == "brush" and mode_name not in {"brush", "pan_zoom"}:
             self._annotation_view_controller.flush_brush_session()
         elif mode_name == "brush":
+            selected_keys = self._app_state.selection.selected_annotation_keys
             self._annotation_view_controller.prepare_brush_session(
-                self._app_state.selection.selected_annotation_key
+                selected_keys[0] if len(selected_keys) == 1 else None
             )
 
         if mode_name not in {"sam", "pan_zoom"}:
@@ -208,7 +207,7 @@ class AnnotationWorkflowController:
         if self._app_state.selection.selected_image_path is None:
             return
 
-        selected_class_id = self._classes_tableview_controller.selected_class_id()
+        selected_class_id = self._selected_class_id()
         if selected_class_id is None:
             QMessageBox.information(
                 self._window,
@@ -243,15 +242,15 @@ class AnnotationWorkflowController:
             bbox_annotation["image_id"] = image_id
 
         old_annotations = [dict(annotation) for annotation in annotations]
-        old_selected_key = self._app_state.selection.selected_annotation_key
+        old_selected_keys = list(self._app_state.selection.selected_annotation_keys)
         new_annotations = old_annotations + [bbox_annotation]
         new_selected_key = annotation_visibility_key(bbox_annotation, len(new_annotations))
 
         command = ReplaceImageAnnotationsCommand(
             old_annotations,
             new_annotations,
-            old_selected_key,
-            new_selected_key,
+            old_selected_keys,
+            [new_selected_key],
             self._apply_annotations_snapshot,
             description="Add Bounding Box",
         )
@@ -261,7 +260,7 @@ class AnnotationWorkflowController:
         if self._app_state.selection.selected_image_path is None:
             return False
 
-        selected_class_id = self._classes_tableview_controller.selected_class_id()
+        selected_class_id = self._selected_class_id()
         if selected_class_id is None:
             QMessageBox.information(
                 self._window,
@@ -279,7 +278,7 @@ class AnnotationWorkflowController:
         if len(points) < 3:
             return
 
-        selected_class_id = self._classes_tableview_controller.selected_class_id()
+        selected_class_id = self._selected_class_id()
         if selected_class_id is None:
             return
 
@@ -311,15 +310,15 @@ class AnnotationWorkflowController:
             polygon_annotation["image_id"] = image_id
 
         old_annotations = [dict(annotation) for annotation in annotations]
-        old_selected_key = self._app_state.selection.selected_annotation_key
+        old_selected_keys = list(self._app_state.selection.selected_annotation_keys)
         new_annotations = old_annotations + [polygon_annotation]
         new_selected_key = annotation_visibility_key(polygon_annotation, len(new_annotations))
 
         command = ReplaceImageAnnotationsCommand(
             old_annotations,
             new_annotations,
-            old_selected_key,
-            new_selected_key,
+            old_selected_keys,
+            [new_selected_key],
             self._apply_annotations_snapshot,
             description="Add Polygon",
         )
@@ -337,6 +336,17 @@ class AnnotationWorkflowController:
                 "Mask Tools",
                 "There are multiple annotations selected. Select a single annotation or none to use brush/eraser.",
             )
+        return False
+
+    def allow_mask_creation(self) -> bool:
+        if self._selected_class_id() is not None:
+            return True
+
+        QMessageBox.information(
+            self._window,
+            "Brush",
+            "Please select a class for this annotation.",
+        )
         return False
 
     def _selected_media_id_for_writes(self) -> int | None:
@@ -385,12 +395,12 @@ class AnnotationWorkflowController:
     def _apply_annotations_snapshot(
         self,
         annotations: list[dict[str, Any]],
-        selected_annotation_key: str | None,
+        selected_annotation_keys: list[str],
     ) -> bool:
         self._app_state.project.selected_image_annotations = [
             annotation for annotation in annotations if isinstance(annotation, dict)
         ]
-        self._app_state.selection.selected_annotation_key = selected_annotation_key
+        self._app_state.selection.selected_annotation_keys = list(selected_annotation_keys)
         self._rebuild_annotation_cache()
         self._app_state.project.is_dirty = True
 
@@ -401,7 +411,7 @@ class AnnotationWorkflowController:
     def _apply_deleted_annotations(
         self,
         removed_entries: list[tuple[int, dict[str, Any]]],
-        selected_annotation_key: str | None,
+        selected_annotation_keys: list[str],
         restore: bool,
     ) -> bool:
         annotations = [
@@ -421,7 +431,7 @@ class AnnotationWorkflowController:
                     del annotations[remove_index]
 
         self._app_state.project.selected_image_annotations = annotations
-        self._app_state.selection.selected_annotation_key = selected_annotation_key
+        self._app_state.selection.selected_annotation_keys = list(selected_annotation_keys)
         self._rebuild_annotation_cache()
         self._app_state.project.is_dirty = True
 
@@ -700,13 +710,13 @@ class AnnotationWorkflowController:
         if not self.allow_mask_tool_action(False):
             return None
 
-        if self._app_state.selection.selected_annotation_key is not None:
+        if len(self._app_state.selection.selected_annotation_keys) > 0:
             return None
 
         if not np.any(after_mask > 0):
             return None
 
-        selected_class_id = self._classes_tableview_controller.selected_class_id()
+        selected_class_id = self._selected_class_id()
         if selected_class_id is None:
             return None
 
@@ -752,15 +762,15 @@ class AnnotationWorkflowController:
             new_annotation["image_id"] = image_id
 
         old_annotations = [dict(annotation) for annotation in annotations]
-        old_selected_key = self._app_state.selection.selected_annotation_key
+        old_selected_keys = list(self._app_state.selection.selected_annotation_keys)
         new_annotations = old_annotations + [new_annotation]
         new_selected_key = annotation_visibility_key(new_annotation, len(new_annotations))
 
         command = ReplaceImageAnnotationsCommand(
             old_annotations,
             new_annotations,
-            old_selected_key,
-            new_selected_key,
+            old_selected_keys,
+            [new_selected_key],
             self._apply_annotations_snapshot,
             description="Add Mask Annotation",
         )
@@ -875,8 +885,8 @@ class AnnotationWorkflowController:
             )
 
         selected_annotation_keys = annotations_controller.selected_annotation_keys()
-        if not selected_annotation_keys and isinstance(self._app_state.selection.selected_annotation_key, str):
-            selected_annotation_keys = [self._app_state.selection.selected_annotation_key]
+        if not selected_annotation_keys:
+            selected_annotation_keys = list(self._app_state.selection.selected_annotation_keys)
         selected_annotation_key_set = set(selected_annotation_keys)
 
         overlays: list[tuple[tuple[float, float, float, float], str, QColor, str, bool, str]] = []
@@ -914,9 +924,9 @@ class AnnotationWorkflowController:
             is_selected = annotation_key in selected_annotation_key_set
             overlay_color = QColor(color)
             if is_selected:
-                overlay_color.setAlpha(min(255, int(marker_alpha * 1.15)))
+                overlay_color.setAlpha(min(255, int(marker_alpha * 1.45)))
             else:
-                overlay_color.setAlpha(max(0, int(marker_alpha * 0.85)))
+                overlay_color.setAlpha(max(0, int(marker_alpha * 0.75)))
             modality = entry.get("primary_modality")
 
             bbox = entry.get("bbox")
@@ -1091,7 +1101,7 @@ class AnnotationWorkflowController:
         self._app_state.project.selected_annotation_path = None
         self._app_state.project.selected_image_info = None
         self._app_state.project.selected_image_annotations = []
-        self._app_state.selection.selected_annotation_key = None
+        self._app_state.selection.selected_annotation_keys = []
         self._app_state.project.annotation_visibility = {}
         self._app_services.annotation_sync.annotation_cache.clear()
         self._app_state.sam.sam_point_prompts = []
@@ -1137,13 +1147,10 @@ class AnnotationWorkflowController:
         self._app_state.project.selected_image_info = snapshot.image_info
 
     def change_selected_annotation_class(self) -> None:
-        selected_key = self._app_state.selection.selected_annotation_key
-        if not isinstance(selected_key, str):
-            selected_keys = self._annotations_tableview_controller.selected_annotation_keys()
-            if len(selected_keys) != 1 or not isinstance(selected_keys[0], str):
-                return
-            selected_key = selected_keys[0]
-            self._app_state.selection.selected_annotation_key = selected_key
+        selected_keys = self._annotations_tableview_controller.selected_annotation_keys()
+        if len(selected_keys) != 1:
+            return
+        selected_key = selected_keys[0]
 
         classes = [
             class_label
@@ -1212,13 +1219,13 @@ class AnnotationWorkflowController:
         updated_annotation = dict(new_annotations[annotation_index])
         updated_annotation["category_id"] = int(selected_class_id)
         new_annotations[annotation_index] = updated_annotation
-        selected_annotation_key = self._app_state.selection.selected_annotation_key
+        selected_annotation_keys = list(self._app_state.selection.selected_annotation_keys)
 
         command = ReplaceImageAnnotationsCommand(
             old_annotations,
             new_annotations,
-            selected_annotation_key,
-            selected_annotation_key,
+            selected_annotation_keys,
+            list(selected_annotation_keys),
             self._apply_annotations_snapshot,
             description="Change Annotation Class",
         )
@@ -1262,7 +1269,7 @@ class AnnotationWorkflowController:
         if not selected_preview_masks:
             return
 
-        selected_class_id = self._classes_tableview_controller.selected_class_id()
+        selected_class_id = self._selected_class_id()
         if selected_class_id is None:
             QMessageBox.information(
                 self._window,
@@ -1277,7 +1284,7 @@ class AnnotationWorkflowController:
             if isinstance(annotation, dict)
         ]
         old_annotations = [dict(annotation) for annotation in annotations]
-        old_selected_key = self._app_state.selection.selected_annotation_key
+        old_selected_keys = list(self._app_state.selection.selected_annotation_keys)
         new_annotations = list(old_annotations)
 
         selected_image_info = self._app_state.project.selected_image_info
@@ -1321,9 +1328,9 @@ class AnnotationWorkflowController:
             last_added_annotation = sam_annotation
             next_id += 1
 
-        new_selected_key = old_selected_key
+        new_selected_keys = list(old_selected_keys)
         if isinstance(last_added_annotation, dict):
-            new_selected_key = annotation_visibility_key(last_added_annotation, len(new_annotations))
+            new_selected_keys = [annotation_visibility_key(last_added_annotation, len(new_annotations))]
 
         #controller = self._sam2_controller_getter()
         sam_manager = self._app_services.sam_manager
@@ -1342,8 +1349,8 @@ class AnnotationWorkflowController:
         command = ReplaceImageAnnotationsCommand(
             old_annotations,
             new_annotations,
-            old_selected_key,
-            new_selected_key,
+            old_selected_keys,
+            new_selected_keys,
             self._apply_annotations_snapshot,
             description="Add SAM Annotation",
         )
@@ -1355,16 +1362,16 @@ class AnnotationWorkflowController:
             for annotation in (self._app_state.project.selected_image_annotations or [])
             if isinstance(annotation, dict)
         ]
-        old_selected_key = self._app_state.selection.selected_annotation_key
-        new_selected_key: str | None = None
+        old_selected_keys = list(self._app_state.selection.selected_annotation_keys)
+        new_selected_keys: list[str] = []
         if new_annotations:
-            new_selected_key = annotation_visibility_key(new_annotations[-1], len(new_annotations))
+            new_selected_keys = [annotation_visibility_key(new_annotations[-1], len(new_annotations))]
 
         command = ReplaceImageAnnotationsCommand(
             old_annotations,
             new_annotations,
-            old_selected_key,
-            new_selected_key,
+            old_selected_keys,
+            new_selected_keys,
             self._apply_annotations_snapshot,
             description="Replace Annotations",
         )
@@ -1389,7 +1396,7 @@ class AnnotationWorkflowController:
         if not annotations:
             return
 
-        old_selected_key = self._app_state.selection.selected_annotation_key
+        old_selected_keys = list(self._app_state.selection.selected_annotation_keys)
 
         removed_entries: list[tuple[int, dict[str, Any]]] = []
         removed_count = 0
@@ -1402,9 +1409,7 @@ class AnnotationWorkflowController:
         if removed_count <= 0:
             return
 
-        new_selected_key = old_selected_key
-        if isinstance(old_selected_key, str) and old_selected_key in selected_key_set:
-            new_selected_key = None
+        new_selected_keys = [key for key in old_selected_keys if key not in selected_key_set]
 
         description = (
             "Delete Annotation"
@@ -1413,8 +1418,8 @@ class AnnotationWorkflowController:
         )
         command = DeleteImageAnnotationsCommand(
             removed_entries,
-            old_selected_key,
-            new_selected_key,
+            old_selected_keys,
+            new_selected_keys,
             self._apply_deleted_annotations,
             description=description,
         )

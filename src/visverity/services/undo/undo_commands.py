@@ -353,10 +353,10 @@ class ReplaceImageAnnotationsCommand(AnnotationCommand):
         self,
         old_annotations: list[dict[str, Any]],
         new_annotations: list[dict[str, Any]],
-        old_selected_key: str | None,
-        new_selected_key: str | None,
+        old_selected_keys: list[str],
+        new_selected_keys: list[str],
         on_apply: Callable[
-            [list[dict[str, Any]], str | None],
+            [list[dict[str, Any]], list[str]],
             bool,
         ],
         description: str = "Update Annotations",
@@ -364,20 +364,20 @@ class ReplaceImageAnnotationsCommand(AnnotationCommand):
         super().__init__(description)
         self.old_annotations = copy.deepcopy(old_annotations)
         self.new_annotations = copy.deepcopy(new_annotations)
-        self.old_selected_key = old_selected_key
-        self.new_selected_key = new_selected_key
+        self.old_selected_keys = list(old_selected_keys)
+        self.new_selected_keys = list(new_selected_keys)
         self.on_apply = on_apply
 
     def redo(self) -> None:
         self.on_apply(
             copy.deepcopy(self.new_annotations),
-            self.new_selected_key,
+            list(self.new_selected_keys),
         )
 
     def undo(self) -> None:
         self.on_apply(
             copy.deepcopy(self.old_annotations),
-            self.old_selected_key,
+            list(self.old_selected_keys),
         )
 
 
@@ -387,10 +387,10 @@ class DeleteImageAnnotationsCommand(AnnotationCommand):
     def __init__(
         self,
         removed_entries: list[tuple[int, dict[str, Any]]],
-        old_selected_key: str | None,
-        new_selected_key: str | None,
+        old_selected_keys: list[str],
+        new_selected_keys: list[str],
         on_apply: Callable[
-            [list[tuple[int, dict[str, Any]]], str | None, bool],
+            [list[tuple[int, dict[str, Any]]], list[str], bool],
             bool,
         ],
         description: str = "Delete Annotation",
@@ -400,21 +400,21 @@ class DeleteImageAnnotationsCommand(AnnotationCommand):
             (int(index), copy.deepcopy(annotation))
             for index, annotation in sorted(removed_entries, key=lambda item: item[0])
         ]
-        self.old_selected_key = old_selected_key
-        self.new_selected_key = new_selected_key
+        self.old_selected_keys = list(old_selected_keys)
+        self.new_selected_keys = list(new_selected_keys)
         self.on_apply = on_apply
 
     def redo(self) -> None:
         self.on_apply(
             copy.deepcopy(self.removed_entries),
-            self.new_selected_key,
+            list(self.new_selected_keys),
             False,
         )
 
     def undo(self) -> None:
         self.on_apply(
             copy.deepcopy(self.removed_entries),
-            self.old_selected_key,
+            list(self.old_selected_keys),
             True,
         )
 

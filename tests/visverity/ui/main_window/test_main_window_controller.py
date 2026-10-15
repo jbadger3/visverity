@@ -52,6 +52,7 @@ class _FakeRuntimeServices:
         self.workspace_dataset_view = object()
         self.annotation_sync = SimpleNamespace(
             state=SimpleNamespace(last_tool_mode=None),
+            annotation_cache=SimpleNamespace(clear=lambda: None),
             set_annotation_visibility=lambda *_args, **_kwargs: None,
             set_render_annotation_visibility_callback=lambda *_args, **_kwargs: None,
             refresh_annotation_visibility=_refresh_annotation_visibility,
@@ -79,7 +80,11 @@ class _FakeRuntimeServices:
             save_setting=lambda *_args, **_kwargs: None,
         )
         self.ui_state = SimpleNamespace(image_update_generation=0)
-        self.sam_manager = SimpleNamespace(clear_prompts=lambda: None, shutdown=lambda: None)
+        self.sam_manager = SimpleNamespace(
+            clear_prompts=lambda: None,
+            reset_pending_preview=lambda: False,
+            shutdown=lambda: None,
+        )
         self.runtime = SimpleNamespace(sam_controller=None)
         self.show_all_annotations = _show_all_annotations
         self.hide_all_annotations = _hide_all_annotations
@@ -137,6 +142,52 @@ def test_bind_and_wire_binds_media_list_to_app_state_workspace_dataset_view(monk
     controller.bind_and_wire(services)
 
     assert controller.ui.mediaDockWidget.media_list_view._workspace_dataset_view is app_state.workspace_dataset_view
+
+
+def test_change_class_button_tracks_annotation_selection(monkeypatch) -> None:
+    controller = _new_controller()
+    monkeypatch.setattr(mw_module, "ImportWizard", _FakeImportWizard)
+    app_state.selection.selected_annotation_keys = []
+
+    controller.bind_and_wire(_FakeRuntimeServices())
+    button = controller.ui.annotationsDockController.change_annotation_class_button
+
+    assert button.isEnabled() is False
+
+    annotations_table = controller.annotations_tableview_controller
+    annotations_table.set_annotations(
+        [("annotation-1", True, "1", "Cat", "bbox", "")]
+    )
+    annotations_table.selectRow(0)
+
+    assert annotations_table.selected_annotation_keys() == ["annotation-1"]
+    assert app_state.selection.selected_annotation_keys == ["annotation-1"]
+    assert button.isEnabled() is True
+
+    annotations_table.clearSelection()
+    assert app_state.selection.selected_annotation_keys == []
+    assert button.isEnabled() is False
+
+
+def test_change_class_button_does_not_track_suppressed_restored_selection(monkeypatch) -> None:
+    controller = _new_controller()
+    monkeypatch.setattr(mw_module, "ImportWizard", _FakeImportWizard)
+    app_state.selection.selected_annotation_keys = []
+    controller.bind_and_wire(_FakeRuntimeServices())
+
+    annotations_table = controller.annotations_tableview_controller
+    button = controller.ui.annotationsDockController.change_annotation_class_button
+    annotations_table.set_annotations(
+        [("annotation-1", True, "1", "Cat", "bbox", "")],
+        selected_annotation_keys=["annotation-1"],
+    )
+
+    assert annotations_table.selected_annotation_keys() == ["annotation-1"]
+    assert app_state.selection.selected_annotation_keys == []
+    assert button.isEnabled() is False
+
+    annotations_table.clearSelection()
+    assert button.isEnabled() is False
 
 
 def test_bind_and_wire_is_idempotent(monkeypatch) -> None:
@@ -244,7 +295,7 @@ def test_on_delete_selected_image_pushes_undoable_command_and_refreshes(monkeypa
 
     project = object()
     app_state.project.current_project = project
-    app_state.selection.selected_annotation_key = "ann-1"
+    app_state.selection.selected_annotation_keys = ["ann-1"]
     app_state.project.selected_image_annotations = [{"id": 1}]
 
     remove_calls: list[str] = []
@@ -275,7 +326,7 @@ def test_on_delete_selected_image_pushes_undoable_command_and_refreshes(monkeypa
     assert captured["project"] is project
     assert captured["image_path"] == "/tmp/frame-1.png"
     assert len(pushed_commands) == 1
-    assert app_state.selection.selected_annotation_key is None
+    assert app_state.selection.selected_annotation_keys == []
     assert app_state.project.selected_image_annotations == []
     assert remove_calls == ["/tmp/frame-1.png"]
     assert services.refresh_calls == baseline_refresh_calls

@@ -8,7 +8,7 @@ from PySide6.QtWidgets import QApplication, QMainWindow, QMenu, QMessageBox
 
 
 from visverity.annotation.annotation_workflow_controller import AnnotationWorkflowController
-from visverity.ui.main_window.class_controller import ClassController
+from visverity.ui.main_window.classes_dock_controller import ClassesDockController
 from visverity.annotation.shared.annotation_view_controller import AnnotationViewController
 from visverity.exporters.export_wizard import run_export_wizard
 from visverity.importers.import_wizard import ImportWizard
@@ -21,7 +21,6 @@ from visverity.ui.main_window.sam_dock_controller import SamDockController
 from visverity.ui.main_window.sam_tableview_controller import SamTableViewController
 from visverity.ui.main_window.toolbar_controller import ToolbarController
 from visverity.ui.main_window.view_controllers.annotation_tableview_controller import AnnotationTableViewController
-from visverity.ui.main_window.view_controllers.classes_tableview_controller import ClassesTableViewController
 
 if TYPE_CHECKING:
     from visverity.services.app_services import AppServices
@@ -50,12 +49,6 @@ class MainWindowController(QMainWindow):
         
         
 
-        self._class_controller = ClassController(
-            window=self,
-            app_state=app_state,
-            app_services=self._services,  # type: ignore
-            class_tableview_controller=self.ui.classesTableViewController,
-        )
         self._annotation_view_controller = AnnotationViewController(self.ui.annotationView)
         self.ui.mediaDockWidget.media_list_view.deleteSelectedImage.connect(self.on_deleteSelectedImage)
         self.ui.mediaDockWidget.media_list_view.selectedImageChanged.connect(lambda path: setattr(self._app_state.selection, 'selected_image_path', path))
@@ -73,12 +66,8 @@ class MainWindowController(QMainWindow):
         return self._annotation_view_controller
 
     @property
-    def class_controller(self) -> ClassController:
-        return self._class_controller
-
-    @property
-    def classes_tableview_controller(self) -> ClassesTableViewController:
-        return self.ui.classesTableViewController
+    def classes_dock_controller(self) -> ClassesDockController:
+        return self.ui.classesDockWidget
 
     @property
     def annotations_tableview_controller(self) -> AnnotationTableViewController:
@@ -274,8 +263,8 @@ class MainWindowController(QMainWindow):
             self._require_services().annotation_sync.set_annotation_visibility
         )
         # connect annotation selection in annotation table view to annotation sync for highlithing
-        self.ui.annotationsTableViewController.selectedAnnotationChanged.connect(
-            self._handle_selected_annotation_changed
+        self.ui.annotationsTableViewController.selectedAnnotationsChanged.connect(
+            self._handle_selected_annotations_changed
         )
         self._app_state.selection.selectedImagePathChanged.connect(
             self._handle_selected_image_path_changed
@@ -286,7 +275,12 @@ class MainWindowController(QMainWindow):
         )
         self._wire_menu_actions()
         self._wire_tool_mode_actions_and_hotkeys()
-        self.ui.annotationsDockController.bind_and_wire(services=self._require_services(), app_state=self._app_state, annotation_workflow_controller=self.annotation_workflow_controller)
+        self.ui.annotationsDockController.bind_and_wire(
+            services=self._require_services(),
+            app_state=self._app_state,
+            annotation_workflow_controller=self.annotation_workflow_controller,
+            annotation_tableview_controller=self.annotations_tableview_controller,
+        )
         self._wire_annotation_view_controller()
         self._wire_annotation_overlay_refresh_triggering_signals()
         self._wire_application_shutdown()
@@ -296,7 +290,10 @@ class MainWindowController(QMainWindow):
         self._services = services
         self.ui.mediaDockWidget.bind_and_wire(services=services, app_state=self._app_state)
         self.ui.mediaDockWidget.media_list_view.set_workspace_dataset_view(self._app_state.workspace_dataset_view)
-        self._class_controller.set_services(services)
+        self.classes_dock_controller.bind_and_wire(
+            app_state=self._app_state,
+            services=services,
+        )
         self._import_wizard = ImportWizard(
             window=self,
             runtime_jobs=services.runtime_jobs,
@@ -367,7 +364,7 @@ class MainWindowController(QMainWindow):
             self,
             self._app_state,
             app_services=services,
-            classes_tableview_controller=self.classes_tableview_controller,
+            selected_class_id=self.classes_dock_controller.selected_class_id,
             annotations_tableview_controller=self.annotations_tableview_controller,
             annotation_view_controller=self.annotation_view_controller,
         )
@@ -423,10 +420,10 @@ class MainWindowController(QMainWindow):
     
     def _handle_active_project_changed(self, project: Project | None) -> None:
         if project is not None:
-            self.class_controller.set_classes_in_state(project.classes)
+            self.classes_dock_controller.set_classes_in_state(project.classes)
             self.annotations_tableview_controller.clear()
         else:
-            self.class_controller.set_classes_in_state([])
+            self.classes_dock_controller.set_classes_in_state([])
             self.annotations_tableview_controller.clear()
             self.ui.mediaDockWidget.media_list_view.clear()
         self.ui.mediaDockWidget.media_list_view.set_project(project)
@@ -443,15 +440,17 @@ class MainWindowController(QMainWindow):
         self.annotations_tableview_controller.apply_click_selection(annotation_key, modifiers)
         services.debug_trace("_on_overlay_annotation_clicked apply_click_selection done")
 
-    def _handle_selected_annotation_changed(self, annotation_key: str | None) -> None:
+    def _handle_selected_annotations_changed(self, annotation_keys: list[str]) -> None:
+
         self._debug_trace(
             "_on_annotation_selected start "
-            f"previous={self._app_state.selection.selected_annotation_key!s} incoming={annotation_key!s}"
+            f"previous={self._app_state.selection.selected_annotation_keys!s} incoming={annotation_keys!s}"
         )
-        previous_key = self._app_state.selection.selected_annotation_key
-        if previous_key == annotation_key:
-            self._debug_trace("_on_annotation_selected no-op (selection unchanged)")
-            self._debug_trace("_on_annotation_selected end")
+
+        previous_keys = self._app_state.selection.selected_annotation_keys
+        if previous_keys == annotation_keys:
+            self._debug_trace("_handle_selected_annotations_changed no-op (selection unchanged)")
+            self._debug_trace("_handle_selected_annotations_changed end")
             return
 
         
@@ -464,18 +463,20 @@ class MainWindowController(QMainWindow):
             self._debug_trace("_on_annotation_selected flushing brush session due to selection change")
             self.annotation_view_controller.flush_brush_session()
 
-        self._app_state.selection.selected_annotation_key = annotation_key
+        self._app_state.selection.selected_annotation_keys = annotation_keys
   
         self._require_services().annotation_sync.refresh_annotation_visibility()
         self._debug_trace(
             "_on_annotation_selected applied state "
-            f"selected_annotation={self._app_state.selection.selected_annotation_key!s}"
+            f"selected_annotation={self._app_state.selection.selected_annotation_keys!s}"
         )
 
         if (
             self.annotation_view_controller is not None
             and self._app_state.tool.current_tool_mode == "brush"
+            and len(annotation_keys) <= 1
         ):
+            annotation_key = annotation_keys[0] if annotation_keys else None
             self._debug_trace("_on_annotation_selected preparing brush session")
             self.annotation_view_controller.prepare_brush_session(annotation_key)
 
@@ -582,7 +583,7 @@ class MainWindowController(QMainWindow):
         imported_classes = payload.get("classes", [])
         if isinstance(imported_classes, list):
             project.save_classes([item for item in imported_classes if isinstance(item, dict)])
-            self.class_controller.set_classes_in_state(project.classes)
+            self.classes_dock_controller.set_classes_in_state(project.classes)
 
         counts = payload.get("counts", {})
         total_media = int(payload.get("total_media", 0))
@@ -631,7 +632,7 @@ class MainWindowController(QMainWindow):
                     changed_selection = True
 
                 if changed_selection:
-                    self._app_state.selection.selected_annotation_key = None
+                    self._app_state.selection.selected_annotation_keys = []
                     self._app_state.project.selected_image_annotations = []
                 return
 

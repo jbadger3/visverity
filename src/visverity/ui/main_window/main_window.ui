@@ -232,7 +232,7 @@
     </layout>
    </widget>
   </widget>
-  <widget class="QDockWidget" name="classesDockWidget">
+    <widget class="ClassesDockController" name="classesDockWidget">
    <property name="windowTitle">
     <string>Classes</string>
    </property>
@@ -801,6 +801,12 @@
    <class>AnnotationView</class>
    <extends>QGraphicsView</extends>
    <header>visverity.ui.main_window.annotation_view.annotation_view</header>
+  </customwidget>
+  <customwidget>
+    <class>ClassesDockController</class>
+    <extends>QDockWidget</extends>
+    <header>visverity.ui.main_window.classes_dock_controller</header>
+    <container>1</container>
   </customwidget>
   <customwidget>
    <class>ClassesTableViewController</class>

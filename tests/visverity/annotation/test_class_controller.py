@@ -159,7 +159,6 @@ def _controller(
         class_tableview_controller=classes_controller,
         add_class_button=add_button,
         remove_class_button=remove_class_button,
-        change_annotation_class_button=change_button,
     )
 
 
@@ -362,7 +361,6 @@ def test_wire_class_buttons_connects_signals_and_updates_remove_state() -> None:
         window=window,
         add_button=add_button,
         remove_class_button=remove_button,
-        change_button=change_button,
         app_services=_FakeServices(),
     )
 
