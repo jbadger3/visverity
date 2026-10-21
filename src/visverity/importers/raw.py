@@ -17,6 +17,7 @@ def _raw_import_result_payload(
     copied_count: int,
     total_media: int,
     counts: dict[str, int],
+    oxen_paths: list[str],
 ) -> dict[str, Any]:
     return {
         "kind": "raw_images",
@@ -25,7 +26,13 @@ def _raw_import_result_payload(
         "copied_count": copied_count,
         "total_media": total_media,
         "counts": counts,
+        "oxen_paths": oxen_paths,
     }
+
+
+def _top_level_dirs(dirs: set[Path]) -> list[Path]:
+    """Drop directories already covered by an ancestor, since adding a directory is recursive."""
+    return sorted(d for d in dirs if not any(parent in dirs for parent in d.parents))
 
 
 def _collect_image_paths(images_root: Path) -> list[Path]:
@@ -55,6 +62,7 @@ class RawImportWorker(ImportWorkerBase):
             copied_count = 0
             imported_count = 0
             canceled = False
+            touched_dirs: set[Path] = set()
 
             index = project.get_index()
             # Nest copies under the selected source folder's own name so imports
@@ -80,6 +88,12 @@ class RawImportWorker(ImportWorkerBase):
                         rel_path = str(destination.relative_to(project.path).as_posix())
                         copied_count += 1
 
+                        annotation_path = project.annotation_path_for_image(destination)
+                        annotation_path.parent.mkdir(parents=True, exist_ok=True)
+                        annotation_path.touch(exist_ok=True)
+                        touched_dirs.add(destination.parent)
+                        touched_dirs.add(annotation_path.parent)
+
                         media_id = index.upsert_media(rel_path=rel_path)
                         index.set_annotation_state(
                             media_id,
@@ -101,6 +115,7 @@ class RawImportWorker(ImportWorkerBase):
                     copied_count=copied_count,
                     total_media=total_media,
                     counts=counts,
+                    oxen_paths=[str(path) for path in _top_level_dirs(touched_dirs)],
                 )
             )
         except Exception as exc:

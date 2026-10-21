@@ -8,8 +8,10 @@ from PySide6.QtWidgets import QMessageBox, QWidget
 from visverity.oxen.oxen_exceptions import OxenException
 from visverity.oxen.oxen_manager import OxenManager, OxenStatusSnapshot
 from visverity.oxen.ui_oxen_widget import Ui_OxenController
+from visverity.projects.index_archive_worker import ProjectIndexArchiveWorker
 from visverity.projects.project import Project
 from visverity.services.app_services import AppServices
+from visverity.services.runtime_jobs import run_tracked_worker_with_progress
 from visverity.state.app_state import AppState
 
 
@@ -34,6 +36,12 @@ class OxenController(QWidget):
         services.project_controller.activeProjectChanged.connect(self._on_active_project_changed)
         self._wired = True
 
+    def showEvent(self, event):
+        super().showEvent(event)
+        # Refresh the Oxen status snapshot whenever this tab becomes visible.
+        self._require_services().oxen_manager.refresh_oxen_snapshot()
+
+
     def _on_active_project_changed(self, project: Project | None) -> None:
         if project is None:
             self.ui.statusTreeView.setModel(None)
@@ -47,7 +55,27 @@ class OxenController(QWidget):
         message = self.ui.messageLineEdit.text().strip()
         if not message or project is None:
             return
-        oxen_manager = services.oxen_manager
+
+        # The CSVs under metadata/ are the versioned source of truth, so refresh them before staging.
+        self.ui.commitPushButton.setEnabled(False)
+        run_tracked_worker_with_progress(
+            window=services.window,
+            runtime_jobs=services.runtime_jobs,
+            worker=ProjectIndexArchiveWorker(project),
+            category="oxen_commit",
+            on_finished=lambda _payload: self._commit_after_archive(project, message),
+            on_failed=self._on_archive_failed,
+            title="Commit",
+            preparing_message="Exporting project index before commit...",
+            canceling_message="Canceling commit...",
+        )
+
+    def _on_archive_failed(self, error: str) -> None:
+        self.ui.commitPushButton.setEnabled(True)
+        QMessageBox.warning(self, "Commit", f"Commit not performed. Project index export failed:\n{error}")
+
+    def _commit_after_archive(self, project: Project, message: str) -> None:
+        oxen_manager = self._require_services().oxen_manager
         try:
             oxen_manager.add(project.media_dir)
             oxen_manager.add(project.annotations_dir)
@@ -56,8 +84,10 @@ class OxenController(QWidget):
         except OxenException as exc:
             QMessageBox.warning(self, exc.title, exc.user_message)
             return
+        finally:
+            self.ui.commitPushButton.setEnabled(True)
         self.ui.messageLineEdit.clear()
-        oxen_manager.refresh_oxen_snapshot()
+        self._require_services().window.statusBar().showMessage(f"Committed: {message}", 5000)
 
     def _on_snapshot_changed(self, snapshot: OxenStatusSnapshot) -> None:
         model = QStandardItemModel(self)
