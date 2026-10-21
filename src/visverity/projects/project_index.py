@@ -6,14 +6,33 @@ from contextlib import contextmanager
 from datetime import UTC, datetime
 import hashlib
 from pathlib import Path
+import re
 import sqlite3
-from typing import Any, Iterator, Sequence
+from typing import TYPE_CHECKING, Any, Callable, Iterator, Sequence
 
 import orjson
 import polars as pl
 
-from visverity.projects.schema import SCHEMA, VALID_MEDIA_TYPES, VALID_STATUSES, VALID_RUN_STATUSES, TABLE_NAMES
-from visverity.projects.index_models import ClassRecord, MediaRecord, UserRecord
+from visverity.projects.schema import FTS_REBUILD_SQL, SCHEMA, SUMMARY_TRIGGER_NAMES, VALID_MEDIA_TYPES, VALID_STATUSES, VALID_RUN_STATUSES, TABLE_NAMES
+from visverity.projects.index_models import ClassRecord, DatasetSummaryStatsRecord, MediaRecord, UserRecord
+
+if TYPE_CHECKING:
+    from visverity.dataset.domain import DatasetQuery
+
+_MEDIA_COLUMNS = (
+    "m.id, m.rel_path, m.width, m.height, m.media_type, m.annotation_status, m.current_run_id, m.annotator_id, "
+    "m.object_count, m.is_deleted, m.deleted_at, m.deleted_in_run_id, m.deleted_commit_hash, m.deletion_reason, m.updated_at"
+)
+_FILENAME_EXPR = "replace(m.rel_path, rtrim(m.rel_path, replace(m.rel_path, '/', '')), '')"
+_SORT_EXPRESSIONS = {
+    "id": "m.id",
+    "filename": f"LOWER({_FILENAME_EXPR})",
+    "status": "m.annotation_status",
+    "object_count": "m.object_count",
+    "updated_at": "m.updated_at",
+}
+_SEARCH_TOKEN = re.compile(r"\w+")
+_TRIGRAM_MIN_LENGTH = 3
 
 # columns computed by SQLite (GENERATED ALWAYS) that must be excluded from rehydration inserts
 _GENERATED_COLUMNS: dict[str, frozenset[str]] = {"media": frozenset({"has_annotations"})}
@@ -31,7 +50,17 @@ class ProjectIndex:
 
     def initialize(self) -> None:
         self._db_path.parent.mkdir(parents=True, exist_ok=True)
-        self._get_connection().executescript(SCHEMA)
+        conn = self._get_connection()
+        placeholders = ",".join("?" for _ in SUMMARY_TRIGGER_NAMES)
+        existing_triggers = conn.execute(
+            f"SELECT COUNT(*) FROM sqlite_master WHERE type = 'trigger' AND name IN ({placeholders})",
+            SUMMARY_TRIGGER_NAMES,
+        ).fetchone()[0]
+        conn.executescript(SCHEMA)
+        has_summary_row = conn.execute("SELECT 1 FROM dataset_summary_stats WHERE id = 1").fetchone() is not None
+        # Triggers only track changes made after they exist, so existing data needs a one-time backfill.
+        if not has_summary_row or existing_triggers < len(SUMMARY_TRIGGER_NAMES):
+            self.recompute_summary_stats()
 
     def close(self) -> None:
         if self._conn is not None:
@@ -133,30 +162,73 @@ class ProjectIndex:
         media = self.find_media_by_rel_path(rel_path)
         return self.delete_media(media.id) if media else False
 
-    def list_media(self, *, status: str | None = None, class_id: int | None = None, tag: str | None = None, min_object_count: int | None = None, limit: int = 200, offset: int = 0) -> list[MediaRecord]:
-        clauses: list[str] = []
-        params: list[Any] = []
+    @staticmethod
+    def _build_query_parts(query: DatasetQuery) -> tuple[str, str, list[Any], bool]:
+        """Return (joins, where, params, has_search) for a DatasetQuery."""
         joins = ""
-        if status is not None:
-            clauses.append("m.annotation_status = ?")
-            params.append(status)
-        if min_object_count is not None:
+        clauses = ["m.is_deleted = 0"]
+        params: list[Any] = []
+        tokens = _SEARCH_TOKEN.findall(query.search_text or "")
+        fts_tokens = [token for token in tokens if len(token) >= _TRIGRAM_MIN_LENGTH]
+        if fts_tokens:
+            joins += " JOIN media_fts ON media_fts.rowid = m.id"
+            clauses.append("media_fts MATCH ?")
+            params.append(" ".join(f'"{token}"' for token in fts_tokens))
+        for token in tokens:
+            if len(token) < _TRIGRAM_MIN_LENGTH:
+                # Trigram FTS cannot match under 3 chars, so fall back to a path substring match.
+                escaped = token.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+                clauses.append("m.rel_path LIKE ? ESCAPE '\\'")
+                params.append(f"%{escaped}%")
+        if query.media_ids is not None:
+            joins += " JOIN json_each(?) AS ids ON ids.value = m.id"
+            params.insert(0, orjson.dumps(list(query.media_ids)).decode("utf-8"))
+        if query.statuses:
+            clauses.append(f"m.annotation_status IN ({','.join('?' for _ in query.statuses)})")
+            params.extend(query.statuses)
+        if query.min_object_count is not None:
             clauses.append("m.object_count >= ?")
-            params.append(int(min_object_count))
-        if class_id is not None:
-            joins += " JOIN media_class_counts cc ON cc.media_id = m.id"
-            clauses.append("cc.class_id = ? AND cc.count > 0")
-            params.append(int(class_id))
-        if tag is not None:
-            joins += " JOIN media_tags mt ON mt.media_id = m.id JOIN tags t ON t.id = mt.tag_id"
-            clauses.append("t.name = ?")
-            params.append(tag)
-        where = f" WHERE {' AND '.join(clauses)}" if clauses else ""
-        params.extend([limit, offset])
-        clauses.append("m.is_deleted = 0")
-        where = f" WHERE {' AND '.join(clauses)}"
-        rows = self._get_connection().execute(f"SELECT DISTINCT m.id, m.rel_path, m.width, m.height, m.media_type, m.annotation_status, m.current_run_id, m.annotator_id, m.object_count, m.is_deleted, m.deleted_at, m.deleted_in_run_id, m.deleted_commit_hash, m.deletion_reason, m.updated_at FROM media m{joins}{where} ORDER BY m.id LIMIT ? OFFSET ?", params).fetchall()
+            params.append(int(query.min_object_count))
+        if query.class_names:
+            clauses.append(
+                "EXISTS (SELECT 1 FROM media_class_counts cc JOIN classes c ON c.id = cc.class_id "
+                f"WHERE cc.media_id = m.id AND cc.count > 0 AND c.name IN ({','.join('?' for _ in query.class_names)}))"
+            )
+            params.extend(query.class_names)
+        if query.tags:
+            clauses.append(
+                "EXISTS (SELECT 1 FROM media_tags mt JOIN tags t ON t.id = mt.tag_id "
+                f"WHERE mt.media_id = m.id AND t.name IN ({','.join('?' for _ in query.tags)}))"
+            )
+            params.extend(query.tags)
+        return joins, f" WHERE {' AND '.join(clauses)}", params, bool(fts_tokens)
+
+    @staticmethod
+    def _build_order_by(query: DatasetQuery, *, has_search: bool) -> str:
+        direction = "DESC" if query.sort_direction.value == "desc" else "ASC"
+        sort_key = query.sort_key.value if query.sort_key is not None else None
+        if sort_key is None:
+            if query.media_ids is not None:
+                return "ids.key, m.id"
+            sort_key = "relevance" if has_search else "id"
+            direction = "ASC"
+        if sort_key == "relevance":
+            return f"bm25(media_fts) {direction}, m.id" if has_search else "m.id"
+        return f"{_SORT_EXPRESSIONS[sort_key]} {direction}, m.id"
+
+    def query_media(self, query: DatasetQuery, *, limit: int = 200, offset: int = 0) -> list[MediaRecord]:
+        joins, where, params, has_search = self._build_query_parts(query)
+        order_by = self._build_order_by(query, has_search=has_search)
+        rows = self._get_connection().execute(
+            f"SELECT {_MEDIA_COLUMNS} FROM media m{joins}{where} ORDER BY {order_by} LIMIT ? OFFSET ?",
+            [*params, int(limit), int(offset)],
+        ).fetchall()
         return [record for row in rows if (record := MediaRecord.from_row(row)) is not None]
+
+    def count_media(self, query: DatasetQuery) -> int:
+        joins, where, params, _ = self._build_query_parts(query)
+        row = self._get_connection().execute(f"SELECT COUNT(*) FROM media m{joins}{where}", params).fetchone()
+        return int(row[0])
 
     def set_annotation_state(self, media_id: int, *, status: str, has_annotations: bool, object_count: int, run_id: int | None = None, annotator_id: str = "local_user", updated_at: str | None = None) -> None:
         if status not in VALID_STATUSES:
@@ -185,8 +257,49 @@ class ProjectIndex:
         return counts
 
     def total_media(self) -> int:
-        row = self._get_connection().execute("SELECT COUNT(*) FROM media").fetchone()
+        row = self._get_connection().execute("SELECT total_media FROM dataset_summary_stats WHERE id = 1").fetchone()
         return int(row[0]) if row else 0
+
+    def summary_stats(self) -> DatasetSummaryStatsRecord:
+        row = self._get_connection().execute(
+            "SELECT id, total_media, total_active_media, total_annotations, unstarted_count, in_progress_count, "
+            "review_count, done_count, skipped_count, last_updated_at FROM dataset_summary_stats WHERE id = 1"
+        ).fetchone()
+        record = DatasetSummaryStatsRecord.from_row(row)
+        if record is None:
+            raise RuntimeError("dataset_summary_stats row is missing; call initialize() first")
+        return record
+
+    def recompute_summary_stats(self) -> None:
+        """Rebuild the single summary row from media; triggers keep it current afterwards."""
+        status_sums = ", ".join(
+            f"COALESCE(SUM(is_deleted = 0 AND annotation_status = '{status}'), 0)"
+            for status in ("unstarted", "in_progress", "review", "done", "skipped")
+        )
+        self._get_connection().execute(
+            f"""
+            INSERT INTO dataset_summary_stats(
+                id, total_media, total_active_media, total_annotations,
+                unstarted_count, in_progress_count, review_count, done_count,
+                skipped_count, last_updated_at
+            )
+            SELECT 1, COUNT(*), COALESCE(SUM(is_deleted = 0), 0),
+                COALESCE(SUM(CASE WHEN is_deleted = 0 THEN object_count END), 0),
+                {status_sums}, ?
+            FROM media WHERE true
+            ON CONFLICT(id) DO UPDATE SET
+                total_media=excluded.total_media,
+                total_active_media=excluded.total_active_media,
+                total_annotations=excluded.total_annotations,
+                unstarted_count=excluded.unstarted_count,
+                in_progress_count=excluded.in_progress_count,
+                review_count=excluded.review_count,
+                done_count=excluded.done_count,
+                skipped_count=excluded.skipped_count,
+                last_updated_at=excluded.last_updated_at
+            """,
+            (_utc_now_iso(),),
+        )
 
     def completed_media(self) -> int:
         row = self._get_connection().execute("SELECT COUNT(*) FROM media WHERE annotation_status = 'done' AND is_deleted = 0").fetchone()
@@ -274,20 +387,13 @@ class ProjectIndex:
             raise RuntimeError("Unable to record annotation audit event")
         return int(cursor.lastrowid)
 
-    def find_user_by_identity(self, *, name: str, email: str) -> UserRecord | None:
+    def find_user_by_identity(self, *, user_id: str, name: str, email: str) -> UserRecord | None:
         row = self._get_connection().execute(
             "SELECT id, user_id, name, email, is_active FROM users "
-            "WHERE name = ? AND email = ? AND is_active = 1 LIMIT 1",
-            (name, email),
+            "WHERE user_id = ? AND name = ? AND email = ? AND is_active = 1 LIMIT 1",
+            (user_id, name, email),
         ).fetchone()
         return UserRecord.from_row(row)
-
-    def list_users(self) -> list[UserRecord]:
-        rows = self._get_connection().execute(
-            "SELECT id, user_id, name, email, is_active FROM users "
-            "WHERE is_active = 1 ORDER BY user_id"
-        ).fetchall()
-        return [record for row in rows if (record := UserRecord.from_row(row)) is not None]
 
     def upsert_user(self, *, user_id: str, name: str, email: str) -> UserRecord:
         if not user_id.strip() or not name.strip() or not email.strip():
@@ -359,12 +465,26 @@ class ProjectIndex:
 
     def replace_classes(self, classes: Sequence[dict[str, Any]]) -> None:
         conn = self._get_connection()
-        conn.execute("DELETE FROM classes")
+        # Upsert instead of DELETE-all: deleting classes cascades away media_class_counts.
+        kept_ids: list[int] = []
         for sort_order, class_def in enumerate(classes):
             class_id = int(class_def["id"])
             name = str(class_def.get("name") or f"Class {class_id}")
             color = class_def.get("color")
-            conn.execute("INSERT INTO classes(id, name, color, sort_order, jsondata) VALUES (?, ?, ?, ?, ?)", (class_id, name, color, sort_order, orjson.dumps(dict(class_def, name=name, color=color, sort_order=sort_order)).decode("utf-8")))
+            kept_ids.append(class_id)
+            conn.execute("INSERT INTO classes(id, name, color, sort_order, jsondata) VALUES (?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET name=excluded.name, color=excluded.color, sort_order=excluded.sort_order, jsondata=excluded.jsondata", (class_id, name, color, sort_order, orjson.dumps(dict(class_def, name=name, color=color, sort_order=sort_order)).decode("utf-8")))
+        placeholders = ",".join("?" for _ in kept_ids)
+        conn.execute(f"DELETE FROM classes WHERE id NOT IN ({placeholders})", kept_ids)
+
+    def replace_media_class_counts(self, media_id: int, class_counts: dict[int, int], *, object_count: int) -> None:
+        """Replace per-class annotation counts and the object total for one media item."""
+        conn = self._get_connection()
+        with self.transaction():
+            conn.execute("DELETE FROM media_class_counts WHERE media_id = ?", (media_id,))
+            for class_id, count in class_counts.items():
+                # SELECT from classes so annotations referencing unknown class ids are skipped, not FK errors.
+                conn.execute("INSERT INTO media_class_counts(media_id, class_id, count) SELECT ?, id, ? FROM classes WHERE id = ?", (media_id, int(count), int(class_id)))
+            conn.execute("UPDATE media SET object_count = ? WHERE id = ? AND is_deleted = 0", (int(object_count), media_id))
 
     def upsert_class(self, *, class_id: int, name: str, color: str | None) -> None:
         conn = self._get_connection()
@@ -398,8 +518,18 @@ class ProjectIndex:
             self._conn.execute("PRAGMA foreign_keys = ON")
         return self._conn
 
-    def export_table(self, table_name: str, export_dir: Path, cursor: sqlite3.Cursor, chunk_size: int = 100_000) -> None:
-        """Exports the specified table to the given directory as a | separated csv in chunks."""
+    def export_table(
+        self,
+        table_name: str,
+        export_dir: Path,
+        cursor: sqlite3.Cursor,
+        chunk_size: int = 100_000,
+        on_chunk: Callable[[int, int], None] | None = None,
+    ) -> None:
+        """Exports the specified table to the given directory as a | separated csv in chunks.
+
+        on_chunk, when given, is called with (rows_exported, total_rows) after each chunk.
+        """
         assert table_name in TABLE_NAMES, f"Invalid table name: {table_name}"
         export_dir.mkdir(parents=True, exist_ok=True)
         export_path = export_dir / f"{table_name}.csv"
@@ -418,14 +548,34 @@ class ProjectIndex:
                 query = f"SELECT * FROM {table_name} LIMIT {chunk_size} OFFSET {offset}"
                 df_chunk = pl.read_database(query=query, connection=cursor.connection)
                 df_chunk.write_csv(fh, separator="|", include_header=chunk_index == 0)
+                if on_chunk is not None:
+                    on_chunk(min(offset + chunk_size, total_rows), total_rows)
 
 
-    def archive(self, export_dir: Path, chunk_size: int = 100_000) -> None:
-        """Archives all tables in the project index to the specified directory."""
+    def archive(
+        self,
+        export_dir: Path,
+        chunk_size: int = 100_000,
+        progress: Callable[[int, int, str], None] | None = None,
+    ) -> None:
+        """Archives all tables in the project index to the specified directory.
+
+        progress, when given, is called with (tables_done, total_tables, message).
+        """
         cursor = self._get_connection().cursor()
-        for table_name in TABLE_NAMES:
-            self.export_table(table_name, export_dir, cursor, chunk_size=chunk_size)
+        total_tables = len(TABLE_NAMES)
+        for table_index, table_name in enumerate(TABLE_NAMES):
+            on_chunk = None
+            if progress is not None:
+                progress(table_index, total_tables, f"Exporting {table_name}...")
+
+                def on_chunk(done: int, rows: int, *, _i: int = table_index, _name: str = table_name) -> None:
+                    progress(_i, total_tables, f"Exporting {_name}: {done:,}/{rows:,} rows")
+
+            self.export_table(table_name, export_dir, cursor, chunk_size=chunk_size, on_chunk=on_chunk)
         cursor.close()
+        if progress is not None:
+            progress(total_tables, total_tables, "Project index export complete")
 
     def rehydrate_table(self, table_name: str, import_dir: Path, cursor: sqlite3.Cursor, chunk_size: int = 100_000) -> None:
         assert table_name in TABLE_NAMES, f"Invalid table name: {table_name}"
@@ -484,22 +634,7 @@ class ProjectIndex:
             cursor.execute("COMMIT;")
             print("\nRebuilding FTS5 search index...")
             cursor.execute("BEGIN TRANSACTION;")
-            cursor.execute(
-                """
-                INSERT INTO media_fts(rowid, media_id, rel_path, filename, tags_concat)
-                SELECT 
-                    m.id,
-                    m.id,
-                    m.rel_path,
-                    replace(m.rel_path, rtrim(m.rel_path, replace(m.rel_path, '/', '')), ''),
-                    COALESCE(GROUP_CONCAT(t.name, ' '), '')
-                FROM media m
-                LEFT JOIN media_tags mt ON m.id = mt.media_id
-                LEFT JOIN tags t ON mt.tag_id = t.id
-                WHERE m.is_deleted = 0
-                GROUP BY m.id;
-            """
-            )
+            cursor.execute(FTS_REBUILD_SQL)
             cursor.execute("COMMIT;")
 
             cursor.execute("PRAGMA foreign_keys = ON;")

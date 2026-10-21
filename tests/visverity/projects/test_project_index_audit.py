@@ -85,7 +85,7 @@ def test_record_audit_event_requires_user_id(tmp_path: Path) -> None:
 def test_project_user_lookup_and_upsert(tmp_path: Path) -> None:
     index = _index(tmp_path)
     try:
-        assert index.find_user_by_identity(name="Ada", email="ada@example.com") is None
+        assert index.find_user_by_identity(user_id="ada-lovelace", name="Ada", email="ada@example.com") is None
 
         created = index.upsert_user(
             user_id="ada-lovelace",
@@ -94,9 +94,9 @@ def test_project_user_lookup_and_upsert(tmp_path: Path) -> None:
         )
         assert created.user_id == "ada-lovelace"
         assert index.find_user_by_identity(
-            name="Ada", email="ada@example.com"
+            user_id="ada-lovelace", name="Ada", email="ada@example.com"
         ) == created
-        assert [user.user_id for user in index.list_users()] == ["ada-lovelace"]
+        assert index.find_user_by_identity(user_id="other", name="Ada", email="ada@example.com") is None
 
         updated = index.upsert_user(
             user_id="ada-lovelace",
@@ -104,6 +104,8 @@ def test_project_user_lookup_and_upsert(tmp_path: Path) -> None:
             email="ada@example.com",
         )
         assert updated.name == "Ada Lovelace"
-        assert len(index.list_users()) == 1
+        assert index.find_user_by_identity(
+            user_id="ada-lovelace", name="Ada Lovelace", email="ada@example.com"
+        ) == updated
     finally:
         index.close()

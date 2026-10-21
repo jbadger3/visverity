@@ -83,7 +83,7 @@ def test_archive_then_rehydrate_round_trips_all_tables(tmp_path: Path) -> None:
         assert audit_rows[0][1] is None
         assert audit_rows[1][1] == audit_rows[0][2]
 
-        fts_row = conn.execute("SELECT rowid FROM media_fts WHERE media_fts MATCH 'a'").fetchall()
+        fts_row = conn.execute("SELECT rowid FROM media_fts WHERE media_fts MATCH 'media'").fetchall()
         assert any(row[0] == media_a.id for row in fts_row)
 
         assert conn.execute("PRAGMA foreign_key_check").fetchall() == []

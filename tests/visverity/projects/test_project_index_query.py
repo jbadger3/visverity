@@ -1,0 +1,204 @@
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from visverity.dataset.domain import DatasetQuery, SortDirection, SortKey
+from visverity.projects.project_index import ProjectIndex
+
+
+@pytest.fixture
+def index(tmp_path: Path):
+    idx = ProjectIndex(tmp_path / "index.db")
+    idx.initialize()
+    yield idx
+    idx.close()
+
+
+def _add_media(index: ProjectIndex, rel_path: str, *, status: str = "unstarted", objects: int = 0) -> int:
+    media_id = index.upsert_media(rel_path=rel_path, width=10, height=10)
+    if status != "unstarted" or objects:
+        index.set_annotation_state(media_id, status=status, has_annotations=objects > 0, object_count=objects)
+    return media_id
+
+
+def _tag(index: ProjectIndex, media_id: int, tag: str) -> None:
+    conn = index._get_connection()
+    conn.execute("INSERT OR IGNORE INTO tags(name) VALUES (?)", (tag,))
+    tag_id = conn.execute("SELECT id FROM tags WHERE name = ?", (tag,)).fetchone()[0]
+    conn.execute("INSERT INTO media_tags(media_id, tag_id) VALUES (?, ?)", (media_id, tag_id))
+
+
+def _class(index: ProjectIndex, media_id: int, name: str, count: int = 1) -> None:
+    conn = index._get_connection()
+    conn.execute("INSERT OR IGNORE INTO classes(name) VALUES (?)", (name,))
+    class_id = conn.execute("SELECT id FROM classes WHERE name = ?", (name,)).fetchone()[0]
+    conn.execute(
+        "INSERT INTO media_class_counts(media_id, class_id, count) VALUES (?, ?, ?)", (media_id, class_id, count)
+    )
+
+
+def _ids(index: ProjectIndex, query: DatasetQuery, **kwargs) -> list[int]:
+    return [record.id for record in index.query_media(query, **kwargs)]
+
+
+def test_empty_query_returns_all_active_media_in_id_order(index: ProjectIndex) -> None:
+    a = _add_media(index, "media/a.png")
+    b = _add_media(index, "media/b.png")
+    index.delete_media(b)
+
+    assert _ids(index, DatasetQuery()) == [a]
+    assert index.count_media(DatasetQuery()) == 1
+
+
+def test_paging_has_no_gaps_or_duplicates(index: ProjectIndex) -> None:
+    ids = [_add_media(index, f"media/{i:02d}.png") for i in range(7)]
+
+    pages = [_ids(index, DatasetQuery(), limit=3, offset=offset) for offset in (0, 3, 6)]
+
+    assert [i for page in pages for i in page] == ids
+
+
+def test_status_and_min_object_count_filters(index: ProjectIndex) -> None:
+    _add_media(index, "media/a.png")
+    done = _add_media(index, "media/b.png", status="done", objects=3)
+    _add_media(index, "media/c.png", status="done", objects=1)
+
+    assert _ids(index, DatasetQuery(statuses=("done",), min_object_count=2)) == [done]
+    assert index.count_media(DatasetQuery(statuses=("done",))) == 2
+
+
+def test_tag_and_class_filters_are_or_within_and_across(index: ProjectIndex) -> None:
+    a = _add_media(index, "media/a.png")
+    b = _add_media(index, "media/b.png")
+    c = _add_media(index, "media/c.png")
+    for media_id, tag in ((a, "night"), (a, "rain"), (b, "rain"), (c, "day")):
+        _tag(index, media_id, tag)
+    _class(index, a, "car")
+    _class(index, b, "cat")
+    _class(index, c, "car")
+
+    # Multi-tag membership must not duplicate rows.
+    assert _ids(index, DatasetQuery(tags=("night", "rain"))) == [a, b]
+    assert index.count_media(DatasetQuery(tags=("night", "rain"))) == 2
+    assert _ids(index, DatasetQuery(class_names=("car",))) == [a, c]
+    assert _ids(index, DatasetQuery(class_names=("car",), tags=("rain",))) == [a]
+
+
+def test_search_matches_filename_path_and_tags_with_prefix(index: ProjectIndex) -> None:
+    a = _add_media(index, "street/frame_001.png")
+    b = _add_media(index, "park/dog.png")
+    _tag(index, b, "sunny")
+
+    assert _ids(index, DatasetQuery(search_text="fram")) == [a]
+    assert _ids(index, DatasetQuery(search_text="park")) == [b]
+    assert _ids(index, DatasetQuery(search_text="sunny")) == [b]
+    assert index.count_media(DatasetQuery(search_text="sunny")) == 1
+
+
+def test_search_matches_substrings_and_short_tokens(index: ProjectIndex) -> None:
+    a = _add_media(index, "media/sa_223750.jpg")
+    _add_media(index, "media/other.jpg")
+
+    assert _ids(index, DatasetQuery(search_text="750")) == [a]
+    assert _ids(index, DatasetQuery(search_text="223")) == [a]
+    assert _ids(index, DatasetQuery(search_text="SA_2237")) == [a]
+    assert _ids(index, DatasetQuery(search_text="sa")) == [a]
+    assert _ids(index, DatasetQuery(search_text="7_")) == []
+    assert index.count_media(DatasetQuery(search_text="750")) == 1
+
+
+def test_search_matches_class_names_and_tracks_count_changes(index: ProjectIndex) -> None:
+    a = _add_media(index, "media/a.png")
+    b = _add_media(index, "media/b.png")
+    index.replace_classes([{"id": 1, "name": "person"}, {"id": 2, "name": "bicycle"}])
+
+    index.replace_media_class_counts(a, {1: 2, 2: 1}, object_count=3)
+    index.replace_media_class_counts(b, {2: 1}, object_count=1)
+
+    assert _ids(index, DatasetQuery(search_text="person")) == [a]
+    assert sorted(_ids(index, DatasetQuery(search_text="bicycle"))) == [a, b]
+
+    index.replace_media_class_counts(a, {2: 1}, object_count=1)
+    assert _ids(index, DatasetQuery(search_text="person")) == []
+    assert index.get_media(a).object_count == 1
+
+
+def test_class_rename_and_class_save_refresh_search_without_losing_counts(index: ProjectIndex) -> None:
+    a = _add_media(index, "media/a.png")
+    index.replace_classes([{"id": 1, "name": "person"}])
+    index.replace_media_class_counts(a, {1: 1}, object_count=1)
+
+    index.replace_classes([{"id": 1, "name": "pedestrian"}, {"id": 2, "name": "dog"}])
+
+    assert _ids(index, DatasetQuery(search_text="person")) == []
+    assert _ids(index, DatasetQuery(search_text="pedestrian")) == [a]
+    assert _ids(index, DatasetQuery(class_names=("pedestrian",))) == [a]
+
+
+def test_unknown_class_ids_are_skipped_when_replacing_counts(index: ProjectIndex) -> None:
+    a = _add_media(index, "media/a.png")
+
+    index.replace_media_class_counts(a, {99: 2}, object_count=2)
+
+    assert index.get_media(a).object_count == 2
+
+
+def test_search_excludes_soft_deleted_media(index: ProjectIndex) -> None:
+    a = _add_media(index, "media/gone.png")
+    index.delete_media(a)
+
+    assert _ids(index, DatasetQuery(search_text="gone")) == []
+
+
+def test_search_combines_with_filters(index: ProjectIndex) -> None:
+    _add_media(index, "media/car_a.png")
+    done = _add_media(index, "media/car_b.png", status="done", objects=1)
+
+    assert _ids(index, DatasetQuery(search_text="car", statuses=("done",))) == [done]
+
+
+@pytest.mark.parametrize("text", ['"', "*", "-", "AND", "a:b", "foo\"bar", "((", "NEAR("])
+def test_hostile_search_text_does_not_raise(index: ProjectIndex, text: str) -> None:
+    _add_media(index, "media/a.png")
+
+    index.query_media(DatasetQuery(search_text=text))
+    index.count_media(DatasetQuery(search_text=text))
+
+
+def test_punctuation_only_search_is_ignored(index: ProjectIndex) -> None:
+    a = _add_media(index, "media/a.png")
+
+    assert _ids(index, DatasetQuery(search_text="***")) == [a]
+
+
+def test_media_ids_query_preserves_order_and_pages(index: ProjectIndex) -> None:
+    a = _add_media(index, "media/a.png")
+    b = _add_media(index, "media/b.png")
+    c = _add_media(index, "media/c.png")
+
+    query = DatasetQuery.from_ids([c, a, 9999, b])
+
+    assert _ids(index, query) == [c, a, b]
+    assert _ids(index, query, limit=2, offset=1) == [a, b]
+    assert index.count_media(query) == 3
+    assert _ids(index, DatasetQuery.from_ids([])) == []
+
+
+def test_sort_by_filename_and_object_count(index: ProjectIndex) -> None:
+    b = _add_media(index, "z/b.png", objects=1, status="done")
+    a = _add_media(index, "y/a.png", objects=5, status="done")
+
+    assert _ids(index, DatasetQuery(sort_key=SortKey.FILENAME)) == [a, b]
+    assert _ids(index, DatasetQuery(sort_key=SortKey.OBJECT_COUNT, sort_direction=SortDirection.DESC)) == [a, b]
+
+
+def test_relevance_sort_ranks_better_matches_first(index: ProjectIndex) -> None:
+    weak = _add_media(index, "media/weak.png")
+    strong = _add_media(index, "cat/cat_cat.png")
+    _tag(index, strong, "cat")
+
+    assert _ids(index, DatasetQuery(search_text="cat"))[0] == strong
+    assert _ids(index, DatasetQuery(search_text="cat", sort_key=SortKey.RELEVANCE)) == [strong]
+    assert weak not in _ids(index, DatasetQuery(search_text="cat"))

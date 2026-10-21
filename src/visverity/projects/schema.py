@@ -16,7 +16,6 @@ TABLE_NAMES = tuple(
         "media_class_counts",
         "dataset_traceability_logs",
         "dataset_splits",
-        "dataset_summary_stats"
     ]
 )
 
@@ -118,7 +117,10 @@ SCHEMA="""
         rel_path,
         filename,
         tags_concat,       -- Space-separated tag names for fast lookup
-        content=''
+        classes_concat,    -- Space-separated names of classes with at least one annotation
+        content='',
+        contentless_delete=1,  -- Row-id deletes; 'delete' commands with recomputed values corrupt the index
+        tokenize='trigram'     -- Substring matching (e.g. '750' in 'sa_223750.jpg'); needs 3+ chars
     );
 
     -- ============================================================================
@@ -131,7 +133,7 @@ SCHEMA="""
     FOR EACH ROW
     WHEN NEW.is_deleted = 0
     BEGIN
-        INSERT INTO media_fts(rowid, media_id, rel_path, filename, tags_concat)
+        INSERT INTO media_fts(rowid, media_id, rel_path, filename, tags_concat, classes_concat)
         VALUES (
             NEW.id,
             NEW.id,
@@ -142,6 +144,12 @@ SCHEMA="""
                 FROM media_tags mt
                 JOIN tags t ON mt.tag_id = t.id
                 WHERE mt.media_id = NEW.id
+            ),
+            (
+                SELECT COALESCE(GROUP_CONCAT(c.name, ' '), '')
+                FROM media_class_counts cc
+                JOIN classes c ON c.id = cc.class_id
+                WHERE cc.media_id = NEW.id AND cc.count > 0
             )
         );
     END;
@@ -152,25 +160,18 @@ SCHEMA="""
     FOR EACH ROW
     BEGIN
         -- Step 1: Always remove existing entry from FTS index
-        INSERT INTO media_fts(media_fts, rowid, media_id, rel_path, filename, tags_concat)
-        SELECT 'delete', OLD.id, OLD.id, OLD.rel_path,
-            replace(OLD.rel_path, rtrim(OLD.rel_path, replace(OLD.rel_path, '/', '')), ''),
-            COALESCE((SELECT GROUP_CONCAT(t.name, ' ') FROM media_tags mt JOIN tags t ON mt.tag_id = t.id WHERE mt.media_id = OLD.id), '')
-        WHERE OLD.is_deleted = 0;
+        DELETE FROM media_fts WHERE rowid = OLD.id;
 
         -- Step 2: Re-insert ONLY if the media item is NOT soft-deleted
-        INSERT INTO media_fts(rowid, media_id, rel_path, filename, tags_concat)
-        SELECT 
+        INSERT INTO media_fts(rowid, media_id, rel_path, filename, tags_concat, classes_concat)
+        SELECT
             NEW.id,
             NEW.id,
             NEW.rel_path,
             replace(NEW.rel_path, rtrim(NEW.rel_path, replace(NEW.rel_path, '/', '')), ''),
-            COALESCE(GROUP_CONCAT(t.name, ' '), '')
-        FROM media m
-        LEFT JOIN media_tags mt ON m.id = mt.media_id
-        LEFT JOIN tags t ON mt.tag_id = t.id
-        WHERE m.id = NEW.id AND NEW.is_deleted = 0
-        GROUP BY m.id;
+            (SELECT COALESCE(GROUP_CONCAT(t.name, ' '), '') FROM media_tags mt JOIN tags t ON mt.tag_id = t.id WHERE mt.media_id = NEW.id),
+            (SELECT COALESCE(GROUP_CONCAT(c.name, ' '), '') FROM media_class_counts cc JOIN classes c ON c.id = cc.class_id WHERE cc.media_id = NEW.id AND cc.count > 0)
+        WHERE NEW.is_deleted = 0;
     END;
 
     -- C. HARD DELETE ON MEDIA (Safeguard if record is purged from DB)
@@ -178,10 +179,7 @@ SCHEMA="""
     AFTER DELETE ON media
     FOR EACH ROW
     BEGIN
-        INSERT INTO media_fts(media_fts, rowid, media_id, rel_path, filename, tags_concat)
-        SELECT 'delete', OLD.id, OLD.id, OLD.rel_path,
-            replace(OLD.rel_path, rtrim(OLD.rel_path, replace(OLD.rel_path, '/', '')), ''), ''
-        WHERE OLD.is_deleted = 0;
+        DELETE FROM media_fts WHERE rowid = OLD.id;
     END;
 
     -- ============================================================================
@@ -211,6 +209,39 @@ SCHEMA="""
     END;
 
     -- ============================================================================
+    -- CLASS TRIGGERS: REFRESH FTS WHEN CLASS COUNTS OR CLASS NAMES CHANGE
+    -- ============================================================================
+
+    CREATE TRIGGER IF NOT EXISTS trg_media_class_counts_after_insert
+    AFTER INSERT ON media_class_counts
+    FOR EACH ROW
+    BEGIN
+        UPDATE media SET updated_at = updated_at WHERE id = NEW.media_id AND is_deleted = 0;
+    END;
+
+    CREATE TRIGGER IF NOT EXISTS trg_media_class_counts_after_update
+    AFTER UPDATE ON media_class_counts
+    FOR EACH ROW
+    BEGIN
+        UPDATE media SET updated_at = updated_at WHERE id = NEW.media_id AND is_deleted = 0;
+    END;
+
+    CREATE TRIGGER IF NOT EXISTS trg_media_class_counts_after_delete
+    AFTER DELETE ON media_class_counts
+    FOR EACH ROW
+    BEGIN
+        UPDATE media SET updated_at = updated_at WHERE id = OLD.media_id AND is_deleted = 0;
+    END;
+
+    CREATE TRIGGER IF NOT EXISTS trg_classes_after_name_update
+    AFTER UPDATE OF name ON classes
+    FOR EACH ROW
+    BEGIN
+        UPDATE media SET updated_at = updated_at
+        WHERE is_deleted = 0 AND id IN (SELECT media_id FROM media_class_counts WHERE class_id = NEW.id);
+    END;
+
+    -- ============================================================================
     -- INDEXES
     -- ============================================================================
 
@@ -223,3 +254,81 @@ SCHEMA="""
     CREATE INDEX IF NOT EXISTS idx_class_counts_lookup ON media_class_counts(class_id, count);
     CREATE INDEX IF NOT EXISTS idx_splits_split ON dataset_splits(split);
 """
+
+FTS_REBUILD_SQL = """
+    INSERT INTO media_fts(rowid, media_id, rel_path, filename, tags_concat, classes_concat)
+    SELECT m.id, m.id, m.rel_path,
+        replace(m.rel_path, rtrim(m.rel_path, replace(m.rel_path, '/', '')), ''),
+        (SELECT COALESCE(GROUP_CONCAT(t.name, ' '), '') FROM media_tags mt JOIN tags t ON mt.tag_id = t.id WHERE mt.media_id = m.id),
+        (SELECT COALESCE(GROUP_CONCAT(c.name, ' '), '') FROM media_class_counts cc JOIN classes c ON c.id = cc.class_id WHERE cc.media_id = m.id AND cc.count > 0)
+    FROM media m
+    WHERE m.is_deleted = 0
+"""
+
+_STATUS_COUNT_COLUMNS = {
+    "unstarted": "unstarted_count",
+    "in_progress": "in_progress_count",
+    "review": "review_count",
+    "done": "done_count",
+    "skipped": "skipped_count",
+}
+
+SUMMARY_TRIGGER_NAMES = (
+    "trg_summary_after_media_insert",
+    "trg_summary_after_media_delete",
+    "trg_summary_after_media_update",
+)
+
+
+def _summary_trigger_sql() -> str:
+    """Build triggers that keep dataset_summary_stats current with O(1) work per media write."""
+
+    def contribution(row: str) -> dict[str, str]:
+        active = f"({row}.is_deleted = 0)"
+        terms = {
+            "total_media": "1",
+            "total_active_media": active,
+            "total_annotations": f"CASE WHEN {row}.is_deleted = 0 THEN {row}.object_count ELSE 0 END",
+        }
+        for status, column in _STATUS_COUNT_COLUMNS.items():
+            terms[column] = f"({row}.is_deleted = 0 AND {row}.annotation_status = '{status}')"
+        return terms
+
+    def assignments(add: str | None, subtract: str | None) -> str:
+        added = contribution(add) if add else {}
+        removed = contribution(subtract) if subtract else {}
+        columns = added.keys() | removed.keys()
+        lines = []
+        for column in contribution("NEW"):
+            if column not in columns:
+                continue
+            expr = column
+            if column in removed:
+                expr += f" - {removed[column]}"
+            if column in added:
+                expr += f" + {added[column]}"
+            lines.append(f"{column} = {expr}")
+        lines.append("last_updated_at = datetime('now')")
+        return ",\n            ".join(lines)
+
+    def trigger(name: str, event: str, add: str | None, subtract: str | None) -> str:
+        return f"""
+    CREATE TRIGGER IF NOT EXISTS {name}
+    AFTER {event} ON media
+    FOR EACH ROW
+    BEGIN
+        UPDATE dataset_summary_stats SET
+            {assignments(add, subtract)}
+        WHERE id = 1;
+    END;
+"""
+
+    insert_name, delete_name, update_name = SUMMARY_TRIGGER_NAMES
+    return (
+        trigger(insert_name, "INSERT", "NEW", None)
+        + trigger(delete_name, "DELETE", None, "OLD")
+        + trigger(update_name, "UPDATE OF is_deleted, annotation_status, object_count", "NEW", "OLD")
+    )
+
+
+SCHEMA += _summary_trigger_sql()
