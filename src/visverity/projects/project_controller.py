@@ -59,7 +59,7 @@ class ProjectController(QObject):
         total = index.total_media()
         index.close()
 
-        window.setWindowTitle(f"VisVerity - {project.name}")
+        window.setWindowTitle(f"{project.name} - {app_state.display_name}")
         window.statusBar().showMessage(
             (
                 f"Opened project: {project.path} "
@@ -126,7 +126,6 @@ class ProjectController(QObject):
             if is_legacy_project:
                 project = Project(path=project_path)
                 migrated = project.migrate_legacy_project()
-                project.load_metadata()
                 project.load_classes()
             else:
                 project = Project.open(project_path)
@@ -149,9 +148,6 @@ class ProjectController(QObject):
         if migrated:
             oxen_manager = services.oxen_manager
             self._create_initial_oxen_commit(project)
-            oxen_manager.add(project.media_dir)
-            oxen_manager.add(project.annotations_dir)
-            oxen_manager.add(project.metadata_dir)
 
         self.set_active_project(project)
         recent_projects.add_project(project.path)
@@ -196,7 +192,7 @@ class ProjectController(QObject):
             return
 
         try:
-            project = Project.create(project_folder, name=project_name)
+            project = Project.create(project_folder)
             if not self.require_oxen_user_configured(project):
                 return
             self._create_initial_oxen_commit(project)
@@ -214,6 +210,8 @@ class ProjectController(QObject):
         oxen_manager.init(project.path)
         oxen_manager.add(project.oxenignore_path)
         oxen_manager.add(project.metadata_dir)
+        oxen_manager.add(project.annotations_dir)
+        oxen_manager.add(project.media_dir)
         oxen_manager.commit("Initial project commit.")
 
     def close_active_project(self) -> None:
@@ -238,7 +236,7 @@ class ProjectController(QObject):
 
         services.undo_manager.clear()
         self.activeProjectChanged.emit(None)
-        window.setWindowTitle("VisVerity")
+        window.setWindowTitle(app_state.display_name)
         window.statusBar().showMessage(f"Closed project: {closed_project_path}", 5000)
 
     def require_oxen_user_configured(self, project: Project | None = None) -> bool:
@@ -249,31 +247,21 @@ class ProjectController(QObject):
         try:
             user = oxen_manager.get_current_user()
         except (OSError, OxenNoUserConfiguredError):
-            user = None
-
-        index = project.get_index() if project is not None else None
-        try:
-            if user is not None and index is not None:
-                if index.find_user_by_identity(name=user.name, email=user.email) is not None:
-                    return True
-                users = index.list_users()
-            else:
-                users = index.list_users() if index is not None else []
-
-            config_dialog = OxenUserConfigInputDialog(
-                name=user.name if user is not None else "",
-                email=user.email if user is not None else "",
-                user_ids=[record.user_id for record in users],
-                parent=self._services.window,
-            )
+            config_dialog = OxenUserConfigInputDialog(parent=self._services.window)
             if config_dialog.exec() != QDialog.DialogCode.Accepted:
                 return False
-            user_id, name, email = config_dialog.get_data()
+            name, email = config_dialog.get_data()
             oxen_manager.set_user_config(name, email)
-            if index is not None:
-                index.upsert_user(user_id=user_id, name=name, email=email)
+            user = oxen_manager.get_current_user()
+
+        if project is None:
             return True
+
+        index = project.get_index()
+        try:
+            if index.find_user_by_identity(user_id=user.user_id, name=user.name, email=user.email) is None:
+                index.upsert_user(user_id=user.user_id, name=user.name, email=user.email)
         finally:
-            if index is not None:
-                index.close()
+            index.close()
+        return True
 

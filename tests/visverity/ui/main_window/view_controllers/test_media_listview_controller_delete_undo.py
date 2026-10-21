@@ -21,8 +21,8 @@ def test_remove_image_path_removes_selected_row_and_keeps_neighbor_selected() ->
     _ensure_app()
 
     class _FakeIndex:
-        def list_media(self, *, status=None, limit: int, offset: int):
-            del status, limit, offset
+        def query_media(self, query, *, limit: int, offset: int):
+            del query, limit, offset
             return [
                     SimpleNamespace(id=1, rel_path="image-a.png", width=None, height=None),
                     SimpleNamespace(id=2, rel_path="image-b.png", width=None, height=None),
@@ -62,8 +62,8 @@ def test_restore_image_path_inserts_row_in_media_id_order() -> None:
     _ensure_app()
 
     class _FakeIndex:
-        def list_media(self, *, status=None, limit: int, offset: int):
-            del status, limit, offset
+        def query_media(self, query, *, limit: int, offset: int):
+            del query, limit, offset
             return [
                     SimpleNamespace(id=1, rel_path="image-a.png", width=None, height=None),
                     SimpleNamespace(id=3, rel_path="image-c.png", width=None, height=None),

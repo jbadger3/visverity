@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import Enum
 from pathlib import Path
 from typing import Any, Iterable
@@ -8,50 +8,61 @@ from typing import Any, Iterable
 from visverity.projects.index_models import MediaRecord
 
 
-class DatasetSliceKind(str, Enum):
-    """Kinds of slice filters that can be applied to the workspace dataset."""
+class SortKey(str, Enum):
+    """Single-valued sort keys; multi-membership keys (class, tag) are not supported yet."""
 
-    MIRROR_ALL = "mirror_all"
-    ID_SUBSET = "id_subset"
-    PREDICATE_KEY = "predicate_key"
+    ID = "id"
+    FILENAME = "filename"
+    STATUS = "status"
+    OBJECT_COUNT = "object_count"
+    UPDATED_AT = "updated_at"
+    RELEVANCE = "relevance"
+
+
+class SortDirection(str, Enum):
+    ASC = "asc"
+    DESC = "desc"
+
+
+def _clean_strings(values: Iterable[str]) -> tuple[str, ...]:
+    cleaned = (value.strip() for value in values)
+    return tuple(dict.fromkeys(value for value in cleaned if value))
 
 
 @dataclass(frozen=True, slots=True)
-class DatasetSlice:
-    """Immutable description of an active workspace slice."""
+class DatasetQuery:
+    """Immutable workspace query: fields are AND-combined, multi-value fields are OR within."""
 
-    kind: DatasetSliceKind = DatasetSliceKind.MIRROR_ALL
-    media_ids: tuple[int, ...] = ()
-    predicate_key: str | None = None
+    search_text: str | None = None
+    statuses: tuple[str, ...] = ()
+    class_names: tuple[str, ...] = ()
+    tags: tuple[str, ...] = ()
+    min_object_count: int | None = None
+    media_ids: tuple[int, ...] | None = None
+    sort_key: SortKey | None = None
+    sort_direction: SortDirection = SortDirection.ASC
 
     def __post_init__(self) -> None:
-        if self.kind is DatasetSliceKind.MIRROR_ALL:
-            if self.media_ids or self.predicate_key is not None:
-                raise ValueError("Mirror-all slice cannot define media_ids or predicate_key")
-            return
-
-        if self.kind is DatasetSliceKind.ID_SUBSET:
-            if self.predicate_key is not None:
-                raise ValueError("ID-subset slice cannot define predicate_key")
-            return
-
-        if self.kind is DatasetSliceKind.PREDICATE_KEY and not self.predicate_key:
-            raise ValueError("Predicate-key slice requires a non-empty predicate_key")
-
-    @classmethod
-    def mirror_all(cls) -> DatasetSlice:
-        return cls(kind=DatasetSliceKind.MIRROR_ALL)
+        search_text = (self.search_text or "").strip()
+        object.__setattr__(self, "search_text", search_text or None)
+        object.__setattr__(self, "statuses", _clean_strings(self.statuses))
+        object.__setattr__(self, "class_names", _clean_strings(self.class_names))
+        object.__setattr__(self, "tags", _clean_strings(self.tags))
+        if self.media_ids is not None:
+            # Preserve incoming order while removing duplicates.
+            object.__setattr__(self, "media_ids", tuple(dict.fromkeys(int(i) for i in self.media_ids)))
+        if self.sort_key is not None:
+            object.__setattr__(self, "sort_key", SortKey(self.sort_key))
+        object.__setattr__(self, "sort_direction", SortDirection(self.sort_direction))
+        if self.sort_key is SortKey.RELEVANCE and self.search_text is None:
+            raise ValueError("Relevance sort requires search_text")
 
     @classmethod
-    def id_subset(cls, media_ids: Iterable[int]) -> DatasetSlice:
-        # Preserve incoming order while removing duplicates.
-        deduped_ids = tuple(dict.fromkeys(int(media_id) for media_id in media_ids))
-        return cls(kind=DatasetSliceKind.ID_SUBSET, media_ids=deduped_ids)
+    def from_ids(cls, media_ids: Iterable[int]) -> DatasetQuery:
+        return cls(media_ids=tuple(media_ids))
 
-    @classmethod
-    def predicate(cls, predicate_key: str) -> DatasetSlice:
-        normalized_key = predicate_key.strip()
-        return cls(kind=DatasetSliceKind.PREDICATE_KEY, predicate_key=normalized_key)
+    def with_changes(self, **changes: Any) -> DatasetQuery:
+        return replace(self, **changes)
 
 
 @dataclass(frozen=True, slots=True)

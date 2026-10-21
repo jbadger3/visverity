@@ -7,6 +7,7 @@ from typing import Any
 import orjson
 from PySide6.QtCore import Slot
 
+from visverity.dataset.domain import DatasetQuery
 from visverity.exporters.base import ExportWorkerBase
 from visverity.projects.project import Project
 
@@ -147,7 +148,7 @@ class CocoExportWorker(ExportWorkerBase):
 
             try:
                 while True:
-                    media_records = index.list_media(limit=page_size, offset=offset)
+                    media_records = index.query_media(DatasetQuery(), limit=page_size, offset=offset)
                     if not media_records:
                         break
 
@@ -234,7 +235,7 @@ class CocoExportWorker(ExportWorkerBase):
             if not canceled:
                 coco_payload = {
                     "info": {
-                        "description": project.description,
+                        "description": project.name,
                     },
                     "images": images,
                     "annotations": annotations,

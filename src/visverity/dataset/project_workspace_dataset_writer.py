@@ -36,6 +36,8 @@ class ProjectWorkspaceDatasetWriter:
             if isinstance(annotation, dict)
         ]
         save_result = self._project.save_annotations(annotation_path, normalized_annotations)
+        if save_result.ok:
+            self._sync_index_counts(media_id, normalized_annotations)
         return WorkspaceDatasetWriteResult(ok=save_result.ok, error=save_result.error)
 
     def update_annotation(
@@ -65,6 +67,8 @@ class ProjectWorkspaceDatasetWriter:
         updated_annotation.update(patch)
         annotations[target_index] = updated_annotation
         save_result = self._project.save_annotations(annotation_result.annotation_path, annotations)
+        if save_result.ok:
+            self._sync_index_counts(media_id, annotations)
         return WorkspaceDatasetWriteResult(ok=save_result.ok, error=save_result.error)
 
     def delete_annotations(
@@ -106,7 +110,24 @@ class ProjectWorkspaceDatasetWriter:
             annotation_result.annotation_path,
             remaining_annotations,
         )
+        if save_result.ok:
+            self._sync_index_counts(media_id, remaining_annotations)
         return WorkspaceDatasetWriteResult(ok=save_result.ok, error=save_result.error)
+
+    def _sync_index_counts(self, media_id: int, annotations: list[dict[str, Any]]) -> None:
+        class_counts: dict[int, int] = {}
+        for annotation in annotations:
+            class_value = annotation.get("category_id", annotation.get("class_id"))
+            if class_value is None:
+                continue
+            class_id = int(class_value)
+            class_counts[class_id] = class_counts.get(class_id, 0) + 1
+
+        index = self._project.get_index()
+        try:
+            index.replace_media_class_counts(int(media_id), class_counts, object_count=len(annotations))
+        finally:
+            index.close()
 
     def _resolve_media_path(self, media_id: int) -> Path | None:
         index = self._project.get_index()

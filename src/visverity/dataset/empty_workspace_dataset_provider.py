@@ -3,7 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from visverity.annotation.image_loader import ImageLoadResult
-from visverity.dataset.domain import DatasetAnnotationsSnapshot, DatasetMediaItem, DatasetSlice
+from visverity.dataset.domain import DatasetAnnotationsSnapshot, DatasetMediaItem, DatasetQuery
 
 
 class EmptyWorkspaceDatasetProvider:
@@ -14,13 +14,13 @@ class EmptyWorkspaceDatasetProvider:
         *,
         limit: int,
         offset: int,
-        active_slice: DatasetSlice,
+        query: DatasetQuery,
     ) -> list[DatasetMediaItem]:
-        del limit, offset, active_slice
+        del limit, offset, query
         return []
 
-    def count_media(self, *, active_slice: DatasetSlice) -> int:
-        del active_slice
+    def count_media(self, *, query: DatasetQuery) -> int:
+        del query
         return 0
 
     def resolve_media(

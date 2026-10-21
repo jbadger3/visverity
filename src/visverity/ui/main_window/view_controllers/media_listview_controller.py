@@ -8,6 +8,7 @@ from PySide6.QtCore import QModelIndex, Qt, Signal
 from PySide6.QtGui import QStandardItem, QStandardItemModel, QPalette
 from PySide6.QtWidgets import QListView, QWidget
 
+from visverity.dataset.domain import DatasetQuery
 from visverity.projects.project import Project
 from visverity.state.app_state import app_state
 from visverity.state.selection_state import SelectionState
@@ -37,6 +38,7 @@ class MediaListViewController(QListView):
         self._model = QStandardItemModel(self)
         self._project: Project | None = None
         self._workspace_dataset_view = workspace_dataset_view or self._create_workspace_dataset_view()
+        self._connect_query_signal(self._workspace_dataset_view)
         self._offset = 0
         self._is_loading = False
         self._has_more = True
@@ -75,11 +77,27 @@ class MediaListViewController(QListView):
     def set_workspace_dataset_view(self, workspace_dataset_view: Any) -> None:
         if workspace_dataset_view is self._workspace_dataset_view:
             return
+        self._disconnect_query_signal(self._workspace_dataset_view)
         self._workspace_dataset_view = workspace_dataset_view
+        self._connect_query_signal(workspace_dataset_view)
 
         # If a project is already active, reload rows from the newly bound seam.
         if self._project is not None:
             self.set_project(self._project)
+
+    def _connect_query_signal(self, view: Any) -> None:
+        view.activeQueryChanged.connect(self._on_active_query_changed)
+
+    def _disconnect_query_signal(self, view: Any) -> None:
+        view.activeQueryChanged.disconnect(self._on_active_query_changed)
+
+    def _on_active_query_changed(self, query: Any) -> None:
+        del query
+        if self._project is not None:
+            self._reload()
+
+    def _is_default_query(self) -> bool:
+        return self._workspace_dataset_view.active_query == DatasetQuery()
 
     def set_project(self, project: Project | None) -> None:
         if project is None:
@@ -87,12 +105,16 @@ class MediaListViewController(QListView):
             return
 
         self._project = project
+        self._reload()
+
+    def _reload(self) -> None:
         self._offset = 0
         self._is_loading = False
         self._has_more = True
         self._model.clear()
         self.load_next_page()
         if self._model.rowCount() <= 0:
+            self.setCurrentIndex(QModelIndex())
             return
         first_index = self._model.index(0, 0)
         if not first_index.isValid():
@@ -184,6 +206,9 @@ class MediaListViewController(QListView):
 
     def restore_image_path(self, path_value: str) -> bool:
         if self._project is None:
+            return False
+        if not self._is_default_query():
+            # Ordered re-insertion is only valid for the unfiltered id-ordered list.
             return False
         if self._find_row_by_path(path_value) >= 0:
             return False

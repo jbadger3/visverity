@@ -41,14 +41,14 @@ class MainWindowController(QMainWindow):
         self._app_state = app_state
         self.ui = Ui_MainWindow()
         self.ui.setupUi(self)
+        #ensure proper application display name
+        self.setWindowTitle(self._app_state.display_name)
         self._wired = False
         self._services: AppServices | None = None
         self._import_wizard: ImportWizard | None = None
         self._annotation_workflow_controller: AnnotationWorkflowController | None = None
         self._annotation_view_key_filter: AnnotationViewKeyFilter | None = None
         
-        
-
         self._annotation_view_controller = AnnotationViewController(self.ui.annotationView)
         self.ui.mediaDockWidget.media_list_view.deleteSelectedImage.connect(self.on_deleteSelectedImage)
         self.ui.mediaDockWidget.media_list_view.selectedImageChanged.connect(lambda path: setattr(self._app_state.selection, 'selected_image_path', path))
@@ -289,7 +289,7 @@ class MainWindowController(QMainWindow):
     def bind_and_wire(self, services: AppServices) -> None:
         self._services = services
         self.ui.mediaDockWidget.bind_and_wire(services=services, app_state=self._app_state)
-        self.ui.mediaDockWidget.media_list_view.set_workspace_dataset_view(self._app_state.workspace_dataset_view)
+        self.ui.mediaDockWidget.media_view_widget_controller.set_workspace_dataset_view(self._app_state.workspace_dataset_view)
         self.classes_dock_controller.bind_and_wire(
             app_state=self._app_state,
             services=services,
@@ -425,8 +425,8 @@ class MainWindowController(QMainWindow):
         else:
             self.classes_dock_controller.set_classes_in_state([])
             self.annotations_tableview_controller.clear()
-            self.ui.mediaDockWidget.media_list_view.clear()
-        self.ui.mediaDockWidget.media_list_view.set_project(project)
+            self.ui.mediaDockWidget.media_view_widget_controller.clear()
+        self.ui.mediaDockWidget.media_view_widget_controller.set_project(project)
 
     def on_overlay_annotation_clicked(
         self,
@@ -547,6 +547,20 @@ class MainWindowController(QMainWindow):
             self._handle_raw_import_payload(payload)
         elif import_type == "coco":
             self._handle_coco_import_payload(payload)
+        #after import add changes to the oxen repository
+        services = self._require_services()
+        oxen_manager = services.oxen_manager
+        project = self._app_state.project.current_project
+        if project is not None:
+            oxen_paths = payload.get("oxen_paths")
+            if oxen_paths:
+                for oxen_path in oxen_paths:
+                    oxen_manager.add(Path(oxen_path))
+                oxen_manager.add(project.metadata_dir)
+            else:
+                oxen_manager.add(project.media_dir)
+                oxen_manager.add(project.annotations_dir)
+                oxen_manager.add(project.metadata_dir)
 
     def _handle_raw_import_payload(self, payload: dict[str, Any]) -> None:
         project = self._app_state.project.current_project
@@ -570,15 +584,13 @@ class MainWindowController(QMainWindow):
             12000,
         )
 
-        self.ui.mediaDockWidget.media_list_view.set_project(project)
+        self.ui.mediaDockWidget.media_view_widget_controller.set_project(project)
         self._require_services().annotation_sync.refresh_annotation_visibility()
     
     def _handle_coco_import_payload(self, payload: dict[str, Any]) -> None:
         project = self._app_state.project.current_project
         if project is None:
             return
-
-        project.load_metadata()
 
         imported_classes = payload.get("classes", [])
         if isinstance(imported_classes, list):
@@ -603,7 +615,7 @@ class MainWindowController(QMainWindow):
             12000,
         )
 
-        self.ui.mediaDockWidget.media_list_view.set_project(project)
+        self.ui.mediaDockWidget.media_view_widget_controller.set_project(project)
         self._require_services().annotation_sync.refresh_annotation_visibility()
 
     def on_deleteSelectedImage(self, path: str) -> None:

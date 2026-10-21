@@ -5,6 +5,8 @@ from types import SimpleNamespace
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QApplication
 
+from visverity.dataset.empty_workspace_dataset_provider import EmptyWorkspaceDatasetProvider
+from visverity.dataset.workspace_dataset_view import WorkspaceDatasetView
 from visverity.state.app_state import app_state
 import visverity.ui.main_window.main_window_controller as mw_module
 from visverity.ui.main_window.main_window_controller import MainWindowController
@@ -116,6 +118,8 @@ def _ensure_qapplication() -> QApplication:
 
 def _new_controller() -> MainWindowController:
     _ensure_qapplication()
+    # Other tests leave fake dataset views on the shared app_state; the media list needs a real one.
+    app_state.workspace_dataset_view = WorkspaceDatasetView(provider=EmptyWorkspaceDatasetProvider())
     return MainWindowController(app_state)
 
 

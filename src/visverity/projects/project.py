@@ -8,8 +8,7 @@ import os
 from pathlib import Path
 
 import orjson
-from typing import Any
-
+from typing import Any, Callable
 from visverity.projects.project_index import ProjectIndex
 
 #MIGRATE
@@ -49,19 +48,20 @@ class Project:
     - .oxen/ : Oxen version control repository
     - annotations/ : folder containing one JSONL file per media item (one JSON annotation object per line)
     - media/ : root folder for copied source media files
-    - metadata.json : project-level metadata (name, description, etc.)
+    - metadata/ : folder containing csv files to rehydrate the project index
 
     Attributes:
         path: Path to the VisVerity project folder.
-        name: Project name.
-        description: Project description.
         classes: List of annotation class definitions.
     """
 
     path: Path
-    name: str = ""
-    description: str = ""
     classes: list[dict[str, Any]] = field(default_factory=list)
+
+    @property
+    def name(self) -> str:
+        """Return the project name, which is the project folder name."""
+        return self.path.name
 
     @property
     def annotations_dir(self) -> Path:
@@ -77,11 +77,6 @@ class Project:
     def metadata_dir(self) -> Path:
         """Return the metadata subdirectory path."""
         return self.path / "metadata"
-
-    @property
-    def metadata_path(self) -> Path:
-        """Return the metadata.json file path."""
-        return self.path / "metadata.json"
 
     @property
     def index_path(self) -> Path:
@@ -114,7 +109,6 @@ class Project:
         self.metadata_dir.mkdir(exist_ok=True)
         (self.path / ".oxen").mkdir(exist_ok=True)
         self.write_oxenignore()
-        self.save_metadata()
         index = self.get_index()
         index.close()
         self.archive_project_index()
@@ -156,26 +150,6 @@ class Project:
         index = ProjectIndex(self.index_path)
         index.initialize()
         return index
-
-    def save_metadata(self) -> None:
-        """Write metadata.json to the project folder."""
-        metadata = {
-            "name": self.name,
-            "description": self.description,
-        }
-        with open(self.metadata_path, "w") as f:
-            f.write(orjson.dumps(metadata, option=orjson.OPT_INDENT_2).decode("utf-8"))
-
-    def load_metadata(self) -> None:
-        """Load metadata.json from the project folder."""
-        if not self.metadata_path.exists():
-            return
-
-        with open(self.metadata_path, "r") as f:
-            metadata = orjson.loads(f.read())
-
-        self.name = metadata.get("name", "")
-        self.description = metadata.get("description", "")
 
     def load_classes(self) -> list[dict[str, Any]]:
         """Load classes from the project index and cache them on this instance."""
@@ -359,8 +333,6 @@ class Project:
         print("Loading metadata")
         with open(self.path / "metadata.json", "r") as fh:
             metadata = orjson.loads(fh.read())
-        self.name = metadata.get("name", self.path.stem)
-        self.description = metadata.get("description", "")
 
         index = self.get_index()
 
@@ -383,12 +355,10 @@ class Project:
                 self._write_migrated_annotations(rel_path, annotations)
                 self._store_legacy_class_counts(index, asset_id, annotations)
                 index.set_annotation_state(asset_id, status=record.annotation_status, has_annotations=bool(annotations), object_count=len(annotations), updated_at=record.updated_at or None)
-            self._recompute_summary_stats(index)
             index.archive(export_dir=self.metadata_dir)
             old_index.close()
             old_index = None
             old_index_path.rename(old_index_path.with_suffix(".sqlite.migrated"))
-            self.save_metadata()
         finally:
             if old_index is not None:
                 old_index.close()
@@ -467,34 +437,6 @@ class Project:
                 (media_id, class_id, count),
             )
 
-    @staticmethod
-    def _recompute_summary_stats(index: ProjectIndex) -> None:
-        connection = index._get_connection()
-        row = connection.execute(
-            "SELECT COUNT(*), COALESCE(SUM(is_deleted = 0), 0), COALESCE(SUM(object_count), 0) FROM media"
-        ).fetchone()
-        counts = index.counts_by_status()
-        connection.execute(
-            """
-            INSERT INTO dataset_summary_stats(
-                id, total_media, total_active_media, total_annotations,
-                unstarted_count, in_progress_count, review_count, done_count,
-                skipped_count, last_updated_at
-            ) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            ON CONFLICT(id) DO UPDATE SET
-                total_media=excluded.total_media,
-                total_active_media=excluded.total_active_media,
-                total_annotations=excluded.total_annotations,
-                unstarted_count=excluded.unstarted_count,
-                in_progress_count=excluded.in_progress_count,
-                review_count=excluded.review_count,
-                done_count=excluded.done_count,
-                skipped_count=excluded.skipped_count,
-                last_updated_at=excluded.last_updated_at
-            """,
-            (int(row[0]), int(row[1]), int(row[2]), counts["unstarted"], counts["in_progress"], counts["review"], counts["done"], counts["skipped"], datetime.now(UTC).isoformat(timespec="seconds")),
-        )
-
     def _migrate_legacy_annotation_file(self, media_rel_path: str) -> None:
         """Convert a legacy flat '<stem>.json' annotation file to the mirrored '.jsonl' layout."""
         media_abs_path = self.path / media_rel_path
@@ -527,39 +469,43 @@ class Project:
             project_path: Path to the VisVerity project folder.
 
         Returns:
-            Project instance with loaded metadata.
+            Project instance with loaded classes.
         """
         path = Path(project_path)
         project = cls(path=path)
-        project.load_metadata()
         project.load_classes()
         return project
 
     @classmethod
-    def create(cls, project_path: Path | str, name: str, description: str = "") -> Project:
+    def create(cls, project_path: Path | str) -> Project:
         """Create a new project.
 
         Args:
             project_path: Path to the VisVerity project folder.
-            name: Project name.
-            description: Project description.
 
         Returns:
             Initialized Project instance.
         """
         path = Path(project_path)
-        project = cls(path=path, name=name, description=description)
+        project = cls(path=path)
         project.initialize()
         return project
 
-    def archive_project_index(self, metadata_dir: Path | None = None, chunk_size: int = 100_000) -> None:
+    def archive_project_index(
+        self,
+        metadata_dir: Path | None = None,
+        chunk_size: int = 100_000,
+        progress: Callable[[int, int, str], None] | None = None,
+    ) -> None:
         """Archives all tables in the project index to the specified path."""
         if metadata_dir is None:
             metadata_dir = self.metadata_dir
 
         index = self.get_index()
-        index.archive(export_dir=metadata_dir, chunk_size=chunk_size)
-        index.close()
+        try:
+            index.archive(export_dir=metadata_dir, chunk_size=chunk_size, progress=progress)
+        finally:
+            index.close()
 
     def rehydrate_project_index(self, metadata_dir: Path | None = None) -> None:
         """Rehydrates the project index from the specified path.

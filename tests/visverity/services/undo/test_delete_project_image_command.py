@@ -7,7 +7,7 @@ from visverity.services.undo.undo_commands import DeleteProjectImageCommand
 
 
 def _new_project(tmp_path: Path) -> Project:
-    return Project.create(tmp_path / "demo.slproj", "Demo")
+    return Project.create(tmp_path / "demo.slproj")
 
 
 def test_delete_project_image_command_redo_undo_for_root_level_asset(tmp_path: Path) -> None:

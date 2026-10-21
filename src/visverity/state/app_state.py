@@ -21,6 +21,7 @@ class AppState(QObject):
     selection: SelectionState
     viewport: ViewportState
     workspace_dataset_view: WorkspaceDatasetView
+    display_name: str = "VisVerity"
 
     def __init__(self):
         super().__init__()

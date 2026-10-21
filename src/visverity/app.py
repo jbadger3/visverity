@@ -106,11 +106,12 @@ def setup_app() -> QCoreApplication:
     app.setApplicationName("VisVerity")
     return app
 
-def main(extension_host: ExtensionHost | None = None) -> int:
+def main(extension_host: ExtensionHost | None = None, display_name: str = "VisVerity") -> int:
     app = setup_app()
 
     recent_projects = RecentProjectsController()
 
+    app_state.display_name = display_name
     window = MainWindowController(app_state)
     services = AppServices(
         window,

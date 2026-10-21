@@ -166,7 +166,7 @@ def _export_coco_dataset(
         return
 
     options_dialog = CocoExportOptionsDialog(
-        project.name or project.path.stem,
+        project.name,
         project.path,
         window,
     )

@@ -31,8 +31,8 @@ def test_media_listview_controller_sets_project_and_updates_selection_state() ->
         def __init__(self) -> None:
             self.closed = False
 
-        def list_media(self, *, status=None, limit: int, offset: int):
-            del status, limit, offset
+        def query_media(self, query, *, limit: int, offset: int):
+            del query, limit, offset
             return [
                 SimpleNamespace(id=1, rel_path="image-a.png", width=None, height=None),
                 SimpleNamespace(id=2, rel_path="image-b.png", width=None, height=None),

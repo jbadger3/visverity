@@ -27,6 +27,7 @@ def test_add_file_when_repo_not_set_raises_error(tmp_path):
 def test_add_file_adds_successfully(tmp_path):
     oxen_manager = OxenManager()
     oxen_manager.init(tmp_path)
+    _make_initial_commit(oxen_manager, tmp_path)
     test_file = tmp_path / "test.txt"
     test_file.write_text("Hello, Oxen!")
     oxen_manager.add(test_file)
@@ -44,6 +45,7 @@ def test_remove_file_when_repo_not_set_raises_error(tmp_path):
 def test_remove_file_when_file_tracked_removes_successfully(tmp_path):
     oxen_manager = OxenManager()
     oxen_manager.init(tmp_path)
+    _make_initial_commit(oxen_manager, tmp_path)
     test_file = tmp_path / "test.txt"
     test_file.write_text("Hello, Oxen!")
     oxen_manager.add(test_file)
@@ -59,6 +61,7 @@ def test_remove_file_when_file_tracked_removes_successfully(tmp_path):
 def test_remove_file_when_file_staged_removes_successfully(tmp_path):
     oxen_manager = OxenManager()
     oxen_manager.init(tmp_path)
+    _make_initial_commit(oxen_manager, tmp_path)
     test_file = tmp_path / "test.txt"
     test_file.write_text("Hello, Oxen!")
     oxen_manager.add(test_file)
@@ -81,8 +84,8 @@ def _make_initial_commit(oxen_manager: OxenManager, tmp_path: Path) -> None:
     """Oxen repos have no current_branch until the first commit exists."""
     seed_file = tmp_path / "seed.txt"
     seed_file.write_text("seed")
-    oxen_manager.add(seed_file)
-    oxen_manager.commit("Initial commit")
+    oxen_manager.repo.add(str(seed_file))
+    oxen_manager.repo.commit("Initial commit")
 
 
 def test_refresh_oxen_snapshot_when_repo_not_set_emits_placeholder_snapshot():

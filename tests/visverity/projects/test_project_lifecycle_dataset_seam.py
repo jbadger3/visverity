@@ -41,14 +41,14 @@ class _FakeIndex:
     def __init__(self) -> None:
         self.closed = False
 
-    def list_media(
+    def query_media(
         self,
+        query: Any,
         *,
-        status: str | None,
         limit: int,
         offset: int,
     ) -> list[Any]:
-        del status, limit, offset
+        del query, limit, offset
         return []
 
     def counts_by_status(self) -> dict[str, int]:
@@ -153,7 +153,7 @@ def test_open_project_activates_project_provider_writer_and_resets_selection_sta
     assert state.project.annotation_visibility == {}
     assert state.project.is_dirty is False
     assert services.trace.cache_clears == 1
-    assert services.window.title == "VisVerity - Demo"
+    assert services.window.title == "Demo - VisVerity"
     assert "Opened project" in services.window.statusBar().messages[0][0]
 
 

@@ -1,5 +1,5 @@
 from pathlib import Path
-import shutil
+import shutil, getpass
 
 from dataclasses import dataclass
 
@@ -12,6 +12,7 @@ from visverity.oxen.oxen_exceptions import OxenException, OxenInitializationErro
 
 @dataclass(frozen=True)
 class OxenUser:
+    user_id: str
     name: str
     email: str
 
@@ -69,7 +70,7 @@ class OxenManager(QObject):
         """
         try:
             user = current_user()
-            return OxenUser(name=user.name, email=user.email)
+            return OxenUser(user_id=getpass.getuser(), name=user.name, email=user.email)
         except Exception:
             raise OxenNoUserConfiguredError() 
 
@@ -101,6 +102,7 @@ class OxenManager(QObject):
                 user_message=str(e),
                 technical_details=str(e)
             )
+        self._refresh_if_committed()
 
     def remove(self, path: Path, staged: bool = False) -> None:
         """Remove a file or directory from the Oxen repository.
@@ -126,6 +128,7 @@ class OxenManager(QObject):
                 user_message=str(e),
                 technical_details=str(e)
             )
+        self._refresh_if_committed()
 
     def commit(self, message: str) -> None:
         """Commit changes to the Oxen repository with a message."""
@@ -139,10 +142,17 @@ class OxenManager(QObject):
                 user_message=str(e),
                 technical_details=str(e)
             )
+        self.refresh_oxen_snapshot()
 
     def log(self) -> None:
         """Show the commit log of the Oxen repository."""
         ...
+
+    def _refresh_if_committed(self) -> None:
+        # current_branch is None until the first commit, and the snapshot needs a branch.
+        if self._repo is not None and self._repo.current_branch is None:
+            return
+        self.refresh_oxen_snapshot()
 
     def refresh_oxen_snapshot(self) -> None:
         """Refresh the status of the Oxen repository."""
@@ -158,7 +168,7 @@ class OxenManager(QObject):
             branches= tuple([(str(branch.name), str(branch.commit_id)) for branch in  self._repo.branches()])
             if oxen.is_configured():
                 oxen_user = current_user()
-                current_oxen_user = OxenUser(name=oxen_user.name, email=oxen_user.email)
+                current_oxen_user = OxenUser(user_id=getpass.getuser(), name=oxen_user.name, email=oxen_user.email)
             else:
                 current_oxen_user = None
             status = self._repo.status()

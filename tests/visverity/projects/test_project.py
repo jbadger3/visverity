@@ -8,7 +8,7 @@ from visverity.projects.project import Project
 
 def _new_project(tmp_path: Path) -> Project:
     project_path = tmp_path / "demo.slproj"
-    return Project.create(project_path, name="Demo")
+    return Project.create(project_path)
 
 
 def test_migrate_legacy_media_folder_renames_and_rewrites_rel_paths(tmp_path: Path) -> None:
