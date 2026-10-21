@@ -15,8 +15,8 @@ from PySide6.QtGui import (QBrush, QColor, QConicalGradient, QCursor,
     QFont, QFontDatabase, QGradient, QIcon,
     QImage, QKeySequence, QLinearGradient, QPainter,
     QPalette, QPixmap, QRadialGradient, QTransform)
-from PySide6.QtWidgets import (QApplication, QGroupBox, QLineEdit, QSizePolicy,
-    QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QApplication, QLineEdit, QSizePolicy, QVBoxLayout,
+    QWidget)
 
 from visverity.ui.main_window.view_controllers.media_listview_controller import MediaListViewController
 
@@ -27,25 +27,17 @@ class Ui_MediaViewWidgetController(object):
         mediaViewWidgetController.resize(320, 480)
         self.verticalLayout_3 = QVBoxLayout(mediaViewWidgetController)
         self.verticalLayout_3.setObjectName(u"verticalLayout_3")
-        self.mediaGroupBox = QGroupBox(mediaViewWidgetController)
-        self.mediaGroupBox.setObjectName(u"mediaGroupBox")
-        self.mediaGroupBox.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.verticalLayout_4 = QVBoxLayout(self.mediaGroupBox)
-        self.verticalLayout_4.setObjectName(u"verticalLayout_4")
-        self.searchLineEdit = QLineEdit(self.mediaGroupBox)
+        self.searchLineEdit = QLineEdit(mediaViewWidgetController)
         self.searchLineEdit.setObjectName(u"searchLineEdit")
         self.searchLineEdit.setClearButtonEnabled(True)
 
-        self.verticalLayout_4.addWidget(self.searchLineEdit)
+        self.verticalLayout_3.addWidget(self.searchLineEdit)
 
-        self.mediaListViewController = MediaListViewController(self.mediaGroupBox)
+        self.mediaListViewController = MediaListViewController(mediaViewWidgetController)
         self.mediaListViewController.setObjectName(u"mediaListViewController")
         self.mediaListViewController.setAlternatingRowColors(True)
 
-        self.verticalLayout_4.addWidget(self.mediaListViewController)
-
-
-        self.verticalLayout_3.addWidget(self.mediaGroupBox)
+        self.verticalLayout_3.addWidget(self.mediaListViewController)
 
 
         self.retranslateUi(mediaViewWidgetController)
@@ -54,7 +46,6 @@ class Ui_MediaViewWidgetController(object):
     # setupUi
 
     def retranslateUi(self, mediaViewWidgetController):
-        self.mediaGroupBox.setTitle("")
 #if QT_CONFIG(tooltip)
         self.searchLineEdit.setToolTip(QCoreApplication.translate("MediaViewWidgetController", u"Search file names, paths and tags", None))
 #endif // QT_CONFIG(tooltip)

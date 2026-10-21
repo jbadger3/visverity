@@ -12,35 +12,23 @@
   </property>
   <layout class="QVBoxLayout" name="verticalLayout_3">
    <item>
-    <widget class="QGroupBox" name="mediaGroupBox">
-     <property name="title">
-      <string/>
+    <widget class="QLineEdit" name="searchLineEdit">
+     <property name="toolTip">
+      <string>Search file names, paths and tags</string>
      </property>
-     <property name="alignment">
-      <set>Qt::AlignmentFlag::AlignCenter</set>
+     <property name="placeholderText">
+      <string>Search files, tags...</string>
      </property>
-     <layout class="QVBoxLayout" name="verticalLayout_4">
-      <item>
-       <widget class="QLineEdit" name="searchLineEdit">
-        <property name="toolTip">
-         <string>Search file names, paths and tags</string>
-        </property>
-        <property name="placeholderText">
-         <string>Search files, tags...</string>
-        </property>
-        <property name="clearButtonEnabled">
-         <bool>true</bool>
-        </property>
-       </widget>
-      </item>
-      <item>
-       <widget class="MediaListViewController" name="mediaListViewController">
-        <property name="alternatingRowColors">
-         <bool>true</bool>
-        </property>
-       </widget>
-      </item>
-     </layout>
+     <property name="clearButtonEnabled">
+      <bool>true</bool>
+     </property>
+    </widget>
+   </item>
+   <item>
+    <widget class="MediaListViewController" name="mediaListViewController">
+     <property name="alternatingRowColors">
+      <bool>true</bool>
+     </property>
     </widget>
    </item>
   </layout>
