@@ -15,8 +15,9 @@ from PySide6.QtGui import (QBrush, QColor, QConicalGradient, QCursor,
     QFont, QFontDatabase, QGradient, QIcon,
     QImage, QKeySequence, QLinearGradient, QPainter,
     QPalette, QPixmap, QRadialGradient, QTransform)
-from PySide6.QtWidgets import (QApplication, QHeaderView, QLineEdit, QPushButton,
-    QSizePolicy, QTreeView, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QApplication, QHeaderView, QLabel, QLineEdit,
+    QPushButton, QSizePolicy, QSplitter, QTreeView,
+    QVBoxLayout, QWidget)
 
 class Ui_OxenController(object):
     def setupUi(self, oxenController):
@@ -35,10 +36,32 @@ class Ui_OxenController(object):
 
         self.verticalLayout.addWidget(self.commitPushButton)
 
-        self.statusTreeView = QTreeView(oxenController)
+        self.historySplitter = QSplitter(oxenController)
+        self.historySplitter.setObjectName(u"historySplitter")
+        self.historySplitter.setOrientation(Qt.Orientation.Vertical)
+        self.historySplitter.setChildrenCollapsible(False)
+        self.statusTreeView = QTreeView(self.historySplitter)
         self.statusTreeView.setObjectName(u"statusTreeView")
+        self.historySplitter.addWidget(self.statusTreeView)
+        self.historyContainer = QWidget(self.historySplitter)
+        self.historyContainer.setObjectName(u"historyContainer")
+        self.historyLayout = QVBoxLayout(self.historyContainer)
+        self.historyLayout.setSpacing(2)
+        self.historyLayout.setObjectName(u"historyLayout")
+        self.historyLayout.setContentsMargins(0, 0, 0, 0)
+        self.historyTitleLabel = QLabel(self.historyContainer)
+        self.historyTitleLabel.setObjectName(u"historyTitleLabel")
 
-        self.verticalLayout.addWidget(self.statusTreeView)
+        self.historyLayout.addWidget(self.historyTitleLabel)
+
+        self.historyTreeView = QTreeView(self.historyContainer)
+        self.historyTreeView.setObjectName(u"historyTreeView")
+
+        self.historyLayout.addWidget(self.historyTreeView)
+
+        self.historySplitter.addWidget(self.historyContainer)
+
+        self.verticalLayout.addWidget(self.historySplitter)
 
 
         self.retranslateUi(oxenController)
@@ -49,6 +72,7 @@ class Ui_OxenController(object):
     def retranslateUi(self, oxenController):
         self.messageLineEdit.setPlaceholderText(QCoreApplication.translate("OxenController", u"Message", None))
         self.commitPushButton.setText(QCoreApplication.translate("OxenController", u"Commit", None))
+        self.historyTitleLabel.setText(QCoreApplication.translate("OxenController", u"Graph", None))
         pass
     # retranslateUi
 

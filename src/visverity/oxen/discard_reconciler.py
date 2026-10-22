@@ -1,0 +1,145 @@
+"""Brings the project index and annotation files in line with a discarded Oxen change."""
+
+from __future__ import annotations
+
+import polars as pl
+from PySide6.QtGui import QImageReader
+
+from visverity.oxen.oxen_manager import DiscardResult, OxenManager
+from visverity.projects.project import Project
+from visverity.projects.project_index import ProjectIndex
+from visverity.projects.schema import VALID_STATUSES
+
+_MEDIA_PREFIX = "media/"
+_ANNOTATION_PREFIXES = ("annotations/", "annotation/")
+_MEDIA_CSV = "metadata/media.csv"
+
+
+def classify_repo_path(rel_path: str) -> str:
+    """Return 'media', 'annotation' or 'other' for a repo-relative path."""
+    normalized = rel_path.replace("\\", "/")
+    if normalized.startswith(_MEDIA_PREFIX):
+        return "media"
+    if normalized.startswith(_ANNOTATION_PREFIXES) and normalized.endswith(".jsonl"):
+        return "annotation"
+    return "other"
+
+
+def media_rel_path_for_annotation(annotation_rel_path: str) -> str:
+    normalized = annotation_rel_path.replace("\\", "/")
+    for prefix in _ANNOTATION_PREFIXES:
+        if normalized.startswith(prefix):
+            normalized = normalized[len(prefix):]
+            break
+    return _MEDIA_PREFIX + normalized[: -len(".jsonl")]
+
+
+class DiscardReconciler:
+    """Updates the SQLite index after OxenManager.discard_changes has changed files on disk."""
+
+    def __init__(self, project: Project, oxen_manager: OxenManager) -> None:
+        self._project = project
+        self._oxen_manager = oxen_manager
+
+    def reconcile(self, result: DiscardResult) -> bool:
+        """Return True when the set of visible media changed and the media list must be reloaded."""
+        kind = classify_repo_path(result.rel_path)
+        if kind == "media":
+            return self._reconcile_media(result)
+        if kind == "annotation":
+            self._reconcile_annotation(result)
+        return False
+
+    def _reconcile_media(self, result: DiscardResult) -> bool:
+        project = self._project
+        media_path = project.path / result.rel_path
+        index = project.get_index()
+        try:
+            if result.letter in ("A", "U"):
+                purged = index.purge_media_by_rel_path(result.rel_path)
+                # An uncommitted media file's annotation file has no meaning without it.
+                project.annotation_path_for_image(media_path).unlink(missing_ok=True)
+                return purged
+
+            if result.letter == "M":
+                record = index.find_media_by_rel_path(result.rel_path)
+                size = QImageReader(str(media_path)).size()
+                if record is not None and size.isValid():
+                    index.update_media_dimensions(record.id, width=size.width(), height=size.height())
+                return False
+
+            # D: the file is back on disk, so the row must be visible again.
+            record = index.find_media_including_deleted(result.rel_path)
+            size = QImageReader(str(media_path)).size()
+            width = size.width() if size.isValid() else None
+            height = size.height() if size.isValid() else None
+            if record is None:
+                media_id = index.upsert_media(rel_path=result.rel_path, width=width, height=height)
+            else:
+                media_id = record.id
+                if record.is_deleted:
+                    index.undelete_media(media_id)
+            self._apply_annotation_state(index, media_id, result.rel_path, restored=True)
+            return record is None or record.is_deleted
+        finally:
+            index.close()
+
+    def _reconcile_annotation(self, result: DiscardResult) -> None:
+        media_rel_path = media_rel_path_for_annotation(result.rel_path)
+        index = self._project.get_index()
+        try:
+            record = index.find_media_by_rel_path(media_rel_path)
+            if record is None:
+                return
+            self._apply_annotation_state(index, record.id, media_rel_path, restored=result.letter in ("M", "D"))
+        finally:
+            index.close()
+
+    def _apply_annotation_state(self, index: ProjectIndex, media_id: int, media_rel_path: str, *, restored: bool) -> None:
+        load = self._project.load_annotations_for_image(self._project.path / media_rel_path)
+        annotations = load.annotations
+        class_counts: dict[int, int] = {}
+        for annotation in annotations:
+            class_value = annotation.get("class_id", annotation.get("category_id"))
+            if class_value is not None:
+                class_id = int(class_value)
+                class_counts[class_id] = class_counts.get(class_id, 0) + 1
+
+        committed = self._committed_media_state(media_rel_path)
+        if committed is not None:
+            status, run_id = committed
+        elif restored and annotations:
+            status, run_id = "done", None
+        else:
+            status, run_id = "unstarted", None
+
+        index.replace_media_class_counts(media_id, class_counts, object_count=len(annotations))
+        index.set_annotation_state(media_id, status=status, has_annotations=bool(annotations), object_count=len(annotations), run_id=run_id)
+
+    def _committed_media_state(self, media_rel_path: str) -> tuple[str, int | None] | None:
+        """Read annotation status and run id for a media item from the committed metadata CSV."""
+        self._restore_media_csv_if_modified()
+        csv_path = self._project.path / _MEDIA_CSV
+        if not csv_path.exists():
+            return None
+        frame = (
+            pl.scan_csv(csv_path, separator="|", has_header=True, infer_schema_length=0, null_values=["", "NULL", "null", "None"])
+            .filter(pl.col("rel_path") == media_rel_path)
+            .select(["annotation_status", "current_run_id"])
+            .collect()
+        )
+        if frame.height == 0:
+            return None
+        status, run_id = frame.row(0)
+        if status not in VALID_STATUSES:
+            return None
+        return status, (int(run_id) if run_id is not None else None)
+
+    def _restore_media_csv_if_modified(self) -> None:
+        # The CSV is only rewritten when committing, but an interrupted commit can leave it ahead of HEAD.
+        repo = self._oxen_manager.repo
+        if repo is None:
+            return
+        modified = {str(path).replace("\\", "/") for path in repo.status().modified_files()}
+        if _MEDIA_CSV in modified:
+            self._oxen_manager.discard_changes(_MEDIA_CSV, "M")
