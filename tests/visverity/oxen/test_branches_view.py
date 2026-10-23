@@ -96,3 +96,45 @@ def test_return_button_is_disabled_when_no_branch_can_be_resolved() -> None:
 
     assert not controller.ui.returnToBranchButton.isEnabled()
     assert checked_out == []
+
+
+def _delete_controller(monkeypatch, *, merged: bool, answer):
+    from types import SimpleNamespace
+
+    from PySide6.QtWidgets import QMessageBox
+
+    QApplication.instance() or QApplication([])
+    calls: dict[str, list] = {"deleted": [], "warnings": [], "questions": []}
+    manager = SimpleNamespace(
+        is_branch_merged=lambda name: merged,
+        list_branches=lambda: [BranchRecord("main", "a" * 32, True), BranchRecord("feat", "b" * 32, False)],
+        delete_branch=calls["deleted"].append,
+    )
+    controller = OxenController()
+    controller._services = SimpleNamespace(oxen_manager=manager)
+    monkeypatch.setattr(QMessageBox, "warning", lambda *args: calls["warnings"].append(args[2]))
+    monkeypatch.setattr(QMessageBox, "question", lambda *args: (calls["questions"].append(args[2]), answer)[1])
+    return controller, calls
+
+
+def test_deleting_an_unmerged_branch_explains_and_does_not_delete(monkeypatch) -> None:
+    controller, calls = _delete_controller(monkeypatch, merged=False, answer=None)
+
+    controller._on_delete_branch_requested("feat")
+
+    assert calls["deleted"] == []
+    assert calls["questions"] == []
+    assert "not merged into 'main'" in calls["warnings"][0]
+
+
+def test_deleting_a_merged_branch_requires_confirmation(monkeypatch) -> None:
+    from PySide6.QtWidgets import QMessageBox
+
+    controller, calls = _delete_controller(monkeypatch, merged=True, answer=QMessageBox.StandardButton.No)
+    controller._on_delete_branch_requested("feat")
+    assert calls["deleted"] == []
+
+    controller, calls = _delete_controller(monkeypatch, merged=True, answer=QMessageBox.StandardButton.Yes)
+    controller._on_delete_branch_requested("feat")
+    assert calls["deleted"] == ["feat"]
+    assert "fully merged into 'main'" in calls["questions"][0]

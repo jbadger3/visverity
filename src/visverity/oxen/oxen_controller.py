@@ -18,7 +18,7 @@ from visverity.oxen.discard_reconciler import DiscardReconciler, classify_repo_p
 from visverity.oxen.graph_layout import GraphRow
 from visverity.oxen.history_graph import GRAPH_ROLE, HEAD_ROLE, HistoryGraphDelegate, build_history_model
 from visverity.oxen.oxen_exceptions import OxenException
-from visverity.oxen.oxen_manager import BranchRecord, OxenManager, OxenStatusSnapshot
+from visverity.oxen.oxen_manager import PROTECTED_BRANCH, BranchRecord, OxenManager, OxenStatusSnapshot
 from visverity.oxen.ui_oxen_widget import Ui_OxenController
 from visverity.projects.index_archive_worker import ProjectIndexArchiveWorker
 from visverity.projects.project import Project
@@ -412,8 +412,45 @@ class OxenController(QWidget):
         name = str(index.data(BRANCH_NAME_ROLE))
         menu = QMenu(tree)
         action = menu.addAction(self._themed_icon(":/icons/git-merge.svg"), "Merge into current branch...")
-        if menu.exec(tree.viewport().mapToGlobal(pos)) is action:
+        delete_action = menu.addAction(self._themed_icon(":/icons/trash.svg"), "Delete branch...")
+        delete_action.setEnabled(name != PROTECTED_BRANCH)
+        chosen = menu.exec(tree.viewport().mapToGlobal(pos))
+        if chosen is action:
             self._on_merge_requested(name)
+        elif chosen is delete_action:
+            self._on_delete_branch_requested(name)
+
+    def _on_delete_branch_requested(self, name: str) -> None:
+        manager = self._require_services().oxen_manager
+        try:
+            merged = manager.is_branch_merged(name)
+            current = next((b.name for b in manager.list_branches() if b.is_current), None)
+        except OxenException as exc:
+            QMessageBox.warning(self, exc.title, exc.user_message)
+            return
+        target = f"'{current}'" if current else "the checked-out commit"
+        if not merged:
+            # Oxen has no force option, so unmerged branches cannot be deleted from here.
+            QMessageBox.warning(
+                self,
+                "Delete Branch",
+                f"'{name}' has commits that are not merged into {target}, so it cannot be deleted.\n\n"
+                "Merge it first, or keep the branch.",
+            )
+            return
+        answer = QMessageBox.question(
+            self,
+            "Delete Branch",
+            f"Delete branch '{name}'? It is fully merged into {target}, so no commits are lost.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        try:
+            manager.delete_branch(name)
+        except OxenException as exc:
+            QMessageBox.warning(self, exc.title, exc.user_message)
 
     def _on_merge_requested(self, name: str) -> None:
         manager = self._require_services().oxen_manager

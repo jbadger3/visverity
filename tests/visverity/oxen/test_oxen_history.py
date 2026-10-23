@@ -344,3 +344,67 @@ def test_modified_paths_include_unstaged_and_staged_edits(tmp_path: Path) -> Non
     manager.repo.add(str(tmp_path / "b.txt"))
 
     assert set(manager.modified_paths()) == {"a.txt", "b.txt"}
+
+
+def test_is_branch_merged_reflects_reachability_from_head(tmp_path: Path) -> None:
+    manager = _manager_on_feature_branch(tmp_path)
+    manager.checkout_branch("main")
+
+    assert not manager.is_branch_merged("feat")
+    assert manager.is_branch_merged("main")
+
+    manager.merge_branch("feat")
+
+    assert manager.is_branch_merged("feat")
+
+
+def test_is_branch_merged_unknown_branch_raises(tmp_path: Path) -> None:
+    manager = _manager_on_feature_branch(tmp_path)
+
+    with pytest.raises(OxenException):
+        manager.is_branch_merged("nope")
+
+
+def test_delete_branch_removes_a_merged_branch(tmp_path: Path) -> None:
+    manager = _manager_on_feature_branch(tmp_path)
+    manager.checkout_branch("main")
+    manager.merge_branch("feat")
+
+    manager.delete_branch("feat")
+
+    assert {branch.name for branch in manager.list_branches()} == {"main"}
+
+
+def test_delete_branch_refuses_unmerged_branch(tmp_path: Path) -> None:
+    manager = _manager_on_feature_branch(tmp_path)
+    manager.checkout_branch("main")
+
+    with pytest.raises(OxenException):
+        manager.delete_branch("feat")
+
+    assert {branch.name for branch in manager.list_branches()} == {"main", "feat"}
+
+
+def test_delete_branch_refuses_main_current_and_unknown(tmp_path: Path) -> None:
+    manager = _manager_on_feature_branch(tmp_path)
+
+    with pytest.raises(OxenException):  # current branch
+        manager.delete_branch("feat")
+    manager.checkout_branch("main")
+    with pytest.raises(OxenException):  # protected and current
+        manager.delete_branch("main")
+    manager.checkout_branch("feat")
+    with pytest.raises(OxenException):  # protected, not current
+        manager.delete_branch("main")
+    with pytest.raises(OxenException):
+        manager.delete_branch("nope")
+
+    assert {branch.name for branch in manager.list_branches()} == {"main", "feat"}
+
+
+def test_is_branch_merged_while_detached_uses_the_detached_commit(tmp_path: Path) -> None:
+    manager = _manager_on_feature_branch(tmp_path)
+    manager.checkout_commit(_root_id(manager))
+
+    assert manager.is_branch_merged("main")
+    assert not manager.is_branch_merged("feat")

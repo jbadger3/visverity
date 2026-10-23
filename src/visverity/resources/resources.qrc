@@ -11,6 +11,7 @@
         <file alias="git-branch.svg">icons/git-branch-light.svg</file>
         <file alias="git-merge.svg">icons/git-merge-light.svg</file>
         <file alias="push-pin.svg">icons/push-pin-light.svg</file>
+        <file alias="trash.svg">icons/trash-light.svg</file>
         <file alias="hand.svg">icons/hand-light.svg</file>
         <file alias="files.svg">icons/files-light.svg</file>
         <file alias="brush.svg">icons/paint-brush-light.svg</file>

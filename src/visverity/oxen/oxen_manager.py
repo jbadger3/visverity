@@ -63,6 +63,7 @@ _TIMESTAMP_PATTERN = re.compile(
 # Oxen checks out a commit id by creating a branch named after it.
 # Oxen ids are 128-bit hex without zero padding, so they can be shorter than 32 characters.
 _COMMIT_ID_NAME = re.compile(r"^[0-9a-f]{24,32}$")
+PROTECTED_BRANCH = "main"
 
 
 def parse_oxen_timestamp(value: str) -> datetime | None:
@@ -420,6 +421,47 @@ class OxenManager(QObject):
         except Exception as e:
             raise OxenException(
                 title="Oxen Merge Failed",
+                user_message=str(e),
+                technical_details=str(e)
+            )
+        self.refresh_oxen_snapshot()
+
+    def is_branch_merged(self, name: str) -> bool:
+        """True when the branch tip is reachable from the checked-out commit."""
+        if self._repo is None:
+            raise OxenRepoNotSetError()
+        branch = next((b for b in self.list_branches() if b.name == name), None)
+        if branch is None:
+            raise OxenException(
+                title="Oxen Branch Not Found",
+                user_message=f"The branch '{name}' does not exist.",
+                technical_details=name
+            )
+        # Ids lose leading zeros in some listings, so compare them as numbers.
+        reachable = {int(commit.id, 16) for commit in self.log()}
+        return int(branch.commit_id, 16) in reachable
+
+    def delete_branch(self, name: str) -> None:
+        """Delete a branch; Oxen itself refuses branches that are not fully merged."""
+        if self._repo is None:
+            raise OxenRepoNotSetError()
+        if name == PROTECTED_BRANCH:
+            raise OxenException(
+                title="Oxen Delete Branch Failed",
+                user_message=f"The '{PROTECTED_BRANCH}' branch cannot be deleted.",
+                technical_details=name
+            )
+        if name == self._current_branch_name():
+            raise OxenException(
+                title="Oxen Delete Branch Failed",
+                user_message="The current branch cannot be deleted. Check out another branch first.",
+                technical_details=name
+            )
+        try:
+            self._repo.branch(name, delete=True)
+        except Exception as e:
+            raise OxenException(
+                title="Oxen Delete Branch Failed",
                 user_message=str(e),
                 technical_details=str(e)
             )
