@@ -56,7 +56,7 @@ def test_remove_file_when_file_tracked_removes_successfully(tmp_path):
 
     repo = oxen_manager.repo
     status = repo.status()
-    assert len(status.removed_files()) > 0
+    assert len(status.unstaged_removed_files()) > 0
 
 def test_remove_file_when_file_staged_removes_successfully(tmp_path):
     oxen_manager = OxenManager()

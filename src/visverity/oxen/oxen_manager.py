@@ -54,7 +54,8 @@ _TIMESTAMP_PATTERN = re.compile(
     r"^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2}):(\d{2})(?:\.(\d+))? ([+-])(\d{2}):(\d{2})(?::(\d{2}))?$"
 )
 # Oxen checks out a commit id by creating a branch named after it.
-_COMMIT_ID_NAME = re.compile(r"^[0-9a-f]{32}$")
+# Oxen ids are 128-bit hex without zero padding, so they can be shorter than 32 characters.
+_COMMIT_ID_NAME = re.compile(r"^[0-9a-f]{24,32}$")
 
 
 def parse_oxen_timestamp(value: str) -> datetime | None:
@@ -75,6 +76,11 @@ def parse_oxen_timestamp(value: str) -> datetime | None:
 
 def is_commit_id_branch_name(name: str) -> bool:
     return _COMMIT_ID_NAME.match(name) is not None
+
+
+def _merge_paths(*groups) -> tuple[str, ...]:
+    """Union of path lists in first-seen order; status reports staged and unstaged changes separately."""
+    return tuple(dict.fromkeys(str(path) for group in groups for path in group))
 
 
 @dataclass(frozen=True)
@@ -102,14 +108,17 @@ class OxenManager(QObject):
 
     def init(self, path: Path) -> None:
         """Initialize the Oxen repository."""
+        self._repo = None  # Oxen holds a database lock until the old handle is freed.
         try:
             self._repo = Repo(str(path))
             self._repo.init()
         except Exception as e:
+            self._repo = None
             raise OxenInitializationError(str(path), str(e))
 
     def open(self, path: Path) -> None:
         """Attach to an already-initialized Oxen repository without re-initializing it."""
+        self._repo = None  # Oxen holds a database lock until the old handle is freed.
         try:
             self._repo = Repo(str(path))
         except Exception as e:
@@ -228,7 +237,7 @@ class OxenManager(QObject):
             )
         self.refresh_oxen_snapshot()
 
-    def log(self, limit: int | None = None) -> tuple[CommitRecord, ...]:
+    def log(self) -> tuple[CommitRecord, ...]:
         """Return commits reachable from HEAD, newest first; an empty repo has none."""
         if self._repo is None:
             raise OxenRepoNotSetError()
@@ -240,8 +249,6 @@ class OxenManager(QObject):
                 user_message=str(e),
                 technical_details=str(e)
             )
-        if limit is not None:
-            commits = commits[:limit]
         return tuple(
             CommitRecord(
                 id=str(commit.id),
@@ -274,6 +281,129 @@ class OxenManager(QObject):
             if not is_commit_id_branch_name(str(branch.name))
         )
 
+    def _read_pending_changes(self) -> tuple[tuple[str, ...], tuple[str, ...], tuple[str, ...], tuple[str, ...]]:
+        """Return (added, removed, modified, untracked) paths for the open repo."""
+        status = self._repo.status()
+        untracked = tuple(str(f) for f in self._repo.clean().files)
+        return (
+            tuple(status.added_files()),
+            _merge_paths(status.removed_files(), getattr(status, "unstaged_removed_files", lambda: ())()),
+            _merge_paths(status.modified_files(), getattr(status, "unstaged_modified_files", lambda: ())()),
+            untracked,
+        )
+
+    def ensure_clean(self, action: str) -> None:
+        """Raise OxenException unless the working tree has no pending changes; action completes 'before ...'."""
+        if self._repo is None:
+            raise OxenRepoNotSetError()
+        try:
+            pending = self._read_pending_changes()
+        except Exception as e:
+            raise OxenException(
+                title="Oxen Status Failed",
+                user_message=str(e),
+                technical_details=str(e)
+            )
+        if any(pending):
+            raise OxenException(
+                title="Oxen Pending Changes",
+                user_message=f"Commit or discard all pending changes before {action}.",
+                technical_details=f"pending changes: {pending}"
+            )
+
+    def _current_branch_name(self) -> str | None:
+        current = self._repo.current_branch
+        return str(current.name) if current is not None else None
+
+    def _drop_detached_branch(self, previous: str | None) -> None:
+        # Oxen emulates a detached HEAD with a branch named after the commit; remove it once left.
+        if previous is None or not is_commit_id_branch_name(previous) or previous == self._current_branch_name():
+            return
+        try:
+            self._repo.branch(previous, delete=True)
+        except Exception:
+            pass
+
+    def checkout_branch(self, name: str) -> None:
+        """Check out an existing branch; refuses while any file change is pending."""
+        self.ensure_clean("switching branches")
+        previous = self._current_branch_name()
+        try:
+            self._repo.checkout(name)
+        except Exception as e:
+            raise OxenException(
+                title="Oxen Checkout Failed",
+                user_message=str(e),
+                technical_details=str(e)
+            )
+        self._drop_detached_branch(previous)
+        self.refresh_oxen_snapshot()
+
+    def checkout_commit(self, commit_id: str) -> None:
+        """Check out a commit (detached HEAD); refuses while any file change is pending."""
+        self.ensure_clean("checking out a commit")
+        previous = self._current_branch_name()
+        try:
+            self._repo.checkout(commit_id)
+        except Exception as e:
+            # Oxen raises for a commit id but still moves HEAD onto a branch named after it.
+            if self._current_branch_name() != commit_id:
+                raise OxenException(
+                    title="Oxen Checkout Failed",
+                    user_message=str(e),
+                    technical_details=str(e)
+                )
+        self._drop_detached_branch(previous)
+        self.refresh_oxen_snapshot()
+
+    def merge_branch(self, name: str) -> None:
+        """Merge a branch into the current branch; refuses while any file change is pending."""
+        self.ensure_clean("merging")
+        current = self._current_branch_name()
+        if current is None or is_commit_id_branch_name(current):
+            raise OxenException(
+                title="Oxen Merge Failed",
+                user_message="Check out a branch before merging into it.",
+                technical_details=f"current branch: {current!r}"
+            )
+        if name == current:
+            raise OxenException(
+                title="Oxen Merge Failed",
+                user_message="A branch cannot be merged into itself.",
+                technical_details=name
+            )
+        try:
+            self._repo.merge(name)
+        except Exception as e:
+            raise OxenException(
+                title="Oxen Merge Failed",
+                user_message=str(e),
+                technical_details=str(e)
+            )
+        self.refresh_oxen_snapshot()
+
+    def create_branch(self, name: str) -> None:
+        """Create a branch at the current commit and switch to it; refuses while any file change is pending."""
+        name = name.strip()
+        if not name or is_commit_id_branch_name(name):
+            raise OxenException(
+                title="Oxen Create Branch Failed",
+                user_message="Enter a valid branch name.",
+                technical_details=f"invalid branch name: {name!r}"
+            )
+        self.ensure_clean("creating a branch")
+        previous = self._current_branch_name()
+        try:
+            self._repo.checkout(name, create=True)
+        except Exception as e:
+            raise OxenException(
+                title="Oxen Create Branch Failed",
+                user_message=str(e),
+                technical_details=str(e)
+            )
+        self._drop_detached_branch(previous)
+        self.refresh_oxen_snapshot()
+
     def _refresh_if_committed(self) -> None:
         # current_branch is None until the first commit, and the snapshot needs a branch.
         if self._repo is not None and self._repo.current_branch is None:
@@ -297,12 +427,7 @@ class OxenManager(QObject):
                 current_oxen_user = OxenUser(user_id=getpass.getuser(), name=oxen_user.name, email=oxen_user.email)
             else:
                 current_oxen_user = None
-            status = self._repo.status()
-            added = tuple(status.added_files())
-            removed = tuple(status.removed_files())
-            modified = tuple(status.modified_files())
-            clean_result = self._repo.clean()
-            untracked = tuple([str(f) for f in clean_result.files])
+            added, removed, modified, untracked = self._read_pending_changes()
             if len(added) > 0 or len(removed) > 0 or len(modified) > 0 or len(untracked) > 0:
                 is_repo_clean = False
             else:

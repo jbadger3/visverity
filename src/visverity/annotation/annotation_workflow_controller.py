@@ -1131,7 +1131,7 @@ class AnnotationWorkflowController:
             return
 
         try:
-            snapshot = workspace_dataset_view.select_media(media_item.media_id)
+            snapshot = workspace_dataset_view.select_media(media_item.media_id, reload=True)
         except ValueError as exc:
             self._window.statusBar().showMessage(str(exc), 5000)
             return

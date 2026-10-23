@@ -364,3 +364,19 @@ def test_workspace_dataset_view_override_supports_nested_contexts() -> None:
 
     assert view.active_query == original_query
     assert view.selected_media_id == 1
+
+
+def test_workspace_dataset_view_select_media_reload_rereads_snapshot_for_same_media() -> None:
+    provider = _RecordingProvider()
+    view = WorkspaceDatasetView(provider=provider)
+    selected_ids: list[object] = []
+    view.selectedMediaIdChanged.connect(selected_ids.append)
+
+    view.select_media(7)
+    view.select_media(7)
+    assert provider.snapshot_calls == [7]
+
+    view.select_media(7, reload=True)
+
+    assert provider.snapshot_calls == [7, 7]
+    assert selected_ids == [7]

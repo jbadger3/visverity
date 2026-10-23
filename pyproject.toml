@@ -17,7 +17,7 @@ dependencies = [
     "pillow",
     "ftfy",
     "regex",
-    "oxenai>=0.56.1",
+    "oxenai>=0.64.0",
     "orjson>=3.10.0",
 ]
 

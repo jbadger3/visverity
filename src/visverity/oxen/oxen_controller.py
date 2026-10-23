@@ -1,21 +1,35 @@
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Sequence
 
-from PySide6.QtCore import QEvent, QObject, Qt, QTimer, Signal
-from PySide6.QtGui import QBrush, QColor, QCursor, QFont, QStandardItem, QStandardItemModel
-from PySide6.QtWidgets import QAbstractItemView, QHeaderView, QMessageBox, QToolButton, QWidget
+from PySide6.QtCore import QEvent, QObject, QPoint, QSize, Qt, QTimer, Signal
+from PySide6.QtGui import QBrush, QColor, QCursor, QFont, QIcon, QPalette, QStandardItem, QStandardItemModel
+from PySide6.QtWidgets import (
+    QAbstractItemView,
+    QHeaderView,
+    QInputDialog,
+    QMenu,
+    QMessageBox,
+    QToolButton,
+    QWidget,
+)
 
 from visverity.oxen.discard_reconciler import DiscardReconciler, classify_repo_path
-from visverity.oxen.history_graph import HistoryGraphDelegate, build_history_model
+from visverity.oxen.graph_layout import GraphRow
+from visverity.oxen.history_graph import GRAPH_ROLE, HistoryGraphDelegate, build_history_model
 from visverity.oxen.oxen_exceptions import OxenException
-from visverity.oxen.oxen_manager import OxenManager, OxenStatusSnapshot
+from visverity.oxen.oxen_manager import BranchRecord, OxenManager, OxenStatusSnapshot
 from visverity.oxen.ui_oxen_widget import Ui_OxenController
 from visverity.projects.index_archive_worker import ProjectIndexArchiveWorker
 from visverity.projects.project import Project
+from visverity.resources.icon_utils import load_themed_icon
 from visverity.services.app_services import AppServices
 from visverity.services.runtime_jobs import run_tracked_worker_with_progress
 from visverity.state.app_state import AppState
+
+QWIDGETSIZE_MAX = 16777215
+BRANCH_NAME_ROLE = Qt.ItemDataRole.UserRole + 1
+BRANCH_CURRENT_ROLE = Qt.ItemDataRole.UserRole + 2
 
 
 # Letter and color follow VS Code's git decorations.
@@ -47,6 +61,8 @@ class OxenController(QWidget):
 
     # True when discarding added or removed visible media, so the media list must reload.
     changesDiscarded = Signal(bool)
+    # Emitted after a branch checkout replaced the working tree.
+    branchChanged = Signal()
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -65,10 +81,35 @@ class OxenController(QWidget):
         history.setUniformRowHeights(True)
         history.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self._history_delegate = HistoryGraphDelegate(history)
+        self._checkout_buttons: list[tuple[QToolButton, QStandardItem]] = []
+        branches_tree = self.ui.branchesTreeView
+        self._bind_disclosure(self.ui.historyToggleToolButton, self.ui.historyContainer, history)
+        self._bind_disclosure(self.ui.branchesToggleToolButton, self.ui.branchesContainer, branches_tree)
+        branches_tree.setRootIsDecorated(False)
+        branches_tree.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        branches_tree.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        history.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        history.customContextMenuRequested.connect(self._on_history_context_menu)
+        branches_tree.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        branches_tree.customContextMenuRequested.connect(self._on_branches_context_menu)
         # Widths survive model swaps, which reset the header's sections.
         self._history_column_widths = [260, 100, 100, 70]
         history.header().sectionResized.connect(self._on_history_section_resized)
         history.setItemDelegateForColumn(0, self._history_delegate)
+
+    @staticmethod
+    def _bind_disclosure(button: QToolButton, container: QWidget, content: QWidget) -> None:
+        """Make the button show or hide content; collapsed, the container shrinks to its header row."""
+
+        def apply(expanded: bool) -> None:
+            button.setArrowType(Qt.ArrowType.DownArrow if expanded else Qt.ArrowType.RightArrow)
+            content.setVisible(expanded)
+            layout = container.layout()
+            layout.activate()
+            container.setMaximumHeight(QWIDGETSIZE_MAX if expanded else layout.minimumSize().height())
+
+        button.toggled.connect(apply)
+        apply(False)
 
     def eventFilter(self, watched: QObject, event: QEvent) -> bool:
         if event.type() == QEvent.Type.Show and isinstance(watched, QToolButton):
@@ -105,6 +146,7 @@ class OxenController(QWidget):
         if self._wired:
             return
         self.ui.commitPushButton.clicked.connect(self._on_commit_clicked)
+        self.ui.newBranchToolButton.clicked.connect(self._on_new_branch_clicked)
         services.oxen_manager.oxenSnapshotChanged.connect(self._on_snapshot_changed)
         services.project_controller.activeProjectChanged.connect(self._on_active_project_changed)
         self._wired = True
@@ -237,6 +279,7 @@ class OxenController(QWidget):
             selection.selectionChanged.connect(lambda *_: self._update_discard_visibility())
         self._update_discard_visibility()
         self._refresh_history()
+
     def _refresh_history(self) -> None:
         manager = self._require_services().oxen_manager
         try:
@@ -245,7 +288,10 @@ class OxenController(QWidget):
         except OxenException:
             # A repo with no commits yet has no history to show.
             self.ui.historyTreeView.setModel(None)
+            self.ui.branchesTreeView.setModel(None)
+            self._checkout_buttons = []
             return
+        self._populate_branches(branches)
         model, lane_count = build_history_model(commits, branches, self)
         self._history_delegate.set_lane_count(lane_count)
         history = self.ui.historyTreeView
@@ -259,6 +305,144 @@ class OxenController(QWidget):
                 header.resizeSection(column, self._history_column_widths[column])
         finally:
             header.blockSignals(False)
+
+    def _populate_branches(self, branches: Sequence[BranchRecord]) -> None:
+        model = QStandardItemModel(self)
+        model.setHorizontalHeaderLabels(["Branch", "Commit", ""])
+        bold = QFont()
+        bold.setBold(True)
+        rows: list[tuple[QStandardItem, BranchRecord]] = []
+        for branch in branches:
+            name_item = QStandardItem(branch.name)
+            name_item.setData(branch.name, BRANCH_NAME_ROLE)
+            name_item.setData(branch.is_current, BRANCH_CURRENT_ROLE)
+            name_item.setToolTip("Current branch" if branch.is_current else branch.name)
+            commit_item = QStandardItem(branch.commit_id[:7])
+            commit_item.setToolTip(branch.commit_id)
+            button_item = QStandardItem()
+            if branch.is_current:
+                name_item.setFont(bold)
+            for item in (name_item, commit_item, button_item):
+                item.setEditable(False)
+            model.appendRow([name_item, commit_item, button_item])
+            rows.append((button_item, branch))
+
+        tree = self.ui.branchesTreeView
+        tree.setModel(model)
+        header = tree.header()
+        header.setStretchLastSection(False)
+        header.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        header.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
+        header.setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
+        self._checkout_buttons = []
+        for button_item, branch in rows:
+            if branch.is_current:
+                continue
+            button = QToolButton(tree)
+            icon = self._themed_icon(":/icons/git-branch.svg")
+            if icon.isNull():
+                button.setText("Checkout")
+            else:
+                button.setIcon(icon)
+            button.setAutoRaise(True)
+            button.setToolTip(f"Checkout branch '{branch.name}'")
+            button.setVisible(False)
+            button.clicked.connect(
+                lambda _checked=False, n=branch.name: QTimer.singleShot(0, lambda: self._on_checkout_clicked(n))
+            )
+            tree.setIndexWidget(button_item.index(), button)
+            self._checkout_buttons.append((button, button_item))
+        selection = tree.selectionModel()
+        if selection is not None:
+            selection.selectionChanged.connect(lambda *_: self._update_checkout_visibility())
+        self._update_checkout_visibility()
+
+    def _themed_icon(self, path: str) -> QIcon:
+        return load_themed_icon(path, self.palette().color(QPalette.ColorRole.WindowText), QSize(16, 16))
+
+    def _on_history_context_menu(self, pos: QPoint) -> None:
+        tree = self.ui.historyTreeView
+        index = tree.indexAt(pos)
+        row = index.siblingAtColumn(0).data(GRAPH_ROLE) if index.isValid() else None
+        if not isinstance(row, GraphRow):
+            return
+        menu = QMenu(tree)
+        action = menu.addAction(self._themed_icon(":/icons/push-pin.svg"), "Checkout commit (detached HEAD)")
+        action.setEnabled(index.row() != 0)  # The top row is the commit already checked out.
+        if menu.exec(tree.viewport().mapToGlobal(pos)) is action:
+            self._on_checkout_commit_requested(row.commit_id)
+
+    def _on_checkout_commit_requested(self, commit_id: str) -> None:
+        try:
+            self._require_services().oxen_manager.checkout_commit(commit_id)
+        except OxenException as exc:
+            QMessageBox.warning(self, exc.title, exc.user_message)
+            return
+        self.branchChanged.emit()
+
+    def _on_branches_context_menu(self, pos: QPoint) -> None:
+        tree = self.ui.branchesTreeView
+        index = tree.indexAt(pos).siblingAtColumn(0)
+        if not index.isValid() or index.data(BRANCH_CURRENT_ROLE):
+            return
+        name = str(index.data(BRANCH_NAME_ROLE))
+        menu = QMenu(tree)
+        action = menu.addAction(self._themed_icon(":/icons/git-merge.svg"), "Merge into current branch...")
+        if menu.exec(tree.viewport().mapToGlobal(pos)) is action:
+            self._on_merge_requested(name)
+
+    def _on_merge_requested(self, name: str) -> None:
+        manager = self._require_services().oxen_manager
+        try:
+            manager.ensure_clean("merging")
+        except OxenException as exc:
+            QMessageBox.warning(self, exc.title, exc.user_message)
+            return
+        current = next((b.name for b in manager.list_branches() if b.is_current), None)
+        target = f"'{current}'" if current else "the current branch"
+        answer = QMessageBox.question(
+            self,
+            "Merge Branch",
+            f"Merge '{name}' into {target}?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        try:
+            manager.merge_branch(name)
+        except OxenException as exc:
+            QMessageBox.warning(self, exc.title, exc.user_message)
+            return
+        self.branchChanged.emit()
+
+    def _update_checkout_visibility(self) -> None:
+        selection = self.ui.branchesTreeView.selectionModel()
+        for button, item in self._checkout_buttons:
+            button.setVisible(selection is not None and selection.isRowSelected(item.row()))
+
+    def _on_new_branch_clicked(self) -> None:
+        manager = self._require_services().oxen_manager
+        try:
+            manager.ensure_clean("creating a branch")
+        except OxenException as exc:
+            QMessageBox.warning(self, exc.title, exc.user_message)
+            return
+        name, accepted = QInputDialog.getText(self, "New Branch", "Branch name:")
+        if not accepted:
+            return
+        try:
+            manager.create_branch(name)
+        except OxenException as exc:
+            QMessageBox.warning(self, exc.title, exc.user_message)
+
+    def _on_checkout_clicked(self, name: str) -> None:
+        try:
+            self._require_services().oxen_manager.checkout_branch(name)
+        except OxenException as exc:
+            QMessageBox.warning(self, exc.title, exc.user_message)
+            return
+        self.branchChanged.emit()
 
     def _on_history_section_resized(self, column: int, _old: int, new: int) -> None:
         if column < len(self._history_column_widths):

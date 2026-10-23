@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from visverity.oxen.oxen_exceptions import OxenRepoNotSetError
+from visverity.oxen.oxen_exceptions import OxenException, OxenRepoNotSetError
 from visverity.oxen.oxen_manager import (
     OxenManager,
     is_commit_id_branch_name,
@@ -42,6 +42,7 @@ def test_parse_oxen_timestamp_returns_none_for_garbage() -> None:
 
 def test_is_commit_id_branch_name() -> None:
     assert is_commit_id_branch_name("762df6003660d857caade57e2226c4ec")
+    assert is_commit_id_branch_name("627e443e740ad494201ef50867d920e")
     assert not is_commit_id_branch_name("main")
     assert not is_commit_id_branch_name("762df600")
 
@@ -64,7 +65,6 @@ def test_log_returns_newest_first_with_parents(tmp_path: Path) -> None:
     assert commits[1].parent_ids == ()
     assert commits[0].timestamp is not None
     assert commits[0].short_id == commits[0].id[:7]
-    assert manager.log(limit=1)[0].message == "second"
 
 
 def test_log_marks_merge_commits(tmp_path: Path) -> None:
@@ -101,3 +101,159 @@ def test_list_branches_marks_current_and_hides_commit_id_branches(tmp_path: Path
 
     assert {branch.name for branch in branches} == {"main", "feat"}
     assert [branch.name for branch in branches if branch.is_current] == ["main"]
+
+
+def _root_id(manager: OxenManager) -> str:
+    # Commits made within the same second can come back in either order, so find the root by parentage.
+    return next(commit.id for commit in manager.log() if not commit.parent_ids)
+
+
+def _manager_on_feature_branch(tmp_path: Path) -> OxenManager:
+    manager = OxenManager()
+    manager.init(tmp_path)
+    _commit(manager, tmp_path, "a.txt", "1", "base")
+    manager.repo.checkout("feat", create=True)
+    _commit(manager, tmp_path, "b.txt", "feat", "on feat")
+    return manager
+
+
+def test_checkout_branch_switches_when_clean(tmp_path: Path) -> None:
+    manager = _manager_on_feature_branch(tmp_path)
+
+    manager.checkout_branch("main")
+
+    assert [branch.name for branch in manager.list_branches() if branch.is_current] == ["main"]
+    assert not (tmp_path / "b.txt").exists()
+
+
+@pytest.mark.parametrize("change", ["modified", "untracked", "added"])
+def test_checkout_branch_refuses_pending_changes(tmp_path: Path, change: str) -> None:
+    manager = _manager_on_feature_branch(tmp_path)
+    if change == "modified":
+        (tmp_path / "a.txt").write_text("changed")
+    elif change == "untracked":
+        (tmp_path / "new.txt").write_text("x")
+    else:
+        (tmp_path / "new.txt").write_text("x")
+        manager.repo.add(str(tmp_path / "new.txt"))
+
+    with pytest.raises(OxenException) as excinfo:
+        manager.checkout_branch("main")
+
+    assert excinfo.value.title == "Oxen Pending Changes"
+    assert [branch.name for branch in manager.list_branches() if branch.is_current] == ["feat"]
+
+
+def test_checkout_unknown_branch_raises(tmp_path: Path) -> None:
+    manager = _manager_on_feature_branch(tmp_path)
+
+    with pytest.raises(OxenException):
+        manager.checkout_branch("nope")
+
+
+def test_create_branch_switches_to_new_branch(tmp_path: Path) -> None:
+    manager = _manager_on_feature_branch(tmp_path)
+
+    manager.create_branch("  topic ")
+
+    assert [branch.name for branch in manager.list_branches() if branch.is_current] == ["topic"]
+
+
+@pytest.mark.parametrize("name", ["", "   ", "762df6003660d857caade57e2226c4ec", "main"])
+def test_create_branch_rejects_bad_names(tmp_path: Path, name: str) -> None:
+    manager = _manager_on_feature_branch(tmp_path)
+
+    with pytest.raises(OxenException):
+        manager.create_branch(name)
+
+    assert [branch.name for branch in manager.list_branches() if branch.is_current] == ["feat"]
+
+
+def test_create_branch_refuses_pending_changes(tmp_path: Path) -> None:
+    manager = _manager_on_feature_branch(tmp_path)
+    (tmp_path / "new.txt").write_text("x")
+
+    with pytest.raises(OxenException) as excinfo:
+        manager.create_branch("topic")
+
+    assert excinfo.value.title == "Oxen Pending Changes"
+    assert {branch.name for branch in manager.list_branches()} == {"main", "feat"}
+
+
+def test_checkout_commit_detaches_then_returning_removes_the_temporary_branch(tmp_path: Path) -> None:
+    manager = _manager_on_feature_branch(tmp_path)
+    base_id = _root_id(manager)
+
+    manager.checkout_commit(base_id)
+
+    assert not (tmp_path / "b.txt").exists()
+    assert [commit.message for commit in manager.log()] == ["base"]
+    assert not any(branch.is_current for branch in manager.list_branches())
+
+    manager.checkout_branch("feat")
+
+    assert {branch.name for branch in manager.repo.branches()} == {"main", "feat"}
+    assert (tmp_path / "b.txt").exists()
+
+
+def test_checkout_commit_refuses_pending_changes(tmp_path: Path) -> None:
+    manager = _manager_on_feature_branch(tmp_path)
+    (tmp_path / "a.txt").write_text("changed")
+
+    with pytest.raises(OxenException) as excinfo:
+        manager.checkout_commit(_root_id(manager))
+
+    assert excinfo.value.title == "Oxen Pending Changes"
+
+
+def test_merge_branch_brings_in_other_branch_commits(tmp_path: Path) -> None:
+    manager = _manager_on_feature_branch(tmp_path)
+    manager.checkout_branch("main")
+
+    manager.merge_branch("feat")
+
+    assert (tmp_path / "b.txt").exists()
+    assert "on feat" in {commit.message for commit in manager.log()}
+
+
+def test_merge_branch_rejects_self_pending_and_detached(tmp_path: Path) -> None:
+    manager = _manager_on_feature_branch(tmp_path)
+
+    with pytest.raises(OxenException):
+        manager.merge_branch("feat")
+
+    (tmp_path / "new.txt").write_text("x")
+    with pytest.raises(OxenException) as excinfo:
+        manager.merge_branch("main")
+    assert excinfo.value.title == "Oxen Pending Changes"
+    (tmp_path / "new.txt").unlink()
+
+    manager.checkout_commit(_root_id(manager))
+    with pytest.raises(OxenException):
+        manager.merge_branch("feat")
+
+
+def test_pending_changes_include_unstaged_edits_and_deletions(tmp_path: Path) -> None:
+    manager = OxenManager()
+    manager.init(tmp_path)
+    _commit(manager, tmp_path, "a.txt", "1", "base")
+    _commit(manager, tmp_path, "b.txt", "1", "second")
+    (tmp_path / "a.txt").write_text("22")
+    (tmp_path / "b.txt").unlink()
+    (tmp_path / "c.txt").write_text("new")
+
+    added, removed, modified, untracked = manager._read_pending_changes()
+
+    assert (added, removed, modified, untracked) == ((), ("b.txt",), ("a.txt",), ("c.txt",))
+
+
+def test_reopening_a_repo_releases_the_previous_handle(tmp_path: Path) -> None:
+    manager = OxenManager()
+    manager.init(tmp_path)
+    _commit(manager, tmp_path, "a.txt", "1", "base")
+
+    manager.open(tmp_path)
+    manager.close()
+    manager.open(tmp_path)
+
+    assert [commit.message for commit in manager.log()] == ["base"]

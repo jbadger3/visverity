@@ -15,9 +15,10 @@ from PySide6.QtGui import (QBrush, QColor, QConicalGradient, QCursor,
     QFont, QFontDatabase, QGradient, QIcon,
     QImage, QKeySequence, QLinearGradient, QPainter,
     QPalette, QPixmap, QRadialGradient, QTransform)
-from PySide6.QtWidgets import (QApplication, QHeaderView, QLabel, QLineEdit,
-    QPushButton, QSizePolicy, QSplitter, QTreeView,
-    QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QApplication, QFrame, QHBoxLayout, QHeaderView,
+    QLineEdit, QPushButton, QScrollArea, QSizePolicy,
+    QSpacerItem, QToolButton, QTreeView, QVBoxLayout,
+    QWidget)
 
 class Ui_OxenController(object):
     def setupUi(self, oxenController):
@@ -36,32 +37,96 @@ class Ui_OxenController(object):
 
         self.verticalLayout.addWidget(self.commitPushButton)
 
-        self.historySplitter = QSplitter(oxenController)
-        self.historySplitter.setObjectName(u"historySplitter")
-        self.historySplitter.setOrientation(Qt.Orientation.Vertical)
-        self.historySplitter.setChildrenCollapsible(False)
-        self.statusTreeView = QTreeView(self.historySplitter)
+        self.sectionsScrollArea = QScrollArea(oxenController)
+        self.sectionsScrollArea.setObjectName(u"sectionsScrollArea")
+        self.sectionsScrollArea.setFrameShape(QFrame.Shape.NoFrame)
+        self.sectionsScrollArea.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.sectionsScrollArea.setWidgetResizable(True)
+        self.sectionsContents = QWidget()
+        self.sectionsContents.setObjectName(u"sectionsContents")
+        self.sectionsLayout = QVBoxLayout(self.sectionsContents)
+        self.sectionsLayout.setObjectName(u"sectionsLayout")
+        self.sectionsLayout.setContentsMargins(0, 0, 0, 0)
+        self.statusTreeView = QTreeView(self.sectionsContents)
         self.statusTreeView.setObjectName(u"statusTreeView")
-        self.historySplitter.addWidget(self.statusTreeView)
-        self.historyContainer = QWidget(self.historySplitter)
+        self.statusTreeView.setMinimumSize(QSize(0, 250))
+
+        self.sectionsLayout.addWidget(self.statusTreeView)
+
+        self.historyContainer = QWidget(self.sectionsContents)
         self.historyContainer.setObjectName(u"historyContainer")
         self.historyLayout = QVBoxLayout(self.historyContainer)
         self.historyLayout.setSpacing(2)
         self.historyLayout.setObjectName(u"historyLayout")
         self.historyLayout.setContentsMargins(0, 0, 0, 0)
-        self.historyTitleLabel = QLabel(self.historyContainer)
-        self.historyTitleLabel.setObjectName(u"historyTitleLabel")
+        self.historyToggleToolButton = QToolButton(self.historyContainer)
+        self.historyToggleToolButton.setObjectName(u"historyToggleToolButton")
+        self.historyToggleToolButton.setCheckable(True)
+        self.historyToggleToolButton.setAutoRaise(True)
+        self.historyToggleToolButton.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        self.historyToggleToolButton.setArrowType(Qt.ArrowType.RightArrow)
 
-        self.historyLayout.addWidget(self.historyTitleLabel)
+        self.historyLayout.addWidget(self.historyToggleToolButton)
 
         self.historyTreeView = QTreeView(self.historyContainer)
         self.historyTreeView.setObjectName(u"historyTreeView")
+        self.historyTreeView.setMinimumSize(QSize(0, 200))
 
         self.historyLayout.addWidget(self.historyTreeView)
 
-        self.historySplitter.addWidget(self.historyContainer)
 
-        self.verticalLayout.addWidget(self.historySplitter)
+        self.sectionsLayout.addWidget(self.historyContainer)
+
+        self.branchesContainer = QWidget(self.sectionsContents)
+        self.branchesContainer.setObjectName(u"branchesContainer")
+        self.branchesLayout = QVBoxLayout(self.branchesContainer)
+        self.branchesLayout.setSpacing(2)
+        self.branchesLayout.setObjectName(u"branchesLayout")
+        self.branchesLayout.setContentsMargins(0, 0, 0, 0)
+        self.branchesHeaderLayout = QHBoxLayout()
+        self.branchesHeaderLayout.setObjectName(u"branchesHeaderLayout")
+        self.branchesHeaderLayout.setContentsMargins(-1, -1, 8, -1)
+        self.branchesToggleToolButton = QToolButton(self.branchesContainer)
+        self.branchesToggleToolButton.setObjectName(u"branchesToggleToolButton")
+        self.branchesToggleToolButton.setCheckable(True)
+        self.branchesToggleToolButton.setAutoRaise(True)
+        self.branchesToggleToolButton.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        self.branchesToggleToolButton.setArrowType(Qt.ArrowType.RightArrow)
+
+        self.branchesHeaderLayout.addWidget(self.branchesToggleToolButton)
+
+        self.branchesHeaderSpacer = QSpacerItem(40, 20, QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
+
+        self.branchesHeaderLayout.addItem(self.branchesHeaderSpacer)
+
+        self.newBranchToolButton = QToolButton(self.branchesContainer)
+        self.newBranchToolButton.setObjectName(u"newBranchToolButton")
+        font = QFont()
+        font.setPointSize(20)
+        self.newBranchToolButton.setFont(font)
+        self.newBranchToolButton.setAutoRaise(True)
+
+        self.branchesHeaderLayout.addWidget(self.newBranchToolButton)
+
+
+        self.branchesLayout.addLayout(self.branchesHeaderLayout)
+
+        self.branchesTreeView = QTreeView(self.branchesContainer)
+        self.branchesTreeView.setObjectName(u"branchesTreeView")
+        self.branchesTreeView.setMinimumSize(QSize(0, 200))
+
+        self.branchesLayout.addWidget(self.branchesTreeView)
+
+
+        self.sectionsLayout.addWidget(self.branchesContainer)
+
+        self.sectionsSpacer = QSpacerItem(20, 0, QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Expanding)
+
+        self.sectionsLayout.addItem(self.sectionsSpacer)
+
+        self.sectionsScrollArea.setWidget(self.sectionsContents)
+
+        self.verticalLayout.addWidget(self.sectionsScrollArea)
 
 
         self.retranslateUi(oxenController)
@@ -72,7 +137,12 @@ class Ui_OxenController(object):
     def retranslateUi(self, oxenController):
         self.messageLineEdit.setPlaceholderText(QCoreApplication.translate("OxenController", u"Message", None))
         self.commitPushButton.setText(QCoreApplication.translate("OxenController", u"Commit", None))
-        self.historyTitleLabel.setText(QCoreApplication.translate("OxenController", u"Graph", None))
+        self.historyToggleToolButton.setText(QCoreApplication.translate("OxenController", u"Graph", None))
+        self.branchesToggleToolButton.setText(QCoreApplication.translate("OxenController", u"Branches", None))
+#if QT_CONFIG(tooltip)
+        self.newBranchToolButton.setToolTip(QCoreApplication.translate("OxenController", u"Create a new branch", None))
+#endif // QT_CONFIG(tooltip)
+        self.newBranchToolButton.setText(QCoreApplication.translate("OxenController", u"+", None))
         pass
     # retranslateUi
 

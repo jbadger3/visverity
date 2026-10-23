@@ -300,6 +300,8 @@ class MainWindowController(QMainWindow):
         )
         self._import_wizard.importCompleted.connect(self._handle_import_payload)
         self._import_wizard.importFailed.connect(self._handle_import_failure)
+        self.ui.mediaDockWidget.oxen_controller.changesDiscarded.connect(self._handle_changes_discarded)
+        self.ui.mediaDockWidget.oxen_controller.branchChanged.connect(self._handle_branch_changed)
         self._annotation_workflow_controller = self.create_annotation_workflow_controller(services)
         services.settings_controller.wire_display_settings_bindings(self._app_state)
         self._wire_connections_with_runtime_dependencies()
@@ -481,6 +483,42 @@ class MainWindowController(QMainWindow):
             self.annotation_view_controller.prepare_brush_session(annotation_key)
 
         self._debug_trace("_on_annotation_selected end")
+
+    def _handle_changes_discarded(self, media_set_changed: bool) -> None:
+        # Undo commands may reference media or annotation files that were just removed or replaced.
+        self._require_services().undo_manager.clear()
+        project = self._app_state.project.current_project
+        if project is None:
+            return
+        if media_set_changed:
+            self.ui.mediaDockWidget.media_view_widget_controller.set_project(project)
+            return
+        selected_image_path = self._app_state.selection.selected_image_path
+        if selected_image_path is not None:
+            # Reload from disk so stale in-memory annotations are never autosaved over the restored file.
+            self._handle_selected_image_path_changed(selected_image_path)
+
+    def _handle_branch_changed(self) -> None:
+        services = self._require_services()
+        services.undo_manager.clear()
+        services.annotation_sync.annotation_cache.clear()
+        project = self._app_state.project.current_project
+        if project is None:
+            return
+        selection = self._app_state.selection
+        previous_image_path = selection.selected_image_path
+        try:
+            # The sqlite index is not versioned, so rebuild it from the checked-out metadata CSVs.
+            project.rehydrate_project_index()
+        except Exception as exc:
+            QMessageBox.warning(self, "Branch Switch", f"Branch switched but the project index could not be rebuilt:\n{exc}")
+        self.ui.mediaDockWidget.media_view_widget_controller.set_project(project)
+        # The path setter emits only on change, so an unchanged selection would keep the old branch's annotations.
+        if previous_image_path is not None and selection.selected_image_path == previous_image_path:
+            if previous_image_path.exists():
+                self._handle_selected_image_path_changed(previous_image_path)
+            else:
+                selection.selected_image_path = None
 
     def _handle_selected_image_path_changed(self, image_path: Path | None) -> None:
         services = self._require_services()

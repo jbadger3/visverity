@@ -237,7 +237,7 @@ class _FakeWorkspaceDatasetView:
             return None
         return self.resolved_media_by_path.get(Path(media_path))
 
-    def select_media(self, media_id: int | None) -> Any:
+    def select_media(self, media_id: int | None, *, reload: bool = False) -> Any:
         self.select_calls.append(media_id)
         if media_id is None:
             return None

@@ -175,14 +175,16 @@ class WorkspaceDatasetView(QObject):
         self.changed.emit("media_page")
         return page
 
-    def select_media(self, media_id: int | None) -> DatasetAnnotationsSnapshot | None:
+    def select_media(self, media_id: int | None, *, reload: bool = False) -> DatasetAnnotationsSnapshot | None:
+        """Select a media row; reload=True re-reads the snapshot even when the selection is unchanged."""
         normalized_media_id = None if media_id is None else int(media_id)
-        if normalized_media_id == self._selected_media_id:
+        if normalized_media_id == self._selected_media_id and not reload:
             return self._annotations_snapshot
 
-        self._selected_media_id = normalized_media_id
-        self.selectedMediaIdChanged.emit(normalized_media_id)
-        self.changed.emit("selected_media_id")
+        if normalized_media_id != self._selected_media_id:
+            self._selected_media_id = normalized_media_id
+            self.selectedMediaIdChanged.emit(normalized_media_id)
+            self.changed.emit("selected_media_id")
 
         if normalized_media_id is None:
             self._annotations_snapshot = None
