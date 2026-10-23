@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 from typing import Sequence
 
 from PySide6.QtCore import QModelIndex, QPointF, QRectF, QSize, Qt
-from PySide6.QtGui import QColor, QPainter, QPainterPath, QPalette, QPen, QStandardItem, QStandardItemModel
+from PySide6.QtGui import QBrush, QColor, QPainter, QPainterPath, QPalette, QPen, QStandardItem, QStandardItemModel
 from PySide6.QtWidgets import QStyle, QStyledItemDelegate, QStyleOptionViewItem
 
 from visverity.oxen.graph_layout import GraphRow, GraphSegment, compute_graph_layout
@@ -14,6 +14,10 @@ from visverity.oxen.oxen_manager import BranchRecord, CommitRecord
 
 GRAPH_ROLE = Qt.ItemDataRole.UserRole + 1
 REFS_ROLE = Qt.ItemDataRole.UserRole + 2
+HEAD_ROLE = Qt.ItemDataRole.UserRole + 3
+DIMMED_ROLE = Qt.ItemDataRole.UserRole + 4
+
+_DIMMED_OPACITY = 0.45
 
 HISTORY_HEADERS = ["Description", "Author", "Date", "Commit"]
 
@@ -43,19 +47,26 @@ def build_history_model(
     commits: Sequence[CommitRecord],
     branches: Sequence[BranchRecord] = (),
     parent=None,
+    head_id: str | None = None,
 ) -> tuple[QStandardItemModel, int]:
-    """Return the history model and the number of lanes the graph needs."""
+    """Return the history model and the number of lanes the graph needs.
+
+    Rows above head_id (newer commits, seen while detached) are marked dimmed; no head_id means the top row.
+    """
     refs_by_commit: dict[str, list[str]] = {}
     for branch in branches:
         refs_by_commit.setdefault(branch.commit_id, []).append(branch.name)
 
+    head_index = next((i for i, commit in enumerate(commits) if commit.id == head_id), 0)
     rows = compute_graph_layout(commits)
     model = QStandardItemModel(parent)
     model.setHorizontalHeaderLabels(HISTORY_HEADERS)
-    for commit, row in zip(commits, rows):
+    for position, (commit, row) in enumerate(zip(commits, rows)):
         message = QStandardItem(commit.message.splitlines()[0] if commit.message else "")
         message.setData(row, GRAPH_ROLE)
         message.setData(tuple(refs_by_commit.get(commit.id, ())), REFS_ROLE)
+        message.setData(position == head_index, HEAD_ROLE)
+        message.setData(position < head_index, DIMMED_ROLE)
         author = QStandardItem(commit.author)
         author.setToolTip(commit.email)
         when = QStandardItem(format_relative_time(commit.timestamp))
@@ -66,6 +77,8 @@ def build_history_model(
         items = [message, author, when, short]
         for item in items:
             item.setEditable(False)
+            if position < head_index:
+                item.setForeground(QBrush(QColor(128, 128, 128)))
         message.setToolTip(commit.message)
         model.appendRow(items)
     return model, max((row.lane_count for row in rows), default=0)
@@ -101,7 +114,11 @@ class HistoryGraphDelegate(QStyledItemDelegate):
 
         painter.save()
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        self._paint_lanes(painter, option.rect, row, is_head=index.row() == 0, base=option.palette.base().color())
+        if index.data(DIMMED_ROLE):
+            painter.setOpacity(_DIMMED_OPACITY)
+        self._paint_lanes(
+            painter, option.rect, row, is_head=bool(index.data(HEAD_ROLE)), base=option.palette.base().color()
+        )
 
         x = option.rect.left() + self._lane_count * _LANE_WIDTH + 6
         for ref in index.data(REFS_ROLE) or ():

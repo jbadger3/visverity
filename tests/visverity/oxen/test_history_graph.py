@@ -6,7 +6,9 @@ from PySide6.QtGui import QImage, QPainter
 from PySide6.QtWidgets import QApplication, QStyleOptionViewItem, QTreeView
 
 from visverity.oxen.history_graph import (
+    DIMMED_ROLE,
     GRAPH_ROLE,
+    HEAD_ROLE,
     REFS_ROLE,
     HistoryGraphDelegate,
     build_history_model,
@@ -71,3 +73,21 @@ def test_delegate_paints_a_merge_graph_without_error() -> None:
 
     assert delegate.sizeHint(QStyleOptionViewItem(), model.index(0, 0)).height() == 24
     assert app is not None
+
+
+def test_rows_ahead_of_head_are_dimmed_and_head_is_marked() -> None:
+    commits = [_c("c", "b"), _c("b", "a"), _c("a")]
+
+    model, _lanes = build_history_model(commits, head_id=commits[1].id)
+
+    assert [model.index(row, 0).data(DIMMED_ROLE) for row in range(3)] == [True, False, False]
+    assert [model.index(row, 0).data(HEAD_ROLE) for row in range(3)] == [False, True, False]
+
+
+def test_without_head_id_the_top_row_is_head_and_nothing_is_dimmed() -> None:
+    commits = [_c("b", "a"), _c("a")]
+
+    model, _lanes = build_history_model(commits)
+
+    assert [model.index(row, 0).data(HEAD_ROLE) for row in range(2)] == [True, False]
+    assert not any(model.index(row, 0).data(DIMMED_ROLE) for row in range(2))

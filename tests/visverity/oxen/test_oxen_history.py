@@ -257,3 +257,90 @@ def test_reopening_a_repo_releases_the_previous_handle(tmp_path: Path) -> None:
     manager.open(tmp_path)
 
     assert [commit.message for commit in manager.log()] == ["base"]
+
+
+def test_history_while_detached_keeps_commits_ahead_of_head(tmp_path: Path) -> None:
+    manager = _manager_on_feature_branch(tmp_path)
+    root = _root_id(manager)
+
+    assert not manager.history().is_detached
+
+    manager.checkout_commit(root)
+    view = manager.history()
+
+    assert view.is_detached
+    assert view.head_id == root
+    assert [commit.message for commit in view.commits] == ["on feat", "base"]
+    assert manager.detached_origin() == "feat"
+
+    manager.checkout_branch("feat")
+    view = manager.history()
+
+    assert not view.is_detached
+    assert manager.detached_origin() is None
+    assert view.head_id == view.commits[0].id
+
+
+def test_stepping_forward_while_detached_keeps_the_remembered_history(tmp_path: Path) -> None:
+    manager = _manager_on_feature_branch(tmp_path)
+    tip_id = manager.log()[0].id
+    manager.checkout_commit(_root_id(manager))
+
+    manager.checkout_commit(tip_id)
+    view = manager.history()
+
+    assert view.is_detached
+    assert view.head_id == tip_id
+    assert [commit.message for commit in view.commits] == ["on feat", "base"]
+    assert manager.detached_origin() == "feat"
+    assert {branch.name for branch in manager.repo.branches()} == {"main", "feat", tip_id}
+
+
+def test_creating_a_branch_from_a_detached_head_ends_the_detached_state(tmp_path: Path) -> None:
+    manager = _manager_on_feature_branch(tmp_path)
+    manager.checkout_commit(_root_id(manager))
+
+    manager.create_branch("topic")
+
+    assert not manager.is_detached()
+    assert manager.detached_origin() is None
+    assert [branch.name for branch in manager.list_branches() if branch.is_current] == ["topic"]
+    assert [commit.message for commit in manager.history().commits] == ["base"]
+
+
+def test_detached_history_after_reopening_falls_back_to_commits_reachable_from_head(tmp_path: Path) -> None:
+    manager = _manager_on_feature_branch(tmp_path)
+    root = _root_id(manager)
+    manager.checkout_commit(root)
+    manager.close()
+
+    reopened = OxenManager()
+    reopened.open(tmp_path)
+    view = reopened.history()
+
+    assert view.is_detached
+    assert view.head_id == root
+    assert [commit.message for commit in view.commits] == ["base"]
+    assert reopened.detached_origin() is None
+
+
+def test_history_is_not_detached_on_a_branch(tmp_path: Path) -> None:
+    manager = _manager_on_feature_branch(tmp_path)
+
+    view = manager.history()
+
+    assert not manager.is_detached()
+    assert not view.is_detached
+    assert [commit.message for commit in view.commits] == ["on feat", "base"]
+
+
+def test_modified_paths_include_unstaged_and_staged_edits(tmp_path: Path) -> None:
+    manager = OxenManager()
+    manager.init(tmp_path)
+    _commit(manager, tmp_path, "a.txt", "1", "base")
+    _commit(manager, tmp_path, "b.txt", "1", "second")
+    (tmp_path / "a.txt").write_text("22")
+    (tmp_path / "b.txt").write_text("22")
+    manager.repo.add(str(tmp_path / "b.txt"))
+
+    assert set(manager.modified_paths()) == {"a.txt", "b.txt"}

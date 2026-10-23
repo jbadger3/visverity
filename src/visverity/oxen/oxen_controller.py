@@ -16,7 +16,7 @@ from PySide6.QtWidgets import (
 
 from visverity.oxen.discard_reconciler import DiscardReconciler, classify_repo_path
 from visverity.oxen.graph_layout import GraphRow
-from visverity.oxen.history_graph import GRAPH_ROLE, HistoryGraphDelegate, build_history_model
+from visverity.oxen.history_graph import GRAPH_ROLE, HEAD_ROLE, HistoryGraphDelegate, build_history_model
 from visverity.oxen.oxen_exceptions import OxenException
 from visverity.oxen.oxen_manager import BranchRecord, OxenManager, OxenStatusSnapshot
 from visverity.oxen.ui_oxen_widget import Ui_OxenController
@@ -68,6 +68,8 @@ class OxenController(QWidget):
         super().__init__(parent)
         self.ui = Ui_OxenController()
         self.ui.setupUi(self)
+        self.ui.detachedBanner.setVisible(False)
+        self._return_branch: str | None = None
         self._services: AppServices | None = None
         self._app_state: AppState | None = None
         self._wired = False
@@ -146,6 +148,7 @@ class OxenController(QWidget):
         if self._wired:
             return
         self.ui.commitPushButton.clicked.connect(self._on_commit_clicked)
+        self.ui.returnToBranchButton.clicked.connect(self._on_return_to_branch_clicked)
         self.ui.newBranchToolButton.clicked.connect(self._on_new_branch_clicked)
         services.oxen_manager.oxenSnapshotChanged.connect(self._on_snapshot_changed)
         services.project_controller.activeProjectChanged.connect(self._on_active_project_changed)
@@ -283,16 +286,19 @@ class OxenController(QWidget):
     def _refresh_history(self) -> None:
         manager = self._require_services().oxen_manager
         try:
-            commits = manager.log()
+            history_view = manager.history()
+            commits = history_view.commits
             branches = manager.list_branches()
         except OxenException:
             # A repo with no commits yet has no history to show.
             self.ui.historyTreeView.setModel(None)
             self.ui.branchesTreeView.setModel(None)
+            self.ui.detachedBanner.setVisible(False)
             self._checkout_buttons = []
             return
         self._populate_branches(branches)
-        model, lane_count = build_history_model(commits, branches, self)
+        self._update_detached_banner(history_view.is_detached, history_view.head_id, branches)
+        model, lane_count = build_history_model(commits, branches, self, head_id=history_view.head_id)
         self._history_delegate.set_lane_count(lane_count)
         history = self.ui.historyTreeView
         header = history.header()
@@ -305,6 +311,24 @@ class OxenController(QWidget):
                 header.resizeSection(column, self._history_column_widths[column])
         finally:
             header.blockSignals(False)
+
+    def _update_detached_banner(self, detached: bool, head_id: str | None, branches: Sequence[BranchRecord]) -> None:
+        self.ui.detachedBanner.setVisible(detached)
+        if not detached:
+            self._return_branch = None
+            return
+        names = [branch.name for branch in branches]
+        origin = self._require_services().oxen_manager.detached_origin()
+        # The origin is unknown after a restart, so fall back to main.
+        self._return_branch = origin if origin in names else ("main" if "main" in names else None)
+        self.ui.detachedLabel.setText(f"HEAD detached at {(head_id or '')[:7]}")
+        button = self.ui.returnToBranchButton
+        button.setEnabled(self._return_branch is not None)
+        button.setText(f"Return to {self._return_branch}" if self._return_branch else "Return to branch")
+
+    def _on_return_to_branch_clicked(self) -> None:
+        if self._return_branch is not None:
+            self._on_checkout_clicked(self._return_branch)
 
     def _populate_branches(self, branches: Sequence[BranchRecord]) -> None:
         model = QStandardItemModel(self)
@@ -368,7 +392,7 @@ class OxenController(QWidget):
             return
         menu = QMenu(tree)
         action = menu.addAction(self._themed_icon(":/icons/push-pin.svg"), "Checkout commit (detached HEAD)")
-        action.setEnabled(index.row() != 0)  # The top row is the commit already checked out.
+        action.setEnabled(not index.siblingAtColumn(0).data(HEAD_ROLE))  # Already the checked-out commit.
         if menu.exec(tree.viewport().mapToGlobal(pos)) is action:
             self._on_checkout_commit_requested(row.commit_id)
 

@@ -50,6 +50,13 @@ class BranchRecord:
     is_current: bool
 
 
+@dataclass(frozen=True)
+class HistoryView:
+    commits: tuple[CommitRecord, ...]  # newest first; while detached this may include commits newer than HEAD
+    head_id: str | None
+    is_detached: bool
+
+
 _TIMESTAMP_PATTERN = re.compile(
     r"^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2}):(\d{2})(?:\.(\d+))? ([+-])(\d{2}):(\d{2})(?::(\d{2}))?$"
 )
@@ -101,6 +108,9 @@ class OxenManager(QObject):
     def __init__(self):
         super().__init__()
         self._repo = None
+        # Oxen's log only reaches back from HEAD, so the history seen before detaching is kept to show what lies ahead.
+        self._detached_context: tuple[CommitRecord, ...] | None = None
+        self._detached_origin: str | None = None
 
     @property
     def repo(self) -> Repo | None:
@@ -319,6 +329,8 @@ class OxenManager(QObject):
         # Oxen emulates a detached HEAD with a branch named after the commit; remove it once left.
         if previous is None or not is_commit_id_branch_name(previous) or previous == self._current_branch_name():
             return
+        self._detached_context = None
+        self._detached_origin = None
         try:
             self._repo.branch(previous, delete=True)
         except Exception:
@@ -343,6 +355,9 @@ class OxenManager(QObject):
         """Check out a commit (detached HEAD); refuses while any file change is pending."""
         self.ensure_clean("checking out a commit")
         previous = self._current_branch_name()
+        was_detached = previous is not None and is_commit_id_branch_name(previous)
+        context = self._detached_context if was_detached and self._detached_context else self.log()
+        origin = self._detached_origin if was_detached else previous
         try:
             self._repo.checkout(commit_id)
         except Exception as e:
@@ -354,7 +369,35 @@ class OxenManager(QObject):
                     technical_details=str(e)
                 )
         self._drop_detached_branch(previous)
+        self._detached_context = context if any(commit.id == commit_id for commit in context) else None
+        self._detached_origin = origin
         self.refresh_oxen_snapshot()
+
+    def is_detached(self) -> bool:
+        if self._repo is None:
+            return False
+        name = self._current_branch_name()
+        return name is not None and is_commit_id_branch_name(name)
+
+    def detached_origin(self) -> str | None:
+        """Branch that was checked out before detaching; unknown after the app restarts."""
+        return self._detached_origin if self.is_detached() else None
+
+    def history(self) -> HistoryView:
+        """Commit history for display; while detached, includes remembered commits ahead of HEAD."""
+        commits = self.log()
+        head_id = commits[0].id if commits else None
+        detached = self.is_detached()
+        context = self._detached_context
+        if detached and context and any(commit.id == head_id for commit in context):
+            commits = context
+        return HistoryView(commits=commits, head_id=head_id, is_detached=detached)
+
+    def modified_paths(self) -> tuple[str, ...]:
+        """Staged and unstaged modified paths."""
+        if self._repo is None:
+            raise OxenRepoNotSetError()
+        return self._read_pending_changes()[2]
 
     def merge_branch(self, name: str) -> None:
         """Merge a branch into the current branch; refuses while any file change is pending."""

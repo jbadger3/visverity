@@ -140,6 +140,6 @@ class DiscardReconciler:
         repo = self._oxen_manager.repo
         if repo is None:
             return
-        modified = {str(path).replace("\\", "/") for path in repo.status().modified_files()}
+        modified = {path.replace("\\", "/") for path in self._oxen_manager.modified_paths()}
         if _MEDIA_CSV in modified:
             self._oxen_manager.discard_changes(_MEDIA_CSV, "M")

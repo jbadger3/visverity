@@ -16,9 +16,9 @@ from PySide6.QtGui import (QBrush, QColor, QConicalGradient, QCursor,
     QImage, QKeySequence, QLinearGradient, QPainter,
     QPalette, QPixmap, QRadialGradient, QTransform)
 from PySide6.QtWidgets import (QApplication, QFrame, QHBoxLayout, QHeaderView,
-    QLineEdit, QPushButton, QScrollArea, QSizePolicy,
-    QSpacerItem, QToolButton, QTreeView, QVBoxLayout,
-    QWidget)
+    QLabel, QLineEdit, QPushButton, QScrollArea,
+    QSizePolicy, QSpacerItem, QToolButton, QTreeView,
+    QVBoxLayout, QWidget)
 
 class Ui_OxenController(object):
     def setupUi(self, oxenController):
@@ -36,6 +36,28 @@ class Ui_OxenController(object):
         self.commitPushButton.setObjectName(u"commitPushButton")
 
         self.verticalLayout.addWidget(self.commitPushButton)
+
+        self.detachedBanner = QWidget(oxenController)
+        self.detachedBanner.setObjectName(u"detachedBanner")
+        self.detachedBannerLayout = QHBoxLayout(self.detachedBanner)
+        self.detachedBannerLayout.setObjectName(u"detachedBannerLayout")
+        self.detachedBannerLayout.setContentsMargins(0, 0, 0, 0)
+        self.detachedLabel = QLabel(self.detachedBanner)
+        self.detachedLabel.setObjectName(u"detachedLabel")
+
+        self.detachedBannerLayout.addWidget(self.detachedLabel)
+
+        self.detachedBannerSpacer = QSpacerItem(40, 20, QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
+
+        self.detachedBannerLayout.addItem(self.detachedBannerSpacer)
+
+        self.returnToBranchButton = QPushButton(self.detachedBanner)
+        self.returnToBranchButton.setObjectName(u"returnToBranchButton")
+
+        self.detachedBannerLayout.addWidget(self.returnToBranchButton)
+
+
+        self.verticalLayout.addWidget(self.detachedBanner)
 
         self.sectionsScrollArea = QScrollArea(oxenController)
         self.sectionsScrollArea.setObjectName(u"sectionsScrollArea")
@@ -137,6 +159,8 @@ class Ui_OxenController(object):
     def retranslateUi(self, oxenController):
         self.messageLineEdit.setPlaceholderText(QCoreApplication.translate("OxenController", u"Message", None))
         self.commitPushButton.setText(QCoreApplication.translate("OxenController", u"Commit", None))
+        self.detachedLabel.setText(QCoreApplication.translate("OxenController", u"HEAD detached", None))
+        self.returnToBranchButton.setText(QCoreApplication.translate("OxenController", u"Return to branch", None))
         self.historyToggleToolButton.setText(QCoreApplication.translate("OxenController", u"Graph", None))
         self.branchesToggleToolButton.setText(QCoreApplication.translate("OxenController", u"Branches", None))
 #if QT_CONFIG(tooltip)
