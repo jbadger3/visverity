@@ -108,14 +108,13 @@ class ProjectIndex:
         self,
         media: MediaRecord,
         *,
-        checksum: str | None = None,
         discovered_at: str | None = None,
     ) -> int:
         conn = self._get_connection()
         extra_metadata = orjson.dumps({"discovered_at": discovered_at}).decode("utf-8") if discovered_at else None
-        conn.execute("UPDATE media SET rel_path = ?, media_type = ?, width = ?, height = ?, checksum = ?, extra_metadata = COALESCE(?, extra_metadata), is_deleted = 0, deleted_at = NULL, deleted_in_run_id = NULL, deleted_commit_hash = NULL, deletion_reason = NULL, updated_at = ? WHERE id = ?", (media.rel_path, media.media_type, media.width, media.height, checksum, extra_metadata, _utc_now_iso(), media.id))
+        conn.execute("UPDATE media SET rel_path = ?, media_type = ?, width = ?, height = ?, extra_metadata = COALESCE(?, extra_metadata), is_deleted = 0, deleted_at = NULL, deleted_in_run_id = NULL, deleted_commit_hash = NULL, deletion_reason = NULL, updated_at = ? WHERE id = ?", (media.rel_path, media.media_type, media.width, media.height, extra_metadata, _utc_now_iso(), media.id))
         if conn.execute("SELECT changes()").fetchone()[0] == 0:
-            conn.execute("INSERT INTO media(id, rel_path, media_type, width, height, checksum, extra_metadata, jsondata, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", (media.id, media.rel_path, media.media_type, media.width, media.height, checksum, extra_metadata, orjson.dumps(media.to_dict()).decode("utf-8"), _utc_now_iso()))
+            conn.execute("INSERT INTO media(id, rel_path, media_type, width, height, extra_metadata, jsondata, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)", (media.id, media.rel_path, media.media_type, media.width, media.height, extra_metadata, orjson.dumps(media.to_dict()).decode("utf-8"), _utc_now_iso()))
         return media.id
 
     def rewrite_rel_path_prefix(self, old_prefix: str, new_prefix: str) -> int:
@@ -161,6 +160,21 @@ class ProjectIndex:
     def delete_media_by_rel_path(self, rel_path: str) -> bool:
         media = self.find_media_by_rel_path(rel_path)
         return self.delete_media(media.id) if media else False
+
+    def find_media_including_deleted(self, rel_path: str) -> MediaRecord | None:
+        row = self._get_connection().execute("SELECT id, rel_path, width, height, media_type, annotation_status, current_run_id, annotator_id, object_count, is_deleted, deleted_at, deleted_in_run_id, deleted_commit_hash, deletion_reason, updated_at FROM media WHERE rel_path = ?", (rel_path,)).fetchone()
+        return MediaRecord.from_row(row)
+
+    def purge_media_by_rel_path(self, rel_path: str) -> bool:
+        """Hard-delete a media row (soft-deleted or not); dependent rows go via ON DELETE CASCADE."""
+        cursor = self._get_connection().execute("DELETE FROM media WHERE rel_path = ?", (rel_path,))
+        return cursor.rowcount > 0
+
+    def undelete_media(self, media_id: int) -> None:
+        self._get_connection().execute("UPDATE media SET is_deleted = 0, deleted_at = NULL, deleted_in_run_id = NULL, deleted_commit_hash = NULL, deletion_reason = NULL, updated_at = ? WHERE id = ?", (_utc_now_iso(), media_id))
+
+    def update_media_dimensions(self, media_id: int, *, width: int, height: int) -> None:
+        self._get_connection().execute("UPDATE media SET width = ?, height = ?, jsondata = json_set(COALESCE(jsondata, '{}'), '$.width', ?, '$.height', ?), updated_at = ? WHERE id = ?", (width, height, width, height, _utc_now_iso(), media_id))
 
     @staticmethod
     def _build_query_parts(query: DatasetQuery) -> tuple[str, str, list[Any], bool]:
@@ -593,7 +607,9 @@ class ProjectIndex:
 
         # generated columns (e.g. media.has_annotations) are computed by SQLite and cannot be inserted
         generated_columns = _GENERATED_COLUMNS.get(table_name, frozenset())
-        columns = [name for name in csv_reader.collect_schema().names() if name not in generated_columns]
+        # CSVs archived by older versions may carry columns that no longer exist (e.g. media.checksum).
+        table_columns = {str(row[1]) for row in cursor.execute(f"PRAGMA table_info({table_name})")}
+        columns = [name for name in csv_reader.collect_schema().names() if name not in generated_columns and name in table_columns]
         col_name = ", ".join([f'"{col}"' for col in columns])
         placeholders = ", ".join(["?" for _ in columns])
         insert_query = f"INSERT INTO {table_name} ({col_name}) VALUES ({placeholders})"

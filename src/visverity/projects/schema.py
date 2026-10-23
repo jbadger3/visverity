@@ -42,7 +42,7 @@ SCHEMA="""
     CREATE TABLE IF NOT EXISTS media (
         id INTEGER PRIMARY KEY, rel_path TEXT NOT NULL UNIQUE,
         media_type TEXT NOT NULL DEFAULT 'image' CHECK(media_type IN ('image', 'video')),
-        width INTEGER, height INTEGER, checksum TEXT, extra_metadata JSONB, jsondata JSONB,
+        width INTEGER, height INTEGER, extra_metadata JSONB, jsondata JSONB,
         annotation_status TEXT NOT NULL DEFAULT 'unstarted' CHECK(annotation_status IN ('unstarted', 'in_progress', 'done', 'skipped', 'review')),
         current_run_id INTEGER REFERENCES annotation_runs(id) ON DELETE SET NULL,
         annotator_id TEXT NOT NULL DEFAULT 'local_user', object_count INTEGER NOT NULL DEFAULT 0,

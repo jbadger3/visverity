@@ -81,11 +81,10 @@ def test_migrate_legacy_project_derives_annotation_state_and_class_counts(tmp_pa
         assert summary is not None
         assert tuple(summary) == (1, 1, 2, 1)
         metadata = index._get_connection().execute(
-            "SELECT checksum, extra_metadata FROM media WHERE id = 7"
+            "SELECT extra_metadata FROM media WHERE id = 7"
         ).fetchone()
         assert metadata is not None
-        assert metadata[0] == "sha256"
-        assert orjson.loads(metadata[1])["discovered_at"] == "2026-09-18T10:00:00+00:00"
+        assert orjson.loads(metadata[0])["discovered_at"] == "2026-09-18T10:00:00+00:00"
     finally:
         index.close()
 

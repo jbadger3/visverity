@@ -351,7 +351,7 @@ class Project:
                 rel_path = self._normalize_legacy_media_path(asset.get("rel_path"), asset.get("storage_mode"), asset.get("source_path"), asset_id)
                 annotations = self._load_legacy_annotations(rel_path)
                 record = MediaRecord(id=asset_id, rel_path=rel_path, width=int(asset["width"]) if asset.get("width") is not None else None, height=int(asset["height"]) if asset.get("height") is not None else None, media_type="image", annotation_status="done" if annotations else "unstarted", object_count=len(annotations), updated_at=str(asset.get("discovered_at") or ""))
-                index.restore_media(record, checksum=asset.get("checksum"), discovered_at=asset.get("discovered_at"))
+                index.restore_media(record, discovered_at=asset.get("discovered_at"))
                 self._write_migrated_annotations(rel_path, annotations)
                 self._store_legacy_class_counts(index, asset_id, annotations)
                 index.set_annotation_state(asset_id, status=record.annotation_status, has_annotations=bool(annotations), object_count=len(annotations), updated_at=record.updated_at or None)
