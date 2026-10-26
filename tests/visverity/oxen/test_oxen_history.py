@@ -633,3 +633,34 @@ def test_add_many_stages_everything_and_refreshes_the_snapshot_once(tmp_path: Pa
 
     assert len(snapshots) == 1
     assert {path for path, _letter in snapshots[0].staged} == {"one.txt", "two.txt", "three.txt"}
+
+
+def test_discard_many_restores_deletes_and_refreshes_once(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setattr("visverity.oxen.oxen_manager.oxen.is_configured", lambda: False)
+    manager = _stage_demo_repo(tmp_path)
+    (tmp_path / "a.txt").write_text("22\n")
+    (tmp_path / "b.txt").unlink()
+    (tmp_path / "new.txt").write_text("n\n")
+    (tmp_path / "sub").mkdir()
+    (tmp_path / "sub" / "x.txt").write_text("x\n")
+    snapshots: list = []
+    manager.oxenSnapshotChanged.connect(snapshots.append)
+
+    results = manager.discard_many(
+        [("a.txt", "M"), ("b.txt", "D"), ("new.txt", "U"), ("sub/x.txt", "U")]
+    )
+
+    assert [(r.rel_path, r.letter) for r in results] == [
+        ("a.txt", "M"), ("b.txt", "D"), ("new.txt", "U"), ("sub/x.txt", "U")
+    ]
+    assert len(snapshots) == 1
+    assert snapshots[0].staged == () and snapshots[0].unstaged == ()
+    assert (tmp_path / "a.txt").read_text() == "1\n"
+    assert (tmp_path / "b.txt").exists()
+    assert not (tmp_path / "new.txt").exists()
+    assert not (tmp_path / "sub" / "x.txt").exists()
+
+
+def test_discard_many_without_a_repo_raises() -> None:
+    with pytest.raises(OxenRepoNotSetError):
+        OxenManager().discard_many([("a.txt", "M")])

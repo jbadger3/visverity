@@ -210,7 +210,7 @@ def test_status_tree_has_staged_and_unstaged_sections_with_stage_buttons() -> No
     staged_header = model.index(0, 1)
     changes_header = model.index(1, 1)
     assert set(_buttons_by_tooltip(tree, staged_header, button_class)) == {"Unstage All Changes"}
-    assert set(_buttons_by_tooltip(tree, changes_header, button_class)) == {"Stage All Changes"}
+    assert set(_buttons_by_tooltip(tree, changes_header, button_class)) == {"Stage All Changes", "Discard All Changes"}
 
     staged_group = model.index(0, 0, model.index(0, 0))
     staged_file_buttons = _buttons_by_tooltip(tree, model.index(0, 1, staged_group), button_class)
@@ -327,3 +327,82 @@ def test_refresh_button_exists_in_the_top_row_next_to_the_message_box() -> None:
     assert layout.indexOf(ui.messageLineEdit) == 0
     assert layout.indexOf(ui.refreshToolButton) == 1
     assert ui.verticalLayout.indexOf(layout) == 0
+
+
+def _discard_all_controller(monkeypatch, *, unstaged, answer):
+    from types import SimpleNamespace
+
+    from PySide6.QtWidgets import QMessageBox
+
+    import visverity.oxen.oxen_controller as controller_module
+    from visverity.oxen.oxen_manager import DiscardResult, OxenStatusSnapshot
+
+    QApplication.instance() or QApplication([])
+    calls: dict[str, list] = {"discarded": [], "reconciled": [], "questions": [], "infos": [], "changed": []}
+    manager = SimpleNamespace(
+        discard_many=lambda items: (
+            calls["discarded"].append(list(items)),
+            [DiscardResult(path, letter) for path, letter in items],
+        )[1],
+    )
+
+    class _Reconciler:
+        def __init__(self, project, oxen_manager) -> None:
+            pass
+
+        def reconcile_many(self, results):
+            calls["reconciled"].append([r.rel_path for r in results])
+            return True
+
+    controller = OxenController()
+    controller._services = SimpleNamespace(oxen_manager=manager)
+    controller._app_state = SimpleNamespace(project=SimpleNamespace(current_project=object()))
+    controller._last_snapshot = OxenStatusSnapshot(unstaged=tuple(unstaged))
+    controller._refresh_snapshot = lambda: None  # type: ignore[method-assign]
+    controller.changesDiscarded.connect(lambda changed: calls["changed"].append(changed))
+    monkeypatch.setattr(controller_module, "DiscardReconciler", _Reconciler)
+    monkeypatch.setattr(QMessageBox, "question", lambda *args: (calls["questions"].append(args[2]), answer)[1])
+    monkeypatch.setattr(QMessageBox, "information", lambda *args: calls["infos"].append(args[2]))
+    return controller, calls
+
+
+def test_discard_all_discards_media_and_annotations_only_after_confirming(monkeypatch) -> None:
+    from PySide6.QtWidgets import QMessageBox
+
+    unstaged = [("media/a.png", "M"), ("annotations/a.png.jsonl", "U"), ("metadata/media.csv", "M")]
+    controller, calls = _discard_all_controller(monkeypatch, unstaged=unstaged, answer=QMessageBox.StandardButton.Yes)
+
+    controller._on_discard_all_clicked()
+
+    assert calls["discarded"] == [[("media/a.png", "M"), ("annotations/a.png.jsonl", "U")]]
+    assert calls["reconciled"] == [["media/a.png", "annotations/a.png.jsonl"]]
+    assert calls["changed"] == [True]
+    text = calls["questions"][0]
+    assert "1 untracked files are permanently deleted" in text
+    assert "1 other unstaged files are not touched" in text
+
+
+def test_discard_all_does_nothing_when_declined(monkeypatch) -> None:
+    from PySide6.QtWidgets import QMessageBox
+
+    controller, calls = _discard_all_controller(
+        monkeypatch, unstaged=[("media/a.png", "M")], answer=QMessageBox.StandardButton.No
+    )
+
+    controller._on_discard_all_clicked()
+
+    assert calls["discarded"] == [] and calls["changed"] == []
+
+
+def test_discard_all_with_nothing_to_discard_only_informs(monkeypatch) -> None:
+    from PySide6.QtWidgets import QMessageBox
+
+    controller, calls = _discard_all_controller(
+        monkeypatch, unstaged=[("metadata/media.csv", "M")], answer=QMessageBox.StandardButton.Yes
+    )
+
+    controller._on_discard_all_clicked()
+
+    assert calls["questions"] == []
+    assert len(calls["infos"]) == 1
+    assert calls["discarded"] == []

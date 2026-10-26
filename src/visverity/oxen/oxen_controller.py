@@ -350,7 +350,10 @@ class OxenController(QWidget):
         if path is None:
             if staged:
                 return [("\u2212", "Unstage All Changes", self._on_unstage_all_clicked)]
-            return [("+", "Stage All Changes", self._on_stage_all_clicked)]
+            return [
+                ("🢱", "Discard All Changes", self._on_discard_all_clicked),
+                ("+", "Stage All Changes", self._on_stage_all_clicked),
+            ]
         if staged:
             return [("\u2212", "Unstage Changes", lambda: self._on_unstage_clicked(path))]
         actions: list[tuple[str, str, Callable[[], None]]] = []
@@ -663,6 +666,47 @@ class OxenController(QWidget):
             QMessageBox.warning(self, "Discard Changes Failed", f"Files were changed but the project index could not be updated:\n{exc}")
             return
         # A discarded media file takes its paired annotation row with it, so the tree needs a second refresh.
+        self._refresh_snapshot()
+        self.changesDiscarded.emit(media_set_changed)
+
+    def _on_discard_all_clicked(self) -> None:
+        snapshot = self._last_snapshot
+        project = self._require_app_state().project.current_project
+        if snapshot is None or project is None:
+            return
+        # Same scope as the per-file discard button: other files are left alone.
+        items = [(path, letter) for path, letter in snapshot.unstaged if classify_repo_path(path) != "other"]
+        skipped = len(snapshot.unstaged) - len(items)
+        if not items:
+            QMessageBox.information(self, "Discard All Changes", "There are no media or annotation changes to discard.")
+            return
+        untracked = sum(1 for _path, letter in items if letter == "U")
+        text = f"Discard all {len(items)} unstaged media and annotation changes?\n\n"
+        text += f"{len(items) - untracked} modified or deleted files are restored to their last committed version."
+        if untracked:
+            text += f" {untracked} untracked files are permanently deleted, along with the annotations of any untracked media."
+        if skipped:
+            text += f"\n\n{skipped} other unstaged files are not touched."
+        text += "\n\nThis cannot be undone."
+        answer = QMessageBox.question(
+            self,
+            "Discard All Changes",
+            text,
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        manager = self._require_services().oxen_manager
+        try:
+            results = manager.discard_many(items)
+            media_set_changed = DiscardReconciler(project, manager).reconcile_many(results)
+        except OxenException as exc:
+            QMessageBox.warning(self, exc.title, exc.user_message)
+            return
+        except Exception as exc:
+            QMessageBox.warning(self, "Discard Changes Failed", f"Files were changed but the project index could not be updated:\n{exc}")
+            return
         self._refresh_snapshot()
         self.changesDiscarded.emit(media_set_changed)
 

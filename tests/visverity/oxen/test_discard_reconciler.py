@@ -132,3 +132,44 @@ def test_discarding_modified_annotation_restores_counts_and_committed_status(tmp
         assert record.object_count == 1
     finally:
         index.close()
+
+
+def test_reconcile_many_handles_a_batch_and_reads_the_committed_csv_once(tmp_path: Path, monkeypatch) -> None:
+    project = _project(tmp_path)
+    for name in ("a", "b", "c"):
+        _add_media(project, f"media/{name}.png")
+    index = project.get_index()
+    try:
+        for name in ("a", "b"):
+            record = index.find_media_by_rel_path(f"media/{name}.png")
+            index.set_annotation_state(record.id, status="in_progress", has_annotations=True, object_count=3)
+    finally:
+        index.close()
+    uncommitted = project.annotations_dir / "c.png.jsonl"
+    uncommitted.parent.mkdir(parents=True, exist_ok=True)
+    uncommitted.write_text('{"class_id": 0}\n', encoding="utf-8")
+
+    reconciler = _reconciler(project)
+    loads: list[int] = []
+    original = reconciler._load_committed_states
+    monkeypatch.setattr(reconciler, "_load_committed_states", lambda: (loads.append(1), original())[1])
+
+    changed = reconciler.reconcile_many(
+        [
+            DiscardResult("annotations/a.png.jsonl", "U"),
+            DiscardResult("annotations/b.png.jsonl", "U"),
+            DiscardResult("media/c.png", "U"),
+        ]
+    )
+
+    assert changed is True
+    assert loads == [1]
+    assert not uncommitted.exists()
+    index = project.get_index()
+    try:
+        assert index.find_media_by_rel_path("media/a.png").annotation_status == "unstarted"
+        assert index.find_media_by_rel_path("media/b.png").annotation_status == "unstarted"
+        assert index.find_media_including_deleted("media/c.png") is None
+    finally:
+        index.close()
+    assert reconciler._committed_states is None

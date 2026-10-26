@@ -268,16 +268,23 @@ class OxenManager(QObject):
 
         Untracked (U) and newly added (A) files have no committed version to restore, so they are deleted.
         """
+        return self.discard_many([(rel_path, letter)])[0]
+
+    def discard_many(self, items: Sequence[tuple[str, str]]) -> list[DiscardResult]:
+        """Discard several (repo-relative path, letter) changes with a single snapshot refresh."""
         if self._repo is None:
             raise OxenRepoNotSetError()
-        abs_path = str(Path(self._repo.path) / rel_path)
+        root = Path(self._repo.path)
         try:
-            if letter == "A":
-                self._repo.restore(abs_path, staged=True)
-            if letter in ("A", "U"):
-                self._repo.clean([abs_path], force=True)
-            else:
-                self._repo.restore(abs_path)
+            for rel_path, letter in items:
+                if letter == "A":
+                    self._repo.restore(str(root / rel_path), staged=True)
+            deleted = [str(root / rel_path) for rel_path, letter in items if letter in ("A", "U")]
+            if deleted:
+                self._repo.clean(deleted, force=True)
+            for rel_path, letter in items:
+                if letter not in ("A", "U"):
+                    self._repo.restore(str(root / rel_path))
         except Exception as e:
             raise OxenException(
                 title="Oxen Discard Changes Failed",
@@ -285,7 +292,7 @@ class OxenManager(QObject):
                 technical_details=str(e)
             )
         self.refresh_oxen_snapshot()
-        return DiscardResult(rel_path=rel_path.replace("\\", "/"), letter=letter)
+        return [DiscardResult(rel_path=rel_path.replace("\\", "/"), letter=letter) for rel_path, letter in items]
 
     def commit(self, message: str) -> None:
         """Commit changes to the Oxen repository with a message."""
