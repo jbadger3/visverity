@@ -507,3 +507,115 @@ def test_snapshot_reports_a_merge_in_progress_as_not_clean(tmp_path: Path, monke
 
     assert snapshots[-1].merge_in_progress
     assert not snapshots[-1].is_repo_clean
+
+
+def _stage_demo_repo(tmp_path: Path) -> OxenManager:
+    manager = OxenManager()
+    manager.init(tmp_path)
+    for name in ("a.txt", "b.txt", "c.txt"):
+        (tmp_path / name).write_text("1\n")
+        manager.repo.add(str(tmp_path / name))
+    manager.repo.commit("base")
+    return manager
+
+
+def _snapshot(manager: OxenManager, monkeypatch):
+    monkeypatch.setattr("visverity.oxen.oxen_manager.oxen.is_configured", lambda: False)
+    snapshots: list = []
+    manager.oxenSnapshotChanged.connect(snapshots.append)
+    manager.refresh_oxen_snapshot()
+    return snapshots[-1]
+
+
+def test_snapshot_separates_staged_and_unstaged_changes(tmp_path: Path, monkeypatch) -> None:
+    manager = _stage_demo_repo(tmp_path)
+    (tmp_path / "a.txt").write_text("22\n")
+    (tmp_path / "b.txt").unlink()
+    (tmp_path / "new.txt").write_text("n\n")
+    (tmp_path / "staged_new.txt").write_text("s\n")
+    manager.repo.add(str(tmp_path / "staged_new.txt"))
+    (tmp_path / "c.txt").write_text("cc\n")
+    manager.repo.add(str(tmp_path / "c.txt"))
+
+    snapshot = _snapshot(manager, monkeypatch)
+
+    assert set(snapshot.staged) == {("staged_new.txt", "A"), ("c.txt", "M")}
+    assert set(snapshot.unstaged) == {("a.txt", "M"), ("b.txt", "D"), ("new.txt", "U")}
+
+
+def test_stage_and_unstage_cover_added_modified_and_deleted_files(tmp_path: Path, monkeypatch) -> None:
+    manager = _stage_demo_repo(tmp_path)
+    (tmp_path / "a.txt").write_text("22\n")
+    (tmp_path / "b.txt").unlink()
+    (tmp_path / "new.txt").write_text("n\n")
+
+    manager.stage(["a.txt", "b.txt", "new.txt"])
+    snapshot = _snapshot(manager, monkeypatch)
+
+    assert set(snapshot.staged) == {("a.txt", "M"), ("b.txt", "D"), ("new.txt", "A")}
+    assert snapshot.unstaged == ()
+
+    manager.unstage(["a.txt", "b.txt", "new.txt"])
+    snapshot = _snapshot(manager, monkeypatch)
+
+    assert snapshot.staged == ()
+    assert set(snapshot.unstaged) == {("a.txt", "M"), ("b.txt", "D"), ("new.txt", "U")}
+    assert (tmp_path / "a.txt").read_text() == "22\n"
+    assert not (tmp_path / "b.txt").exists()
+    assert (tmp_path / "new.txt").exists()
+
+
+def test_stage_all_and_unstage_all(tmp_path: Path, monkeypatch) -> None:
+    manager = _stage_demo_repo(tmp_path)
+    (tmp_path / "a.txt").write_text("22\n")
+    (tmp_path / "b.txt").unlink()
+    (tmp_path / "sub").mkdir()
+    (tmp_path / "sub" / "x.txt").write_text("x\n")
+
+    manager.stage_all()
+    snapshot = _snapshot(manager, monkeypatch)
+
+    assert set(snapshot.staged) == {("a.txt", "M"), ("b.txt", "D"), ("sub/x.txt", "A")}
+    assert snapshot.unstaged == ()
+
+    manager.unstage_all()
+    snapshot = _snapshot(manager, monkeypatch)
+
+    assert snapshot.staged == ()
+    assert len(snapshot.unstaged) == 3
+
+
+def test_commit_only_includes_staged_changes(tmp_path: Path, monkeypatch) -> None:
+    manager = _stage_demo_repo(tmp_path)
+    (tmp_path / "a.txt").write_text("22\n")
+    (tmp_path / "b.txt").write_text("22\n")
+    manager.stage(["a.txt"])
+
+    manager.commit("only a")
+    snapshot = _snapshot(manager, monkeypatch)
+
+    assert snapshot.staged == ()
+    assert snapshot.unstaged == (("b.txt", "M"),)
+    assert manager.log()[0].message == "only a"
+
+
+def test_stage_without_a_repo_raises() -> None:
+    manager = OxenManager()
+
+    for action in (lambda: manager.stage(["a"]), lambda: manager.unstage(["a"]), manager.stage_all, manager.unstage_all):
+        with pytest.raises(OxenRepoNotSetError):
+            action()
+
+
+def test_untracked_files_inside_new_directories_are_listed(tmp_path: Path, monkeypatch) -> None:
+    manager = _stage_demo_repo(tmp_path)
+    (tmp_path / "sub" / "deeper").mkdir(parents=True)
+    (tmp_path / "sub" / "x.txt").write_text("x")
+    (tmp_path / "sub" / "deeper" / "y.txt").write_text("y")
+    (tmp_path / "empty").mkdir()
+
+    snapshot = _snapshot(manager, monkeypatch)
+
+    assert set(snapshot.unstaged) == {("sub/x.txt", "U"), ("sub/deeper/y.txt", "U")}
+    with pytest.raises(OxenException):
+        manager.ensure_clean("testing")

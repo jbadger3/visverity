@@ -167,3 +167,104 @@ def test_merge_banner_follows_the_snapshot_and_abort_asks_first(monkeypatch) -> 
     monkeypatch.setattr(QMessageBox, "question", lambda *args: QMessageBox.StandardButton.Yes)
     controller._on_abort_merge_clicked()
     assert aborted == [True] and changed == [True]
+
+
+def _status_controller():
+    from types import SimpleNamespace
+
+    from PySide6.QtWidgets import QToolButton
+
+    QApplication.instance() or QApplication([])
+    calls: list[tuple] = []
+    manager = SimpleNamespace(
+        stage=lambda paths: calls.append(("stage", list(paths))),
+        unstage=lambda paths: calls.append(("unstage", list(paths))),
+        stage_all=lambda: calls.append(("stage_all",)),
+        unstage_all=lambda: calls.append(("unstage_all",)),
+    )
+    controller = OxenController()
+    controller._services = SimpleNamespace(oxen_manager=manager)
+    controller._refresh_history = lambda: None  # type: ignore[method-assign]
+    return controller, calls, QToolButton
+
+
+def _buttons_by_tooltip(tree, index, button_class) -> dict:
+    widget = tree.indexWidget(index)
+    return {button.toolTip(): button for button in widget.findChildren(button_class)} if widget else {}
+
+
+def test_status_tree_has_staged_and_unstaged_sections_with_stage_buttons() -> None:
+    from visverity.oxen.oxen_manager import OxenStatusSnapshot
+
+    controller, calls, button_class = _status_controller()
+    snapshot = OxenStatusSnapshot(
+        staged=(("media/a.png", "M"),),
+        unstaged=(("annotations/b.png.jsonl", "M"), ("notes.txt", "U")),
+    )
+
+    controller._on_snapshot_changed(snapshot)
+    tree = controller.ui.statusTreeView
+    model = tree.model()
+
+    assert [model.index(row, 0).data() for row in range(model.rowCount())] == ["Staged Changes (1)", "Changes (2)"]
+    staged_header = model.index(0, 1)
+    changes_header = model.index(1, 1)
+    assert set(_buttons_by_tooltip(tree, staged_header, button_class)) == {"Unstage All Changes"}
+    assert set(_buttons_by_tooltip(tree, changes_header, button_class)) == {"Stage All Changes"}
+
+    staged_group = model.index(0, 0, model.index(0, 0))
+    staged_file_buttons = _buttons_by_tooltip(tree, model.index(0, 1, staged_group), button_class)
+    assert set(staged_file_buttons) == {"Unstage Changes"}
+
+    annotations_group = model.index(0, 0, model.index(1, 0))
+    annotation_buttons = _buttons_by_tooltip(tree, model.index(0, 1, annotations_group), button_class)
+    assert set(annotation_buttons) == {"Discard Changes", "Stage Changes"}
+    other_group = model.index(1, 0, model.index(1, 0))
+    other_buttons = _buttons_by_tooltip(tree, model.index(0, 1, other_group), button_class)
+    assert set(other_buttons) == {"Stage Changes"}  # no discard for files outside media and annotations
+
+
+def test_stage_buttons_call_the_manager() -> None:
+    from visverity.oxen.oxen_manager import OxenStatusSnapshot
+
+    controller, calls, button_class = _status_controller()
+    controller._on_snapshot_changed(
+        OxenStatusSnapshot(staged=(("media/a.png", "M"),), unstaged=(("notes.txt", "U"),))
+    )
+    tree = controller.ui.statusTreeView
+    model = tree.model()
+
+    _buttons_by_tooltip(tree, model.index(1, 1), button_class)["Stage All Changes"].click()
+    _buttons_by_tooltip(tree, model.index(0, 1), button_class)["Unstage All Changes"].click()
+    other_group = model.index(0, 0, model.index(1, 0))
+    _buttons_by_tooltip(tree, model.index(0, 1, other_group), button_class)["Stage Changes"].click()
+    media_group = model.index(0, 0, model.index(0, 0))
+    _buttons_by_tooltip(tree, model.index(0, 1, media_group), button_class)["Unstage Changes"].click()
+    QApplication.processEvents()
+
+    assert calls == [("stage_all",), ("unstage_all",), ("stage", ["notes.txt"]), ("unstage", ["media/a.png"])]
+
+
+def test_commit_button_needs_staged_changes_and_a_message() -> None:
+    from visverity.oxen.oxen_manager import OxenStatusSnapshot
+
+    controller, _calls, _button_class = _status_controller()
+    button = controller.ui.commitPushButton
+
+    assert not button.isEnabled()
+
+    controller._on_snapshot_changed(OxenStatusSnapshot(staged=(("media/a.png", "M"),)))
+    assert not button.isEnabled()  # no message yet
+
+    controller.ui.messageLineEdit.setText("msg")
+    assert button.isEnabled()
+
+    controller._on_snapshot_changed(OxenStatusSnapshot(unstaged=(("media/a.png", "M"),)))
+    assert not button.isEnabled()  # nothing staged
+
+    controller._on_snapshot_changed(OxenStatusSnapshot(staged=(("media/a.png", "M"),), merge_in_progress=True))
+    assert not button.isEnabled()
+
+    controller._on_snapshot_changed(OxenStatusSnapshot(staged=(("media/a.png", "M"),)))
+    controller._set_commit_in_flight(True)
+    assert not button.isEnabled()

@@ -1,12 +1,13 @@
 from __future__ import annotations
 
-from typing import Any, Sequence
+from typing import Any, Callable, Sequence
 
 from PySide6.QtCore import QEvent, QObject, QPoint, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QBrush, QColor, QCursor, QFont, QIcon, QPalette, QStandardItem, QStandardItemModel
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QHeaderView,
+    QHBoxLayout,
     QInputDialog,
     QMenu,
     QMessageBox,
@@ -75,6 +76,10 @@ class OxenController(QWidget):
         self._app_state: AppState | None = None
         self._wired = False
         self._discard_buttons: list[tuple[QToolButton, QStandardItem]] = []
+        self._last_snapshot: OxenStatusSnapshot | None = None
+        self._commit_in_flight = False
+        self.ui.messageLineEdit.textChanged.connect(self._update_commit_enabled)
+        self._update_commit_enabled()
         tree = self.ui.statusTreeView
         tree.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         tree.viewport().setMouseTracking(True)
@@ -117,22 +122,22 @@ class OxenController(QWidget):
     def eventFilter(self, watched: QObject, event: QEvent) -> bool:
         if event.type() == QEvent.Type.Show and isinstance(watched, QToolButton):
             # The view re-shows index widgets on layout; re-apply visibility once it has finished.
-            QTimer.singleShot(0, self._update_discard_visibility)
+            QTimer.singleShot(0, self._update_row_button_visibility)
         elif watched is self.ui.statusTreeView.viewport() and event.type() in (
             QEvent.Type.MouseMove,
             QEvent.Type.Leave,
         ):
-            self._update_discard_visibility()
+            self._update_row_button_visibility()
         return super().eventFilter(watched, event)
 
-    def _update_discard_visibility(self) -> None:
+    def _update_row_button_visibility(self) -> None:
         tree = self.ui.statusTreeView
         viewport = tree.viewport()
         # Cursor position is used instead of event data because hovering a button sends Leave to the viewport.
         pos = viewport.mapFromGlobal(QCursor.pos())
         hovered = tree.indexAt(pos) if viewport.rect().contains(pos) else None
         selection = tree.selectionModel()
-        for button, item in self._discard_buttons:
+        for buttons, item in self._discard_buttons:
             index = item.index()
             is_hovered = (
                 hovered is not None
@@ -141,7 +146,7 @@ class OxenController(QWidget):
                 and hovered.row() == index.row()
             )
             is_selected = selection is not None and selection.isRowSelected(index.row(), index.parent())
-            button.setVisible(is_hovered or is_selected)
+            buttons.setVisible(is_hovered or is_selected)
 
     def bind_and_wire(self, services: AppServices, app_state: AppState) -> None:
         self._services = services
@@ -172,6 +177,8 @@ class OxenController(QWidget):
         if project is None:
             self.ui.statusTreeView.setModel(None)
             self.ui.historyTreeView.setModel(None)
+            self._last_snapshot = None
+            self._update_commit_enabled()
             return
         self._refresh_snapshot()
 
@@ -182,14 +189,17 @@ class OxenController(QWidget):
         message = self.ui.messageLineEdit.text().strip()
         if not message or project is None:
             return
+        if self._last_snapshot is None or not self._last_snapshot.staged:
+            QMessageBox.information(self, "Commit", "Stage at least one change before committing.")
+            return
         try:
             services.oxen_manager.ensure_no_merge("committing")
         except OxenException as exc:
             QMessageBox.warning(self, exc.title, exc.user_message)
             return
 
-        # The CSVs under metadata/ are the versioned source of truth, so refresh them before staging.
-        self.ui.commitPushButton.setEnabled(False)
+        # The CSVs under metadata/ are derived from the index, so they are refreshed and staged for every commit.
+        self._set_commit_in_flight(True)
         run_tracked_worker_with_progress(
             window=services.window,
             runtime_jobs=services.runtime_jobs,
@@ -203,68 +213,95 @@ class OxenController(QWidget):
         )
 
     def _on_archive_failed(self, error: str) -> None:
-        self.ui.commitPushButton.setEnabled(True)
+        self._set_commit_in_flight(False)
         QMessageBox.warning(self, "Commit", f"Commit not performed. Project index export failed:\n{error}")
+
+    def _set_commit_in_flight(self, in_flight: bool) -> None:
+        self._commit_in_flight = in_flight
+        self._update_commit_enabled()
+
+    def _update_commit_enabled(self, *_args) -> None:
+        snapshot = self._last_snapshot
+        has_staged = snapshot is not None and bool(snapshot.staged)
+        has_message = bool(self.ui.messageLineEdit.text().strip())
+        merging = snapshot is not None and snapshot.merge_in_progress
+        self.ui.commitPushButton.setEnabled(has_staged and has_message and not merging and not self._commit_in_flight)
+        if not has_staged:
+            tip = "Stage changes to commit them"
+        elif not has_message:
+            tip = "Enter a commit message"
+        else:
+            tip = "Commit staged changes"
+        self.ui.commitPushButton.setToolTip(tip)
 
     def _commit_after_archive(self, project: Project, message: str) -> None:
         oxen_manager = self._require_services().oxen_manager
         try:
-            oxen_manager.add(project.media_dir)
-            oxen_manager.add(project.annotations_dir)
             oxen_manager.add(project.metadata_dir)
             oxen_manager.commit(message)
         except OxenException as exc:
             QMessageBox.warning(self, exc.title, exc.user_message)
             return
         finally:
-            self.ui.commitPushButton.setEnabled(True)
+            self._set_commit_in_flight(False)
         self.ui.messageLineEdit.clear()
         self._require_services().window.statusBar().showMessage(f"Committed: {message}", 5000)
 
     def _on_snapshot_changed(self, snapshot: OxenStatusSnapshot) -> None:
         self.ui.mergeBanner.setVisible(snapshot.merge_in_progress)
+        self._last_snapshot = snapshot
+        self._update_commit_enabled()
         model = QStandardItemModel(self)
         model.setHorizontalHeaderLabels(["Changes", "", ""])
-        changes = (
-            ("A", snapshot.added),
-            ("D", snapshot.removed),
-            ("M", snapshot.modified),
-            ("U", snapshot.untracked),
-        )
-        groups: dict[str, list[tuple[str, str, str]]] = {"Media": [], "Annotations": [], "Other": []}
-        for letter, paths in changes:
-            for path in paths:
+        bold = QFont()
+        bold.setBold(True)
+        # (buttons item, is staged, path or None for a section header, letter, group)
+        button_specs: list[tuple[QStandardItem, bool, str | None, str, str]] = []
+
+        for title, changes, staged in (
+            ("Staged Changes", snapshot.staged, True),
+            ("Changes", snapshot.unstaged, False),
+        ):
+            if not changes:
+                continue
+            groups: dict[str, list[tuple[str, str, str]]] = {"Media": [], "Annotations": [], "Other": []}
+            for path, letter in changes:
                 group, display = _group_for_path(str(path))
                 groups[group].append((display, letter, str(path)))
-        discard_items: list[tuple[QStandardItem, str, str]] = []
 
-        #bold = QFont()
-        #bold.setBold(True)
-        for group, rows in groups.items():
-            if group == "Other" and not rows:
-                continue
-            group_item = QStandardItem(f"{group} ({len(rows)})")
-            group_item.setEditable(False)
-            count_item = QStandardItem()
-            count_item.setEditable(False)
-            spacer_item = QStandardItem()
-            spacer_item.setEditable(False)
-            for display, letter, path in sorted(rows):
-                name_item = QStandardItem(display)
-                name_item.setEditable(False)
-                discard_item = QStandardItem()
-                discard_item.setEditable(False)
-                if group != "Other":
-                    discard_items.append((discard_item, path, letter))
-                label, color = _CHANGE_BADGES[letter]
-                badge_item = QStandardItem(letter)
-                badge_item.setEditable(False)
-                badge_item.setToolTip(label)
-                #badge_item.setFont(bold)
-                badge_item.setForeground(QBrush(QColor(color)))
-                badge_item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
-                group_item.appendRow([name_item, discard_item, badge_item])
-            model.appendRow([group_item, count_item, spacer_item])
+            section_item = QStandardItem(f"{title} ({len(changes)})")
+            section_item.setFont(bold)
+            section_item.setEditable(False)
+            section_buttons = QStandardItem()
+            section_buttons.setEditable(False)
+            section_spacer = QStandardItem()
+            section_spacer.setEditable(False)
+            button_specs.append((section_buttons, staged, None, "", ""))
+
+            for group, rows in groups.items():
+                if not rows:
+                    continue
+                group_item = QStandardItem(f"{group} ({len(rows)})")
+                group_item.setEditable(False)
+                group_buttons = QStandardItem()
+                group_buttons.setEditable(False)
+                group_spacer = QStandardItem()
+                group_spacer.setEditable(False)
+                for display, letter, path in sorted(rows):
+                    name_item = QStandardItem(display)
+                    name_item.setEditable(False)
+                    buttons_item = QStandardItem()
+                    buttons_item.setEditable(False)
+                    button_specs.append((buttons_item, staged, path, letter, group))
+                    label, color = _CHANGE_BADGES[letter]
+                    badge_item = QStandardItem(letter)
+                    badge_item.setEditable(False)
+                    badge_item.setToolTip(label)
+                    badge_item.setForeground(QBrush(QColor(color)))
+                    badge_item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+                    group_item.appendRow([name_item, buttons_item, badge_item])
+                section_item.appendRow([group_item, group_buttons, group_spacer])
+            model.appendRow([section_item, section_buttons, section_spacer])
 
         tree = self.ui.statusTreeView
         tree.setModel(model)
@@ -276,20 +313,73 @@ class OxenController(QWidget):
         header.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
         header.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
         header.setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
-        for item, path, letter in discard_items:
-            button = QToolButton(tree)
-            button.setText("🢱")
-            button.setAutoRaise(True)
-            button.setToolTip("Discard Changes")
-            button.installEventFilter(self)
-            button.clicked.connect(lambda _checked=False, p=path, l=letter: QTimer.singleShot(0, lambda: self._on_discard_clicked(p, l)))
-            tree.setIndexWidget(item.index(), button)
-            self._discard_buttons.append((button, item))
+        for item, staged, path, letter, group in button_specs:
+            actions = self._button_actions(staged, path, letter, group)
+            buttons = self._make_row_buttons(tree, actions)
+            tree.setIndexWidget(item.index(), buttons)
+            if path is not None:
+                self._discard_buttons.append((buttons, item))
         selection = tree.selectionModel()
         if selection is not None:
-            selection.selectionChanged.connect(lambda *_: self._update_discard_visibility())
-        self._update_discard_visibility()
+            selection.selectionChanged.connect(lambda *_: self._update_row_button_visibility())
+        self._update_row_button_visibility()
         self._refresh_history()
+
+    def _button_actions(
+        self, staged: bool, path: str | None, letter: str, group: str
+    ) -> list[tuple[str, str, Callable[[], None]]]:
+        """(text, tooltip, callback) for a row; a path of None is a section header."""
+        if path is None:
+            if staged:
+                return [("\u2212", "Unstage All Changes", self._on_unstage_all_clicked)]
+            return [("+", "Stage All Changes", self._on_stage_all_clicked)]
+        if staged:
+            return [("\u2212", "Unstage Changes", lambda: self._on_unstage_clicked(path))]
+        actions: list[tuple[str, str, Callable[[], None]]] = []
+        if group != "Other":
+            actions.append(("🢱", "Discard Changes", lambda: self._on_discard_clicked(path, letter)))
+        actions.append(("+", "Stage Changes", lambda: self._on_stage_clicked(path)))
+        return actions
+
+    def _make_row_buttons(
+        self, tree: QWidget, actions: Sequence[tuple[str, str, Callable[[], None]]]
+    ) -> QWidget:
+        container = QWidget(tree)
+        layout = QHBoxLayout(container)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
+        for text, tooltip, callback in actions:
+            button = QToolButton(container)
+            button.setText(text)
+            if text in ("+", "\u2212"):
+                font = button.font()
+                font.setPointSize(font.pointSize() + 4)
+                button.setFont(font)
+            button.setAutoRaise(True)
+            button.setToolTip(tooltip)
+            button.installEventFilter(self)
+            # Deferred so the tree rebuild triggered by the action does not delete the button mid-click.
+            button.clicked.connect(lambda _checked=False, cb=callback: QTimer.singleShot(0, cb))
+            layout.addWidget(button)
+        return container
+
+    def _run_manager_action(self, action: Callable[[OxenManager], None]) -> None:
+        try:
+            action(self._require_services().oxen_manager)
+        except OxenException as exc:
+            QMessageBox.warning(self, exc.title, exc.user_message)
+
+    def _on_stage_clicked(self, path: str) -> None:
+        self._run_manager_action(lambda manager: manager.stage([path]))
+
+    def _on_unstage_clicked(self, path: str) -> None:
+        self._run_manager_action(lambda manager: manager.unstage([path]))
+
+    def _on_stage_all_clicked(self) -> None:
+        self._run_manager_action(lambda manager: manager.stage_all())
+
+    def _on_unstage_all_clicked(self) -> None:
+        self._run_manager_action(lambda manager: manager.unstage_all())
 
     def _refresh_history(self) -> None:
         manager = self._require_services().oxen_manager

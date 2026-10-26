@@ -3,6 +3,7 @@ import re
 import shutil, getpass
 
 from dataclasses import dataclass
+from typing import Sequence
 from datetime import datetime, timedelta, timezone
 
 import oxen
@@ -103,6 +104,42 @@ class OxenStatusSnapshot:
     untracked: tuple[str, ...] = ()
     is_repo_clean: bool = True
     merge_in_progress: bool = False
+    # (path, letter) pairs: staged letters are A/M/D, unstaged letters are M/D/U.
+    staged: tuple[tuple[str, str], ...] = ()
+    unstaged: tuple[tuple[str, str], ...] = ()
+
+
+@dataclass(frozen=True)
+class _StatusParts:
+    staged_added: tuple[str, ...]
+    staged_modified: tuple[str, ...]
+    staged_removed: tuple[str, ...]
+    unstaged_modified: tuple[str, ...]
+    unstaged_removed: tuple[str, ...]
+    untracked: tuple[str, ...]
+
+    def pending(self) -> tuple[tuple[str, ...], tuple[str, ...], tuple[str, ...], tuple[str, ...]]:
+        """(added, removed, modified, untracked) with staged and unstaged changes combined."""
+        return (
+            self.staged_added,
+            _merge_paths(self.staged_removed, self.unstaged_removed),
+            _merge_paths(self.staged_modified, self.unstaged_modified),
+            self.untracked,
+        )
+
+    def staged(self) -> tuple[tuple[str, str], ...]:
+        return (
+            *((path, "A") for path in self.staged_added),
+            *((path, "M") for path in self.staged_modified),
+            *((path, "D") for path in self.staged_removed),
+        )
+
+    def unstaged(self) -> tuple[tuple[str, str], ...]:
+        return (
+            *((path, "M") for path in self.unstaged_modified),
+            *((path, "D") for path in self.unstaged_removed),
+            *((path, "U") for path in self.untracked),
+        )
 
 
 class OxenManager(QObject):
@@ -294,16 +331,80 @@ class OxenManager(QObject):
             if not is_commit_id_branch_name(str(branch.name))
         )
 
+    def _untracked_files(self) -> tuple[str, ...]:
+        """Untracked files; clean() reports a wholly untracked directory as one entry, so expand those."""
+        result = self._repo.clean()
+        root = Path(self._repo.path)
+        files = [str(f) for f in result.files]
+        for directory in result.dirs:
+            files.extend(
+                path.relative_to(root).as_posix()
+                for path in sorted((root / str(directory)).rglob("*"))
+                if path.is_file()
+            )
+        return tuple(files)
+
+    def _read_status_parts(self) -> _StatusParts:
+        status = self._repo.status()
+        return _StatusParts(
+            staged_added=tuple(str(p) for p in status.added_files()),
+            staged_modified=tuple(str(p) for p in status.modified_files()),
+            staged_removed=tuple(str(p) for p in status.removed_files()),
+            unstaged_modified=tuple(str(p) for p in getattr(status, "unstaged_modified_files", lambda: ())()),
+            unstaged_removed=tuple(str(p) for p in getattr(status, "unstaged_removed_files", lambda: ())()),
+            untracked=self._untracked_files(),
+        )
+
     def _read_pending_changes(self) -> tuple[tuple[str, ...], tuple[str, ...], tuple[str, ...], tuple[str, ...]]:
         """Return (added, removed, modified, untracked) paths for the open repo."""
-        status = self._repo.status()
-        untracked = tuple(str(f) for f in self._repo.clean().files)
-        return (
-            tuple(status.added_files()),
-            _merge_paths(status.removed_files(), getattr(status, "unstaged_removed_files", lambda: ())()),
-            _merge_paths(status.modified_files(), getattr(status, "unstaged_modified_files", lambda: ())()),
-            untracked,
-        )
+        return self._read_status_parts().pending()
+
+    def stage(self, rel_paths: Sequence[str]) -> None:
+        """Stage repo-relative paths, including deleted files."""
+        if self._repo is None:
+            raise OxenRepoNotSetError()
+        root = Path(self._repo.path)
+        try:
+            for rel_path in rel_paths:
+                target = root / rel_path
+                if target.exists():
+                    self._repo.add(str(target))
+                else:
+                    # A deleted file cannot be added; rm with staged=True records the removal without touching disk.
+                    self._repo.rm(str(target), staged=True)
+        except Exception as e:
+            raise OxenException(title="Oxen Stage Failed", user_message=str(e), technical_details=str(e))
+        self._refresh_if_committed()
+
+    def unstage(self, rel_paths: Sequence[str]) -> None:
+        """Unstage repo-relative paths; the working tree is left as it is."""
+        if self._repo is None:
+            raise OxenRepoNotSetError()
+        root = Path(self._repo.path)
+        try:
+            for rel_path in rel_paths:
+                self._repo.restore(str(root / rel_path), staged=True)
+        except Exception as e:
+            raise OxenException(title="Oxen Unstage Failed", user_message=str(e), technical_details=str(e))
+        self._refresh_if_committed()
+
+    def stage_all(self) -> None:
+        if self._repo is None:
+            raise OxenRepoNotSetError()
+        try:
+            self._repo.add(str(self._repo.path))
+        except Exception as e:
+            raise OxenException(title="Oxen Stage Failed", user_message=str(e), technical_details=str(e))
+        self._refresh_if_committed()
+
+    def unstage_all(self) -> None:
+        if self._repo is None:
+            raise OxenRepoNotSetError()
+        try:
+            self._repo.restore(str(self._repo.path), staged=True)
+        except Exception as e:
+            raise OxenException(title="Oxen Unstage Failed", user_message=str(e), technical_details=str(e))
+        self._refresh_if_committed()
 
     def merge_in_progress(self) -> bool:
         """True while an unresolved merge is recorded; Oxen reports no conflict through its API."""
@@ -570,7 +671,8 @@ class OxenManager(QObject):
                 current_oxen_user = OxenUser(user_id=getpass.getuser(), name=oxen_user.name, email=oxen_user.email)
             else:
                 current_oxen_user = None
-            added, removed, modified, untracked = self._read_pending_changes()
+            parts = self._read_status_parts()
+            added, removed, modified, untracked = parts.pending()
             merge_in_progress = self.merge_in_progress()
             if len(added) > 0 or len(removed) > 0 or len(modified) > 0 or len(untracked) > 0 or merge_in_progress:
                 is_repo_clean = False
@@ -587,6 +689,8 @@ class OxenManager(QObject):
                 untracked=untracked,
                 is_repo_clean = is_repo_clean,
                 merge_in_progress=merge_in_progress,
+                staged=parts.staged(),
+                unstaged=parts.unstaged(),
             )
             self.oxenSnapshotChanged.emit(snapshot)
         except Exception as e:
