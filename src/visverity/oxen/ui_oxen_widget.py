@@ -59,6 +59,28 @@ class Ui_OxenController(object):
 
         self.verticalLayout.addWidget(self.detachedBanner)
 
+        self.mergeBanner = QWidget(oxenController)
+        self.mergeBanner.setObjectName(u"mergeBanner")
+        self.mergeBannerLayout = QHBoxLayout(self.mergeBanner)
+        self.mergeBannerLayout.setObjectName(u"mergeBannerLayout")
+        self.mergeBannerLayout.setContentsMargins(0, 0, 0, 0)
+        self.mergeLabel = QLabel(self.mergeBanner)
+        self.mergeLabel.setObjectName(u"mergeLabel")
+
+        self.mergeBannerLayout.addWidget(self.mergeLabel)
+
+        self.mergeBannerSpacer = QSpacerItem(40, 20, QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
+
+        self.mergeBannerLayout.addItem(self.mergeBannerSpacer)
+
+        self.abortMergeButton = QPushButton(self.mergeBanner)
+        self.abortMergeButton.setObjectName(u"abortMergeButton")
+
+        self.mergeBannerLayout.addWidget(self.abortMergeButton)
+
+
+        self.verticalLayout.addWidget(self.mergeBanner)
+
         self.sectionsScrollArea = QScrollArea(oxenController)
         self.sectionsScrollArea.setObjectName(u"sectionsScrollArea")
         self.sectionsScrollArea.setFrameShape(QFrame.Shape.NoFrame)
@@ -161,6 +183,8 @@ class Ui_OxenController(object):
         self.commitPushButton.setText(QCoreApplication.translate("OxenController", u"Commit", None))
         self.detachedLabel.setText(QCoreApplication.translate("OxenController", u"HEAD detached", None))
         self.returnToBranchButton.setText(QCoreApplication.translate("OxenController", u"Return to branch", None))
+        self.mergeLabel.setText(QCoreApplication.translate("OxenController", u"Merge in progress", None))
+        self.abortMergeButton.setText(QCoreApplication.translate("OxenController", u"Abort merge", None))
         self.historyToggleToolButton.setText(QCoreApplication.translate("OxenController", u"Graph", None))
         self.branchesToggleToolButton.setText(QCoreApplication.translate("OxenController", u"Branches", None))
 #if QT_CONFIG(tooltip)

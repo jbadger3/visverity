@@ -102,6 +102,7 @@ class OxenStatusSnapshot:
     modified: tuple[str, ...] = ()
     untracked: tuple[str, ...] = ()
     is_repo_clean: bool = True
+    merge_in_progress: bool = False
 
 
 class OxenManager(QObject):
@@ -238,6 +239,7 @@ class OxenManager(QObject):
         """Commit changes to the Oxen repository with a message."""
         if self._repo is None:
             raise OxenRepoNotSetError()
+        self.ensure_no_merge("committing")
         try:
             self._repo.commit(message)
         except Exception as e:
@@ -303,10 +305,55 @@ class OxenManager(QObject):
             untracked,
         )
 
+    def merge_in_progress(self) -> bool:
+        """True while an unresolved merge is recorded; Oxen reports no conflict through its API."""
+        if self._repo is None:
+            return False
+        return (Path(self._repo.path) / ".oxen" / "MERGE_HEAD").exists()
+
+    def ensure_no_merge(self, action: str) -> None:
+        """Raise unless no merge is pending; a commit made mid-merge silently becomes a merge commit."""
+        if self.merge_in_progress():
+            raise OxenException(
+                title="Oxen Merge In Progress",
+                user_message=f"A merge is in progress. Abort it before {action}.",
+                technical_details="MERGE_HEAD exists"
+            )
+
+    def abort_merge(self) -> None:
+        """Abandon a pending merge and put the working tree back on HEAD.
+
+        Oxen's Python API has no abort, so this removes the merge state and reverts the changes the merge
+        applied. Every uncommitted change is discarded, including untracked files.
+        """
+        if self._repo is None:
+            raise OxenRepoNotSetError()
+        if not self.merge_in_progress():
+            return
+        root = Path(self._repo.path)
+        try:
+            (root / ".oxen" / "MERGE_HEAD").unlink(missing_ok=True)
+            shutil.rmtree(root / ".oxen" / "merge", ignore_errors=True)
+            status = self._repo.status()
+            staged = [*status.added_files(), *status.modified_files(), *status.removed_files()]
+            for path in staged:
+                self._repo.restore(str(root / path), staged=True)
+            for path in [*staged, *status.unstaged_modified_files(), *status.unstaged_removed_files()]:
+                self._repo.restore(str(root / path))
+            self._repo.clean(force=True)
+        except Exception as e:
+            raise OxenException(
+                title="Oxen Abort Merge Failed",
+                user_message=str(e),
+                technical_details=str(e)
+            )
+        self.refresh_oxen_snapshot()
+
     def ensure_clean(self, action: str) -> None:
         """Raise OxenException unless the working tree has no pending changes; action completes 'before ...'."""
         if self._repo is None:
             raise OxenRepoNotSetError()
+        self.ensure_no_merge(action)
         try:
             pending = self._read_pending_changes()
         except Exception as e:
@@ -424,6 +471,17 @@ class OxenManager(QObject):
                 user_message=str(e),
                 technical_details=str(e)
             )
+        if self.merge_in_progress():
+            # Oxen returns normally on conflicts and leaves a half-applied merge behind, so undo it.
+            self.abort_merge()
+            raise OxenException(
+                title="Oxen Merge Conflicts",
+                user_message=(
+                    f"'{name}' cannot be merged into '{current}' because both branches changed some of the "
+                    "same files. The merge was cancelled and nothing was changed."
+                ),
+                technical_details="merge left MERGE_HEAD; aborted"
+            )
         self.refresh_oxen_snapshot()
 
     def is_branch_merged(self, name: str) -> bool:
@@ -513,7 +571,8 @@ class OxenManager(QObject):
             else:
                 current_oxen_user = None
             added, removed, modified, untracked = self._read_pending_changes()
-            if len(added) > 0 or len(removed) > 0 or len(modified) > 0 or len(untracked) > 0:
+            merge_in_progress = self.merge_in_progress()
+            if len(added) > 0 or len(removed) > 0 or len(modified) > 0 or len(untracked) > 0 or merge_in_progress:
                 is_repo_clean = False
             else:
                 is_repo_clean = True
@@ -526,7 +585,8 @@ class OxenManager(QObject):
                 removed=removed,
                 modified=modified,
                 untracked=untracked,
-                is_repo_clean = is_repo_clean
+                is_repo_clean = is_repo_clean,
+                merge_in_progress=merge_in_progress,
             )
             self.oxenSnapshotChanged.emit(snapshot)
         except Exception as e:

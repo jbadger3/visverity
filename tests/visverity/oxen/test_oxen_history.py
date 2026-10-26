@@ -408,3 +408,102 @@ def test_is_branch_merged_while_detached_uses_the_detached_commit(tmp_path: Path
 
     assert manager.is_branch_merged("main")
     assert not manager.is_branch_merged("feat")
+
+
+def _manager_diverged_on_a_file(tmp_path: Path) -> OxenManager:
+    """main and feat both edit a.txt; feat also edits z.txt and adds new_feat.txt. Left on main."""
+    manager = OxenManager()
+    manager.init(tmp_path)
+    _commit(manager, tmp_path, "a.txt", "line1\nline2\n", "base a")
+    _commit(manager, tmp_path, "z.txt", "z\n", "base z")
+    manager.repo.checkout("feat", create=True)
+    _commit(manager, tmp_path, "a.txt", "FEAT\nline2\n", "feat edits a")
+    _commit(manager, tmp_path, "z.txt", "z-feat\n", "feat edits z")
+    _commit(manager, tmp_path, "new_feat.txt", "n\n", "feat adds")
+    manager.repo.checkout("main")
+    _commit(manager, tmp_path, "a.txt", "MAIN\nline2\n", "main edits a")
+    return manager
+
+
+def _tree(root: Path) -> dict[str, str]:
+    return {
+        str(path.relative_to(root)): path.read_text()
+        for path in sorted(root.rglob("*"))
+        if path.is_file() and ".oxen" not in path.parts
+    }
+
+
+def test_merge_with_conflicts_is_cancelled_and_leaves_the_repo_untouched(tmp_path: Path) -> None:
+    manager = _manager_diverged_on_a_file(tmp_path)
+    before = _tree(tmp_path)
+    head_before = manager.log()[0].id
+
+    with pytest.raises(OxenException) as excinfo:
+        manager.merge_branch("feat")
+
+    assert excinfo.value.title == "Oxen Merge Conflicts"
+    assert not manager.merge_in_progress()
+    assert _tree(tmp_path) == before
+    assert manager.log()[0].id == head_before
+    assert manager._read_pending_changes() == ((), (), (), ())
+    assert manager.repo.status().is_clean()
+    assert [branch.name for branch in manager.list_branches() if branch.is_current] == ["main"]
+
+
+def test_a_pending_merge_blocks_commit_checkout_create_and_merge(tmp_path: Path) -> None:
+    manager = _manager_diverged_on_a_file(tmp_path)
+    manager.repo.merge("feat")  # bypasses the guard, as an interrupted merge or the CLI would
+    assert manager.merge_in_progress()
+
+    for action in (
+        lambda: manager.commit("nope"),
+        lambda: manager.checkout_branch("feat"),
+        lambda: manager.create_branch("topic"),
+        lambda: manager.checkout_commit(manager.log()[0].id),
+        lambda: manager.merge_branch("feat"),
+        lambda: manager.ensure_clean("anything"),
+    ):
+        with pytest.raises(OxenException) as excinfo:
+            action()
+        assert excinfo.value.title == "Oxen Merge In Progress"
+
+    assert [commit.message for commit in manager.log()][0] == "main edits a"
+
+
+def test_abort_merge_restores_the_working_tree_and_allows_a_new_merge(tmp_path: Path) -> None:
+    manager = _manager_diverged_on_a_file(tmp_path)
+    before = _tree(tmp_path)
+    manager.repo.merge("feat")
+
+    manager.abort_merge()
+
+    assert not manager.merge_in_progress()
+    assert _tree(tmp_path) == before
+    assert manager.repo.status().is_clean()
+    manager.checkout_branch("feat")
+    assert [branch.name for branch in manager.list_branches() if branch.is_current] == ["feat"]
+
+
+def test_abort_merge_without_a_merge_does_nothing(tmp_path: Path) -> None:
+    manager = _manager_on_feature_branch(tmp_path)
+    (tmp_path / "keep.txt").write_text("x")
+
+    manager.abort_merge()
+
+    assert (tmp_path / "keep.txt").exists()
+
+
+def test_snapshot_reports_a_merge_in_progress_as_not_clean(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setattr("visverity.oxen.oxen_manager.oxen.is_configured", lambda: False)
+    manager = _manager_diverged_on_a_file(tmp_path)
+    snapshots: list = []
+    manager.oxenSnapshotChanged.connect(snapshots.append)
+
+    manager.refresh_oxen_snapshot()
+    assert snapshots[-1].is_repo_clean and not snapshots[-1].merge_in_progress
+
+    manager.repo.merge("feat")
+    manager.refresh_oxen_snapshot()
+
+    assert snapshots[-1].merge_in_progress
+    assert not snapshots[-1].is_repo_clean

@@ -69,6 +69,7 @@ class OxenController(QWidget):
         self.ui = Ui_OxenController()
         self.ui.setupUi(self)
         self.ui.detachedBanner.setVisible(False)
+        self.ui.mergeBanner.setVisible(False)
         self._return_branch: str | None = None
         self._services: AppServices | None = None
         self._app_state: AppState | None = None
@@ -149,6 +150,7 @@ class OxenController(QWidget):
             return
         self.ui.commitPushButton.clicked.connect(self._on_commit_clicked)
         self.ui.returnToBranchButton.clicked.connect(self._on_return_to_branch_clicked)
+        self.ui.abortMergeButton.clicked.connect(self._on_abort_merge_clicked)
         self.ui.newBranchToolButton.clicked.connect(self._on_new_branch_clicked)
         services.oxen_manager.oxenSnapshotChanged.connect(self._on_snapshot_changed)
         services.project_controller.activeProjectChanged.connect(self._on_active_project_changed)
@@ -179,6 +181,11 @@ class OxenController(QWidget):
         project = app_state.project.current_project
         message = self.ui.messageLineEdit.text().strip()
         if not message or project is None:
+            return
+        try:
+            services.oxen_manager.ensure_no_merge("committing")
+        except OxenException as exc:
+            QMessageBox.warning(self, exc.title, exc.user_message)
             return
 
         # The CSVs under metadata/ are the versioned source of truth, so refresh them before staging.
@@ -215,6 +222,7 @@ class OxenController(QWidget):
         self._require_services().window.statusBar().showMessage(f"Committed: {message}", 5000)
 
     def _on_snapshot_changed(self, snapshot: OxenStatusSnapshot) -> None:
+        self.ui.mergeBanner.setVisible(snapshot.merge_in_progress)
         model = QStandardItemModel(self)
         model.setHorizontalHeaderLabels(["Changes", "", ""])
         changes = (
@@ -326,6 +334,23 @@ class OxenController(QWidget):
         button.setEnabled(self._return_branch is not None)
         button.setText(f"Return to {self._return_branch}" if self._return_branch else "Return to branch")
 
+    def _on_abort_merge_clicked(self) -> None:
+        answer = QMessageBox.question(
+            self,
+            "Abort Merge",
+            "Abort the merge in progress? This discards all uncommitted changes, including untracked files.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        try:
+            self._require_services().oxen_manager.abort_merge()
+        except OxenException as exc:
+            QMessageBox.warning(self, exc.title, exc.user_message)
+            return
+        self.branchChanged.emit()
+
     def _on_return_to_branch_clicked(self) -> None:
         if self._return_branch is not None:
             self._on_checkout_clicked(self._return_branch)
@@ -411,11 +436,14 @@ class OxenController(QWidget):
             return
         name = str(index.data(BRANCH_NAME_ROLE))
         menu = QMenu(tree)
+        checkout_action = menu.addAction(self._themed_icon(":/icons/git-branch.svg"), "Checkout branch")
         action = menu.addAction(self._themed_icon(":/icons/git-merge.svg"), "Merge into current branch...")
         delete_action = menu.addAction(self._themed_icon(":/icons/trash.svg"), "Delete branch...")
         delete_action.setEnabled(name != PROTECTED_BRANCH)
         chosen = menu.exec(tree.viewport().mapToGlobal(pos))
-        if chosen is action:
+        if chosen is checkout_action:
+            self._on_checkout_clicked(name)
+        elif chosen is action:
             self._on_merge_requested(name)
         elif chosen is delete_action:
             self._on_delete_branch_requested(name)

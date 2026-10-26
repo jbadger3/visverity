@@ -138,3 +138,32 @@ def test_deleting_a_merged_branch_requires_confirmation(monkeypatch) -> None:
     controller._on_delete_branch_requested("feat")
     assert calls["deleted"] == ["feat"]
     assert "fully merged into 'main'" in calls["questions"][0]
+
+
+def test_merge_banner_follows_the_snapshot_and_abort_asks_first(monkeypatch) -> None:
+    from types import SimpleNamespace
+
+    from PySide6.QtWidgets import QMessageBox
+
+    from visverity.oxen.oxen_manager import OxenStatusSnapshot
+
+    QApplication.instance() or QApplication([])
+    aborted: list[bool] = []
+    controller = OxenController()
+    controller._services = SimpleNamespace(oxen_manager=SimpleNamespace(abort_merge=lambda: aborted.append(True)))
+    controller._refresh_history = lambda: None  # type: ignore[method-assign]
+    changed: list[bool] = []
+    controller.branchChanged.connect(lambda: changed.append(True))
+
+    controller._on_snapshot_changed(OxenStatusSnapshot(merge_in_progress=True))
+    assert not controller.ui.mergeBanner.isHidden()
+    controller._on_snapshot_changed(OxenStatusSnapshot(merge_in_progress=False))
+    assert controller.ui.mergeBanner.isHidden()
+
+    monkeypatch.setattr(QMessageBox, "question", lambda *args: QMessageBox.StandardButton.No)
+    controller._on_abort_merge_clicked()
+    assert aborted == [] and changed == []
+
+    monkeypatch.setattr(QMessageBox, "question", lambda *args: QMessageBox.StandardButton.Yes)
+    controller._on_abort_merge_clicked()
+    assert aborted == [True] and changed == [True]
