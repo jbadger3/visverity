@@ -25,6 +25,7 @@ class WorkspaceDatasetView(QObject):
     mediaPageChanged = Signal(object)  # list[DatasetMediaItem]
     annotationsSnapshotChanged = Signal(object)  # DatasetAnnotationsSnapshot | None
     changed = Signal(str)
+    writeCompleted = Signal()  # an annotation write succeeded and files on disk changed
 
     def __init__(
         self,
@@ -226,6 +227,7 @@ class WorkspaceDatasetView(QObject):
             reason=reason,
         )
         if result.ok:
+            self.writeCompleted.emit()
             self._refresh_annotations_snapshot_for_selected_media(target_media_id)
         return result
 
@@ -245,6 +247,7 @@ class WorkspaceDatasetView(QObject):
             patch=patch,
         )
         if result.ok:
+            self.writeCompleted.emit()
             self._refresh_annotations_snapshot_for_selected_media(target_media_id)
         return result
 
@@ -266,6 +269,7 @@ class WorkspaceDatasetView(QObject):
             reason=reason,
         )
         if result.ok:
+            self.writeCompleted.emit()
             self._refresh_annotations_snapshot_for_selected_media(target_media_id)
         return result
 

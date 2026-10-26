@@ -17,6 +17,7 @@ from visverity.services.runtime_jobs import (
     RuntimeJobsService,
 )
 from visverity.services.undo.undo_manager import UndoManager
+from visverity.services.working_tree_monitor import WorkingTreeMonitor
 
 
 if TYPE_CHECKING:
@@ -36,6 +37,7 @@ class AppServices:
     _undo_manager: UndoManager | None = None
     _sam_manager: SAMManager | None = None
     _oxen_manager: OxenManager | None = None
+    _working_tree_monitor: WorkingTreeMonitor | None = None
     _runtime: RuntimeDependencies = RuntimeDependencies()
     _settings_controller: SettingsController = SettingsController()
     _annotation_sync: AnnotationSyncService | None = None
@@ -99,6 +101,7 @@ class AppServices:
             runtime_jobs=self.runtime_jobs,
         )
         self._oxen_manager = oxen_manager or OxenManager()
+        self._working_tree_monitor = WorkingTreeMonitor()
 
         from visverity.projects.project_controller import ProjectController
 
@@ -135,6 +138,12 @@ class AppServices:
         if self._oxen_manager is None:
             raise RuntimeError("Oxen manager is not initialized")
         return self._oxen_manager
+
+    @property
+    def working_tree_monitor(self) -> WorkingTreeMonitor:
+        if self._working_tree_monitor is None:
+            raise RuntimeError("Working tree monitor is not initialized")
+        return self._working_tree_monitor
 
     @property
     def ui_state(self) -> UIRuntimeState:

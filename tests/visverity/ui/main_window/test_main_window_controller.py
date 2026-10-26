@@ -25,6 +25,7 @@ class _FakeImportWizard:
         del window, runtime_jobs
         self.importCompleted = _FakeSignal()
         self.importFailed = _FakeSignal()
+        self.importStarted = _FakeSignal()
         self.run_calls = 0
 
     def run_import_wizard(self) -> None:
@@ -97,7 +98,14 @@ class _FakeRuntimeServices:
             undo_stack=SimpleNamespace(
                 canUndoChanged=_FakeSignal(),
                 canRedoChanged=_FakeSignal(),
+                indexChanged=_FakeSignal(),
             ),
+        )
+        self.working_tree_monitor = SimpleNamespace(
+            workingTreeChanged=_FakeSignal(),
+            notify=lambda: None,
+            hold=lambda: None,
+            release=lambda: None,
         )
         self.extension_signal_hub = SimpleNamespace(
             requestReplaceImageAnnotations=_FakeSignal(),

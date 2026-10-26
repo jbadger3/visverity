@@ -380,3 +380,23 @@ def test_workspace_dataset_view_select_media_reload_rereads_snapshot_for_same_me
 
     assert provider.snapshot_calls == [7, 7]
     assert selected_ids == [7]
+
+
+def test_workspace_dataset_view_emits_write_completed_only_for_successful_writes() -> None:
+    class _FailingWriter(_RecordingWriter):
+        def replace_annotations(self, **kwargs):
+            return WorkspaceDatasetWriteResult(ok=False, error="nope")
+
+    writes: list[int] = []
+    view = WorkspaceDatasetView(provider=_RecordingProvider(), writer=_RecordingWriter())
+    view.writeCompleted.connect(lambda: writes.append(1))
+    view.select_media(7)
+
+    view.replace_annotations(annotations=[{"id": 1}], reason="ok")
+    assert writes == [1]
+
+    failing = WorkspaceDatasetView(provider=_RecordingProvider(), writer=_FailingWriter())
+    failing.writeCompleted.connect(lambda: writes.append(1))
+    failing.select_media(7)
+    failing.replace_annotations(annotations=[{"id": 1}], reason="bad")
+    assert writes == [1]

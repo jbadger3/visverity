@@ -12,11 +12,28 @@
   </property>
   <layout class="QVBoxLayout" name="verticalLayout">
    <item>
-    <widget class="QLineEdit" name="messageLineEdit">
-     <property name="placeholderText">
-      <string>Message</string>
-     </property>
-    </widget>
+    <layout class="QHBoxLayout" name="messageRowLayout">
+     <item>
+      <widget class="QLineEdit" name="messageLineEdit">
+       <property name="placeholderText">
+        <string>Message</string>
+       </property>
+      </widget>
+     </item>
+     <item>
+      <widget class="QToolButton" name="refreshToolButton">
+       <property name="toolTip">
+        <string>Refresh status</string>
+       </property>
+       <property name="text">
+        <string>Refresh</string>
+       </property>
+       <property name="autoRaise">
+        <bool>true</bool>
+       </property>
+      </widget>
+     </item>
+    </layout>
    </item>
    <item>
     <widget class="QPushButton" name="commitPushButton">

@@ -619,3 +619,17 @@ def test_untracked_files_inside_new_directories_are_listed(tmp_path: Path, monke
     assert set(snapshot.unstaged) == {("sub/x.txt", "U"), ("sub/deeper/y.txt", "U")}
     with pytest.raises(OxenException):
         manager.ensure_clean("testing")
+
+
+def test_add_many_stages_everything_and_refreshes_the_snapshot_once(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setattr("visverity.oxen.oxen_manager.oxen.is_configured", lambda: False)
+    manager = _stage_demo_repo(tmp_path)
+    for name in ("one.txt", "two.txt", "three.txt"):
+        (tmp_path / name).write_text("x")
+    snapshots: list = []
+    manager.oxenSnapshotChanged.connect(snapshots.append)
+
+    manager.add_many([tmp_path / "one.txt", tmp_path / "two.txt", tmp_path / "three.txt"])
+
+    assert len(snapshots) == 1
+    assert {path for path, _letter in snapshots[0].staged} == {"one.txt", "two.txt", "three.txt"}

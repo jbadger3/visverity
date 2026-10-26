@@ -300,11 +300,29 @@ class MainWindowController(QMainWindow):
         )
         self._import_wizard.importCompleted.connect(self._handle_import_payload)
         self._import_wizard.importFailed.connect(self._handle_import_failure)
+        self._wire_working_tree_monitor(services)
         self.ui.mediaDockWidget.oxen_controller.changesDiscarded.connect(self._handle_changes_discarded)
         self.ui.mediaDockWidget.oxen_controller.branchChanged.connect(self._handle_branch_changed)
         self._annotation_workflow_controller = self.create_annotation_workflow_controller(services)
         services.settings_controller.wire_display_settings_bindings(self._app_state)
         self._wire_connections_with_runtime_dependencies()
+
+    def _wire_working_tree_monitor(self, services: AppServices) -> None:
+        monitor = services.working_tree_monitor
+        # Undo, redo and every command push (annotation edits, image deletes) change project files.
+        services.undo_manager.undo_stack.indexChanged.connect(lambda _index: monitor.notify())
+        self._app_state.workspace_dataset_view.writeCompleted.connect(monitor.notify)
+
+        wizard = self._require_import_wizard()
+        # An import writes thousands of files from a worker, so hold the signal and announce once at the end.
+        wizard.importStarted.connect(monitor.hold)
+        wizard.importCompleted.connect(lambda _payload: self._end_import_hold(monitor))
+        wizard.importFailed.connect(lambda _message: self._end_import_hold(monitor))
+
+    @staticmethod
+    def _end_import_hold(monitor: Any) -> None:
+        monitor.release()
+        monitor.notify()
 
     def _wire_application_shutdown(self) -> None:
         app = QApplication.instance()
@@ -592,13 +610,9 @@ class MainWindowController(QMainWindow):
         if project is not None:
             oxen_paths = payload.get("oxen_paths")
             if oxen_paths:
-                for oxen_path in oxen_paths:
-                    oxen_manager.add(Path(oxen_path))
-                oxen_manager.add(project.metadata_dir)
+                oxen_manager.add_many([Path(oxen_path) for oxen_path in oxen_paths] + [project.metadata_dir])
             else:
-                oxen_manager.add(project.media_dir)
-                oxen_manager.add(project.annotations_dir)
-                oxen_manager.add(project.metadata_dir)
+                oxen_manager.add_many([project.media_dir, project.annotations_dir, project.metadata_dir])
 
     def _handle_raw_import_payload(self, payload: dict[str, Any]) -> None:
         project = self._app_state.project.current_project

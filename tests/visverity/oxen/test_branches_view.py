@@ -268,3 +268,62 @@ def test_commit_button_needs_staged_changes_and_a_message() -> None:
     controller._on_snapshot_changed(OxenStatusSnapshot(staged=(("media/a.png", "M"),)))
     controller._set_commit_in_flight(True)
     assert not button.isEnabled()
+
+
+def _monitor_controller(monkeypatch, *, visible: bool, project=object()):
+    from types import SimpleNamespace
+
+    QApplication.instance() or QApplication([])
+    controller = OxenController()
+    controller._app_state = SimpleNamespace(project=SimpleNamespace(current_project=project))
+    refreshes: list[bool] = []
+    controller._refresh_snapshot = lambda: refreshes.append(True)  # type: ignore[method-assign]
+    monkeypatch.setattr(controller, "isVisible", lambda: visible)
+    return controller, refreshes
+
+
+def test_working_tree_change_refreshes_a_visible_tab(monkeypatch) -> None:
+    controller, refreshes = _monitor_controller(monkeypatch, visible=True)
+
+    controller._on_working_tree_changed()
+
+    assert refreshes == [True]
+
+
+def test_working_tree_change_only_marks_a_hidden_tab_stale(monkeypatch) -> None:
+    controller, refreshes = _monitor_controller(monkeypatch, visible=False)
+
+    controller._on_working_tree_changed()
+
+    assert refreshes == []
+    assert controller._stale
+
+
+def test_working_tree_change_waits_for_a_running_commit(monkeypatch) -> None:
+    controller, refreshes = _monitor_controller(monkeypatch, visible=True)
+    controller._commit_in_flight = True
+
+    controller._on_working_tree_changed()
+
+    assert refreshes == []
+    assert controller._stale
+
+
+def test_working_tree_change_without_a_project_does_nothing(monkeypatch) -> None:
+    controller, refreshes = _monitor_controller(monkeypatch, visible=True, project=None)
+
+    controller._on_working_tree_changed()
+
+    assert refreshes == []
+    assert not controller._stale
+
+
+def test_refresh_button_exists_in_the_top_row_next_to_the_message_box() -> None:
+    QApplication.instance() or QApplication([])
+    controller = OxenController()
+    ui = controller.ui
+
+    layout = ui.messageRowLayout
+    assert layout.indexOf(ui.messageLineEdit) == 0
+    assert layout.indexOf(ui.refreshToolButton) == 1
+    assert ui.verticalLayout.indexOf(layout) == 0

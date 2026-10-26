@@ -92,6 +92,7 @@ class DirectorySelectionDialog(QDialog):
 class ImportWizard(QObject):
     importCompleted = Signal(object)
     importFailed = Signal(str)
+    importStarted = Signal()  # a worker is about to write many files
     
     def __init__(
         self,
@@ -142,6 +143,7 @@ class ImportWizard(QObject):
         source_root = Path(source_dir)
 
         worker = RawImportWorker(project.path, source_root)
+        self.importStarted.emit()
         run_import_worker(
             self._window,
             self._runtime_jobs,
@@ -184,6 +186,7 @@ class ImportWizard(QObject):
         images_root = Path(selected_images_root)
 
         worker = CocoImportWorker(project.path, coco_json_path, images_root)
+        self.importStarted.emit()
         run_import_worker(
             self._window,
             self._runtime_jobs,

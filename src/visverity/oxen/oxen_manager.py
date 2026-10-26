@@ -222,6 +222,21 @@ class OxenManager(QObject):
             )
         self._refresh_if_committed()
 
+    def add_many(self, paths: Sequence[Path]) -> None:
+        """Add several paths and refresh the status snapshot once."""
+        if self._repo is None:
+            raise OxenRepoNotSetError()
+        try:
+            for path in paths:
+                self._repo.add(str(path))
+        except Exception as e:
+            raise OxenException(
+                title="Oxen Add Failed",
+                user_message=str(e),
+                technical_details=str(e)
+            )
+        self._refresh_if_committed()
+
     def remove(self, path: Path, staged: bool = False) -> None:
         """Remove a file or directory from the Oxen repository.
         

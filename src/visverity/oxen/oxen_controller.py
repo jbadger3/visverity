@@ -78,6 +78,11 @@ class OxenController(QWidget):
         self._discard_buttons: list[tuple[QToolButton, QStandardItem]] = []
         self._last_snapshot: OxenStatusSnapshot | None = None
         self._commit_in_flight = False
+        self._stale = False
+        refresh_icon = self._themed_icon(":/icons/refresh.svg")
+        if not refresh_icon.isNull():
+            self.ui.refreshToolButton.setIcon(refresh_icon)
+            self.ui.refreshToolButton.setText("")
         self.ui.messageLineEdit.textChanged.connect(self._update_commit_enabled)
         self._update_commit_enabled()
         tree = self.ui.statusTreeView
@@ -154,6 +159,8 @@ class OxenController(QWidget):
         if self._wired:
             return
         self.ui.commitPushButton.clicked.connect(self._on_commit_clicked)
+        self.ui.refreshToolButton.clicked.connect(self._refresh_snapshot)
+        services.working_tree_monitor.workingTreeChanged.connect(self._on_working_tree_changed)
         self.ui.returnToBranchButton.clicked.connect(self._on_return_to_branch_clicked)
         self.ui.abortMergeButton.clicked.connect(self._on_abort_merge_clicked)
         self.ui.newBranchToolButton.clicked.connect(self._on_new_branch_clicked)
@@ -167,11 +174,22 @@ class OxenController(QWidget):
         self._refresh_snapshot()
 
     def _refresh_snapshot(self) -> None:
+        self._stale = False
         # Errors are shown in a dialog because an exception escaping a Qt override is only printed to the console.
         try:
             self._require_services().oxen_manager.refresh_oxen_snapshot()
         except OxenException as exc:
             QMessageBox.warning(self, exc.title, exc.user_message)
+
+    def _on_working_tree_changed(self) -> None:
+        project = self._app_state.project.current_project if self._app_state is not None else None
+        if project is None:
+            return
+        # A hidden tab refreshes in showEvent; a running commit export is about to refresh on its own.
+        if self._commit_in_flight or not self.isVisible():
+            self._stale = True
+            return
+        self._refresh_snapshot()
 
     def _on_active_project_changed(self, project: Project | None) -> None:
         if project is None:

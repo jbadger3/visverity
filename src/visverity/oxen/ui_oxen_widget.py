@@ -27,10 +27,21 @@ class Ui_OxenController(object):
         oxenController.resize(400, 505)
         self.verticalLayout = QVBoxLayout(oxenController)
         self.verticalLayout.setObjectName(u"verticalLayout")
+        self.messageRowLayout = QHBoxLayout()
+        self.messageRowLayout.setObjectName(u"messageRowLayout")
         self.messageLineEdit = QLineEdit(oxenController)
         self.messageLineEdit.setObjectName(u"messageLineEdit")
 
-        self.verticalLayout.addWidget(self.messageLineEdit)
+        self.messageRowLayout.addWidget(self.messageLineEdit)
+
+        self.refreshToolButton = QToolButton(oxenController)
+        self.refreshToolButton.setObjectName(u"refreshToolButton")
+        self.refreshToolButton.setAutoRaise(True)
+
+        self.messageRowLayout.addWidget(self.refreshToolButton)
+
+
+        self.verticalLayout.addLayout(self.messageRowLayout)
 
         self.commitPushButton = QPushButton(oxenController)
         self.commitPushButton.setObjectName(u"commitPushButton")
@@ -180,6 +191,10 @@ class Ui_OxenController(object):
 
     def retranslateUi(self, oxenController):
         self.messageLineEdit.setPlaceholderText(QCoreApplication.translate("OxenController", u"Message", None))
+#if QT_CONFIG(tooltip)
+        self.refreshToolButton.setToolTip(QCoreApplication.translate("OxenController", u"Refresh status", None))
+#endif // QT_CONFIG(tooltip)
+        self.refreshToolButton.setText(QCoreApplication.translate("OxenController", u"Refresh", None))
         self.commitPushButton.setText(QCoreApplication.translate("OxenController", u"Commit", None))
         self.detachedLabel.setText(QCoreApplication.translate("OxenController", u"HEAD detached", None))
         self.returnToBranchButton.setText(QCoreApplication.translate("OxenController", u"Return to branch", None))
