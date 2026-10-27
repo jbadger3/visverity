@@ -6,7 +6,7 @@ from typing import Any, cast
 
 from PySide6.QtCore import QByteArray, QSettings, Qt
 from PySide6.QtGui import QAction
-from PySide6.QtWidgets import QCheckBox, QDockWidget, QMainWindow, QSlider
+from PySide6.QtWidgets import QCheckBox, QDockWidget, QMainWindow, QSlider, QWidget
 
 from visverity.state.app_state import AppState
 from visverity.services.settings.settings_keys import SettingKeys, WINDOW_STATE_SCHEMA, TOOL_SIZE_MIN, TOOL_SIZE_MAX
@@ -58,6 +58,35 @@ class SettingsController:
             if dock is None:
                 continue
             self.save_setting(key, bool(dock.isVisible()))
+
+        self._save_oxen_view_settings(find_child)
+
+    def _save_oxen_view_settings(self, find_child: Any) -> None:
+        # Looked up by object name because importing OxenController here would be circular.
+        oxen_view = find_child(QWidget, "oxenController")
+        capture = getattr(oxen_view, "view_settings", None)
+        if not callable(capture):
+            return
+        state = capture()
+        self.save_setting(SettingKeys.oxen_graph_expanded, bool(state["graph_expanded"]))
+        self.save_setting(SettingKeys.oxen_branches_expanded, bool(state["branches_expanded"]))
+        self.save_setting(
+            SettingKeys.oxen_history_column_widths,
+            ",".join(str(int(width)) for width in state["history_column_widths"]),
+        )
+
+    def _restore_oxen_view_settings(self, window: QMainWindow, settings: QSettings) -> None:
+        oxen_view = window.findChild(QWidget, "oxenController")
+        apply = getattr(oxen_view, "apply_view_settings", None)
+        if not callable(apply):
+            return
+        apply(
+            {
+                "graph_expanded": settings.value(SettingKeys.oxen_graph_expanded, False, type=bool),
+                "branches_expanded": settings.value(SettingKeys.oxen_branches_expanded, False, type=bool),
+                "history_column_widths": settings.value(SettingKeys.oxen_history_column_widths, "", type=str),
+            }
+        )
 
     def wire_display_settings_bindings(self, app_state: AppState) -> None:
         if self._display_settings_wired:
@@ -227,3 +256,5 @@ class SettingsController:
             type=str,
         ))
         app_state.sam.sam_prompt = sam_prompt or ""
+
+        self._restore_oxen_view_settings(window, settings)

@@ -225,3 +225,69 @@ def test_wire_display_settings_bindings_is_idempotent(monkeypatch) -> None:
     isolated_state.sam.sam_model = new_model
 
     assert saved.count((settings_module.SettingKeys.sam_model, new_model)) == 1
+
+class _FakeOxenView:
+    def __init__(self) -> None:
+        self.applied: list[dict] = []
+
+    def view_settings(self) -> dict:
+        return {"graph_expanded": True, "branches_expanded": False, "history_column_widths": [300, 90, 80, 60]}
+
+    def apply_view_settings(self, settings: dict) -> None:
+        self.applied.append(dict(settings))
+
+
+def test_save_window_settings_persists_oxen_view_state(monkeypatch) -> None:
+    saved: list[tuple[str, object]] = []
+    monkeypatch.setattr(SettingsController, "save_setting", lambda self, key, value: saved.append((key, value)))
+    oxen_view = _FakeOxenView()
+
+    class _FakeWindow:
+        def width(self) -> int:
+            return 1
+
+        def height(self) -> int:
+            return 1
+
+        def saveState(self, _version: int = 0) -> bytes:
+            return b""
+
+        def findChild(self, _child_type, object_name: str):
+            return oxen_view if object_name == "oxenController" else None
+
+    SettingsController().save_window_settings(_FakeWindow())
+
+    assert ("oxen/graph_expanded", True) in saved
+    assert ("oxen/branches_expanded", False) in saved
+    assert ("oxen/history_column_widths", "300,90,80,60") in saved
+
+
+def test_restore_oxen_view_settings_passes_saved_values_to_the_view() -> None:
+    oxen_view = _FakeOxenView()
+
+    class _FakeWindow:
+        def findChild(self, _child_type, object_name: str):
+            return oxen_view if object_name == "oxenController" else None
+
+    class _FakeSettings:
+        def value(self, key: str, default: object = None, type: object = None):
+            del type
+            return {
+                "oxen/graph_expanded": True,
+                "oxen/branches_expanded": False,
+                "oxen/history_column_widths": "300,90,80,60",
+            }.get(key, default)
+
+    SettingsController()._restore_oxen_view_settings(_FakeWindow(), _FakeSettings())
+
+    assert oxen_view.applied == [
+        {"graph_expanded": True, "branches_expanded": False, "history_column_widths": "300,90,80,60"}
+    ]
+
+
+def test_restore_oxen_view_settings_without_an_oxen_view_does_nothing() -> None:
+    class _FakeWindow:
+        def findChild(self, _child_type, _object_name: str):
+            return None
+
+    SettingsController()._restore_oxen_view_settings(_FakeWindow(), object())  # type: ignore[arg-type]

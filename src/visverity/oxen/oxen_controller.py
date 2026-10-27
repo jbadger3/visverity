@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Any, Callable, Sequence
+from typing import Any, Callable, Mapping, Sequence
 
 from PySide6.QtCore import QEvent, QObject, QPoint, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QBrush, QColor, QCursor, QFont, QIcon, QPalette, QStandardItem, QStandardItemModel
@@ -647,6 +647,37 @@ class OxenController(QWidget):
     def _on_history_section_resized(self, column: int, _old: int, new: int) -> None:
         if column < len(self._history_column_widths):
             self._history_column_widths[column] = new
+
+    def view_settings(self) -> dict[str, Any]:
+        """Layout state worth keeping between sessions."""
+        return {
+            "graph_expanded": self.ui.historyToggleToolButton.isChecked(),
+            "branches_expanded": self.ui.branchesToggleToolButton.isChecked(),
+            "history_column_widths": list(self._history_column_widths),
+        }
+
+    def apply_view_settings(self, settings: Mapping[str, Any]) -> None:
+        self.ui.historyToggleToolButton.setChecked(bool(settings.get("graph_expanded", False)))
+        self.ui.branchesToggleToolButton.setChecked(bool(settings.get("branches_expanded", False)))
+        widths = self._parse_column_widths(settings.get("history_column_widths"))
+        if widths is None:
+            return
+        self._history_column_widths[:] = widths
+        header = self.ui.historyTreeView.header()
+        if self.ui.historyTreeView.model() is not None:
+            for column, width in enumerate(widths):
+                header.resizeSection(column, width)
+
+    def _parse_column_widths(self, value: Any) -> list[int] | None:
+        """Widths from a saved 'a,b,c,d' string or list; None unless all four are positive numbers."""
+        parts = value.split(",") if isinstance(value, str) else list(value or [])
+        try:
+            widths = [int(part) for part in parts]
+        except (TypeError, ValueError):
+            return None
+        if len(widths) != len(self._history_column_widths) or any(width <= 0 for width in widths):
+            return None
+        return widths
 
     def _on_discard_clicked(self, path: str, letter: str) -> None:
         services = self._require_services()

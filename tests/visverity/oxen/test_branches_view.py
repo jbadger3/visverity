@@ -406,3 +406,35 @@ def test_discard_all_with_nothing_to_discard_only_informs(monkeypatch) -> None:
     assert calls["questions"] == []
     assert len(calls["infos"]) == 1
     assert calls["discarded"] == []
+
+
+def test_view_settings_round_trip_sections_and_column_widths() -> None:
+    from PySide6.QtGui import QStandardItemModel
+
+    QApplication.instance() or QApplication([])
+    controller = OxenController()
+    assert controller.view_settings() == {
+        "graph_expanded": False,
+        "branches_expanded": False,
+        "history_column_widths": [260, 100, 100, 70],
+    }
+    controller.ui.historyTreeView.setModel(QStandardItemModel(0, 4, controller))
+
+    controller.apply_view_settings(
+        {"graph_expanded": True, "branches_expanded": True, "history_column_widths": "300,90,80,60"}
+    )
+
+    assert not controller.ui.historyTreeView.isHidden()
+    assert not controller.ui.branchesTreeView.isHidden()
+    assert controller.view_settings()["history_column_widths"] == [300, 90, 80, 60]
+    header = controller.ui.historyTreeView.header()
+    assert [header.sectionSize(column) for column in range(4)] == [300, 90, 80, 60]
+
+
+def test_view_settings_ignore_invalid_column_widths() -> None:
+    QApplication.instance() or QApplication([])
+    controller = OxenController()
+
+    for bad in ("", "1,2,3", "a,b,c,d", "0,1,2,3", "1,2,3,4,5", None):
+        controller.apply_view_settings({"history_column_widths": bad})
+        assert controller.view_settings()["history_column_widths"] == [260, 100, 100, 70]
