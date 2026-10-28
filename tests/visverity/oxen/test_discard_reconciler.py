@@ -14,16 +14,12 @@ from visverity.oxen.oxen_manager import DiscardResult
 from visverity.projects.project import Project
 
 
-class _NoRepoManager:
-    repo = None
-
-
 def _project(tmp_path: Path) -> Project:
     return Project.create(tmp_path / "demo.slproj")
 
 
 def _reconciler(project: Project) -> DiscardReconciler:
-    return DiscardReconciler(project, _NoRepoManager())  # type: ignore[arg-type]
+    return DiscardReconciler(project)
 
 
 def _add_media(project: Project, rel_path: str) -> int:

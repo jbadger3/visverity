@@ -4,7 +4,7 @@ from typing import TYPE_CHECKING, Any
 
 from PySide6.QtCore import QEvent, QObject, QTimer, Qt
 from PySide6.QtGui import QAction, QActionGroup, QKeySequence, QShortcut
-from PySide6.QtWidgets import QApplication, QMainWindow, QMenu, QMessageBox
+from PySide6.QtWidgets import QApplication, QDockWidget, QMainWindow, QMenu, QMessageBox, QToolBar, QWidget
 
 
 from visverity.annotation.annotation_workflow_controller import AnnotationWorkflowController
@@ -13,6 +13,9 @@ from visverity.annotation.shared.annotation_view_controller import AnnotationVie
 from visverity.exporters.export_wizard import run_export_wizard
 from visverity.importers.import_wizard import ImportWizard
 from visverity.projects.project import Project
+from visverity.projects.index_archive_worker import ProjectIndexArchiveWorker
+from visverity.projects.project_index import ProjectIndex
+from visverity.services.runtime_jobs import BaseWorker
 from visverity.state.app_state import AppState
 from visverity.services.undo.undo_commands import DeleteProjectImageCommand
 from visverity.ui.main_window.ui_main_window import Ui_MainWindow
@@ -48,6 +51,10 @@ class MainWindowController(QMainWindow):
         self._import_wizard: ImportWizard | None = None
         self._annotation_workflow_controller: AnnotationWorkflowController | None = None
         self._annotation_view_key_filter: AnnotationViewKeyFilter | None = None
+        self._project_operation_active = False
+        self._operation_generation = 0
+        self._locked_widgets: list[tuple[QWidget, bool]] = []
+        self._locked_actions: list[tuple[QAction, bool]] = []
         
         self._annotation_view_controller = AnnotationViewController(self.ui.annotationView)
         self.ui.mediaDockWidget.media_list_view.deleteSelectedImage.connect(self.on_deleteSelectedImage)
@@ -84,6 +91,10 @@ class MainWindowController(QMainWindow):
     @property
     def is_wired(self) -> bool:
         return self._wired
+
+    @property
+    def project_operation_active(self) -> bool:
+        return self._project_operation_active
     
 
 
@@ -110,7 +121,7 @@ class MainWindowController(QMainWindow):
         )
         app = QApplication.instance()
         if app is not None:
-            self.ui.actionQuit.triggered.connect(app.quit)
+            self.ui.actionQuit.triggered.connect(self.close)
         #Edit menu
         undo_action = self.ui.actionUndo
         redo_action = self.ui.actionRedo
@@ -303,6 +314,8 @@ class MainWindowController(QMainWindow):
         self._wire_working_tree_monitor(services)
         self.ui.mediaDockWidget.oxen_controller.changesDiscarded.connect(self._handle_changes_discarded)
         self.ui.mediaDockWidget.oxen_controller.branchChanged.connect(self._handle_branch_changed)
+        self.ui.mediaDockWidget.oxen_controller.checkoutRequested.connect(self._start_checkout)
+        self.ui.mediaDockWidget.oxen_controller.commitRequested.connect(self._start_commit)
         self._annotation_workflow_controller = self.create_annotation_workflow_controller(services)
         services.settings_controller.wire_display_settings_bindings(self._app_state)
         self._wire_connections_with_runtime_dependencies()
@@ -327,7 +340,25 @@ class MainWindowController(QMainWindow):
     def _wire_application_shutdown(self) -> None:
         app = QApplication.instance()
         services = self._require_services()
-        state = {"saved": False}
+        state = {"saved": False, "closing": False, "ready": False}
+
+        def finish_close():
+            state["ready"] = True
+            drain.stop()
+            self.close()
+
+        def drain_shutdown():
+            if services.runtime_jobs.active_jobs() or services.oxen_manager.busy:
+                return
+            if not services.oxen_manager.worker_running:
+                finish_close()
+            else:
+                services.oxen_manager.stop_worker()
+
+        drain = QTimer(self)
+        drain.setInterval(25)
+        drain.timeout.connect(drain_shutdown)
+        services.oxen_manager.workerStopped.connect(lambda: drain_shutdown() if state["closing"] else None)
 
         def _save_ui_settings() -> None:
             if state["saved"]:
@@ -349,8 +380,20 @@ class MainWindowController(QMainWindow):
 
         class _WindowClosePersistenceFilter(QObject):
             def eventFilter(self, watched: QObject, event: QEvent) -> bool:
+                if watched is app and event.type() == QEvent.Type.Quit and not state["ready"]:
+                    QTimer.singleShot(0, self_window.close)
+                    return True
                 if watched is self_window and event.type() == QEvent.Type.Close:
                     _save_ui_settings()
+                    if not state["ready"]:
+                        event.ignore()
+                        if not state["closing"]:
+                            state["closing"] = True
+                            self_window.ui.mediaDockWidget.oxen_controller.prepare_shutdown()
+                            self_window.setEnabled(False)
+                            services.runtime_jobs.cancel_all()
+                            drain.start()
+                        return True
                 return False
 
         self_window = self
@@ -367,6 +410,7 @@ class MainWindowController(QMainWindow):
             pass
         
         if app is not None:
+            app.installEventFilter(close_filter)
             app.aboutToQuit.connect(_save_ui_settings)
             app.aboutToQuit.connect(services.annotation_sync.shutdown_annotation_cache_jobs)
             app.aboutToQuit.connect(services.shutdown_runtime_jobs)
@@ -517,6 +561,251 @@ class MainWindowController(QMainWindow):
             self._handle_selected_image_path_changed(selected_image_path)
 
     def _handle_branch_changed(self) -> None:
+        self._start_checkout(None)
+
+    def _set_project_operation_active(self, active: bool) -> None:
+        if self._project_operation_active == active:
+            return
+        self._project_operation_active = active
+        services = self._require_services()
+        self._app_state.workspace_dataset_view.set_suspended(active)
+        if active:
+            services.working_tree_monitor.hold()
+            self._locked_actions = [(action, action.isEnabled()) for action in self.findChildren(QAction)]
+            for action, enabled in self._locked_actions:
+                action.setEnabled(False)
+            widgets = [self.centralWidget(), self.menuBar(), *self.findChildren(QDockWidget), *self.findChildren(QToolBar)]
+            self._locked_widgets = [(widget, widget.isEnabled()) for widget in widgets if widget is not None]
+            for widget, enabled in self._locked_widgets:
+                widget.setEnabled(False)
+        else:
+            for action, enabled in self._locked_actions:
+                action.setEnabled(enabled)
+            self._locked_actions = []
+            for widget, enabled in self._locked_widgets:
+                widget.setEnabled(enabled)
+            self._locked_widgets = []
+            services.working_tree_monitor.release()
+        self.ui.mediaDockWidget.oxen_controller.set_project_operation_active(active)
+
+    def _start_commit(self, message: str) -> None:
+        message = message.strip()
+        if self._project_operation_active or not message:
+            return
+        services = self._require_services()
+        if not services.oxen_manager.repository_ready:
+            QMessageBox.warning(self, "Repository Unavailable", "Reopen the project before committing. Inspect history before retrying an interrupted commit.")
+            return
+        project = self._app_state.project.current_project
+        if project is None:
+            return
+        if services.runtime_jobs.active_jobs():
+            QMessageBox.information(self, "Commit", "Wait for the current background tasks to finish before committing.")
+            return
+        self.annotation_view_controller.flush_brush_session()
+        services.ui_state.image_update_generation += 1
+        self._operation_generation += 1
+        generation = self._operation_generation
+        self.ui.mediaDockWidget.oxen_controller._set_commit_in_flight(True)
+        self._set_project_operation_active(True)
+        state = {"phase": "preflight", "staging_started": False, "commit_started": False, "terminal": False}
+        try:
+            operation = services.runtime_jobs.begin_operation(
+                window=self, category="oxen_commit", title="Commit",
+                on_finished=lambda payload: self._commit_finished(project, generation, payload),
+                on_failed=lambda error: self._commit_failed(project, generation, state, error),
+            )
+        except Exception as exc:
+            self._commit_failed(project, generation, state, str(exc))
+            return
+
+        def fail(error):
+            if not state["terminal"]:
+                state["terminal"] = True
+                operation.failed.emit(error)
+
+        def complete(refresh_error=""):
+            if not state["terminal"]:
+                state["terminal"] = True
+                operation.finished.emit({"message": message, "refresh_error": refresh_error})
+
+        def refreshed(payload):
+            services.oxen_manager.oxenSnapshotChanged.emit(payload["snapshot"])
+            complete()
+
+        def committed(payload):
+            state["phase"] = "refresh"
+            operation.progress.emit(0, 0, "Refreshing repository...")
+            services.oxen_manager.request(
+                "refresh", {"include_history": True}, on_finished=refreshed, on_failed=complete,
+            )
+
+        def staged(payload):
+            state["phase"] = "commit"
+            state["commit_started"] = True
+            operation.progress.emit(0, 0, "Committing staged changes...")
+            services.oxen_manager.request(
+                "commit", {"message": message}, on_finished=committed, on_failed=fail,
+                on_output=lambda text: operation.output.emit("stderr", text),
+            )
+
+        def exported(payload):
+            state["phase"] = "staging"
+            state["staging_started"] = True
+            operation.progress.emit(0, 0, "Staging project metadata...")
+            services.oxen_manager.request(
+                "add", {"path": str(project.metadata_dir)}, on_finished=staged, on_failed=fail,
+                on_output=lambda text: operation.output.emit("stderr", text),
+            )
+
+        def checked(payload):
+            state["phase"] = "export"
+            operation.progress.emit(0, 0, "Exporting project index...")
+            operation.run_local(ProjectIndexArchiveWorker(project), on_finished=exported, on_failed=fail)
+
+        operation.progress.emit(0, 0, "Checking repository...")
+        services.oxen_manager.request("ensure_no_merge", {"action": "committing"}, on_finished=checked, on_failed=fail)
+
+    def _commit_finished(self, project: Project, generation: int, payload: dict[str, Any]) -> None:
+        if generation != self._operation_generation:
+            return
+        controller = self.ui.mediaDockWidget.oxen_controller
+        if self._app_state.project.current_project is project:
+            controller.ui.messageLineEdit.clear()
+        controller._set_commit_in_flight(False)
+        self._set_project_operation_active(False)
+        if self._app_state.project.current_project is not project:
+            return
+        message = str(payload.get("message", ""))
+        self.statusBar().showMessage(f"Committed: {message}", 7000)
+        if payload.get("refresh_error"):
+            QMessageBox.warning(self, "Commit Completed", f"The commit succeeded, but the repository view could not be refreshed. Do not repeat the commit; refresh the view instead.\n\n{payload['refresh_error']}")
+
+    def _commit_failed(self, project: Project, generation: int, state: dict, message: str) -> None:
+        if generation != self._operation_generation:
+            return
+        self.ui.mediaDockWidget.oxen_controller._set_commit_in_flight(False)
+        self._set_project_operation_active(False)
+        if self._app_state.project.current_project is not project:
+            return
+        if state["commit_started"]:
+            prefix = "The commit did not report success. Verify repository history before retrying; exported metadata and staged changes were retained."
+        elif state["staging_started"]:
+            prefix = "Commit not performed. Staging metadata failed; some files may already be staged."
+        elif state["phase"] == "export":
+            prefix = "Commit not performed. Project index export failed."
+        else:
+            prefix = "Commit not performed. Repository checks failed."
+        QMessageBox.warning(self, "Commit Failed", f"{prefix}\n\n{message}")
+
+    def _start_checkout(self, target: str | None, detached: bool = False) -> None:
+        if self._project_operation_active:
+            return
+        services = self._require_services()
+        if not services.oxen_manager.repository_ready:
+            QMessageBox.warning(self, "Repository Unavailable", "Reopen the project before switching revisions.")
+            return
+        project = self._app_state.project.current_project
+        if project is None:
+            return
+        if services.runtime_jobs.active_jobs():
+            QMessageBox.information(self, "Switch Revision", "Wait for the current background tasks to finish before switching revisions.")
+            return
+        self.annotation_view_controller.flush_brush_session()
+        services.ui_state.image_update_generation += 1
+        self._operation_generation += 1
+        self._set_project_operation_active(True)
+        self._submit_checkout(project, target, detached, self._operation_generation)
+
+    def _submit_checkout(self, project: Project, target: str | None, detached: bool, generation: int) -> None:
+        services = self._require_services()
+        state = {"requires_recovery": target is None, "checkout_completed": target is None, "terminal": False}
+        try:
+            operation = services.runtime_jobs.begin_operation(
+                window=self, category="oxen_checkout", title="Switch Revision",
+                on_finished=lambda payload: self._checkout_finished(project, generation),
+                on_failed=lambda message: self._checkout_failed(project, generation, state, message),
+            )
+        except Exception as exc:
+            self._checkout_failed(project, generation, state, str(exc))
+            return
+
+        def fail(message):
+            if not state["terminal"]:
+                state["terminal"] = True
+                operation.failed.emit(message)
+
+        def complete(payload):
+            if not state["terminal"]:
+                state["terminal"] = True
+                operation.finished.emit(payload)
+
+        def rebuild(payload):
+            state["checkout_completed"] = True
+            operation.progress.emit(0, 0, "Rebuilding project index...")
+
+            def rehydrate(progress):
+                index = ProjectIndex(project.path / "project_index.sqlite")
+                index.rehydrate(project.metadata_dir, progress=progress)
+                return {}
+
+            operation.run_local(BaseWorker(cancelable=False, task=rehydrate), on_finished=complete, on_failed=fail)
+
+        def checked(payload):
+            state["requires_recovery"] = True
+            operation.progress.emit(0, 0, "Switching revision...")
+            action = "checkout_commit" if detached else "checkout_branch"
+            data = {"commit_id": target} if detached else {"name": target}
+            services.oxen_manager.request(
+                action, data, on_finished=rebuild, on_failed=fail,
+                on_output=lambda text: operation.output.emit("stderr", text),
+            )
+
+        if target is None:
+            rebuild({})
+        else:
+            operation.progress.emit(0, 0, "Checking working tree...")
+            services.oxen_manager.request("ensure_clean", {"action": "switching revisions"}, on_finished=checked, on_failed=fail)
+
+    def _checkout_finished(self, project: Project, generation: int) -> None:
+        if generation != self._operation_generation:
+            return
+        self._set_project_operation_active(False)
+        if self._app_state.project.current_project is not project:
+            return
+        try:
+            self._reload_after_branch_change()
+            self.statusBar().showMessage("Revision switched and project index rebuilt.", 7000)
+        except Exception as exc:
+            self._set_project_operation_active(True)
+            self._show_checkout_recovery(project, generation, f"The revision changed, but the views could not be reloaded:\n{exc}")
+
+    def _checkout_failed(self, project: Project, generation: int, state: dict, message: str) -> None:
+        if generation != self._operation_generation:
+            return
+        if self._app_state.project.current_project is not project:
+            self._set_project_operation_active(False)
+            return
+        if not state["requires_recovery"]:
+            self._set_project_operation_active(False)
+            QMessageBox.warning(self, "Revision Switch Failed", message)
+            return
+        prefix = "The revision switched, but its project index could not be rebuilt." if state["checkout_completed"] else "Checkout did not complete. The working tree may have changed."
+        self._show_checkout_recovery(project, generation, f"{prefix}\n\n{message}")
+
+    def _show_checkout_recovery(self, project: Project, generation: int, message: str) -> None:
+        dialog = QMessageBox(QMessageBox.Icon.Warning, "Project Recovery Required", message, parent=self)
+        retry = dialog.addButton("Retry Rebuild", QMessageBox.ButtonRole.AcceptRole)
+        close = dialog.addButton("Close Project", QMessageBox.ButtonRole.DestructiveRole)
+        dialog.setEscapeButton(close)
+        dialog.exec()
+        if dialog.clickedButton() is retry:
+            self._submit_checkout(project, None, False, generation)
+        else:
+            self._set_project_operation_active(False)
+            self._require_services().project_controller.close_active_project()
+
+    def _reload_after_branch_change(self) -> None:
         services = self._require_services()
         services.undo_manager.clear()
         services.annotation_sync.annotation_cache.clear()
@@ -525,11 +814,8 @@ class MainWindowController(QMainWindow):
             return
         selection = self._app_state.selection
         previous_image_path = selection.selected_image_path
-        try:
-            # The sqlite index is not versioned, so rebuild it from the checked-out metadata CSVs.
-            project.rehydrate_project_index()
-        except Exception as exc:
-            QMessageBox.warning(self, "Branch Switch", f"Branch switched but the project index could not be rebuilt:\n{exc}")
+        project.load_classes()
+        self.classes_dock_controller.set_classes_in_state(project.classes)
         self.ui.mediaDockWidget.media_view_widget_controller.set_project(project)
         # The path setter emits only on change, so an unchanged selection would keep the old branch's annotations.
         if previous_image_path is not None and selection.selected_image_path == previous_image_path:
@@ -539,6 +825,8 @@ class MainWindowController(QMainWindow):
                 selection.selected_image_path = None
 
     def _handle_selected_image_path_changed(self, image_path: Path | None) -> None:
+        if getattr(self, "_project_operation_active", False):
+            return
         services = self._require_services()
         services.debug_trace(
             f"_update_selected_image requested image_path={image_path!s} "
@@ -598,21 +886,14 @@ class MainWindowController(QMainWindow):
         QMessageBox.critical(self, "Import", message)
 
     def _handle_import_payload(self, payload: dict[str, Any]) -> None:
+        project = self._app_state.project.current_project
+        if project is None or (payload.get("project_path") and Path(payload["project_path"]) != project.path):
+            return
         import_type = payload.get("import_type")
         if import_type == "raw_images":
             self._handle_raw_import_payload(payload)
         elif import_type == "coco":
             self._handle_coco_import_payload(payload)
-        #after import add changes to the oxen repository
-        services = self._require_services()
-        oxen_manager = services.oxen_manager
-        project = self._app_state.project.current_project
-        if project is not None:
-            oxen_paths = payload.get("oxen_paths")
-            if oxen_paths:
-                oxen_manager.add_many([Path(oxen_path) for oxen_path in oxen_paths] + [project.metadata_dir])
-            else:
-                oxen_manager.add_many([project.media_dir, project.annotations_dir, project.metadata_dir])
 
     def _handle_raw_import_payload(self, payload: dict[str, Any]) -> None:
         project = self._app_state.project.current_project

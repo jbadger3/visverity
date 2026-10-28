@@ -189,6 +189,7 @@ class AppServices:
         if runtime_jobs is None:
             raise RuntimeError("Runtime jobs service is not initialized")
         runtime_jobs.cancel_all()
+        runtime_jobs.wait_for_non_cancelable_jobs()
 
     def show_all_annotations(self) -> None:
         self.annotation_sync.set_all_annotations_visibility(True)

@@ -1,6 +1,9 @@
 from __future__ import annotations
 
 from pathlib import Path
+import sqlite3
+
+import pytest
 
 from visverity.projects.project_index import ProjectIndex
 
@@ -152,5 +155,175 @@ def test_archive_and_rehydrate_respect_small_chunk_size(tmp_path: Path) -> None:
         assert target.total_media() == 5
         for index_offset in range(5):
             assert target.find_media_by_rel_path(f"media/item-{index_offset}.png") is not None
+    finally:
+        target.close()
+
+
+def test_rehydrate_defers_indexes_and_triggers_then_restores_them(tmp_path: Path) -> None:
+    source = _index(tmp_path / "source.sqlite")
+    export_dir = tmp_path / "metadata"
+    try:
+        _populate(source)
+        connection = source._get_connection()
+        connection.execute("INSERT INTO tags(name) VALUES ('vehicle')")
+        connection.execute("INSERT INTO media_tags(media_id, tag_id) VALUES (1, 1)")
+        connection.execute("UPDATE media SET updated_at = '2026-01-01' WHERE id = 1")
+        expected_schema = [tuple(row) for row in connection.execute(
+            "SELECT type, name, sql FROM sqlite_master WHERE type IN ('trigger', 'index') ORDER BY type, name"
+        )]
+        source.archive(export_dir)
+    finally:
+        source.close()
+
+    class InspectingIndex(ProjectIndex):
+        def rehydrate_table(self, table_name, import_dir, cursor, chunk_size=100_000):
+            assert cursor.execute("SELECT COUNT(*) FROM sqlite_master WHERE type = 'trigger'").fetchone()[0] == 0
+            assert cursor.execute("SELECT 1 FROM sqlite_master WHERE name = 'idx_media_status'").fetchone() is None
+            assert cursor.execute("SELECT 1 FROM sqlite_master WHERE name = 'idx_active_run'").fetchone() is not None
+            assert cursor.execute("PRAGMA cache_size").fetchone()[0] == -65536
+            super().rehydrate_table(table_name, import_dir, cursor, chunk_size=1)
+
+    target = InspectingIndex(tmp_path / "target.sqlite")
+    target.rehydrate(export_dir)
+    try:
+        connection = target._get_connection()
+        assert [tuple(row) for row in connection.execute(
+            "SELECT type, name, sql FROM sqlite_master WHERE type IN ('trigger', 'index') ORDER BY type, name"
+        )] == expected_schema
+        assert tuple(connection.execute(
+            "SELECT total_media, total_active_media, total_annotations FROM dataset_summary_stats"
+        ).fetchone()) == (2, 2, 3)
+        assert connection.execute("SELECT updated_at FROM media WHERE id = 1").fetchone()[0] == '2026-01-01'
+        assert connection.execute("SELECT has_annotations FROM media WHERE id = 1").fetchone()[0] == 1
+        assert [row[0] for row in connection.execute(
+            "SELECT rowid FROM media_fts WHERE media_fts MATCH 'vehicle'"
+        )] == [1]
+        connection.execute("INSERT INTO tags(name) VALUES ('newtag')")
+        connection.execute("INSERT INTO media_tags(media_id, tag_id) VALUES (2, 2)")
+        assert [row[0] for row in connection.execute(
+            "SELECT rowid FROM media_fts WHERE media_fts MATCH 'newtag'"
+        )] == [2]
+        connection.execute("UPDATE media SET object_count = 5, is_deleted = 1 WHERE id = 1")
+        assert tuple(connection.execute(
+            "SELECT total_media, total_active_media, total_annotations FROM dataset_summary_stats"
+        ).fetchone()) == (2, 1, 1)
+        assert connection.execute("SELECT COUNT(*) FROM media_fts WHERE rowid = 1").fetchone()[0] == 0
+        assert connection.execute("PRAGMA integrity_check").fetchone()[0] == 'ok'
+    finally:
+        target.close()
+
+
+def test_rehydrate_removes_incomplete_database_after_invalid_import(tmp_path: Path) -> None:
+    metadata = tmp_path / "metadata"
+    metadata.mkdir()
+    (metadata / "media.csv").write_text("id|rel_path|media_type\n1|media/a.png|invalid\n")
+    path = tmp_path / "target.sqlite"
+    target = ProjectIndex(path)
+
+    with pytest.raises(sqlite3.IntegrityError):
+        target.rehydrate(metadata)
+
+    assert not path.exists()
+    assert target._conn is None
+
+
+def test_rehydrate_rejects_foreign_key_violations(tmp_path: Path) -> None:
+    metadata = tmp_path / "metadata"
+    metadata.mkdir()
+    (metadata / "media_tags.csv").write_text("media_id|tag_id\n1|1\n")
+    path = tmp_path / "target.sqlite"
+    target = ProjectIndex(path)
+
+    with pytest.raises(sqlite3.IntegrityError, match="Foreign key violations"):
+        target.rehydrate(metadata)
+
+    assert not path.exists()
+
+
+def test_rehydrate_streams_legacy_columns_and_header_only_tables(tmp_path: Path) -> None:
+    metadata = tmp_path / "metadata"
+    metadata.mkdir()
+    (metadata / "media.csv").write_text(
+        "id|rel_path|object_count|has_annotations|checksum|width\n"
+        "1|media/a.png|2|0|obsolete|NULL\n"
+        "2|media/b.png|0|1|obsolete|None\n"
+    )
+    (metadata / "classes.csv").write_text("id|name|color|sort_order|jsondata\n")
+    target = ProjectIndex(tmp_path / "target.sqlite")
+    target.rehydrate(metadata)
+    try:
+        rows = target._get_connection().execute(
+            "SELECT id, object_count, has_annotations, width FROM media ORDER BY id"
+        ).fetchall()
+        assert [tuple(row) for row in rows] == [(1, 2, 1, None), (2, 0, 0, None)]
+        assert target.list_classes() == []
+    finally:
+        target.close()
+
+
+def test_failed_rehydrate_preserves_existing_index(tmp_path: Path) -> None:
+    path = tmp_path / "project.sqlite"
+    index = _index(path)
+    index.upsert_media(rel_path="media/original.png")
+    index.close()
+    metadata = tmp_path / "metadata"
+    metadata.mkdir()
+    (metadata / "media.csv").write_text("id|rel_path|media_type\n1|media/a.png|invalid\n")
+
+    with pytest.raises(sqlite3.IntegrityError):
+        index.rehydrate(metadata)
+
+    try:
+        assert index.find_media_by_rel_path("media/original.png") is not None
+        assert list(tmp_path.glob(".project.sqlite-*")) == []
+    finally:
+        index.close()
+
+
+def test_rehydrate_reports_phases_and_imported_rows(tmp_path: Path) -> None:
+    source = _index(tmp_path / "source.sqlite")
+    metadata = tmp_path / "metadata"
+    source.upsert_media(rel_path="media/a.png")
+    source.archive(metadata)
+    source.close()
+    messages = []
+    target = ProjectIndex(tmp_path / "target.sqlite")
+    target.rehydrate(metadata, progress=lambda value, total, message: messages.append((total, message)))
+
+    assert (0, "Importing media: 1 rows") in messages
+    assert (0, "Building search index...") in messages
+    assert (0, "Verifying project index...") in messages
+    assert messages[-1] == (0, "Publishing rebuilt project index...")
+
+
+def test_rehydrate_refuses_publication_while_old_wal_reader_is_open(tmp_path: Path) -> None:
+    source = _index(tmp_path / "source.sqlite")
+    source.upsert_media(rel_path="media/a.png")
+    metadata = tmp_path / "metadata"
+    source.archive(metadata)
+    source.close()
+    path = tmp_path / "target.sqlite"
+    target = ProjectIndex(path)
+    target.rehydrate(metadata)
+    reader = ProjectIndex(path)
+    assert reader.total_media() == 1
+    try:
+        with pytest.raises(sqlite3.OperationalError, match="readers"):
+            target.rehydrate(metadata)
+        assert reader.total_media() == 1
+    finally:
+        reader.close()
+    target.rehydrate(metadata)
+    assert target.total_media() == 1
+    target.close()
+
+
+def test_missing_metadata_does_not_replace_existing_index(tmp_path: Path) -> None:
+    target = _index(tmp_path / "target.sqlite")
+    target.upsert_media(rel_path="media/a.png")
+    try:
+        with pytest.raises(FileNotFoundError, match="metadata directory"):
+            target.rehydrate(tmp_path / "missing")
+        assert target.total_media() == 1
     finally:
         target.close()

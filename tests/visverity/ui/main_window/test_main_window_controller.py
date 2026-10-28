@@ -51,7 +51,7 @@ class _FakeRuntimeServices:
         def _hide_all_annotations(*_args, **_kwargs) -> None:
             self.hide_all_calls += 1
 
-        self.runtime_jobs = object()
+        self.runtime_jobs = SimpleNamespace(active_jobs=lambda: [], cancel_all=lambda: None)
         self.workspace_dataset_view = object()
         self.annotation_sync = SimpleNamespace(
             state=SimpleNamespace(last_tool_mode=None),
@@ -73,6 +73,8 @@ class _FakeRuntimeServices:
         )
         self.oxen_manager = SimpleNamespace(
             oxenSnapshotChanged=_FakeSignal(),
+            workerStopped=_FakeSignal(), worker_running=False, busy=False, repository_ready=False,
+            last_refresh={}, stop_worker=lambda: None,
             refresh_oxen_snapshot=lambda: None,
             add=lambda *_args, **_kwargs: None,
             commit=lambda *_args, **_kwargs: None,

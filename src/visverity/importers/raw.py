@@ -108,7 +108,7 @@ class RawImportWorker(ImportWorkerBase):
             finally:
                 index.close()
 
-            self.finished.emit(
+            self._complete_import(project,
                 _raw_import_result_payload(
                     canceled=canceled,
                     imported_count=imported_count,

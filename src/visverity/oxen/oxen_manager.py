@@ -1,204 +1,394 @@
-from pathlib import Path
-import re
-import shutil, getpass
+"""Oxen operations and manager-owned asynchronous worker communication.
 
-from dataclasses import dataclass
-from typing import Sequence
-from datetime import datetime, timedelta, timezone
+submit_request() is the process API: it returns an ID immediately and reports
+typed result/error objects through requestFinished/requestFailed. Repository
+execution is exclusively owned by the child process. Local user
+configuration remains synchronous.
+"""
+
+from collections import deque
+import codecs
+import json
+from pathlib import Path
+import getpass
+import sys
+
+from dataclasses import replace
+from typing import Callable, Sequence
 
 import oxen
-from oxen import Repo
 from oxen.user import config_user, current_user
-from PySide6.QtCore import QObject, Signal, Slot
+from PySide6.QtCore import QObject, QProcess, QThread, QTimer, Signal
 
-from visverity.oxen.oxen_exceptions import OxenException, OxenInitializationError, OxenRepoNotSetError, OxenNoUserConfiguredError
-
-@dataclass(frozen=True)
-class OxenUser:
-    user_id: str
-    name: str
-    email: str
-
-
-@dataclass(frozen=True)
-class DiscardResult:
-    rel_path: str  # repo-relative, forward slashes
-    letter: str  # A, D, M or U, the change that was discarded
-
-
-@dataclass(frozen=True)
-class CommitRecord:
-    id: str
-    parent_ids: tuple[str, ...]
-    message: str
-    author: str
-    email: str
-    timestamp: datetime | None
-
-    @property
-    def short_id(self) -> str:
-        return self.id[:7]
-
-    @property
-    def is_merge(self) -> bool:
-        return len(self.parent_ids) > 1
-
-
-@dataclass(frozen=True)
-class BranchRecord:
-    name: str
-    commit_id: str
-    is_current: bool
-
-
-@dataclass(frozen=True)
-class HistoryView:
-    commits: tuple[CommitRecord, ...]  # newest first; while detached this may include commits newer than HEAD
-    head_id: str | None
-    is_detached: bool
-
-
-_TIMESTAMP_PATTERN = re.compile(
-    r"^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2}):(\d{2})(?:\.(\d+))? ([+-])(\d{2}):(\d{2})(?::(\d{2}))?$"
+from visverity.oxen.oxen_exceptions import OxenException, OxenNoUserConfiguredError
+from visverity.oxen.oxen_types import (
+    PROTECTED_BRANCH as PROTECTED_BRANCH,
+    BranchRecord as BranchRecord,
+    CommitRecord as CommitRecord,
+    DiscardResult as DiscardResult,
+    HistoryView as HistoryView,
+    OxenStatusSnapshot as OxenStatusSnapshot,
+    OxenUser as OxenUser,
+    is_commit_id_branch_name as is_commit_id_branch_name,
+    parse_oxen_timestamp as parse_oxen_timestamp,
+    commit_from_dict,
+    history_from_dict,
+    snapshot_from_dict,
 )
-# Oxen checks out a commit id by creating a branch named after it.
-# Oxen ids are 128-bit hex without zero padding, so they can be shorter than 32 characters.
-_COMMIT_ID_NAME = re.compile(r"^[0-9a-f]{24,32}$")
-PROTECTED_BRANCH = "main"
 
 
-def parse_oxen_timestamp(value: str) -> datetime | None:
-    """Parse Oxen's '2026-10-22 19:09:14.228 +00:00:00' style timestamps; None when unrecognized."""
-    match = _TIMESTAMP_PATTERN.match(str(value).strip())
-    if match is None:
-        return None
-    year, month, day, hour, minute, second, fraction, sign, off_h, off_m, off_s = match.groups()
-    offset = timedelta(hours=int(off_h), minutes=int(off_m), seconds=int(off_s or 0))
-    if sign == "-":
-        offset = -offset
-    microsecond = int((fraction or "0")[:6].ljust(6, "0"))
-    return datetime(
-        int(year), int(month), int(day), int(hour), int(minute), int(second), microsecond,
-        tzinfo=timezone(offset),
-    )
-
-
-def is_commit_id_branch_name(name: str) -> bool:
-    return _COMMIT_ID_NAME.match(name) is not None
-
-
-def _merge_paths(*groups) -> tuple[str, ...]:
-    """Union of path lists in first-seen order; status reports staged and unstaged changes separately."""
-    return tuple(dict.fromkeys(str(path) for group in groups for path in group))
-
-
-@dataclass(frozen=True)
-class OxenStatusSnapshot:
-    branch_name: str = "main"
-    commit_id: str = ""
-    branches: tuple[tuple[str, str], ...] = ()
-    current_user: OxenUser | None = None
-    added: tuple[str, ...] = ()
-    removed: tuple[str, ...] = ()
-    modified: tuple[str, ...] = ()
-    untracked: tuple[str, ...] = ()
-    is_repo_clean: bool = True
-    merge_in_progress: bool = False
-    # (path, letter) pairs: staged letters are A/M/D, unstaged letters are M/D/U.
-    staged: tuple[tuple[str, str], ...] = ()
-    unstaged: tuple[tuple[str, str], ...] = ()
-
-
-@dataclass(frozen=True)
-class _StatusParts:
-    staged_added: tuple[str, ...]
-    staged_modified: tuple[str, ...]
-    staged_removed: tuple[str, ...]
-    unstaged_modified: tuple[str, ...]
-    unstaged_removed: tuple[str, ...]
-    untracked: tuple[str, ...]
-
-    def pending(self) -> tuple[tuple[str, ...], tuple[str, ...], tuple[str, ...], tuple[str, ...]]:
-        """(added, removed, modified, untracked) with staged and unstaged changes combined."""
-        return (
-            self.staged_added,
-            _merge_paths(self.staged_removed, self.unstaged_removed),
-            _merge_paths(self.staged_modified, self.unstaged_modified),
-            self.untracked,
-        )
-
-    def staged(self) -> tuple[tuple[str, str], ...]:
-        return (
-            *((path, "A") for path in self.staged_added),
-            *((path, "M") for path in self.staged_modified),
-            *((path, "D") for path in self.staged_removed),
-        )
-
-    def unstaged(self) -> tuple[tuple[str, str], ...]:
-        return (
-            *((path, "M") for path in self.unstaged_modified),
-            *((path, "D") for path in self.unstaged_removed),
-            *((path, "U") for path in self.untracked),
-        )
+def _reject_json_constant(value: str) -> None:
+    raise ValueError(f"Invalid JSON constant: {value}")
 
 
 class OxenManager(QObject):
-    oxenSnapshotChanged = Signal(object) # OxenStatusSnapshot
-    def __init__(self):
+    """Own repository operations and publish snapshots to application consumers."""
+
+    oxenSnapshotChanged = Signal(object)
+    requestFinished = Signal(int, str, object)
+    requestFailed = Signal(int, str, object)
+    outputReceived = Signal(str)
+    workerReady = Signal()
+    workerStopped = Signal()
+    workerFailed = Signal(object)
+    busyChanged = Signal(bool)
+
+    def __init__(self, *, worker_command: tuple[str, Sequence[str]] | None = None):
         super().__init__()
-        self._repo = None
-        # Oxen's log only reaches back from HEAD, so the history seen before detaching is kept to show what lies ahead.
-        self._detached_context: tuple[CommitRecord, ...] | None = None
-        self._detached_origin: str | None = None
+        self._active_repo_path: Path | None = None
+        self._repository_ready = False
+        self.last_refresh: dict = {}
+        self._worker_command = worker_command
+        self._process: QProcess | None = None
+        self._process_ended = True
+        self._worker_ready = False
+        self._stopping = False
+        self._faulted = False
+        self._stdout_buffer = bytearray()
+        self._stderr_decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
+        self._request_queue: deque[tuple[int, str, dict]] = deque()
+        self._active_request: tuple[int, str, dict] | None = None
+        self._next_request_id = 0
+        self._busy = False
+        self._request_callbacks: dict[int, tuple[Callable[[dict], None], Callable[[str], None], Callable[[str], None] | None]] = {}
+        self.requestFinished.connect(self._request_succeeded)
+        self.requestFailed.connect(self._request_failed)
+        self.outputReceived.connect(self._request_output)
+        self._startup_timer = QTimer(self)
+        self._startup_timer.setSingleShot(True)
+        self._startup_timer.setInterval(15000)
+        self._startup_timer.timeout.connect(lambda: self._fail_worker("Worker startup timed out.", "worker_startup_failed"))
 
     @property
-    def repo(self) -> Repo | None:
-        return self._repo
+    def active_repo_path(self) -> Path | None:
+        """Last successfully selected repository, retained if the worker fails."""
+        return self._active_repo_path
 
-    def init(self, path: Path) -> None:
-        """Initialize the Oxen repository."""
-        self._repo = None  # Oxen holds a database lock until the old handle is freed.
+    @property
+    def worker_ready(self) -> bool:
+        return self._worker_ready
+
+    @property
+    def worker_running(self) -> bool:
+        return not self._process_ended
+
+
+    @property
+    def busy(self) -> bool:
+        return self._busy
+
+    def _check_owner_thread(self) -> None:
+        if QThread.currentThread() != self.thread():
+            raise RuntimeError("Oxen process communication must run on the manager's Qt thread.")
+
+
+    def start_worker(self) -> None:
+        """Start the child without blocking; workerReady follows its ready frame."""
+        self._check_owner_thread()
+        if self._process is not None and not self._process_ended:
+            if self._stopping or self._faulted:
+                raise RuntimeError("Wait for the previous worker to exit before starting another.")
+            return
+        if self._process is not None:
+            self._process.deleteLater()
+        process = QProcess(self)
+        self._process = process
+        self._process_ended = False
+        self._repository_ready = False
+        self._worker_ready = False
+        self._faulted = False
+        self._stopping = False
+        self._stdout_buffer.clear()
+        self._stderr_decoder.reset()
+        process.setProcessChannelMode(QProcess.ProcessChannelMode.SeparateChannels)
+        process.readyReadStandardOutput.connect(self._read_worker_stdout)
+        process.readyReadStandardError.connect(self._read_worker_stderr)
+        process.errorOccurred.connect(self._worker_error)
+        process.finished.connect(self._worker_finished)
+        program, arguments = self._worker_command or (
+            sys.executable, ("-u", "-m", "visverity.oxen.oxen_process_worker"),
+        )
+        self._startup_timer.start()
+        process.start(program, list(arguments))
+
+    def submit_request(self, action: str, data: dict | None = None) -> int:
+        """Queue one JSON request; completion is always delivered asynchronously.
+
+        Requests already in flight or queued when the child fails are failed,
+        never replayed. A restarted child has no repository selected: recovery
+        must explicitly reopen active_repo_path before resubmitting safe reads.
+        """
+        self._check_owner_thread()
+        if not isinstance(action, str) or not action:
+            raise ValueError("action must be a nonempty string.")
+        if data is not None and not isinstance(data, dict):
+            raise ValueError("data must be an object.")
+        payload = json.loads(json.dumps({} if data is None else data, allow_nan=False))
+        self.start_worker()
+        self._next_request_id += 1
+        request_id = self._next_request_id
+        self._request_queue.append((request_id, action, payload))
+        self._update_busy()
+        QTimer.singleShot(0, self._dispatch_request)
+        return request_id
+
+    def stop_worker(self) -> None:
+        """Drain accepted requests, then close stdin and observe workerStopped."""
+        self._check_owner_thread()
+        self._stopping = True
+        self._dispatch_request()
+
+    def request(
+        self, action: str, data: dict | None = None, *,
+        on_finished: Callable[[dict], None], on_failed: Callable[[str], None],
+        on_output: Callable[[str], None] | None = None,
+    ) -> int | None:
+        """Submit with per-request callbacks, keeping correlation inside the manager.
+
+        Submission errors use on_failed and return None. Accepted requests return
+        their ID and complete asynchronously. The existing signals still carry
+        every result and structured error for observers and recovery handling.
+        """
+        self._check_owner_thread()
         try:
-            self._repo = Repo(str(path))
-            self._repo.init()
-        except Exception as e:
-            self._repo = None
-            raise OxenInitializationError(str(path), str(e))
+            request_id = self.submit_request(action, data)
+        except Exception as exc:
+            on_failed(str(exc))
+            return None
+        self._request_callbacks[request_id] = (on_finished, on_failed, on_output)
+        return request_id
 
-    def open(self, path: Path) -> None:
-        """Attach to an already-initialized Oxen repository without re-initializing it."""
-        self._repo = None  # Oxen holds a database lock until the old handle is freed.
-        try:
-            self._repo = Repo(str(path))
-        except Exception as e:
-            raise OxenInitializationError(str(path), str(e))
+    def _request_succeeded(self, request_id: int, action: str, payload: dict) -> None:
+        callbacks = self._request_callbacks.pop(request_id, None)
+        if callbacks is not None:
+            on_finished, on_failed, on_output = callbacks
+            try:
+                on_finished(payload)
+            except Exception as exc:
+                on_failed(str(exc))
 
-    def close(self) -> None:
-        """Detach the currently open Oxen repository."""
-        self._repo = None
+    def _request_failed(self, request_id: int, action: str, error: dict) -> None:
+        callbacks = self._request_callbacks.pop(request_id, None)
+        if callbacks is not None:
+            message = error["message"]
+            if error.get("details") and error["details"] != message:
+                message += f"\n{error['details']}"
+            callbacks[1](message)
+
+    def _request_output(self, text: str) -> None:
+        if self._active_request is not None:
+            callbacks = self._request_callbacks.get(self._active_request[0])
+            if callbacks is not None and callbacks[2] is not None:
+                callbacks[2](text)
+
+    def _update_busy(self) -> None:
+        busy = self._active_request is not None or bool(self._request_queue)
+        if busy != self._busy:
+            self._busy = busy
+            self.busyChanged.emit(busy)
+
+    def _dispatch_request(self) -> None:
+        process = self._process
+        if process is None or self._faulted or not self._worker_ready or self._active_request is not None:
+            return
+        if not self._request_queue:
+            if self._stopping:
+                process.closeWriteChannel()
+            return
+        self._active_request = self._request_queue.popleft()
+        request_id, action, data = self._active_request
+        message = json.dumps({"id": request_id, "action": action, "data": data}, ensure_ascii=False, allow_nan=False)
+        if process.write((message + "\n").encode("utf-8")) < 0:
+            self._fail_worker("Could not write to the worker.")
+
+    def _read_worker_stdout(self) -> None:
+        if self.sender() is not None and self.sender() is not self._process:
+            return
+        if self._process is None:
+            return
+        self._read_worker_stderr()
+        self._stdout_buffer.extend(self._process.readAllStandardOutput().data())
+        while b"\n" in self._stdout_buffer and not self._faulted:
+            line, _, remaining = self._stdout_buffer.partition(b"\n")
+            self._stdout_buffer[:] = remaining
+            try:
+                frame = json.loads(line.decode("utf-8"), parse_constant=_reject_json_constant)
+                self._accept_worker_frame(frame)
+            except (ValueError, TypeError, KeyError) as exc:
+                self._fail_worker(f"Invalid worker response: {exc}", "worker_protocol_error")
+
+    def _accept_worker_frame(self, frame: object) -> None:
+        if not isinstance(frame, dict):
+            raise ValueError("Expected an object.")
+        if not self._worker_ready:
+            if frame != {"type": "ready", "protocol_version": 1} or type(frame.get("protocol_version")) is not int:
+                raise ValueError("Expected a version-1 ready message.")
+            self._startup_timer.stop()
+            self._worker_ready = True
+            self.workerReady.emit()
+            QTimer.singleShot(0, self._dispatch_request)
+            return
+        request = self._active_request
+        if request is None or type(frame.get("id")) is not int or frame["id"] != request[0]:
+            raise ValueError("Unexpected response ID.")
+        request_id, action, data = request
+        response_type = frame.get("type")
+        decoded_result: dict = {}
+        if response_type == "result":
+            if set(frame) != {"id", "type", "result"} or not isinstance(frame["result"], dict):
+                raise ValueError("Expected an object result.")
+            decoded_result = self._decode_result(frame["result"])
+            if action in ("open", "init"):
+                if not isinstance(data.get("path"), str):
+                    raise ValueError("Repository selection result has no request path.")
+                self._active_repo_path = Path(data["path"]).resolve()
+                self._repository_ready = True
+                self.last_refresh = {}
+            elif action == "close":
+                self._active_repo_path = None
+                self._repository_ready = False
+                self.last_refresh = {}
+            if action in ("refresh", "read_oxen_snapshot"):
+                self.last_refresh = decoded_result
+        elif response_type == "error":
+            error = frame.get("error")
+            if (
+                set(frame) != {"id", "type", "error"} or not isinstance(error, dict)
+                or set(error) != {"code", "title", "message", "details"}
+                or not all(isinstance(value, str) for value in error.values())
+            ):
+                raise ValueError("Expected a structured error.")
+            if action in ("open", "init") and error["code"] == "repository_initialization_failed":
+                self._repository_ready = False
+                self.last_refresh = {}
+        else:
+            raise ValueError("Unexpected response type.")
+        self._active_request = None
+        if response_type == "result":
+            self.requestFinished.emit(request_id, action, decoded_result)
+        else:
+            self.requestFailed.emit(request_id, action, frame["error"])
+        self._update_busy()
+        QTimer.singleShot(0, self._dispatch_request)
+
+    def _decode_result(self, result: dict) -> dict:
+        decoded = dict(result)
+        if "snapshot" in decoded:
+            snapshot = snapshot_from_dict(decoded["snapshot"])
+            if snapshot.commit_id:
+                try:
+                    snapshot = replace(snapshot, current_user=self.get_current_user())
+                except OxenNoUserConfiguredError:
+                    pass
+            decoded["snapshot"] = snapshot
+        if "history" in decoded:
+            decoded["history"] = history_from_dict(decoded["history"])
+        if "commits" in decoded:
+            decoded["commits"] = tuple(commit_from_dict(commit) for commit in decoded["commits"])
+        if "branches" in decoded:
+            decoded["branches"] = tuple(BranchRecord(**branch) for branch in decoded["branches"])
+        if "item" in decoded:
+            decoded["item"] = DiscardResult(**decoded["item"])
+        if "items" in decoded:
+            decoded["items"] = [DiscardResult(**item) for item in decoded["items"]]
+        if "paths" in decoded:
+            decoded["paths"] = tuple(decoded["paths"])
+        return decoded
+
+    def _read_worker_stderr(self) -> None:
+        if self.sender() is not None and self.sender() is not self._process:
+            return
+        if self._process is not None:
+            text = self._stderr_decoder.decode(self._process.readAllStandardError().data())
+            if text:
+                self.outputReceived.emit(text)
+
+    def _fail_worker(self, message: str, code: str = "worker_failed") -> None:
+        if self._faulted:
+            return
+        self._faulted = True
+        self._repository_ready = False
+        self._worker_ready = False
+        self._startup_timer.stop()
+        active = self._active_request
+        pending = list(self._request_queue)
+        self._active_request = None
+        self._request_queue.clear()
+        if self._process is not None and self._process.state() != QProcess.ProcessState.NotRunning:
+            self._process.kill()
+        self.workerFailed.emit({
+            "code": code, "title": "Oxen Worker Failed", "message": message, "details": "",
+        })
+        for request in ([active] if active is not None else []) + pending:
+            request_id, action, data = request
+            self.requestFailed.emit(request_id, action, {
+                "code": code, "title": "Oxen Worker Failed", "message": message,
+                "details": "Operation outcome is unknown; inspect repository state before retrying." if request is active else "Request was not executed.",
+            })
+        self._update_busy()
+
+    def _worker_error(self, error: QProcess.ProcessError) -> None:
+        if self.sender() is not self._process:
+            return
+        if error == QProcess.ProcessError.FailedToStart:
+            message = self._process.errorString() if self._process is not None else "Worker failed to start."
+            self._fail_worker(message, "worker_startup_failed")
+            self._process_ended = True
+            self.workerStopped.emit()
+
+    def _worker_finished(self, exit_code: int, exit_status: QProcess.ExitStatus) -> None:
+        if self.sender() is not self._process:
+            return
+        self._read_worker_stdout()
+        self._read_worker_stderr()
+        tail = self._stderr_decoder.decode(b"", final=True)
+        if tail:
+            self.outputReceived.emit(tail)
+        if self._stdout_buffer and not self._faulted:
+            self._fail_worker("Worker exited with an incomplete response.", "worker_protocol_error")
+        elif not self._stopping or self._active_request is not None or self._request_queue:
+            self._fail_worker(f"Worker exited with code {exit_code}.")
+        self._startup_timer.stop()
+        self._worker_ready = False
+        self._repository_ready = False
+        self._process_ended = True
+        self.workerStopped.emit()
+
 
     def oxen_configured(self) -> bool:
-        """Checks the status of Oxen configuration. Returns True if both the user and auth are configured."""
+        """Check whether Oxen has user and auth configuration."""
         return oxen.is_configured()
 
     def get_current_user(self) -> OxenUser:
-        """Get the currently configured Oxen user.
-
-            Raises OxenNoUserConfiguredError if no user is configured.
-        """
+        """Return the configured user or raise OxenNoUserConfiguredError."""
         try:
             user = current_user()
             return OxenUser(user_id=getpass.getuser(), name=user.name, email=user.email)
         except Exception:
-            raise OxenNoUserConfiguredError() 
+            raise OxenNoUserConfiguredError()
 
     def set_user_config(self, name: str, email: str) -> None:
-        """Set the user configuration for Oxen.
-        
-        Notes:
-            This will configure the global Oxen user settings, 
-            which by defaults saves the config to $HOME/.config/oxen/user_config.toml 
-        """
+        """Set global Oxen user configuration, shared across repositories."""
         try:
             config_user(name, email)
         except Exception as e:
@@ -208,516 +398,101 @@ class OxenManager(QObject):
                 technical_details=str(e)
             )
 
-    def add(self, path: Path) -> None:
-        """Add a file or directory to the Oxen repository."""
-        if self._repo is None:
-            raise OxenRepoNotSetError()
-        try:
-            self._repo.add(str(path))
-        except Exception as e:
-            raise OxenException(
-                title="Oxen Add Failed",
-                user_message=str(e),
-                technical_details=str(e)
-            )
-        self._refresh_if_committed()
+    @property
+    def repository_ready(self) -> bool:
+        return self._repository_ready
 
-    def add_many(self, paths: Sequence[Path]) -> None:
-        """Add several paths and refresh the status snapshot once."""
-        if self._repo is None:
-            raise OxenRepoNotSetError()
-        try:
-            for path in paths:
-                self._repo.add(str(path))
-        except Exception as e:
-            raise OxenException(
-                title="Oxen Add Failed",
-                user_message=str(e),
-                technical_details=str(e)
-            )
-        self._refresh_if_committed()
+    def _command(self, action, data, callbacks):
+        if callbacks:
+            return self.request(action, data, **callbacks)
+        return self.submit_request(action, data)
 
-    def remove(self, path: Path, staged: bool = False) -> None:
-        """Remove a file or directory from the Oxen repository.
-        
-        Notes:
-        The Repo.rm deletes the underlying file and places and places a reference to the file in
-        the files_added section of the PyStagedData, which is unexpected behavior...so instead
-        we use Path to remove the file/directory...which results in the correct tracking by Oxen.
-        """
-        if self._repo is None:
-            raise OxenRepoNotSetError()
-        try:
-            if staged:
-                self._repo.rm(str(path), staged=staged)
-            elif path.is_dir():
-                shutil.rmtree(path)
-            else:
-                path.unlink(missing_ok=True)
-            
-        except Exception as e:
-            raise OxenException(
-                title="Oxen Remove Failed",
-                user_message=str(e),
-                technical_details=str(e)
-            )
-        self._refresh_if_committed()
+    def init(self, path: Path, **callbacks):
+        return self._command("init", {"path": str(path.resolve())}, callbacks)
 
-    def discard_changes(self, rel_path: str, letter: str) -> DiscardResult:
-        """Discard working-tree (and staged) changes for a repo-relative path.
+    def open(self, path: Path, **callbacks):
+        return self._command("open", {"path": str(path.resolve())}, callbacks)
 
-        Untracked (U) and newly added (A) files have no committed version to restore, so they are deleted.
-        """
-        return self.discard_many([(rel_path, letter)])[0]
+    def close(self, **callbacks):
+        return self._command("close", {}, callbacks)
 
-    def discard_many(self, items: Sequence[tuple[str, str]]) -> list[DiscardResult]:
-        """Discard several (repo-relative path, letter) changes with a single snapshot refresh."""
-        if self._repo is None:
-            raise OxenRepoNotSetError()
-        root = Path(self._repo.path)
-        try:
-            for rel_path, letter in items:
-                if letter == "A":
-                    self._repo.restore(str(root / rel_path), staged=True)
-            deleted = [str(root / rel_path) for rel_path, letter in items if letter in ("A", "U")]
-            if deleted:
-                self._repo.clean(deleted, force=True)
-            for rel_path, letter in items:
-                if letter not in ("A", "U"):
-                    self._repo.restore(str(root / rel_path))
-        except Exception as e:
-            raise OxenException(
-                title="Oxen Discard Changes Failed",
-                user_message=str(e),
-                technical_details=str(e)
-            )
-        self.refresh_oxen_snapshot()
-        return [DiscardResult(rel_path=rel_path.replace("\\", "/"), letter=letter) for rel_path, letter in items]
+    def add(self, path: Path, **callbacks):
+        return self._command("add", {"path": str(path.resolve())}, callbacks)
 
-    def commit(self, message: str) -> None:
-        """Commit changes to the Oxen repository with a message."""
-        if self._repo is None:
-            raise OxenRepoNotSetError()
-        self.ensure_no_merge("committing")
-        try:
-            self._repo.commit(message)
-        except Exception as e:
-            raise OxenException(
-                title="Oxen Commit Failed",
-                user_message=str(e),
-                technical_details=str(e)
-            )
-        self.refresh_oxen_snapshot()
+    def commit(self, message: str, **callbacks):
+        return self._command("commit", {"message": message}, callbacks)
 
-    def log(self) -> tuple[CommitRecord, ...]:
-        """Return commits reachable from HEAD, newest first; an empty repo has none."""
-        if self._repo is None:
-            raise OxenRepoNotSetError()
-        try:
-            commits = self._repo.log()
-        except Exception as e:
-            raise OxenException(
-                title="Oxen Log Failed",
-                user_message=str(e),
-                technical_details=str(e)
-            )
-        return tuple(
-            CommitRecord(
-                id=str(commit.id),
-                parent_ids=tuple(str(parent) for parent in commit.parent_ids),
-                message=str(commit.message),
-                author=str(commit.author),
-                email=str(commit.email),
-                timestamp=parse_oxen_timestamp(commit.timestamp),
-            )
-            for commit in commits
-        )
+    def stage(self, paths, **callbacks):
+        return self._command("stage", {"paths": list(paths)}, callbacks)
 
-    def list_branches(self) -> tuple[BranchRecord, ...]:
-        """Return real branches; branches named after a commit id are checkout artifacts and are hidden."""
-        if self._repo is None:
-            raise OxenRepoNotSetError()
-        try:
-            current = self._repo.current_branch
-            current_name = current.name if current is not None else None
-            branches = self._repo.branches()
-        except Exception as e:
-            raise OxenException(
-                title="Oxen List Branches Failed",
-                user_message=str(e),
-                technical_details=str(e)
-            )
-        return tuple(
-            BranchRecord(name=str(branch.name), commit_id=str(branch.commit_id), is_current=str(branch.name) == current_name)
-            for branch in branches
-            if not is_commit_id_branch_name(str(branch.name))
-        )
+    def unstage(self, paths, **callbacks):
+        return self._command("unstage", {"paths": list(paths)}, callbacks)
 
-    def _untracked_files(self) -> tuple[str, ...]:
-        """Untracked files; clean() reports a wholly untracked directory as one entry, so expand those."""
-        result = self._repo.clean()
-        root = Path(self._repo.path)
-        files = [str(f) for f in result.files]
-        for directory in result.dirs:
-            files.extend(
-                path.relative_to(root).as_posix()
-                for path in sorted((root / str(directory)).rglob("*"))
-                if path.is_file()
-            )
-        return tuple(files)
+    def stage_all(self, **callbacks):
+        return self._command("stage_all", {}, callbacks)
 
-    def _read_status_parts(self) -> _StatusParts:
-        status = self._repo.status()
-        return _StatusParts(
-            staged_added=tuple(str(p) for p in status.added_files()),
-            staged_modified=tuple(str(p) for p in status.modified_files()),
-            staged_removed=tuple(str(p) for p in status.removed_files()),
-            unstaged_modified=tuple(str(p) for p in getattr(status, "unstaged_modified_files", lambda: ())()),
-            unstaged_removed=tuple(str(p) for p in getattr(status, "unstaged_removed_files", lambda: ())()),
-            untracked=self._untracked_files(),
-        )
+    def unstage_all(self, **callbacks):
+        return self._command("unstage_all", {}, callbacks)
 
-    def _read_pending_changes(self) -> tuple[tuple[str, ...], tuple[str, ...], tuple[str, ...], tuple[str, ...]]:
-        """Return (added, removed, modified, untracked) paths for the open repo."""
-        return self._read_status_parts().pending()
+    def discard_changes(self, path, letter, **callbacks):
+        return self._command("discard_changes", {"rel_path": path, "letter": letter}, callbacks)
 
-    def stage(self, rel_paths: Sequence[str]) -> None:
-        """Stage repo-relative paths, including deleted files."""
-        if self._repo is None:
-            raise OxenRepoNotSetError()
-        root = Path(self._repo.path)
-        try:
-            for rel_path in rel_paths:
-                target = root / rel_path
-                if target.exists():
-                    self._repo.add(str(target))
-                else:
-                    # A deleted file cannot be added; rm with staged=True records the removal without touching disk.
-                    self._repo.rm(str(target), staged=True)
-        except Exception as e:
-            raise OxenException(title="Oxen Stage Failed", user_message=str(e), technical_details=str(e))
-        self._refresh_if_committed()
+    def discard_many(self, items, **callbacks):
+        return self._command("discard_many", {"items": [list(item) for item in items]}, callbacks)
 
-    def unstage(self, rel_paths: Sequence[str]) -> None:
-        """Unstage repo-relative paths; the working tree is left as it is."""
-        if self._repo is None:
-            raise OxenRepoNotSetError()
-        root = Path(self._repo.path)
-        try:
-            for rel_path in rel_paths:
-                self._repo.restore(str(root / rel_path), staged=True)
-        except Exception as e:
-            raise OxenException(title="Oxen Unstage Failed", user_message=str(e), technical_details=str(e))
-        self._refresh_if_committed()
+    def remove(self, path: Path, staged=False, **callbacks):
+        return self._command("remove", {"path": str(path.absolute()), "staged": staged}, callbacks)
 
-    def stage_all(self) -> None:
-        if self._repo is None:
-            raise OxenRepoNotSetError()
-        try:
-            self._repo.add(str(self._repo.path))
-        except Exception as e:
-            raise OxenException(title="Oxen Stage Failed", user_message=str(e), technical_details=str(e))
-        self._refresh_if_committed()
+    def refresh_oxen_snapshot(self, *, include_history=True, **callbacks):
+        return self._command("refresh", {"include_history": include_history}, callbacks)
 
-    def unstage_all(self) -> None:
-        if self._repo is None:
-            raise OxenRepoNotSetError()
-        try:
-            self._repo.restore(str(self._repo.path), staged=True)
-        except Exception as e:
-            raise OxenException(title="Oxen Unstage Failed", user_message=str(e), technical_details=str(e))
-        self._refresh_if_committed()
+    def read_oxen_snapshot(self, **callbacks):
+        return self._command("read_oxen_snapshot", {}, callbacks)
 
-    def merge_in_progress(self) -> bool:
-        """True while an unresolved merge is recorded; Oxen reports no conflict through its API."""
-        if self._repo is None:
-            return False
-        return (Path(self._repo.path) / ".oxen" / "MERGE_HEAD").exists()
+    def log(self, **callbacks):
+        return self._command("log", {}, callbacks)
 
-    def ensure_no_merge(self, action: str) -> None:
-        """Raise unless no merge is pending; a commit made mid-merge silently becomes a merge commit."""
-        if self.merge_in_progress():
-            raise OxenException(
-                title="Oxen Merge In Progress",
-                user_message=f"A merge is in progress. Abort it before {action}.",
-                technical_details="MERGE_HEAD exists"
-            )
+    def history(self, **callbacks):
+        return self._command("history", {}, callbacks)
 
-    def abort_merge(self) -> None:
-        """Abandon a pending merge and put the working tree back on HEAD.
+    def list_branches(self, **callbacks):
+        return self._command("list_branches", {}, callbacks)
 
-        Oxen's Python API has no abort, so this removes the merge state and reverts the changes the merge
-        applied. Every uncommitted change is discarded, including untracked files.
-        """
-        if self._repo is None:
-            raise OxenRepoNotSetError()
-        if not self.merge_in_progress():
-            return
-        root = Path(self._repo.path)
-        try:
-            (root / ".oxen" / "MERGE_HEAD").unlink(missing_ok=True)
-            shutil.rmtree(root / ".oxen" / "merge", ignore_errors=True)
-            status = self._repo.status()
-            staged = [*status.added_files(), *status.modified_files(), *status.removed_files()]
-            for path in staged:
-                self._repo.restore(str(root / path), staged=True)
-            for path in [*staged, *status.unstaged_modified_files(), *status.unstaged_removed_files()]:
-                self._repo.restore(str(root / path))
-            self._repo.clean(force=True)
-        except Exception as e:
-            raise OxenException(
-                title="Oxen Abort Merge Failed",
-                user_message=str(e),
-                technical_details=str(e)
-            )
-        self.refresh_oxen_snapshot()
+    def modified_paths(self, **callbacks):
+        return self._command("modified_paths", {}, callbacks)
 
-    def ensure_clean(self, action: str) -> None:
-        """Raise OxenException unless the working tree has no pending changes; action completes 'before ...'."""
-        if self._repo is None:
-            raise OxenRepoNotSetError()
-        self.ensure_no_merge(action)
-        try:
-            pending = self._read_pending_changes()
-        except Exception as e:
-            raise OxenException(
-                title="Oxen Status Failed",
-                user_message=str(e),
-                technical_details=str(e)
-            )
-        if any(pending):
-            raise OxenException(
-                title="Oxen Pending Changes",
-                user_message=f"Commit or discard all pending changes before {action}.",
-                technical_details=f"pending changes: {pending}"
-            )
+    def ensure_clean(self, action, **callbacks):
+        return self._command("ensure_clean", {"action": action}, callbacks)
 
-    def _current_branch_name(self) -> str | None:
-        current = self._repo.current_branch
-        return str(current.name) if current is not None else None
+    def ensure_no_merge(self, action, **callbacks):
+        return self._command("ensure_no_merge", {"action": action}, callbacks)
 
-    def _drop_detached_branch(self, previous: str | None) -> None:
-        # Oxen emulates a detached HEAD with a branch named after the commit; remove it once left.
-        if previous is None or not is_commit_id_branch_name(previous) or previous == self._current_branch_name():
-            return
-        self._detached_context = None
-        self._detached_origin = None
-        try:
-            self._repo.branch(previous, delete=True)
-        except Exception:
-            pass
+    def checkout_branch(self, name, **callbacks):
+        return self._command("checkout_branch", {"name": name}, callbacks)
 
-    def checkout_branch(self, name: str) -> None:
-        """Check out an existing branch; refuses while any file change is pending."""
-        self.ensure_clean("switching branches")
-        previous = self._current_branch_name()
-        try:
-            self._repo.checkout(name)
-        except Exception as e:
-            raise OxenException(
-                title="Oxen Checkout Failed",
-                user_message=str(e),
-                technical_details=str(e)
-            )
-        self._drop_detached_branch(previous)
-        self.refresh_oxen_snapshot()
+    def checkout_commit(self, commit_id, **callbacks):
+        return self._command("checkout_commit", {"commit_id": commit_id}, callbacks)
 
-    def checkout_commit(self, commit_id: str) -> None:
-        """Check out a commit (detached HEAD); refuses while any file change is pending."""
-        self.ensure_clean("checking out a commit")
-        previous = self._current_branch_name()
-        was_detached = previous is not None and is_commit_id_branch_name(previous)
-        context = self._detached_context if was_detached and self._detached_context else self.log()
-        origin = self._detached_origin if was_detached else previous
-        try:
-            self._repo.checkout(commit_id)
-        except Exception as e:
-            # Oxen raises for a commit id but still moves HEAD onto a branch named after it.
-            if self._current_branch_name() != commit_id:
-                raise OxenException(
-                    title="Oxen Checkout Failed",
-                    user_message=str(e),
-                    technical_details=str(e)
-                )
-        self._drop_detached_branch(previous)
-        self._detached_context = context if any(commit.id == commit_id for commit in context) else None
-        self._detached_origin = origin
-        self.refresh_oxen_snapshot()
+    def create_branch(self, name, **callbacks):
+        return self._command("create_branch", {"name": name}, callbacks)
 
-    def is_detached(self) -> bool:
-        if self._repo is None:
-            return False
-        name = self._current_branch_name()
-        return name is not None and is_commit_id_branch_name(name)
+    def delete_branch(self, name, **callbacks):
+        return self._command("delete_branch", {"name": name}, callbacks)
 
-    def detached_origin(self) -> str | None:
-        """Branch that was checked out before detaching; unknown after the app restarts."""
-        return self._detached_origin if self.is_detached() else None
+    def merge_branch(self, name, **callbacks):
+        return self._command("merge_branch", {"name": name}, callbacks)
 
-    def history(self) -> HistoryView:
-        """Commit history for display; while detached, includes remembered commits ahead of HEAD."""
-        commits = self.log()
-        head_id = commits[0].id if commits else None
-        detached = self.is_detached()
-        context = self._detached_context
-        if detached and context and any(commit.id == head_id for commit in context):
-            commits = context
-        return HistoryView(commits=commits, head_id=head_id, is_detached=detached)
+    def abort_merge(self, **callbacks):
+        return self._command("abort_merge", {}, callbacks)
 
-    def modified_paths(self) -> tuple[str, ...]:
-        """Staged and unstaged modified paths."""
-        if self._repo is None:
-            raise OxenRepoNotSetError()
-        return self._read_pending_changes()[2]
+    def is_branch_merged(self, name, **callbacks):
+        return self._command("is_branch_merged", {"name": name}, callbacks)
 
-    def merge_branch(self, name: str) -> None:
-        """Merge a branch into the current branch; refuses while any file change is pending."""
-        self.ensure_clean("merging")
-        current = self._current_branch_name()
-        if current is None or is_commit_id_branch_name(current):
-            raise OxenException(
-                title="Oxen Merge Failed",
-                user_message="Check out a branch before merging into it.",
-                technical_details=f"current branch: {current!r}"
-            )
-        if name == current:
-            raise OxenException(
-                title="Oxen Merge Failed",
-                user_message="A branch cannot be merged into itself.",
-                technical_details=name
-            )
-        try:
-            self._repo.merge(name)
-        except Exception as e:
-            raise OxenException(
-                title="Oxen Merge Failed",
-                user_message=str(e),
-                technical_details=str(e)
-            )
-        if self.merge_in_progress():
-            # Oxen returns normally on conflicts and leaves a half-applied merge behind, so undo it.
-            self.abort_merge()
-            raise OxenException(
-                title="Oxen Merge Conflicts",
-                user_message=(
-                    f"'{name}' cannot be merged into '{current}' because both branches changed some of the "
-                    "same files. The merge was cancelled and nothing was changed."
-                ),
-                technical_details="merge left MERGE_HEAD; aborted"
-            )
-        self.refresh_oxen_snapshot()
+    def is_detached(self, **callbacks):
+        return self._command("is_detached", {}, callbacks)
 
-    def is_branch_merged(self, name: str) -> bool:
-        """True when the branch tip is reachable from the checked-out commit."""
-        if self._repo is None:
-            raise OxenRepoNotSetError()
-        branch = next((b for b in self.list_branches() if b.name == name), None)
-        if branch is None:
-            raise OxenException(
-                title="Oxen Branch Not Found",
-                user_message=f"The branch '{name}' does not exist.",
-                technical_details=name
-            )
-        # Ids lose leading zeros in some listings, so compare them as numbers.
-        reachable = {int(commit.id, 16) for commit in self.log()}
-        return int(branch.commit_id, 16) in reachable
+    def detached_origin(self, **callbacks):
+        return self._command("detached_origin", {}, callbacks)
 
-    def delete_branch(self, name: str) -> None:
-        """Delete a branch; Oxen itself refuses branches that are not fully merged."""
-        if self._repo is None:
-            raise OxenRepoNotSetError()
-        if name == PROTECTED_BRANCH:
-            raise OxenException(
-                title="Oxen Delete Branch Failed",
-                user_message=f"The '{PROTECTED_BRANCH}' branch cannot be deleted.",
-                technical_details=name
-            )
-        if name == self._current_branch_name():
-            raise OxenException(
-                title="Oxen Delete Branch Failed",
-                user_message="The current branch cannot be deleted. Check out another branch first.",
-                technical_details=name
-            )
-        try:
-            self._repo.branch(name, delete=True)
-        except Exception as e:
-            raise OxenException(
-                title="Oxen Delete Branch Failed",
-                user_message=str(e),
-                technical_details=str(e)
-            )
-        self.refresh_oxen_snapshot()
-
-    def create_branch(self, name: str) -> None:
-        """Create a branch at the current commit and switch to it; refuses while any file change is pending."""
-        name = name.strip()
-        if not name or is_commit_id_branch_name(name):
-            raise OxenException(
-                title="Oxen Create Branch Failed",
-                user_message="Enter a valid branch name.",
-                technical_details=f"invalid branch name: {name!r}"
-            )
-        self.ensure_clean("creating a branch")
-        previous = self._current_branch_name()
-        try:
-            self._repo.checkout(name, create=True)
-        except Exception as e:
-            raise OxenException(
-                title="Oxen Create Branch Failed",
-                user_message=str(e),
-                technical_details=str(e)
-            )
-        self._drop_detached_branch(previous)
-        self.refresh_oxen_snapshot()
-
-    def _refresh_if_committed(self) -> None:
-        # current_branch is None until the first commit, and the snapshot needs a branch.
-        if self._repo is not None and self._repo.current_branch is None:
-            return
-        self.refresh_oxen_snapshot()
-
-    def refresh_oxen_snapshot(self) -> None:
-        """Refresh the status of the Oxen repository."""
-
-        try:
-            if self._repo is None:
-                snapshot = OxenStatusSnapshot(branch_name="No repo set")
-                self.oxenSnapshotChanged.emit(snapshot)
-                return
-            current_branch = self._repo.current_branch
-            branch_name = current_branch.name
-            commit_id = current_branch.commit_id
-            branches= tuple([(str(branch.name), str(branch.commit_id)) for branch in  self._repo.branches()])
-            if oxen.is_configured():
-                oxen_user = current_user()
-                current_oxen_user = OxenUser(user_id=getpass.getuser(), name=oxen_user.name, email=oxen_user.email)
-            else:
-                current_oxen_user = None
-            parts = self._read_status_parts()
-            added, removed, modified, untracked = parts.pending()
-            merge_in_progress = self.merge_in_progress()
-            if len(added) > 0 or len(removed) > 0 or len(modified) > 0 or len(untracked) > 0 or merge_in_progress:
-                is_repo_clean = False
-            else:
-                is_repo_clean = True
-            snapshot = OxenStatusSnapshot(
-                branch_name=branch_name,
-                commit_id=commit_id,
-                branches=branches,
-                current_user=current_oxen_user,
-                added=added,
-                removed=removed,
-                modified=modified,
-                untracked=untracked,
-                is_repo_clean = is_repo_clean,
-                merge_in_progress=merge_in_progress,
-                staged=parts.staged(),
-                unstaged=parts.unstaged(),
-            )
-            self.oxenSnapshotChanged.emit(snapshot)
-        except Exception as e:
-            raise OxenException(
-                title="Oxen Refresh Status Failed",
-                user_message=str(e),
-                technical_details=str(e)
-            )
+    def merge_in_progress(self, **callbacks):
+        return self._command("merge_in_progress", {}, callbacks)

@@ -2,8 +2,6 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import pytest
-
 from visverity.projects.index_archive_worker import ProjectIndexArchiveWorker
 from visverity.projects.project import Project
 from visverity.projects.schema import TABLE_NAMES
@@ -47,14 +45,15 @@ def test_worker_exports_index_and_emits_progress_then_finished(tmp_path: Path) -
     assert (project.metadata_dir / "media.csv").exists()
 
 
-def test_worker_stops_when_canceled(tmp_path: Path) -> None:
+def test_commit_export_worker_ignores_cancellation(tmp_path: Path) -> None:
     project = _project(tmp_path)
     worker = ProjectIndexArchiveWorker(project)
     finished: list[dict] = []
     worker.finished.connect(finished.append)
     worker.request_cancel()
 
-    with pytest.raises(InterruptedError):
-        worker.run()
+    worker.run()
 
-    assert finished == []
+    assert worker.cancelable is False
+    assert finished == [{}]
+    assert (project.metadata_dir / "media.csv").exists()

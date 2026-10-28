@@ -10,7 +10,7 @@ class ProjectIndexArchiveWorker(BaseWorker):
     """Exports the project index tables to the metadata CSVs off the UI thread."""
 
     def __init__(self, project: Project) -> None:
-        super().__init__()
+        super().__init__(cancelable=False)
         self._project = project
 
     @Slot()

@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Callable
 from uuid import uuid4
 
-from PySide6.QtCore import QMutex, QMutexLocker, QObject, QRunnable, QThreadPool, Qt, QWaitCondition, Signal, Slot
+from PySide6.QtCore import QEvent, QMutex, QMutexLocker, QObject, QRunnable, QThreadPool, Qt, QTimer, QWaitCondition, Signal, Slot
 from PySide6.QtWidgets import QMainWindow, QProgressDialog
 from PySide6.QtWidgets import (
     QDialog,
@@ -46,6 +46,7 @@ class ProgressDialogConfig:
     show_output_panel: bool = False
     output_toggle_text: str = "Show details"
     output_hide_text: str = "Hide details"
+    cancelable: bool = True
 
 
 class _RuntimeJobProgressDialog(QDialog):
@@ -58,6 +59,12 @@ class _RuntimeJobProgressDialog(QDialog):
         self.setWindowTitle(config.title)
         self.setWindowModality(Qt.WindowModality.WindowModal)
         self.setMinimumWidth(500)
+        self._cancelable = config.cancelable
+        self._active = True
+        self._close_requested = False
+        if not self._cancelable:
+            self.setWindowFlag(Qt.WindowType.WindowCloseButtonHint, False)
+            parent.installEventFilter(self)
 
         self._cancel_button_text = "Cancel"
         self._output_toggle_text = config.output_toggle_text
@@ -95,8 +102,35 @@ class _RuntimeJobProgressDialog(QDialog):
         button_layout.addStretch(1)
         self._cancel_button = QPushButton(self._cancel_button_text, self)
         self._cancel_button.clicked.connect(self.canceled.emit)
+        self._cancel_button.setVisible(self._cancelable)
         button_layout.addWidget(self._cancel_button)
         root_layout.addLayout(button_layout)
+
+    def reject(self) -> None:
+        if self._cancelable or not self._active:
+            super().reject()
+
+    def closeEvent(self, event) -> None:
+        if self._active and not self._cancelable:
+            event.ignore()
+            return
+        super().closeEvent(event)
+
+    def eventFilter(self, watched: QObject, event: QEvent) -> bool:
+        if watched is self.parent() and event.type() == QEvent.Type.Close and self._active and not self._cancelable:
+            self._close_requested = True
+            event.ignore()
+            return True
+        return super().eventFilter(watched, event)
+
+    def complete(self, *, succeeded: bool) -> None:
+        self._active = False
+        parent = self.parent()
+        if parent is not None:
+            parent.removeEventFilter(self)
+        self.close()
+        if self._close_requested and succeeded and isinstance(parent, QMainWindow):
+            QTimer.singleShot(0, parent.close)
 
     def _on_toggle_output(self, checked: bool) -> None:
         output_panel = self._output_panel
@@ -173,20 +207,32 @@ class BaseWorker(QObject):
     finished = Signal(dict)
     failed = Signal(str)
 
-    def __init__(self) -> None:
+    def __init__(self, *, cancelable: bool = True, task: Callable[[Callable[[int, int, str], None]], dict] | None = None) -> None:
         super().__init__()
+        self._task = task
+        self.cancelable = cancelable
         self._is_cancelled = False
         self._is_paused = False
         self._pause_mutex = QMutex()
         self._pause_condition = QWaitCondition()
 
     @Slot()
+    def run(self) -> None:
+        if self._task is None:
+            raise NotImplementedError
+        self.finished.emit(self._task(self.progress.emit))
+
+    @Slot()
     def request_cancel(self) -> None:
+        if not self.cancelable:
+            return
         self._is_cancelled = True
         self._pause_condition.wakeAll()
 
     @Slot()
     def request_pause(self) -> None:
+        if not self.cancelable:
+            return
         locker = QMutexLocker(self._pause_mutex)
         try:
             self._is_paused = True
@@ -214,6 +260,64 @@ class BaseWorker(QObject):
                     raise InterruptedError("Job canceled by user.")
         finally:
             del locker
+
+
+class SignalWorker(BaseWorker):
+    """A job whose run method starts work completed later through Qt signals."""
+
+    runs_on_gui_thread = True
+
+    def __init__(self, *, cancelable: bool = True) -> None:
+        super().__init__(cancelable=cancelable)
+        self._local_worker: BaseWorker | None = None
+        self._local_success: Callable[[dict], None] | None = None
+        self._local_error: Callable[[str], None] | None = None
+
+    def run_local(
+        self, worker: BaseWorker, *, on_finished: Callable[[dict], None], on_failed: Callable[[str], None],
+    ) -> None:
+        """Run one local phase in the pool while this logical job stays active."""
+        if self._local_worker is not None:
+            raise RuntimeError("A local phase is already running.")
+        self._local_worker = worker
+        self._local_success = on_finished
+        self._local_error = on_failed
+        worker.progress.connect(self.progress)
+        worker.output.connect(self.output)
+        worker.finished.connect(self._local_finished)
+        worker.failed.connect(self._local_failed)
+        QThreadPool.globalInstance().start(WorkerRunnable(
+            worker=worker, on_started=lambda: None, on_implicit_failure=self._local_failed,
+        ))
+
+    def _release_local(self) -> None:
+        if self._local_worker is not None:
+            self._local_worker.deleteLater()
+        self._local_worker = None
+        self._local_success = None
+        self._local_error = None
+
+    @Slot(dict)
+    def _local_finished(self, payload: dict) -> None:
+        success, error = self._local_success, self._local_error
+        self._release_local()
+        try:
+            if success is not None:
+                success(payload)
+        except Exception as exc:
+            if error is not None:
+                error(str(exc))
+
+    @Slot(str)
+    def _local_failed(self, message: str) -> None:
+        error = self._local_error
+        self._release_local()
+        if error is not None:
+            error(message)
+
+    @Slot()
+    def run(self) -> None:
+        raise NotImplementedError
 
 
 class WorkerRunnable(QRunnable):
@@ -264,7 +368,7 @@ class JobQueueManager(QObject):
         self._jobs: dict[str, JobDescriptor] = {}
         self._lock = Lock()
 
-    def submit_job(self, *, worker: BaseWorker, category: str) -> str:
+    def register_job(self, *, worker: BaseWorker, category: str) -> str:
         job_id = str(uuid4())
         descriptor = JobDescriptor(job_id=job_id, category=category, worker=worker)
 
@@ -286,14 +390,21 @@ class JobQueueManager(QObject):
         worker.finished.connect(finished_callback)
         worker.failed.connect(failed_callback)
 
+        self.job_submitted.emit(job_id)
+        return job_id
+
+    def submit_job(self, *, worker: BaseWorker, category: str) -> str:
+        job_id = self.register_job(worker=worker, category=category)
         runnable = WorkerRunnable(
             worker=worker,
             on_started=partial(self._set_state, job_id, JobState.RUNNING),
             on_implicit_failure=partial(self._mark_implicit_failure, job_id),
         )
 
-        self.job_submitted.emit(job_id)
-        self._thread_pool.start(runnable)
+        if isinstance(worker, SignalWorker) and worker.runs_on_gui_thread:
+            QTimer.singleShot(0, runnable.run)
+        else:
+            self._thread_pool.start(runnable)
         return job_id
 
     def job_descriptor(self, job_id: str) -> JobDescriptor | None:
@@ -317,6 +428,8 @@ class JobQueueManager(QObject):
         descriptor = self.job_descriptor(job_id)
         if descriptor is None:
             return False
+        if not descriptor.worker.cancelable:
+            return False
         if descriptor.state in {JobState.FINISHED, JobState.FAILED}:
             return False
         descriptor.worker.request_cancel()
@@ -326,6 +439,8 @@ class JobQueueManager(QObject):
     def pause_job(self, job_id: str) -> bool:
         descriptor = self.job_descriptor(job_id)
         if descriptor is None or descriptor.state != JobState.RUNNING:
+            return False
+        if not descriptor.worker.cancelable:
             return False
         descriptor.worker.request_pause()
         self._set_state(job_id, JobState.PAUSED)
@@ -342,6 +457,10 @@ class JobQueueManager(QObject):
     def cancel_all(self) -> None:
         for descriptor in list(self.active_jobs()):
             self.cancel_job(descriptor.job_id)
+
+    def wait_for_non_cancelable_jobs(self) -> None:
+        if any(not descriptor.worker.cancelable for descriptor in self.active_jobs()):
+            self._thread_pool.waitForDone()
 
     @Slot(str, int, int, str)
     def _on_worker_progress(self, job_id: str, value: int, total: int, message: str) -> None:
@@ -482,7 +601,7 @@ class JobProgressUiManager(QObject):
         self._canceling_messages.pop(job_id, None)
         if progress_dialog is None:
             return
-        progress_dialog.close()
+        progress_dialog.complete(succeeded=isinstance(_payload, dict))
         progress_dialog.deleteLater()
 
 
@@ -510,6 +629,9 @@ class RuntimeJobsService:
     def cancel_all(self) -> None:
         self._queue_manager.cancel_all()
 
+    def wait_for_non_cancelable_jobs(self) -> None:
+        self._queue_manager.wait_for_non_cancelable_jobs()
+
     def cancel_job(self, job_id: str) -> bool:
         return self._queue_manager.cancel_job(job_id)
 
@@ -524,6 +646,27 @@ class RuntimeJobsService:
 
     def job_descriptor(self, job_id: str) -> JobDescriptor | None:
         return self._queue_manager.job_descriptor(job_id)
+
+    def begin_operation(
+        self, *, window: QMainWindow, category: str, title: str,
+        on_finished: Callable[[dict[str, Any]], None], on_failed: Callable[[str], None],
+    ) -> SignalWorker:
+        """Track callback-driven work without dispatching a workflow worker."""
+        operation = SignalWorker(cancelable=False)
+        job_id = self._queue_manager.register_job(worker=operation, category=category)
+        try:
+            self._ensure_progress_ui_manager().bind_progress_dialog(
+                job_id, ProgressDialogConfig(
+                    window=window, title=title, preparing_message="Preparing...", canceling_message="",
+                    cancelable=False, show_output_panel=True,
+                ),
+            )
+            self._connect_job_callbacks(job_id=job_id, on_finished=on_finished, on_failed=on_failed)
+            self._queue_manager._set_state(job_id, JobState.RUNNING)
+        except Exception:
+            self._queue_manager._drop_job(job_id)
+            raise
+        return operation
 
     def submit_worker_with_progress(
         self,
@@ -554,6 +697,7 @@ class RuntimeJobsService:
                 show_output_panel=show_output_panel,
                 output_toggle_text=output_toggle_text,
                 output_hide_text=output_hide_text,
+                cancelable=worker.cancelable,
             ),
         )
 

@@ -43,6 +43,10 @@ class WorkspaceDatasetView(QObject):
         self._annotations_snapshot: DatasetAnnotationsSnapshot | None = None
         self._default_page_limit = max(1, int(default_page_limit))
         self._history: list[dict[str, Any]] = []
+        self._suspended = False
+
+    def set_suspended(self, suspended: bool) -> None:
+        self._suspended = bool(suspended)
 
     @property
     def active_query(self) -> DatasetQuery:
@@ -151,6 +155,8 @@ class WorkspaceDatasetView(QObject):
         self.set_active_query(self._active_query.with_changes(**changes))
 
     def count_media(self) -> int:
+        if self._suspended:
+            return 0
         return self._provider.count_media(query=self._active_query)
 
     def resolve_media(
@@ -159,9 +165,13 @@ class WorkspaceDatasetView(QObject):
         media_id: int | None = None,
         media_path: Path | str | None = None,
     ) -> DatasetMediaItem | None:
+        if self._suspended:
+            return None
         return self._provider.resolve_media(media_id=media_id, media_path=media_path)
 
     def get_media_page(self, *, limit: int, offset: int = 0) -> list[DatasetMediaItem]:
+        if self._suspended:
+            return []
         normalized_limit = max(1, int(limit))
         normalized_offset = max(0, int(offset))
         return self._provider.get_media_page(
@@ -178,6 +188,8 @@ class WorkspaceDatasetView(QObject):
 
     def select_media(self, media_id: int | None, *, reload: bool = False) -> DatasetAnnotationsSnapshot | None:
         """Select a media row; reload=True re-reads the snapshot even when the selection is unchanged."""
+        if self._suspended:
+            return None
         normalized_media_id = None if media_id is None else int(media_id)
         if normalized_media_id == self._selected_media_id and not reload:
             return self._annotations_snapshot
@@ -205,10 +217,14 @@ class WorkspaceDatasetView(QObject):
         media_id: int | None = None,
         media_path: Path | str | None = None,
     ) -> ImageLoadResult:
+        if self._suspended:
+            raise RuntimeError("Project data is unavailable during a repository operation.")
         return self._provider.load_media(media_id=media_id, media_path=media_path)
 
     def get_annotations_snapshot(self, *, media_id: int) -> DatasetAnnotationsSnapshot:
         """Load annotations snapshot for a media row without changing current selection."""
+        if self._suspended:
+            raise RuntimeError("Project data is unavailable during a repository operation.")
         return self._provider.load_annotations_snapshot(media_id=int(media_id))
 
     def replace_annotations(
@@ -274,6 +290,8 @@ class WorkspaceDatasetView(QObject):
         return result
 
     def _refresh_annotations_snapshot_for_selected_media(self, media_id: int) -> None:
+        if self._suspended:
+            return
         if self._selected_media_id != int(media_id):
             return
         snapshot = self._provider.load_annotations_snapshot(media_id=int(media_id))
@@ -282,6 +300,8 @@ class WorkspaceDatasetView(QObject):
         self.changed.emit("annotations_snapshot")
 
     def _resolve_target_media_id(self, media_id: int | None) -> int | None:
+        if self._suspended:
+            return None
         if media_id is not None:
             return int(media_id)
         if self._selected_media_id is not None:

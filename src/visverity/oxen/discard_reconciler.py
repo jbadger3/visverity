@@ -7,7 +7,8 @@ from typing import Sequence
 
 from PySide6.QtGui import QImageReader
 
-from visverity.oxen.oxen_manager import DiscardResult, OxenManager
+from visverity.oxen.oxen_types import DiscardResult
+from visverity.services.runtime_jobs import BaseWorker, SignalWorker
 from visverity.projects.project import Project
 from visverity.projects.project_index import ProjectIndex
 from visverity.projects.schema import VALID_STATUSES
@@ -39,9 +40,8 @@ def media_rel_path_for_annotation(annotation_rel_path: str) -> str:
 class DiscardReconciler:
     """Updates the SQLite index after OxenManager.discard_changes has changed files on disk."""
 
-    def __init__(self, project: Project, oxen_manager: OxenManager) -> None:
+    def __init__(self, project: Project) -> None:
         self._project = project
-        self._oxen_manager = oxen_manager
         # rel_path -> (status, run id), or None when the committed value is unusable; loaded once per batch.
         self._committed_states: dict[str, tuple[str, int | None] | None] | None = None
 
@@ -131,7 +131,6 @@ class DiscardReconciler:
         return self._committed_states.get(media_rel_path)
 
     def _load_committed_states(self) -> dict[str, tuple[str, int | None] | None]:
-        self._restore_media_csv_if_modified()
         csv_path = self._project.path / _MEDIA_CSV
         if not csv_path.exists():
             return {}
@@ -144,11 +143,45 @@ class DiscardReconciler:
             states.setdefault(rel_path, (status, int(run_id) if run_id is not None else None) if status in VALID_STATUSES else None)
         return states
 
-    def _restore_media_csv_if_modified(self) -> None:
-        # The CSV is only rewritten when committing, but an interrupted commit can leave it ahead of HEAD.
-        repo = self._oxen_manager.repo
-        if repo is None:
-            return
-        modified = {path.replace("\\", "/") for path in self._oxen_manager.modified_paths()}
-        if _MEDIA_CSV in modified:
-            self._oxen_manager.discard_changes(_MEDIA_CSV, "M")
+class _ReconcileWorker(BaseWorker):
+    def __init__(self, project, results):
+        super().__init__(cancelable=False)
+        self._project, self._results = project, results
+
+    def run(self):
+        changed = DiscardReconciler(self._project).reconcile_many(self._results)
+        self.finished.emit({"media_set_changed": changed})
+
+
+class DiscardJob(SignalWorker):
+    """Keep repository discard and local index reconciliation in one tracked job."""
+
+    def __init__(self, manager, project, items):
+        super().__init__(cancelable=False)
+        self._manager, self._project, self._items = manager, project, items
+        self._results = []
+        self._changed_files = False
+
+    def run(self):
+        self._manager.request("discard_many", {"items": self._items}, on_finished=self._discarded, on_failed=self._fail)
+
+    def _discarded(self, payload):
+        self._changed_files = True
+        self._results = payload["items"]
+        self._manager.request("modified_paths", on_finished=self._metadata_checked, on_failed=self._fail)
+
+    def _metadata_checked(self, payload):
+        if _MEDIA_CSV in payload["paths"]:
+            self._manager.request(
+                "discard_changes", {"rel_path": _MEDIA_CSV, "letter": "M"},
+                on_finished=self._reconcile, on_failed=self._fail,
+            )
+        else:
+            self._reconcile({})
+
+    def _reconcile(self, payload):
+        self.run_local(_ReconcileWorker(self._project, self._results), on_finished=self.finished.emit, on_failed=self._fail)
+
+    def _fail(self, message):
+        prefix = "Files changed, but project reconciliation did not finish.\n" if self._changed_files else "Discard may have partially changed files.\n"
+        self.failed.emit(prefix + message)

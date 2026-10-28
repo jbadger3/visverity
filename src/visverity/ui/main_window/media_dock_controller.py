@@ -2,9 +2,9 @@ from __future__ import annotations
 
 from typing import Any
 
-from PySide6.QtCore import QSize, Qt
-from PySide6.QtGui import QPalette
-from PySide6.QtWidgets import QDockWidget, QLabel, QTabBar, QTabWidget, QWidget
+from PySide6.QtCore import QRectF, QSize, Qt, QTimer
+from PySide6.QtGui import QPainter, QPalette, QPen
+from PySide6.QtWidgets import QDockWidget, QHBoxLayout, QLabel, QTabBar, QTabWidget, QWidget
 
 from visverity.oxen.oxen_controller import OxenController
 from visverity.resources.icon_utils import load_themed_icon
@@ -16,6 +16,40 @@ FILES_TAB_INDEX = 0
 OXEN_TAB_INDEX = 1
 TAB_ICON_SIZE = 20
 TAB_FONT_POINT_SIZE = 11
+
+
+class _TabSpinner(QWidget):
+    def __init__(self, parent: QWidget) -> None:
+        super().__init__(parent)
+        self.setFixedSize(14, 14)
+        self.setAccessibleName("Updating repository")
+        self._angle = 0
+        self._timer = QTimer(self)
+        self._timer.setInterval(60)
+        self._timer.timeout.connect(self._advance)
+        policy = self.sizePolicy()
+        policy.setRetainSizeWhenHidden(True)
+        self.setSizePolicy(policy)
+        self.hide()
+
+    def set_busy(self, busy: bool) -> None:
+        self.setVisible(busy)
+        if busy:
+            self._timer.start()
+        else:
+            self._timer.stop()
+
+    def _advance(self) -> None:
+        self._angle = (self._angle + 30) % 360
+        self.update()
+
+    def paintEvent(self, event) -> None:
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        pen = QPen(self.palette().color(QPalette.ColorRole.WindowText), 2)
+        pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+        painter.setPen(pen)
+        painter.drawArc(QRectF(2, 2, 10, 10), self._angle * 16, 250 * 16)
 
 
 class MediaDockController(QDockWidget):
@@ -57,6 +91,8 @@ class MediaDockController(QDockWidget):
         self._oxen_controller = oxen_controller
 
         self._apply_tab_icons(tab_widget.tabBar())
+        self._oxen_controller.refreshBusyChanged.connect(self._oxen_spinner.set_busy)
+        self._oxen_spinner.set_busy(self._oxen_controller.refresh_busy)
 
         tab_widget.currentChanged.connect(self._on_current_tab_changed)
         self._current_tab_index = tab_widget.currentIndex()
@@ -85,7 +121,18 @@ class MediaDockController(QDockWidget):
                     QSize(TAB_ICON_SIZE, TAB_ICON_SIZE),
                 ).pixmap(QSize(TAB_ICON_SIZE, TAB_ICON_SIZE))
             )
-            tab_bar.setTabButton(index, QTabBar.ButtonPosition.RightSide, icon_label)
+            if index == OXEN_TAB_INDEX:
+                container = QWidget(tab_bar)
+                container.setFixedSize(TAB_ICON_SIZE + 19, TAB_ICON_SIZE)
+                layout = QHBoxLayout(container)
+                layout.setContentsMargins(0, 0, 0, 0)
+                layout.setSpacing(5)
+                layout.addWidget(icon_label)
+                self._oxen_spinner = _TabSpinner(container)
+                layout.addWidget(self._oxen_spinner)
+                tab_bar.setTabButton(index, QTabBar.ButtonPosition.RightSide, container)
+            else:
+                tab_bar.setTabButton(index, QTabBar.ButtonPosition.RightSide, icon_label)
 
     def _on_current_tab_changed(self, index: int) -> None:
         previous_index = self._current_tab_index

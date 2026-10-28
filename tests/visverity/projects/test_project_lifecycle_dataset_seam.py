@@ -90,15 +90,15 @@ class _FakeServices:
         self.window = _FakeWindow()
         self.app_state = state
         self.trace = _Trace()
-        self.recent_projects = SimpleNamespace()
+        self.recent_projects = SimpleNamespace(add_project=lambda path: None)
         self.workspace_dataset_view = state.workspace_dataset_view
         self.annotation_sync = SimpleNamespace(
             clear_annotation_render_cache=self._clear_annotation_cache,
         )
         self.undo_manager = _FakeUndoManager(self.trace)
         self.oxen_manager = SimpleNamespace(
-            open=lambda path: None,
-            close=lambda: None,
+            open=lambda path, **callbacks: callbacks["on_finished"]({}),
+            close=lambda **callbacks: callbacks["on_finished"]({}),
         )
 
     def _clear_annotation_cache(self) -> None:
@@ -121,6 +121,33 @@ def _build_isolated_state() -> AppState:
 
     state.selection.selectedImagePathChanged.connect(_on_selected_image_changed)
     return state
+
+
+def test_project_activation_publishes_media_after_dataset_reads_resume(tmp_path):
+    from visverity.projects.project import Project
+
+    project = Project.create(tmp_path / "project")
+    (project.media_dir / "image.png").write_bytes(b"image")
+    index = project.get_index()
+    index.upsert_media(rel_path="media/image.png")
+    index.close()
+    view = WorkspaceDatasetView(provider=EmptyWorkspaceDatasetProvider())
+    state = SimpleNamespace(
+        workspace_dataset_view=view, project=SimpleNamespace(current_project=None),
+        selection=SimpleNamespace(), display_name="Test",
+    )
+    services = _FakeServices(state)
+    services.window._set_project_operation_active = view.set_suspended
+    controller = ProjectController(services)
+    published_pages, activation_pages = [], []
+    view.mediaPageChanged.connect(published_pages.append)
+    controller.activeProjectChanged.connect(lambda current: activation_pages.append(view.get_media_page(limit=200)))
+
+    controller.set_active_project(project)
+
+    assert len(activation_pages) == 1
+    assert [item.rel_path for item in activation_pages[0]] == ["media/image.png"]
+    assert [item.rel_path for item in published_pages[-1]] == ["media/image.png"]
 
 
 def test_open_project_activates_project_provider_writer_and_resets_selection_state() -> None:

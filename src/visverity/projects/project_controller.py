@@ -23,15 +23,25 @@ class ProjectController(QObject):
     def __init__(self, services: AppServices) -> None:
         super().__init__()
         self._services = services
+        self._lifecycle_active = False
 
     @property
     def services(self) -> AppServices:
         return self._services
 
     def set_active_project(self, project: Project) -> None:
+        self._ensure_project_idle()
+        self._begin_lifecycle()
+        self._services.oxen_manager.open(
+            project.path, on_finished=lambda payload: self._activate_project(project),
+            on_failed=self._lifecycle_failed,
+        )
+
+    def _activate_project(self, project: Project) -> None:
         services = self._services
         window = services.window
         app_state = services.app_state
+        self._end_lifecycle()
         app_state.workspace_dataset_view.set_provider(
             ProjectWorkspaceDatasetProvider(
                 project=project,
@@ -42,7 +52,6 @@ class ProjectController(QObject):
                 project=project,
             )
         )
-        services.oxen_manager.open(project.path)
         app_state.project.current_project = project
         app_state.selection.selected_image_path = None
         app_state.project.selected_annotation_path = None
@@ -68,6 +77,7 @@ class ProjectController(QObject):
             7000,
         )
         self.activeProjectChanged.emit(project)
+        services.recent_projects.add_project(project.path)
 
     def populate_open_recent_menu(self, menu: QMenu) -> None:
         recent_projects = self._services.recent_projects
@@ -104,6 +114,7 @@ class ProjectController(QObject):
         no_recent.setEnabled(False)
 
     def open_project_path(self, project_path: Path) -> None:
+        self._ensure_project_idle()
         services = self._services
         window = services.window
         recent_projects = services.recent_projects
@@ -146,13 +157,13 @@ class ProjectController(QObject):
             return
 
         if migrated:
-            oxen_manager = services.oxen_manager
+            self._begin_lifecycle()
             self._create_initial_oxen_commit(project)
-
-        self.set_active_project(project)
-        recent_projects.add_project(project.path)
+        else:
+            self.set_active_project(project)
 
     def open_project(self) -> None:
+        self._ensure_project_idle()
         window = self._services.window
         selected_dir = QFileDialog.getExistingDirectory(
             window,
@@ -165,6 +176,7 @@ class ProjectController(QObject):
         self.open_project_path(Path(selected_dir))
 
     def create_new_project(self) -> None:
+        self._ensure_project_idle()
         services = self._services
         window = services.window
         recent_projects = services.recent_projects
@@ -195,26 +207,35 @@ class ProjectController(QObject):
             project = Project.create(project_folder)
             if not self.require_oxen_user_configured(project):
                 return
-            self._create_initial_oxen_commit(project)
         except OSError as exc:
             QMessageBox.critical(window, "New Project", f"Unable to create project:\n{exc}")
             return
 
-        self.set_active_project(project)
-        recent_projects.add_project(project.path)
-        window.statusBar().showMessage(f"Created project: {project.path}", 5000)
+        self._begin_lifecycle()
+        self._create_initial_oxen_commit(project)
 
     def _create_initial_oxen_commit(self, project: Project) -> None:
         """Init the Oxen repo and commit .oxenignore so the branch exists before further add/commit calls."""
-        oxen_manager = self._services.oxen_manager
-        oxen_manager.init(project.path)
-        oxen_manager.add(project.oxenignore_path)
-        oxen_manager.add(project.metadata_dir)
-        oxen_manager.add(project.annotations_dir)
-        oxen_manager.add(project.media_dir)
-        oxen_manager.commit("Initial project commit.")
+        commands = iter([
+            ("init", {"path": str(project.path)}),
+            *[("add", {"path": str(path)}) for path in (
+                project.oxenignore_path, project.metadata_dir, project.annotations_dir, project.media_dir,
+            )],
+            ("commit", {"message": "Initial project commit."}),
+        ])
+
+        def advance(payload):
+            command = next(commands, None)
+            if command is None:
+                self._activate_project(project)
+            else:
+                action, data = command
+                self._services.oxen_manager.request(action, data, on_finished=advance, on_failed=self._lifecycle_failed)
+
+        advance({})
 
     def close_active_project(self) -> None:
+        self._ensure_project_idle()
         services = self._services
         window = services.window
         app_state = services.app_state
@@ -224,10 +245,17 @@ class ProjectController(QObject):
             window.statusBar().showMessage("No project is currently open.", 3000)
             return
 
-        closed_project_path = project.path
+        self._begin_lifecycle()
+        services.oxen_manager.close(
+            on_finished=lambda payload: self._project_closed(project.path), on_failed=self._lifecycle_failed,
+        )
+
+    def _project_closed(self, closed_project_path: Path) -> None:
+        services = self._services
+        window = services.window
+        app_state = services.app_state
         app_state.workspace_dataset_view.set_provider(EmptyWorkspaceDatasetProvider())
         app_state.workspace_dataset_view.set_writer(EmptyWorkspaceDatasetWriter())
-        services.oxen_manager.close()
         app_state.project.current_project = None
 
         # Clearing selection drives image/sam cleanup through state signal orchestration.
@@ -238,6 +266,43 @@ class ProjectController(QObject):
         self.activeProjectChanged.emit(None)
         window.setWindowTitle(app_state.display_name)
         window.statusBar().showMessage(f"Closed project: {closed_project_path}", 5000)
+        self._end_lifecycle()
+
+    def _begin_lifecycle(self) -> None:
+        self._lifecycle_active = True
+        setter = getattr(self._services.window, "_set_project_operation_active", None)
+        if callable(setter):
+            setter(True)
+
+    def _end_lifecycle(self) -> None:
+        self._lifecycle_active = False
+        setter = getattr(self._services.window, "_set_project_operation_active", None)
+        if callable(setter):
+            setter(False)
+
+    def _lifecycle_failed(self, message: str) -> None:
+        def finish(payload=None):
+            project = self._services.app_state.project.current_project
+            if project is not None:
+                self._project_closed(project.path)
+            else:
+                self._end_lifecycle()
+            QMessageBox.warning(self._services.window, "Project Repository Operation Failed", message)
+
+        manager = self._services.oxen_manager
+        if manager.repository_ready:
+            manager.close(on_finished=finish, on_failed=lambda error: finish())
+        else:
+            finish()
+
+    def _ensure_project_idle(self) -> None:
+        if self._lifecycle_active:
+            raise RuntimeError("Wait for the current project operation to finish.")
+        jobs = getattr(self._services, "runtime_jobs", None)
+        if jobs is not None and jobs.active_jobs():
+            raise RuntimeError("Wait for background jobs before changing projects.")
+        if getattr(self._services.window, "project_operation_active", False) is True:
+            raise RuntimeError("Wait for the current repository operation to finish before changing projects.")
 
     def require_oxen_user_configured(self, project: Project | None = None) -> bool:
         """

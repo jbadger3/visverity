@@ -3,6 +3,8 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 from visverity.annotation.image_loader import ImageLoadResult
 from visverity.dataset.domain import DatasetAnnotationsSnapshot, DatasetMediaItem, DatasetQuery
 from visverity.dataset.workspace_dataset_protocols import WorkspaceDatasetWriteResult
@@ -124,6 +126,30 @@ def test_workspace_dataset_view_defaults_to_unfiltered_query() -> None:
     view = WorkspaceDatasetView(provider=provider)
 
     assert view.active_query == DatasetQuery()
+
+
+def test_suspended_workspace_does_not_read_or_write_project_data() -> None:
+    provider = _RecordingProvider()
+    writer = _RecordingWriter()
+    view = WorkspaceDatasetView(provider=provider, writer=writer)
+    view.set_suspended(True)
+
+    assert view.get_media_page(limit=10) == []
+    assert view.count_media() == 0
+    assert view.resolve_media(media_id=11) is None
+    assert view.select_media(11) is None
+    assert not view.replace_annotations(media_id=11, annotations=[], reason="test").ok
+    assert not view.update_annotation(media_id=11, annotation_key="1", patch={}).ok
+    assert not view.delete_annotations(media_id=11, annotation_keys=["1"], reason="test").ok
+    with pytest.raises(RuntimeError, match="unavailable"):
+        view.load_media(media_id=11)
+    with pytest.raises(RuntimeError, match="unavailable"):
+        view.get_annotations_snapshot(media_id=11)
+    assert provider.page_calls == provider.count_calls == provider.snapshot_calls == provider.media_load_calls == []
+    assert writer.replace_calls == writer.update_calls == writer.delete_calls == []
+
+    view.set_suspended(False)
+    assert view.count_media() == 1
 
 
 def test_workspace_dataset_view_query_transition_refreshes_page_and_emits_signal() -> None:

@@ -163,6 +163,17 @@ def _build_services() -> tuple[Any, _FakeWindow, AppState, Any, Any, Any]:
         open=lambda path: oxen_manager.open_calls.append(path),
         close=lambda: oxen_manager.close_calls.append(True),
     )
+
+    def request(action, data=None, **callbacks):
+        data = data or {}
+        value = Path(data["path"]) if "path" in data else data.get("message", True)
+        getattr(oxen_manager, f"{action}_calls").append(value)
+        callbacks["on_finished"]({})
+        return 1
+
+    oxen_manager.request = request
+    oxen_manager.open = lambda path, **callbacks: request("open", {"path": str(path)}, **callbacks)
+    oxen_manager.close = lambda **callbacks: request("close", **callbacks)
     services = SimpleNamespace(
         window=window,
         app_state=app_state,
@@ -178,7 +189,7 @@ def _build_services() -> tuple[Any, _FakeWindow, AppState, Any, Any, Any]:
         refresh_class_hotkeys=lambda: setattr(trace, "hotkeys_refreshes", trace.hotkeys_refreshes + 1),
         undo_manager=SimpleNamespace(clear=lambda: setattr(trace, "undo_clears", trace.undo_clears + 1)),
         workspace_dataset_view=workspace_dataset_view,
-        runtime_jobs=object(),
+        runtime_jobs=SimpleNamespace(active_jobs=lambda: []),
         oxen_manager=oxen_manager,
     )
     return services, window, app_state, media_controller, annotations_controller, trace
@@ -250,6 +261,7 @@ def test_open_project_path_rejects_non_project_folder(monkeypatch) -> None:
 def test_create_initial_oxen_commit_stages_project_paths() -> None:
     services, _window, _app_state, _media_controller, _annotations_controller, _trace = _build_services()
     controller = ProjectController(services)
+    controller._activate_project = lambda project: None
     project_path = Path("/tmp/demo.slproj")
     project = SimpleNamespace(
         path=project_path,

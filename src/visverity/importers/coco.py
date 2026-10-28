@@ -8,7 +8,7 @@ from typing import Any
 import orjson
 from PySide6.QtCore import Slot
 
-from visverity.importers.base import IMAGE_EXTENSIONS, ImportWorkerBase
+from visverity.importers.base import IMAGE_EXTENSIONS, ImportWorkerBase, parallel_import_map
 from visverity.projects.project import Project
 
 
@@ -32,6 +32,22 @@ def _coco_import_result_payload(
         "counts": counts,
         "classes": classes,
     }
+
+
+def _copy_coco_image(job):
+    image, source, destination = job
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    if not destination.exists():
+        shutil.copy2(source, destination)
+    return image, destination
+
+
+def _write_coco_annotations(job) -> None:
+    path, annotations = job
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("wb") as handle:
+        for new_id, annotation in enumerate(annotations, start=1):
+            handle.write(orjson.dumps({**annotation, "id": new_id}) + b"\n")
 
 
 class CocoImportWorker(ImportWorkerBase):
@@ -91,38 +107,43 @@ class CocoImportWorker(ImportWorkerBase):
             import_root.mkdir(parents=True, exist_ok=True)
 
             annotation_file_by_image_id: dict[int, Path] = {}
+            jobs = []
+            destinations = set()
+            image_ids = set()
+            for image in images:
+                if not isinstance(image, dict):
+                    continue
+                image_id = image.get("id")
+                file_name = image.get("file_name")
+                if isinstance(image_id, bool) or not isinstance(image_id, int) or not isinstance(file_name, str) or not file_name:
+                    continue
+                name = Path(file_name)
+                if name.suffix.lower() not in IMAGE_EXTENSIONS:
+                    continue
+                source = (self._images_root / name).resolve()
+                destination = (import_root / name).resolve()
+                if not destination.is_relative_to(resolved_import_root):
+                    continue
+                if destination in destinations or image_id in image_ids:
+                    continue
+                if not source.is_file():
+                    missing_count += 1
+                    continue
+                destinations.add(destination)
+                image_ids.add(image_id)
+                jobs.append((image, source, destination))
 
             try:
                 with index.transaction():
-                    total = len(images)
-                    for offset, image in enumerate(images, start=1):
+                    total = len(jobs)
+                    for offset, (image, destination) in enumerate(parallel_import_map(_copy_coco_image, jobs), start=1):
                         if self._is_canceled():
                             canceled = True
                             break
 
                         self.progress.emit(offset, total, f"Processing COCO image {offset}/{total}")
 
-                        if not isinstance(image, dict):
-                            continue
-
                         image_id = image.get("id")
-                        file_name = image.get("file_name")
-                        if not isinstance(image_id, int) or not isinstance(file_name, str) or not file_name:
-                            continue
-
-                        normalized_file_name = Path(file_name)
-                        if normalized_file_name.suffix.lower() not in IMAGE_EXTENSIONS:
-                            continue
-
-                        source_candidate = normalized_file_name
-                        if not source_candidate.is_absolute():
-                            source_candidate = self._images_root / source_candidate
-
-                        source_candidate = source_candidate.resolve()
-                        if not source_candidate.exists() or not source_candidate.is_file():
-                            missing_count += 1
-                            continue
-
                         width = image.get("width")
                         height = image.get("height")
                         width_value = (
@@ -136,12 +157,6 @@ class CocoImportWorker(ImportWorkerBase):
                             else None
                         )
 
-                        destination = (import_root / normalized_file_name).resolve()
-                        if not destination.is_relative_to(resolved_import_root):
-                            continue
-                        destination.parent.mkdir(parents=True, exist_ok=True)
-                        if not destination.exists():
-                            shutil.copy2(source_candidate, destination)
                         rel_path = str(destination.relative_to(project.path).as_posix())
                         indexed_image_path = str(destination)
                         copied_count += 1
@@ -188,9 +203,8 @@ class CocoImportWorker(ImportWorkerBase):
 
                 project.annotations_dir.mkdir(exist_ok=True)
                 write_total = len(annotation_file_by_image_id)
-                for offset, (image_id, annotation_file_path) in enumerate(
-                    annotation_file_by_image_id.items(), start=1
-                ):
+                writes = [(path, annotations_by_image_id.get(image_id, [])) for image_id, path in annotation_file_by_image_id.items()]
+                for offset, _ in enumerate(parallel_import_map(_write_coco_annotations, writes), start=1):
                     if self._is_canceled():
                         canceled = True
                         break
@@ -199,23 +213,13 @@ class CocoImportWorker(ImportWorkerBase):
                         write_total,
                         f"Writing annotations {offset}/{write_total}",
                     )
-                    image_annotations = annotations_by_image_id.get(image_id, [])
-                    reassigned = [
-                        {**ann, "id": new_id}
-                        for new_id, ann in enumerate(image_annotations, start=1)
-                    ]
-                    annotation_file_path.parent.mkdir(parents=True, exist_ok=True)
-                    with open(annotation_file_path, "w", encoding="utf-8") as handle:
-                        for annotation in reassigned:
-                            handle.write(orjson.dumps(annotation).decode("utf-8"))
-                            handle.write("\n")
 
                 counts = index.counts_by_status()
                 total_media = index.total_media()
             finally:
                 index.close()
 
-            self.finished.emit(
+            self._complete_import(project,
                 _coco_import_result_payload(
                     canceled=canceled,
                     imported_count=imported_count,

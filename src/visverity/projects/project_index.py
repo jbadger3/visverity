@@ -8,6 +8,7 @@ import hashlib
 from pathlib import Path
 import re
 import sqlite3
+from tempfile import TemporaryDirectory
 from typing import TYPE_CHECKING, Any, Callable, Iterator, Sequence
 
 import orjson
@@ -591,7 +592,10 @@ class ProjectIndex:
         if progress is not None:
             progress(total_tables, total_tables, "Project index export complete")
 
-    def rehydrate_table(self, table_name: str, import_dir: Path, cursor: sqlite3.Cursor, chunk_size: int = 100_000) -> None:
+    def rehydrate_table(
+        self, table_name: str, import_dir: Path, cursor: sqlite3.Cursor, chunk_size: int = 100_000,
+        on_chunk: Callable[[int], None] | None = None,
+    ) -> None:
         assert table_name in TABLE_NAMES, f"Invalid table name: {table_name}"
         import_path = import_dir / f"{table_name}.csv"
 
@@ -600,11 +604,6 @@ class ProjectIndex:
             return
 
         csv_reader = pl.scan_csv(import_path, separator="|", has_header=True, infer_schema_length=0, null_values=["", "NULL", "null", "None"])
-        total_rows = csv_reader.select(pl.len()).collect().item()
-        if total_rows == 0:
-            print(f"File '{import_path}' is empty. Skipping rehydration.")
-            return
-
         # generated columns (e.g. media.has_annotations) are computed by SQLite and cannot be inserted
         generated_columns = _GENERATED_COLUMNS.get(table_name, frozenset())
         # CSVs archived by older versions may carry columns that no longer exist (e.g. media.checksum).
@@ -614,15 +613,43 @@ class ProjectIndex:
         placeholders = ", ".join(["?" for _ in columns])
         insert_query = f"INSERT INTO {table_name} ({col_name}) VALUES ({placeholders})"
 
-        for offset in range(0, total_rows, chunk_size):
-            df_chunk = csv_reader.select(columns).slice(offset, chunk_size).collect()
-            rows = df_chunk.rows()
-            cursor.executemany(insert_query, rows)
+        imported = 0
+        for df_chunk in csv_reader.select(columns).collect_batches(chunk_size=chunk_size, engine="streaming"):
+            cursor.executemany(insert_query, df_chunk.iter_rows())
+            imported += df_chunk.height
+            if on_chunk is not None:
+                on_chunk(imported)
 
 
     
 
-    def rehydrate(self, metadata_dir: Path) -> None:
+    def rehydrate(
+        self, metadata_dir: Path, *, progress: Callable[[int, int, str], None] | None = None,
+    ) -> None:
+        """Build and validate a replacement index before publishing it."""
+        if not metadata_dir.is_dir():
+            raise FileNotFoundError(f"Project metadata directory does not exist: {metadata_dir}")
+        self.close()
+        self._db_path.parent.mkdir(parents=True, exist_ok=True)
+        with TemporaryDirectory(prefix=f".{self._db_path.name}-", dir=self._db_path.parent) as directory:
+            temporary_path = Path(directory) / "index.sqlite"
+            replacement = type(self)(temporary_path)
+            replacement._rehydrate(metadata_dir, progress=progress)
+            if self._db_path.exists():
+                with sqlite3.connect(self._db_path, isolation_level=None) as previous:
+                    checkpoint = previous.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
+                    if checkpoint[0] != 0:
+                        raise sqlite3.OperationalError("Project index is still in use; close readers before rebuilding.")
+                previous.close()
+                if any(Path(f"{self._db_path}{suffix}").exists() for suffix in ("-wal", "-shm")):
+                    raise sqlite3.OperationalError("Project index readers must be closed before publication.")
+            if progress is not None:
+                progress(0, 0, "Publishing rebuilt project index...")
+            temporary_path.replace(self._db_path)
+
+    def _rehydrate(
+        self, metadata_dir: Path, *, progress: Callable[[int, int, str], None] | None = None,
+    ) -> None:
         """Creates a clean project index by rehydrating it from the specified metadata directory.
         
         Args:
@@ -634,35 +661,78 @@ class ProjectIndex:
         if self._db_path.exists(): #delete old index
             self._db_path.unlink()
 
-        self.initialize() #Automatically re-creates the index and schema
         conn = self._get_connection()
         cursor = conn.cursor()
-        #optimize for speed
-        cursor.execute("PRAGMA foreign_keys = OFF;")
-        cursor.execute("PRAGMA synchronous = OFF;")
-        cursor.execute("PRAGMA journal_mode = MEMORY;")
-        cursor.execute("BEGIN TRANSACTION;")
-        print("\nBeginning bulk import...")
         try:
+            if progress is not None:
+                progress(0, 0, "Preparing project index...")
+            self.initialize()
+            cursor.execute("PRAGMA foreign_keys = OFF;")
+            cursor.execute("PRAGMA synchronous = OFF;")
+            cursor.execute("PRAGMA journal_mode = MEMORY;")
+            cursor.execute("PRAGMA cache_size = -65536;")
+            cursor.execute("INSERT INTO media_fts(media_fts, rank) VALUES ('pgsz', 16384)")
+            indexes = cursor.execute(
+                'SELECT schema.name, schema.sql FROM sqlite_master AS schema '
+                'JOIN pragma_index_list(schema.tbl_name) AS indexes ON indexes.name = schema.name '
+                'WHERE schema.type = \'index\' AND schema.sql IS NOT NULL AND indexes."unique" = 0'
+            ).fetchall()
+            triggers = cursor.execute("SELECT name FROM sqlite_master WHERE type = 'trigger'").fetchall()
+            for (name,) in triggers:
+                cursor.execute(f'DROP TRIGGER "{name}"')
+            for name, _ in indexes:
+                cursor.execute(f'DROP INDEX "{name}"')
+
+            cursor.execute("BEGIN TRANSACTION;")
+            print("\nBeginning bulk import...")
             for table_name in TABLE_NAMES:
                 print(f"Rehydrating table: {table_name}")
-                self.rehydrate_table(table_name, metadata_dir, cursor)
+                if progress is None:
+                    self.rehydrate_table(table_name, metadata_dir, cursor)
+                else:
+                    progress(0, 0, f"Importing {table_name}...")
+                    self.rehydrate_table(
+                        table_name, metadata_dir, cursor,
+                        on_chunk=lambda count, name=table_name: progress(0, 0, f"Importing {name}: {count:,} rows"),
+                    )
             cursor.execute("COMMIT;")
+            if progress is not None:
+                progress(0, 0, "Building secondary indexes...")
+            print("\nRebuilding secondary indexes...")
+            cursor.execute("BEGIN TRANSACTION;")
+            for _, statement in indexes:
+                cursor.execute(statement)
+            cursor.execute("COMMIT;")
+            if progress is not None:
+                progress(0, 0, "Building search index...")
             print("\nRebuilding FTS5 search index...")
             cursor.execute("BEGIN TRANSACTION;")
             cursor.execute(FTS_REBUILD_SQL)
             cursor.execute("COMMIT;")
+            self.initialize()
+            if progress is not None:
+                progress(0, 0, "Verifying project index...")
 
             cursor.execute("PRAGMA foreign_keys = ON;")
             fk_errors = cursor.execute("PRAGMA foreign_key_check;").fetchall()
             if fk_errors:
-                print(f"WARNING: Foreign key violations detected: {fk_errors}")
-            else:
-                print("Foreign key check passed successfully.")
+                raise sqlite3.IntegrityError(f"Foreign key violations detected: {fk_errors}")
+            print("Foreign key check passed successfully.")
+            if cursor.execute("PRAGMA quick_check").fetchall()[0][0] != "ok":
+                raise sqlite3.IntegrityError("Project index validation failed.")
+            cursor.execute("INSERT INTO media_fts(media_fts) VALUES ('integrity-check')")
+            if progress is not None:
+                progress(0, 0, "Finalizing project index...")
             cursor.execute("PRAGMA SYNCHRONOUS = NORMAL;")
             cursor.execute("PRAGMA JOURNAL_MODE = WAL;")
             print("Analyzing table statistics for query planner...")
             cursor.execute("ANALYZE;")
             cursor.execute("PRAGMA optimize;")
+        except Exception:
+            if conn.in_transaction:
+                conn.rollback()
+            self.close()
+            self._db_path.unlink(missing_ok=True)
+            raise
         finally:
             self.close()
