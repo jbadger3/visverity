@@ -15,8 +15,11 @@ class _ImportJob(SignalWorker):
         self._manager = manager
         self._payload = {}
         self._targets = iter(())
+        self._target_count = 0
+        self._completed_targets = 0
 
     def run(self):
+        self.progress.emit(0, 0, "Importing files and annotations...")
         self.run_local(self._worker, on_finished=self._prepared, on_failed=self.failed.emit)
 
     def _prepared(self, payload):
@@ -24,23 +27,43 @@ class _ImportJob(SignalWorker):
         if self._manager.active_repo_path != Path(payload["project_path"]).resolve():
             self._staging_failed("The active repository changed during import.")
             return
-        self._targets = iter(payload.pop("oxen_stage_paths", []))
+        targets = payload.pop("oxen_stage_paths", [])
+        self._targets = iter(targets)
+        self._target_count = len(targets)
         self._stage_next({})
 
     def _stage_next(self, result):
         target = next(self._targets, None)
         if target is None:
             self._payload["oxen_staged"] = True
+            self.progress.emit(
+                0, 0, f"Import complete. {self._completed_targets} of {self._target_count} staging targets completed.",
+            )
             self.finished.emit(self._payload)
             return
-        self.progress.emit(0, 0, f"Adding {target}")
+        try:
+            display_path = Path(target).relative_to(self._payload["project_path"]).as_posix()
+        except ValueError:
+            display_path = Path(target).name
+        self.progress.emit(
+            0, 0, f"Staging {display_path} with Oxen...\n"
+            f"{self._completed_targets} of {self._target_count} staging targets completed.",
+        )
         self._manager.request(
-            "add", {"path": target}, on_finished=self._stage_next, on_failed=self._staging_failed,
+            "add", {"path": target}, on_finished=self._target_completed, on_failed=self._staging_failed,
             on_output=lambda text: self.output.emit("stderr", text),
         )
 
+    def _target_completed(self, result):
+        self._completed_targets += 1
+        self._stage_next(result)
+
     def _staging_failed(self, message):
-        self.failed.emit(f"Files were imported, but staging did not finish. Some files may be staged.\n{message}")
+        self.failed.emit(
+            f"Files were imported, but staging did not finish.\n"
+            f"{self._completed_targets} of {self._target_count} staging targets completed. "
+            f"Some files may be partially staged.\n{message}"
+        )
 
 def run_import_worker(
     window: QMainWindow,

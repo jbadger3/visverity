@@ -2,21 +2,26 @@ from __future__ import annotations
 
 from enum import Enum
 from functools import partial
+from math import ceil
 from threading import Lock
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Callable
 from uuid import uuid4
 
-from PySide6.QtCore import QEvent, QMutex, QMutexLocker, QObject, QRunnable, QThreadPool, Qt, QTimer, QWaitCondition, Signal, Slot
+from PySide6.QtCore import QElapsedTimer, QEvent, QMutex, QMutexLocker, QObject, QRunnable, QThreadPool, Qt, QTimer, QWaitCondition, Signal, Slot
+from PySide6.QtGui import QPalette, QTextOption
 from PySide6.QtWidgets import QMainWindow, QProgressDialog
 from PySide6.QtWidgets import (
     QDialog,
+    QFrame,
     QHBoxLayout,
     QLabel,
     QMainWindow,
     QPlainTextEdit,
     QProgressBar,
     QPushButton,
+    QSizePolicy,
+    QTextEdit,
     QToolButton,
     QVBoxLayout,
 )
@@ -58,7 +63,9 @@ class _RuntimeJobProgressDialog(QDialog):
         super().__init__(parent)
         self.setWindowTitle(config.title)
         self.setWindowModality(Qt.WindowModality.WindowModal)
-        self.setMinimumWidth(500)
+        available_width = self.screen().availableGeometry().width() - 48
+        self.setMinimumWidth(min(500, available_width))
+        self.setMaximumWidth(min(720, available_width))
         self._cancelable = config.cancelable
         self._active = True
         self._close_requested = False
@@ -71,16 +78,42 @@ class _RuntimeJobProgressDialog(QDialog):
         self._output_hide_text = config.output_hide_text
 
         root_layout = QVBoxLayout(self)
-        root_layout.setContentsMargins(12, 12, 12, 12)
+        root_layout.setContentsMargins(16, 16, 16, 16)
+        root_layout.setSpacing(10)
 
-        self._label = QLabel(config.preparing_message, self)
-        self._label.setWordWrap(True)
+        self._label = QTextEdit(self)
+        self._label.setReadOnly(True)
+        self._label.setAcceptRichText(False)
+        self._label.setFrameShape(QFrame.Shape.NoFrame)
+        self._label.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self._label.setWordWrapMode(QTextOption.WrapMode.WrapAtWordBoundaryOrAnywhere)
+        self._label.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self._label.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self._label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+        self._label.document().setDocumentMargin(0)
+        palette = self._label.palette()
+        palette.setColor(QPalette.ColorRole.Base, palette.color(QPalette.ColorRole.Window))
+        self._label.setPalette(palette)
+        self._label.setPlainText(config.preparing_message)
         root_layout.addWidget(self._label)
 
         self._progress_bar = QProgressBar(self)
         self._progress_bar.setRange(0, 0)
         self._progress_bar.setValue(0)
         root_layout.addWidget(self._progress_bar)
+
+        footer_layout = QHBoxLayout()
+        self._elapsed_label = QLabel("Elapsed: 00:00", self)
+        self._elapsed_label.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
+        footer_layout.addWidget(self._elapsed_label)
+        footer_layout.addStretch(1)
+        root_layout.addLayout(footer_layout)
+        self._elapsed_clock = QElapsedTimer()
+        self._elapsed_clock.start()
+        self._elapsed_timer = QTimer(self)
+        self._elapsed_timer.setInterval(1000)
+        self._elapsed_timer.timeout.connect(self._update_elapsed)
+        self._elapsed_timer.start()
 
         self._toggle_button: QToolButton | None = None
         self._output_panel: QPlainTextEdit | None = None
@@ -89,14 +122,14 @@ class _RuntimeJobProgressDialog(QDialog):
             self._toggle_button.setCheckable(True)
             self._toggle_button.setText(self._output_toggle_text)
             self._toggle_button.toggled.connect(self._on_toggle_output)
-            root_layout.addWidget(self._toggle_button)
+            footer_layout.addWidget(self._toggle_button)
 
             self._output_panel = QPlainTextEdit(self)
             self._output_panel.setReadOnly(True)
             self._output_panel.setMaximumBlockCount(2000)
             self._output_panel.setVisible(False)
             self._output_panel.setMinimumHeight(180)
-            root_layout.addWidget(self._output_panel)
+            root_layout.addWidget(self._output_panel, 1)
 
         button_layout = QHBoxLayout()
         button_layout.addStretch(1)
@@ -104,7 +137,8 @@ class _RuntimeJobProgressDialog(QDialog):
         self._cancel_button.clicked.connect(self.canceled.emit)
         self._cancel_button.setVisible(self._cancelable)
         button_layout.addWidget(self._cancel_button)
-        root_layout.addLayout(button_layout)
+        if self._cancelable:
+            root_layout.addLayout(button_layout)
 
     def reject(self) -> None:
         if self._cancelable or not self._active:
@@ -125,6 +159,7 @@ class _RuntimeJobProgressDialog(QDialog):
 
     def complete(self, *, succeeded: bool) -> None:
         self._active = False
+        self._elapsed_timer.stop()
         parent = self.parent()
         if parent is not None:
             parent.removeEventFilter(self)
@@ -151,7 +186,37 @@ class _RuntimeJobProgressDialog(QDialog):
         return self._progress_bar.maximum()
 
     def setLabelText(self, text: str) -> None:
-        self._label.setText(text)
+        previous_height = self._label.minimumHeight()
+        self._label.setPlainText(text)
+        self._fit_status_text()
+        if self._label.minimumHeight() != previous_height:
+            self.adjustSize()
+
+    def _update_elapsed(self) -> None:
+        seconds = self._elapsed_clock.elapsed() // 1000
+        hours, remainder = divmod(seconds, 3600)
+        minutes, seconds = divmod(remainder, 60)
+        duration = f"{minutes:02d}:{seconds:02d}"
+        if hours:
+            duration = f"{hours:02d}:{duration}"
+        self._elapsed_label.setText(f"Elapsed: {duration}")
+
+    def _fit_status_text(self) -> None:
+        layout = self.layout()
+        if layout is None:
+            return
+        margins = layout.contentsMargins()
+        horizontal_padding = self._label.width() - self._label.viewport().width()
+        vertical_padding = self._label.height() - self._label.viewport().height()
+        width = max(1, self.width() - margins.left() - margins.right() - horizontal_padding)
+        document = self._label.document()
+        document.setTextWidth(width)
+        text_height = max(ceil(document.size().height()), 3 * self._label.fontMetrics().lineSpacing())
+        self._label.setFixedHeight(text_height + vertical_padding)
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        self._fit_status_text()
 
     def setCancelButtonText(self, text: str) -> None:
         self._cancel_button_text = text
