@@ -6,6 +6,7 @@ import sqlite3
 import pytest
 
 from visverity.projects.project_index import ProjectIndex
+from visverity.projects.schema import TABLE_NAMES
 
 
 def _index(db_path: Path) -> ProjectIndex:
@@ -128,7 +129,9 @@ def test_archive_and_rehydrate_empty_index_round_trips_cleanly(tmp_path: Path) -
         source.close()
 
     assert export_dir.exists()
-    assert list(export_dir.glob("*.csv")) == []
+    assert {path.stem for path in export_dir.glob("*.csv")} == set(TABLE_NAMES)
+    for table_name in TABLE_NAMES:
+        assert len((export_dir / f"{table_name}.csv").read_text().splitlines()) == 1
 
     target = ProjectIndex(tmp_path / "rehydrated-empty.sqlite")
     target.rehydrate(export_dir)
@@ -155,6 +158,26 @@ def test_archive_and_rehydrate_respect_small_chunk_size(tmp_path: Path) -> None:
         assert target.total_media() == 5
         for index_offset in range(5):
             assert target.find_media_by_rel_path(f"media/item-{index_offset}.png") is not None
+    finally:
+        target.close()
+
+
+def test_archive_overwrites_stale_rows_when_table_becomes_empty(tmp_path: Path) -> None:
+    source = _index(tmp_path / "source.sqlite")
+    export_dir = tmp_path / "metadata"
+    try:
+        source.upsert_media(rel_path="media/a.png")
+        source.archive(export_dir)
+        source._get_connection().execute("DELETE FROM media")
+        source.archive(export_dir)
+    finally:
+        source.close()
+
+    assert len((export_dir / "media.csv").read_text().splitlines()) == 1
+    target = ProjectIndex(tmp_path / "target.sqlite")
+    try:
+        target.rehydrate(export_dir)
+        assert target.total_media() == 0
     finally:
         target.close()
 
@@ -292,8 +315,38 @@ def test_rehydrate_reports_phases_and_imported_rows(tmp_path: Path) -> None:
 
     assert (0, "Importing media: 1 rows") in messages
     assert (0, "Building search index...") in messages
-    assert (0, "Verifying project index...") in messages
+    assert (0, "Restoring triggers and rebuilding summary...") in messages
+    assert (0, "Checking foreign keys...") in messages
+    assert (0, "Checking SQLite integrity...") in messages
+    assert (0, "Checking search index integrity...") in messages
     assert messages[-1] == (0, "Publishing rebuilt project index...")
+
+
+def test_rehydrate_reports_import_batches_before_table_finishes(tmp_path: Path) -> None:
+    source = _index(tmp_path / "source.sqlite")
+    metadata = tmp_path / "metadata"
+    try:
+        with source.transaction():
+            source._get_connection().executemany(
+                "INSERT INTO media(rel_path, media_type, updated_at) VALUES (?, 'image', '2026-10-29T12:00:00+00:00')",
+                ((f"media/item-{number}.png",) for number in range(5_001)),
+            )
+        source.archive(metadata)
+    finally:
+        source.close()
+
+    messages = []
+    target = ProjectIndex(tmp_path / "target.sqlite")
+    try:
+        target.rehydrate(metadata, progress=lambda value, total, message: messages.append(message))
+        assert target.total_media() == 5_001
+        assert [message for message in messages if message.startswith("Importing media:")] == [
+            "Importing media: 5,000 rows", "Importing media: 5,001 rows",
+        ]
+        assert any(message.startswith("Disabling ") and "triggers" in message for message in messages)
+        assert any(message.startswith("Building secondary index idx_media_status") for message in messages)
+    finally:
+        target.close()
 
 
 def test_rehydrate_refuses_publication_while_old_wal_reader_is_open(tmp_path: Path) -> None:

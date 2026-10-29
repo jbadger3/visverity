@@ -82,6 +82,47 @@ def _commit_file(worker, root, filename, content, message):
     return next(commit["id"] for commit in worker("log")["commits"] if commit["message"] == message)
 
 
+def test_native_checkout_initial_empty_project_rebuilds_index(worker_session, tmp_path):
+    from visverity.projects.project import Project
+    from visverity.projects.schema import TABLE_NAMES
+
+    project = Project.create(tmp_path / "project")
+    worker = worker_session
+    worker("init", {"path": str(project.path)})
+    for path in (project.oxenignore_path, project.metadata_dir, project.annotations_dir, project.media_dir):
+        worker("add", {"path": str(path)})
+    worker("commit", {"message": "Initial project commit."})
+    initial = worker("log")["commits"][0]["id"]
+
+    (project.media_dir / "a.png").write_bytes(b"image")
+    index = project.get_index()
+    try:
+        index.upsert_class(class_id=1, name="car", color="#ff0000")
+        index.upsert_media(rel_path="media/a.png")
+    finally:
+        index.close()
+    project.archive_project_index()
+    worker("stage_all")
+    worker("commit", {"message": "Add media"})
+
+    worker("checkout_commit", {"commit_id": initial})
+
+    assert not (project.media_dir / "a.png").exists()
+    assert {path.stem for path in project.metadata_dir.glob("*.csv")} == set(TABLE_NAMES)
+    project.rehydrate_project_index()
+    index = project.get_index()
+    try:
+        assert index.total_media() == 0
+        assert index.list_classes() == []
+        connection = index._get_connection()
+        assert connection.execute("PRAGMA foreign_key_check").fetchall() == []
+        assert connection.execute("SELECT COUNT(*) FROM media_fts").fetchone()[0] == 0
+    finally:
+        index.close()
+    snapshot = worker("read_oxen_snapshot")["snapshot"]
+    assert snapshot["is_repo_clean"], snapshot
+
+
 def test_native_branch_checkout_merge_delete_and_detached_history(worker_session, tmp_path):
     worker = worker_session
     worker("init", {"path": str(tmp_path)})

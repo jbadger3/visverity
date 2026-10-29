@@ -170,7 +170,14 @@ def test_branch_change_requests_rebuild_instead_of_running_it() -> None:
 def test_checkout_handler_sequences_requests_and_preserves_recovery_state(tmp_path, monkeypatch, detached, failure):
     operation = SignalWorker(cancelable=False)
     requests, rebuilt, finished, failed = [], [], [], []
-    project = SimpleNamespace(path=tmp_path, metadata_dir=tmp_path / "metadata")
+    messages, output = [], []
+    operation.progress.connect(lambda value, total, message: messages.append(message))
+    operation.output.connect(lambda channel, text: output.append(text))
+    monkeypatch.setattr(module, "perf_counter", lambda: 12.0)
+    project = SimpleNamespace(
+        path=tmp_path, metadata_dir=tmp_path / "metadata",
+        annotations_dir=tmp_path / "annotations", media_dir=tmp_path / "media",
+    )
 
     def begin(**kwargs):
         operation.finished.connect(kwargs["on_finished"])
@@ -207,6 +214,8 @@ def test_checkout_handler_sequences_requests_and_preserves_recovery_state(tmp_pa
         assert failed[0][1] == f"{failure} failed"
         assert failed[0][0]["requires_recovery"] == (failure != "preflight")
         assert failed[0][0]["checkout_completed"] == (failure == "rebuild")
+        assert not project.annotations_dir.exists()
+        assert not project.media_dir.exists()
     else:
         assert failed == []
         assert finished == [1]
@@ -215,6 +224,12 @@ def test_checkout_handler_sequences_requests_and_preserves_recovery_state(tmp_pa
             {"commit_id": "target"} if detached else {"name": "target"},
         )
         assert rebuilt == [(tmp_path / "project_index.sqlite", tmp_path / "metadata")]
+        assert project.annotations_dir.is_dir()
+        assert project.media_dir.is_dir()
+        assert "Restoring revision files with Oxen (media, annotations and metadata)..." in messages
+        assert "Rebuilding project index from metadata CSVs..." in messages
+        assert "Oxen revision file restoration completed in 0.0s.\n" in output
+        assert "[0.0s] Project index rebuilt in 0.0s. Reloading project views...\n" in output
 
 
 def test_checkout_handler_rebuild_retry_does_not_repeat_repository_mutation(tmp_path, monkeypatch):

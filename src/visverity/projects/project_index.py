@@ -553,8 +553,9 @@ class ProjectIndex:
         total_rows = cursor.fetchone()[0]
 
         if total_rows == 0:
-            print(f"{table_name} is empty. Skipping export.")
-            export_path.unlink(missing_ok=True)  # drop a stale export left over from a prior non-empty state
+            pl.read_database(
+                query=f"SELECT * FROM {table_name} LIMIT 0", connection=cursor.connection,
+            ).write_csv(export_path, separator="|")
             return
 
         #ensure clean overwrite by truncating 
@@ -678,6 +679,8 @@ class ProjectIndex:
                 'WHERE schema.type = \'index\' AND schema.sql IS NOT NULL AND indexes."unique" = 0'
             ).fetchall()
             triggers = cursor.execute("SELECT name FROM sqlite_master WHERE type = 'trigger'").fetchall()
+            if progress is not None:
+                progress(0, 0, f"Disabling {len(triggers)} triggers and {len(indexes)} secondary indexes for bulk import...")
             for (name,) in triggers:
                 cursor.execute(f'DROP TRIGGER "{name}"')
             for name, _ in indexes:
@@ -692,7 +695,7 @@ class ProjectIndex:
                 else:
                     progress(0, 0, f"Importing {table_name}...")
                     self.rehydrate_table(
-                        table_name, metadata_dir, cursor,
+                        table_name, metadata_dir, cursor, chunk_size=5_000,
                         on_chunk=lambda count, name=table_name: progress(0, 0, f"Importing {name}: {count:,} rows"),
                     )
             cursor.execute("COMMIT;")
@@ -700,7 +703,9 @@ class ProjectIndex:
                 progress(0, 0, "Building secondary indexes...")
             print("\nRebuilding secondary indexes...")
             cursor.execute("BEGIN TRANSACTION;")
-            for _, statement in indexes:
+            for name, statement in indexes:
+                if progress is not None:
+                    progress(0, 0, f"Building secondary index {name}...")
                 cursor.execute(statement)
             cursor.execute("COMMIT;")
             if progress is not None:
@@ -709,17 +714,23 @@ class ProjectIndex:
             cursor.execute("BEGIN TRANSACTION;")
             cursor.execute(FTS_REBUILD_SQL)
             cursor.execute("COMMIT;")
+            if progress is not None:
+                progress(0, 0, "Restoring triggers and rebuilding summary...")
             self.initialize()
             if progress is not None:
-                progress(0, 0, "Verifying project index...")
+                progress(0, 0, "Checking foreign keys...")
 
             cursor.execute("PRAGMA foreign_keys = ON;")
             fk_errors = cursor.execute("PRAGMA foreign_key_check;").fetchall()
             if fk_errors:
                 raise sqlite3.IntegrityError(f"Foreign key violations detected: {fk_errors}")
             print("Foreign key check passed successfully.")
+            if progress is not None:
+                progress(0, 0, "Checking SQLite integrity...")
             if cursor.execute("PRAGMA quick_check").fetchall()[0][0] != "ok":
                 raise sqlite3.IntegrityError("Project index validation failed.")
+            if progress is not None:
+                progress(0, 0, "Checking search index integrity...")
             cursor.execute("INSERT INTO media_fts(media_fts) VALUES ('integrity-check')")
             if progress is not None:
                 progress(0, 0, "Finalizing project index...")

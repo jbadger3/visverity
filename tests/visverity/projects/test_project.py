@@ -4,6 +4,7 @@ from pathlib import Path
 
 import orjson
 from visverity.projects.project import Project
+from visverity.projects.schema import TABLE_NAMES
 
 
 def _new_project(tmp_path: Path) -> Project:
@@ -177,8 +178,7 @@ def test_create_initializes_metadata_dir_and_archives_index(tmp_path: Path) -> N
     project = _new_project(tmp_path)
 
     assert project.metadata_dir.is_dir()
-    # a brand-new project has no rows to export yet, so no csv files are expected
-    assert list(project.metadata_dir.glob("*.csv")) == []
+    assert {path.stem for path in project.metadata_dir.glob("*.csv")} == set(TABLE_NAMES)
 
 
 def test_oxenignore_does_not_ignore_metadata_dir(tmp_path: Path) -> None:

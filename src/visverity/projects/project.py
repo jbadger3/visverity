@@ -519,3 +519,5 @@ class Project:
         index = self.get_index()
         index.rehydrate(metadata_dir)
         index.close()
+        self.annotations_dir.mkdir(exist_ok=True)
+        self.media_dir.mkdir(exist_ok=True)

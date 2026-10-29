@@ -1,5 +1,6 @@
 from __future__ import annotations
 from pathlib import Path
+from time import perf_counter
 from typing import TYPE_CHECKING, Any
 
 from PySide6.QtCore import QEvent, QObject, QTimer, Qt
@@ -719,6 +720,8 @@ class MainWindowController(QMainWindow):
 
     def _submit_checkout(self, project: Project, target: str | None, detached: bool, generation: int) -> None:
         services = self._require_services()
+        started = perf_counter()
+        checkout_started: float | None = None
         state = {"requires_recovery": target is None, "checkout_completed": target is None, "terminal": False}
         try:
             operation = services.runtime_jobs.begin_operation(
@@ -730,9 +733,14 @@ class MainWindowController(QMainWindow):
             self._checkout_failed(project, generation, state, str(exc))
             return
 
+        def report(value: int, total: int, message: str) -> None:
+            operation.progress.emit(value, total, message)
+            operation.output.emit("stdout", f"[{perf_counter() - started:.1f}s] {message}\n")
+
         def fail(message):
             if not state["terminal"]:
                 state["terminal"] = True
+                operation.output.emit("stderr", f"[{perf_counter() - started:.1f}s] Revision switch failed: {message}\n")
                 operation.failed.emit(message)
 
         def complete(payload):
@@ -742,18 +750,26 @@ class MainWindowController(QMainWindow):
 
         def rebuild(payload):
             state["checkout_completed"] = True
-            operation.progress.emit(0, 0, "Rebuilding project index...")
+            if checkout_started is not None:
+                operation.output.emit("stdout", f"Oxen revision file restoration completed in {perf_counter() - checkout_started:.1f}s.\n")
+            report(0, 0, "Rebuilding project index from metadata CSVs...")
 
             def rehydrate(progress):
+                rebuild_started = perf_counter()
                 index = ProjectIndex(project.path / "project_index.sqlite")
-                index.rehydrate(project.metadata_dir, progress=progress)
+                index.rehydrate(project.metadata_dir, progress=report)
+                project.annotations_dir.mkdir(exist_ok=True)
+                project.media_dir.mkdir(exist_ok=True)
+                report(0, 0, f"Project index rebuilt in {perf_counter() - rebuild_started:.1f}s. Reloading project views...")
                 return {}
 
             operation.run_local(BaseWorker(cancelable=False, task=rehydrate), on_finished=complete, on_failed=fail)
 
         def checked(payload):
+            nonlocal checkout_started
             state["requires_recovery"] = True
-            operation.progress.emit(0, 0, "Switching revision...")
+            checkout_started = perf_counter()
+            report(0, 0, "Restoring revision files with Oxen (media, annotations and metadata)...")
             action = "checkout_commit" if detached else "checkout_branch"
             data = {"commit_id": target} if detached else {"name": target}
             services.oxen_manager.request(
@@ -764,7 +780,7 @@ class MainWindowController(QMainWindow):
         if target is None:
             rebuild({})
         else:
-            operation.progress.emit(0, 0, "Checking working tree...")
+            report(0, 0, "Checking working tree for uncommitted changes...")
             services.oxen_manager.request("ensure_clean", {"action": "switching revisions"}, on_finished=checked, on_failed=fail)
 
     def _checkout_finished(self, project: Project, generation: int) -> None:
