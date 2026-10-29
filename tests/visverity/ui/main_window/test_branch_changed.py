@@ -131,6 +131,9 @@ def test_checkout_completion_reloads_only_the_matching_project() -> None:
         _app_state=SimpleNamespace(project=SimpleNamespace(current_project=project)),
         _set_project_operation_active=lambda active: calls.append(("locked", active)),
         _reload_after_branch_change=lambda: calls.append("reload"),
+        ui=SimpleNamespace(mediaDockWidget=SimpleNamespace(oxen_controller=SimpleNamespace(
+            _request_refresh=lambda **kwargs: calls.append(("refresh", kwargs)),
+        ))),
         statusBar=lambda: SimpleNamespace(showMessage=lambda *args: None),
     )
     MainWindowController._checkout_finished(fake, project, 1)
@@ -139,7 +142,7 @@ def test_checkout_completion_reloads_only_the_matching_project() -> None:
     assert calls == [("locked", False)]
     calls.clear()
     MainWindowController._checkout_finished(fake, project, 2)
-    assert calls == [("locked", False), "reload"]
+    assert calls == [("locked", False), "reload", ("refresh", {"include_history": True})]
 
 
 def test_checkout_rebuild_failure_stays_locked_and_requests_recovery() -> None:

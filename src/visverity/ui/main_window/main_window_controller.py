@@ -791,6 +791,7 @@ class MainWindowController(QMainWindow):
             return
         try:
             self._reload_after_branch_change()
+            self.ui.mediaDockWidget.oxen_controller._request_refresh(include_history=True)
             self.statusBar().showMessage("Revision switched and project index rebuilt.", 7000)
         except Exception as exc:
             self._set_project_operation_active(True)
