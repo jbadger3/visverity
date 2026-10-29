@@ -136,8 +136,11 @@ no concurrent repository execution or forced cancellation in version 1.
 
 EOF closes the repository and exits. For normal shutdown, the parent drains
 active work, closes stdin, and observes child exit while its Qt event loop is
-still running. Startup failure, protocol failure, or a child crash must finish
-pending application requests exactly once. A crash during mutation has an
+still running. After a successful close response, the manager also closes stdin
+and waits for process exit before publishing completion: Oxen's process-local
+database caches can retain file locks after the Python repository is released.
+Later manager requests start a fresh worker. Startup failure, protocol failure,
+or a child crash must finish pending application requests exactly once. A crash during mutation has an
 unknown outcome and requires inspection/recovery, not an automatic retry.
 """
 

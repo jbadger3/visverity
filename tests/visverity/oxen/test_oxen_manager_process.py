@@ -1,4 +1,5 @@
 import json
+import subprocess
 import sys
 
 import pytest
@@ -86,6 +87,83 @@ def test_real_worker_serializes_queued_requests_without_native_parent_access(man
     manager.submit_request("close")
     _wait_until(lambda: len(finished) == 5)
     assert manager.active_repo_path is None
+
+
+def test_project_initial_commit_tracks_oxenignore_through_manager(manager_factory, tmp_path):
+    from types import SimpleNamespace
+
+    from visverity.projects.project import Project
+    from visverity.projects.project_controller import ProjectController
+
+    manager = manager_factory()
+    project = Project.create(tmp_path / "project")
+    contents = project.oxenignore_path.read_text()
+    controller = ProjectController(SimpleNamespace(oxen_manager=manager))
+    activated, failed, finished = [], [], []
+    controller._activate_project = activated.append
+    controller._lifecycle_failed = failed.append
+    manager.requestFinished.connect(lambda *args: finished.append(args))
+
+    controller._create_initial_oxen_commit(project)
+    _wait_until(lambda: bool(activated or failed))
+    assert failed == []
+    assert activated == [project]
+    manager.submit_request("refresh", {"include_history": True})
+    _wait_until(lambda: finished[-1][1] == "refresh")
+    commits = finished[-1][2]["history"].commits
+    assert len(commits) == 1
+    assert commits[0].message == "Initial project commit."
+    assert project.oxenignore_path.read_text() == contents
+    project.oxenignore_path.write_text("changed\n")
+    manager.submit_request("read_oxen_snapshot")
+    _wait_until(lambda: finished[-1][1] == "read_oxen_snapshot")
+    assert (".oxenignore", "M") in finished[-1][2]["snapshot"].unstaged
+    manager.submit_request("discard_changes", {"rel_path": ".oxenignore", "letter": "M"})
+    _wait_until(lambda: finished[-1][1] == "discard_changes")
+    assert project.oxenignore_path.read_text() == contents
+
+
+def test_close_releases_native_locks_before_completion(manager_factory, tmp_path):
+    manager = manager_factory()
+    finished, failed = [], []
+    manager.requestFinished.connect(lambda *args: finished.append(args))
+    manager.requestFailed.connect(lambda *args: failed.append(args))
+    target = tmp_path / "base.txt"
+    target.write_text("base")
+    manager.submit_request("init", {"path": str(tmp_path)})
+    manager.submit_request("add", {"path": str(target)})
+    manager.submit_request("commit", {"message": "base"})
+    manager.submit_request("refresh", {"include_history": True})
+    manager.submit_request("close")
+    _wait_until(lambda: len(finished) + len(failed) == 5)
+    assert failed == []
+    assert not manager.worker_running
+    assert not manager.repository_ready
+    assert manager.active_repo_path is None
+
+    verification = subprocess.run(
+        [sys.executable, "-c", "\n".join([
+            "import sys",
+            "from pathlib import Path",
+            "from oxen import Repo",
+            "root = Path(sys.argv[1])",
+            "repo = Repo(str(root))",
+            "assert len(repo.log()) == 1",
+            "target = root / 'external.txt'",
+            "target.write_text('external change')",
+            "repo.add(str(target))",
+            "assert 'external.txt' in [str(path) for path in repo.status().added_files()]",
+            "repo.commit('external commit')",
+            "assert repo.log()[0].message == 'external commit'",
+        ]), str(tmp_path)],
+        capture_output=True, text=True, timeout=30,
+    )
+    assert verification.returncode == 0, verification.stdout + verification.stderr
+    manager.submit_request("open", {"path": str(tmp_path)})
+    manager.submit_request("log")
+    _wait_until(lambda: len(finished) + len(failed) == 7)
+    assert failed == []
+    assert finished[-1][2]["commits"][0].message == "external commit"
 
 
 def test_active_path_changes_only_after_success_and_survives_failed_open(manager_factory, tmp_path):
@@ -387,11 +465,11 @@ def test_request_callback_exception_fails_consumer_without_breaking_transport(ma
     def fail(payload):
         raise RuntimeError("could not apply result")
 
-    manager.request("close", on_finished=fail, on_failed=failed.append)
+    manager.request("echo", on_finished=fail, on_failed=failed.append)
     _wait_until(lambda: bool(failed))
     assert failed == ["could not apply result"]
     assert manager.worker_ready
-    manager.request("close", on_finished=completed.append, on_failed=failed.append)
+    manager.request("echo", on_finished=completed.append, on_failed=failed.append)
     _wait_until(lambda: bool(completed))
     assert completed == [{}]
     assert not manager._request_callbacks

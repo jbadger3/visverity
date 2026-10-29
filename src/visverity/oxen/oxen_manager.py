@@ -68,6 +68,7 @@ class OxenManager(QObject):
         self._stderr_decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
         self._request_queue: deque[tuple[int, str, dict]] = deque()
         self._active_request: tuple[int, str, dict] | None = None
+        self._retiring_result: dict | None = None
         self._next_request_id = 0
         self._busy = False
         self._request_callbacks: dict[int, tuple[Callable[[dict], None], Callable[[str], None], Callable[[str], None] | None]] = {}
@@ -283,6 +284,12 @@ class OxenManager(QObject):
                 self.last_refresh = {}
         else:
             raise ValueError("Unexpected response type.")
+        if response_type == "result" and action == "close":
+            if self._process is None:
+                raise ValueError("Close response has no worker process.")
+            self._retiring_result = decoded_result
+            self._process.closeWriteChannel()
+            return
         self._active_request = None
         if response_type == "result":
             self.requestFinished.emit(request_id, action, decoded_result)
@@ -333,6 +340,7 @@ class OxenManager(QObject):
         active = self._active_request
         pending = list(self._request_queue)
         self._active_request = None
+        self._retiring_result = None
         self._request_queue.clear()
         if self._process is not None and self._process.state() != QProcess.ProcessState.NotRunning:
             self._process.kill()
@@ -364,15 +372,32 @@ class OxenManager(QObject):
         tail = self._stderr_decoder.decode(b"", final=True)
         if tail:
             self.outputReceived.emit(tail)
+        retiring_result = self._retiring_result
+        retired_request = self._active_request if retiring_result is not None else None
         if self._stdout_buffer and not self._faulted:
             self._fail_worker("Worker exited with an incomplete response.", "worker_protocol_error")
+        elif retired_request is not None:
+            if exit_code != 0 or exit_status != QProcess.ExitStatus.NormalExit:
+                self._fail_worker(f"Worker failed while closing the repository with code {exit_code}.")
         elif not self._stopping or self._active_request is not None or self._request_queue:
             self._fail_worker(f"Worker exited with code {exit_code}.")
         self._startup_timer.stop()
         self._worker_ready = False
         self._repository_ready = False
         self._process_ended = True
-        self.workerStopped.emit()
+        self._retiring_result = None
+        if retired_request is not None and not self._faulted:
+            self._active_request = None
+            if self._request_queue:
+                stopping = self._stopping
+                self.start_worker()
+                self._stopping = stopping
+            else:
+                self.workerStopped.emit()
+            self.requestFinished.emit(retired_request[0], retired_request[1], retiring_result)
+            self._update_busy()
+        else:
+            self.workerStopped.emit()
 
 
     def oxen_configured(self) -> bool:
@@ -414,6 +439,7 @@ class OxenManager(QObject):
         return self._command("open", {"path": str(path.resolve())}, callbacks)
 
     def close(self, **callbacks):
+        """Close the repository, completing only after worker exit releases native locks."""
         return self._command("close", {}, callbacks)
 
     def add(self, path: Path, **callbacks):

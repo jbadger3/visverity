@@ -112,8 +112,6 @@ class MediaDockController(QDockWidget):
         icon_color = tab_bar.palette().color(QPalette.ColorRole.WindowText)
         for index, icon_path in icon_paths.items():
             icon_label = QLabel(tab_bar)
-            icon_label.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
-            icon_label.setAutoFillBackground(False)
             icon_label.setPixmap(
                 load_themed_icon(
                     icon_path,

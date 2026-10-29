@@ -180,6 +180,37 @@ def test_tab_spinner_has_stable_size_and_animates():
     QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
 
 
+def test_tab_spinner_tracks_refresh_busy_signal():
+    from PySide6.QtWidgets import QTabWidget
+    from visverity.ui.main_window.media_dock_controller import MediaDockController
+    from visverity.ui.main_window.view_controllers.media_view_widget_controller import MediaViewWidgetController
+
+    dock = MediaDockController()
+    tabs = QTabWidget(dock)
+    tabs.setObjectName("mediaTabWidget")
+    dock.setWidget(tabs)
+    files = MediaViewWidgetController()
+    files.setObjectName("mediaViewWidgetController")
+    controller = OxenController()
+    controller.setObjectName("oxenController")
+    tabs.addTab(files, "Files")
+    tabs.addTab(controller, "Oxen")
+    controller._set_refresh_busy(True)
+
+    dock._wire_ui()
+
+    assert not dock._oxen_spinner.isHidden()
+    assert dock._oxen_spinner._timer.isActive()
+    controller._set_refresh_busy(False)
+    assert dock._oxen_spinner.isHidden()
+    assert not dock._oxen_spinner._timer.isActive()
+    controller._set_refresh_busy(True)
+    assert not dock._oxen_spinner.isHidden()
+    assert dock._oxen_spinner._timer.isActive()
+    dock.deleteLater()
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+
+
 def test_checkout_button_shows_only_for_selected_non_current_branch() -> None:
     app = QApplication.instance() or QApplication([])
     controller = OxenController()
