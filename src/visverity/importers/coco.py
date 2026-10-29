@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import shutil
-from collections import defaultdict
+from collections import Counter, defaultdict
 from pathlib import Path
 from typing import Any
 
@@ -93,11 +93,15 @@ class CocoImportWorker(ImportWorkerBase):
             canceled = False
 
             annotation_counts_by_image: dict[int, int] = defaultdict(int)
+            class_counts_by_image: dict[int, Counter[int]] = defaultdict(Counter)
             for annotation in annotations:
                 if isinstance(annotation, dict):
                     image_id = annotation.get("image_id")
                     if isinstance(image_id, int):
                         annotation_counts_by_image[image_id] += 1
+                        class_id = annotation.get("category_id")
+                        if isinstance(class_id, int) and not isinstance(class_id, bool):
+                            class_counts_by_image[image_id][class_id] += 1
 
             index = project.get_index()
             # Nest copies under the selected images root's own name so imports
@@ -133,8 +137,12 @@ class CocoImportWorker(ImportWorkerBase):
                 image_ids.add(image_id)
                 jobs.append((image, source, destination))
 
+            normalized_classes = [
+                class_def for class_def in categories if isinstance(class_def, dict)
+            ]
             try:
                 with index.transaction():
+                    index.replace_classes(normalized_classes)
                     total = len(jobs)
                     for offset, (image, destination) in enumerate(parallel_import_map(_copy_coco_image, jobs), start=1):
                         if self._is_canceled():
@@ -169,6 +177,9 @@ class CocoImportWorker(ImportWorkerBase):
                             width=width_value,
                             height=height_value,
                         )
+                        index.replace_media_class_counts(
+                            media_id, class_counts_by_image.get(image_id, {}), object_count=object_count,
+                        )
                         index.set_annotation_state(
                             media_id,
                             status=status,
@@ -179,11 +190,6 @@ class CocoImportWorker(ImportWorkerBase):
                             project.annotation_path_for_image(Path(indexed_image_path))
                         )
                         imported_count += 1
-
-                normalized_classes = [
-                    class_def for class_def in categories if isinstance(class_def, dict)
-                ]
-                project.save_classes(normalized_classes)
 
                 annotations_by_image_id: dict[int, list[dict[str, Any]]] = defaultdict(list)
 
