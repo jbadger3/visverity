@@ -429,13 +429,51 @@ def _buttons_by_tooltip(tree, index, button_class) -> dict:
     return {button.toolTip(): button for button in widget.findChildren(button_class)} if widget else {}
 
 
+@pytest.mark.parametrize("path", [
+    "metadata", "metadata/", "metadata/media.csv", "metadata/nested/extra.csv",
+    "metadata\\media.csv", "./metadata/classes.csv",
+])
+def test_metadata_only_changes_are_hidden_and_manual_actions_are_noops(path) -> None:
+    from visverity.oxen.oxen_manager import OxenStatusSnapshot
+
+    controller, calls, _button_class = _status_controller()
+    snapshot = OxenStatusSnapshot(
+        is_repo_clean=False, staged=((path, "M"),), unstaged=((path, "U"),),
+    )
+    controller._on_snapshot_changed(snapshot)
+
+    assert controller.ui.statusTreeView.model().rowCount() == 0
+    assert controller._last_snapshot is snapshot
+    assert not controller._last_snapshot.is_repo_clean
+    controller._on_stage_clicked(path)
+    controller._on_unstage_clicked(path)
+    controller._on_stage_all_clicked()
+    controller._on_unstage_all_clicked()
+    controller._on_discard_clicked(path, "M")
+    controller._discard_items(object(), [[path, "M"]])
+    assert calls == []
+
+
+@pytest.mark.parametrize("path", ["metadata.csv", "metadata-backup/media.csv", "media/metadata/image.png"])
+def test_similarly_named_user_files_remain_visible_and_stageable(path) -> None:
+    from visverity.oxen.oxen_manager import OxenStatusSnapshot
+
+    controller, calls, _button_class = _status_controller()
+    controller._on_snapshot_changed(OxenStatusSnapshot(unstaged=((path, "U"),)))
+
+    assert controller.ui.statusTreeView.model().index(0, 0).data() == "Changes (1)"
+    controller._on_stage_all_clicked()
+    assert calls == [("stage", [path])]
+
+
 def test_status_tree_has_staged_and_unstaged_sections_with_stage_buttons() -> None:
     from visverity.oxen.oxen_manager import OxenStatusSnapshot
 
     controller, calls, button_class = _status_controller()
     snapshot = OxenStatusSnapshot(
-        staged=(("media/a.png", "M"),),
-        unstaged=(("annotations/b.png.jsonl", "M"), ("notes.txt", "U")),
+        is_repo_clean=False,
+        staged=(("media/a.png", "M"), ("metadata/classes.csv", "M")),
+        unstaged=(("annotations/b.png.jsonl", "M"), ("notes.txt", "U"), ("metadata", "U"), ("metadata/media.csv", "M")),
     )
 
     controller._on_snapshot_changed(snapshot)
@@ -443,6 +481,8 @@ def test_status_tree_has_staged_and_unstaged_sections_with_stage_buttons() -> No
     model = tree.model()
 
     assert [model.index(row, 0).data() for row in range(model.rowCount())] == ["Staged Changes (1)", "Changes (2)"]
+    assert controller._last_snapshot is snapshot
+    assert not snapshot.is_repo_clean
     staged_header = model.index(0, 1)
     changes_header = model.index(1, 1)
     assert set(_buttons_by_tooltip(tree, staged_header, button_class)) == {"Unstage All Changes"}
@@ -465,7 +505,10 @@ def test_stage_buttons_call_the_manager() -> None:
 
     controller, calls, button_class = _status_controller()
     controller._on_snapshot_changed(
-        OxenStatusSnapshot(staged=(("media/a.png", "M"),), unstaged=(("notes.txt", "U"),))
+        OxenStatusSnapshot(
+            staged=(("media/a.png", "M"), ("metadata/classes.csv", "M")),
+            unstaged=(("notes.txt", "U"), ("metadata/media.csv", "M")),
+        )
     )
     tree = controller.ui.statusTreeView
     model = tree.model()
@@ -478,7 +521,7 @@ def test_stage_buttons_call_the_manager() -> None:
     _buttons_by_tooltip(tree, model.index(0, 1, media_group), button_class)["Unstage Changes"].click()
     QApplication.processEvents()
 
-    assert calls == [("stage_all",), ("unstage_all",), ("stage", ["notes.txt"]), ("unstage", ["media/a.png"])]
+    assert calls == [("stage", ["notes.txt"]), ("unstage", ["media/a.png"]), ("stage", ["notes.txt"]), ("unstage", ["media/a.png"])]
 
 
 def test_commit_button_needs_staged_changes_and_a_message() -> None:
@@ -628,7 +671,7 @@ def _discard_all_controller(monkeypatch, *, unstaged, answer):
 def test_discard_all_discards_media_and_annotations_only_after_confirming(monkeypatch) -> None:
     from PySide6.QtWidgets import QMessageBox
 
-    unstaged = [("media/a.png", "M"), ("annotations/a.png.jsonl", "U"), ("metadata/media.csv", "M")]
+    unstaged = [("media/a.png", "M"), ("annotations/a.png.jsonl", "U"), ("metadata/media.csv", "M"), ("notes.txt", "U")]
     controller, calls = _discard_all_controller(monkeypatch, unstaged=unstaged, answer=QMessageBox.StandardButton.Yes)
 
     controller._on_discard_all_clicked()

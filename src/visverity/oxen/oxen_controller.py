@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from pathlib import PurePosixPath
 from typing import Any, Callable, Generator, Mapping, Sequence
 from time import perf_counter
 
@@ -41,6 +42,11 @@ _CHANGE_BADGES = {
     "M": ("Modified", "#e2c08d"),
     "U": ("Untracked", "#73c991"),
 }
+
+
+def _is_metadata_path(path: str) -> bool:
+    parts = PurePosixPath(path.replace("\\", "/")).parts
+    return bool(parts) and parts[0] == "metadata"
 
 
 def _group_for_path(path: str) -> tuple[str, str]:
@@ -425,6 +431,7 @@ class OxenController(QWidget):
             ("Staged Changes", snapshot.staged, True),
             ("Changes", snapshot.unstaged, False),
         ):
+            changes = tuple((path, letter) for path, letter in changes if not _is_metadata_path(path))
             if not changes:
                 continue
             groups: dict[str, list[tuple[str, str, str]]] = {"Media": [], "Annotations": [], "Other": []}
@@ -567,16 +574,30 @@ class OxenController(QWidget):
         self._require_services().oxen_manager.request(action, data, on_finished=finish, on_failed=fail)
 
     def _on_stage_clicked(self, path: str) -> None:
+        if _is_metadata_path(path):
+            return
         self._run_manager_action("stage", {"paths": [path]})
 
     def _on_unstage_clicked(self, path: str) -> None:
+        if _is_metadata_path(path):
+            return
         self._run_manager_action("unstage", {"paths": [path]})
 
     def _on_stage_all_clicked(self) -> None:
-        self._run_manager_action("stage_all")
+        snapshot = self._last_snapshot
+        if snapshot is None:
+            return
+        paths = [path for path, _ in snapshot.unstaged if not _is_metadata_path(path)]
+        if paths:
+            self._run_manager_action("stage", {"paths": paths})
 
     def _on_unstage_all_clicked(self) -> None:
-        self._run_manager_action("unstage_all")
+        snapshot = self._last_snapshot
+        if snapshot is None:
+            return
+        paths = [path for path, _ in snapshot.staged if not _is_metadata_path(path)]
+        if paths:
+            self._run_manager_action("unstage", {"paths": paths})
 
     def _refresh_history(self) -> None:
         if self._last_snapshot is not None and self._history_commit_id != self._last_snapshot.commit_id:
@@ -849,7 +870,7 @@ class OxenController(QWidget):
         return widths
 
     def _on_discard_clicked(self, path: str, letter: str) -> None:
-        if self._refresh_job_id is not None:
+        if self._refresh_job_id is not None or _is_metadata_path(path):
             return
         project = self._require_app_state().project.current_project
         if project is None:
@@ -867,8 +888,9 @@ class OxenController(QWidget):
         if snapshot is None or project is None:
             return
         # Same scope as the per-file discard button: other files are left alone.
-        items = [(path, letter) for path, letter in snapshot.unstaged if classify_repo_path(path) != "other"]
-        skipped = len(snapshot.unstaged) - len(items)
+        changes = [(path, letter) for path, letter in snapshot.unstaged if not _is_metadata_path(path)]
+        items = [(path, letter) for path, letter in changes if classify_repo_path(path) != "other"]
+        skipped = len(changes) - len(items)
         if not items:
             QMessageBox.information(self, "Discard All Changes", "There are no media or annotation changes to discard.")
             return
@@ -892,6 +914,9 @@ class OxenController(QWidget):
         self._discard_items(project, [list(item) for item in items])
 
     def _discard_items(self, project, items):
+        items = [item for item in items if not _is_metadata_path(item[0])]
+        if not items:
+            return
         if not self._working_tree_mutation_available():
             return
         services = self._require_services()
