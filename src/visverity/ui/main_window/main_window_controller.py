@@ -825,7 +825,7 @@ class MainWindowController(QMainWindow):
                 selection.selected_image_path = None
 
     def _handle_selected_image_path_changed(self, image_path: Path | None) -> None:
-        if getattr(self, "_project_operation_active", False):
+        if image_path is not None and getattr(self, "_project_operation_active", False):
             return
         services = self._require_services()
         services.debug_trace(

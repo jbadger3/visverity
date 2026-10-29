@@ -59,6 +59,49 @@ def test_branch_change_leaves_a_changed_selection_to_the_normal_signal(tmp_path:
     assert not any(isinstance(call, tuple) for call in calls)
 
 
+def test_clearing_selection_during_project_close_supersedes_pending_image_load(monkeypatch, tmp_path):
+    queued, calls = [], []
+    services = SimpleNamespace(
+        debug_trace=lambda message: None,
+        ui_state=SimpleNamespace(image_update_generation=0),
+        annotation_sync=SimpleNamespace(
+            refresh_annotation_visibility=lambda: None,
+            queue_annotation_render_cache_rebuild=lambda: None,
+        ),
+        sam_manager=SimpleNamespace(clear_prompts=lambda: calls.append("clear_prompts")),
+    )
+    fake = SimpleNamespace(
+        _project_operation_active=False,
+        _require_services=lambda: services,
+        _app_state=SimpleNamespace(selection=SimpleNamespace(selected_image_path=tmp_path / "image.png")),
+        annotation_view_controller=SimpleNamespace(flush_brush_session=lambda: calls.append("flush")),
+        annotation_workflow_controller=SimpleNamespace(
+            update_selected_image=lambda path, **kwargs: calls.append(("update", path)),
+        ),
+    )
+    monkeypatch.setattr(module.QTimer, "singleShot", lambda delay, callback: queued.append(callback))
+
+    MainWindowController._handle_selected_image_path_changed(fake, tmp_path / "image.png")
+    fake._project_operation_active = True
+    fake._app_state.selection.selected_image_path = None
+    MainWindowController._handle_selected_image_path_changed(fake, None)
+    for callback in queued:
+        callback()
+
+    assert services.ui_state.image_update_generation == 2
+    assert calls == ["flush", ("update", None), "clear_prompts"]
+
+
+def test_project_operation_still_blocks_selecting_an_image(monkeypatch, tmp_path):
+    queued = []
+    fake = SimpleNamespace(_project_operation_active=True)
+    monkeypatch.setattr(module.QTimer, "singleShot", lambda delay, callback: queued.append(callback))
+
+    MainWindowController._handle_selected_image_path_changed(fake, tmp_path / "image.png")
+
+    assert queued == []
+
+
 def test_checkout_request_flushes_and_locks_before_submission(tmp_path: Path) -> None:
     calls = []
     project = SimpleNamespace(path=tmp_path)
