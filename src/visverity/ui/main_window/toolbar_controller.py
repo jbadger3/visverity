@@ -4,7 +4,7 @@ from typing import TYPE_CHECKING, Any, Callable, ClassVar
 
 from PySide6.QtGui import QAction, QActionGroup
 from PySide6.QtWidgets import QLabel, QMenu, QSlider, QToolBar, QToolButton, QVBoxLayout, QWidget, QWidgetAction
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QSignalBlocker, Qt, Slot
 
 if TYPE_CHECKING:
     from visverity.state.tool_state import ToolState
@@ -43,6 +43,7 @@ class ToolbarController(QToolBar):
         super().__init__(parent)
         self._tool_state: ToolState | None = None
         self._selected_tool: str | None = None
+        self._size_controls: dict[str, tuple[QSlider, QLabel, QAction]] = {}
 
     def bind_and_wire(self, tool_state: ToolState) -> None:
         self._tool_state = tool_state
@@ -58,6 +59,30 @@ class ToolbarController(QToolBar):
         """"""
         self._wire_eraser_size_selector()
         self._wire_brush_size_selector()
+        tool_state = self._require_tool_state()
+        tool_state.brushSizeChanged.connect(self._sync_brush_size)
+        tool_state.eraserSizeChanged.connect(self._sync_eraser_size)
+
+    @Slot(int)
+    def _sync_brush_size(self, size: int) -> None:
+        self._sync_size_controls("brush", size)
+
+    @Slot(int)
+    def _sync_eraser_size(self, size: int) -> None:
+        self._sync_size_controls("eraser", size)
+
+    def _sync_size_controls(self, tool: str, size: int) -> None:
+        controls = self._size_controls.get(tool)
+        if controls is None:
+            return
+        slider, label, action = controls
+        with QSignalBlocker(slider):
+            slider.setValue(size)
+        label.setText(f"Diameter: {size}px")
+        shortcut = "B" if tool == "brush" else "E"
+        tip = f"{tool.title()} ({shortcut}) - Diameter: {size}px"
+        action.setToolTip(tip)
+        action.setStatusTip(tip)
 
     def _action_by_name(self, action_name: str) -> QAction | None:
         for action in self.actions():
@@ -91,6 +116,7 @@ class ToolbarController(QToolBar):
         row_layout.addWidget(label)
         row_layout.addWidget(brush_size_label)
         row_layout.addWidget(slider)
+        self._size_controls["brush"] = (slider, brush_size_label, brush_action)
 
         row_action = QWidgetAction(menu)
         row_action.setDefaultWidget(row)
@@ -140,6 +166,7 @@ class ToolbarController(QToolBar):
         row_layout.addWidget(label)
         row_layout.addWidget(eraser_size_label)
         row_layout.addWidget(slider)
+        self._size_controls["eraser"] = (slider, eraser_size_label, eraser_action)
 
         row_action = QWidgetAction(menu)
         row_action.setDefaultWidget(row)

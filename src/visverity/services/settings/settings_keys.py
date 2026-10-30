@@ -1,11 +1,14 @@
 from __future__ import annotations
 
 from visverity.ui.main_window.toolbar_controller import ToolbarController
+from visverity.services.settings import settings_defaults as defaults
 
 TOOL_SIZE_MIN = ToolbarController.TOOL_SIZE_MIN
 TOOL_SIZE_MAX = ToolbarController.TOOL_SIZE_MAX
 
 class SettingKeys:
+    backend = "backend/engine"
+    color_palette = "display/color_palette"
     show_class_names = "display/show_class_names"
     show_annotation_ids = "display/show_annotation_ids"
     marker_opacity = "display/marker_opacity"
@@ -30,5 +33,5 @@ class SettingKeys:
     accepted_sam3_license = "licenses/accepted_sam3"
 
 
-WINDOW_STATE_SCHEMA = "dock-layout-v2"
+WINDOW_STATE_SCHEMA = defaults.WINDOW_STATE_SCHEMA
 

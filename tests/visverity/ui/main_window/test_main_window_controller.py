@@ -2,12 +2,13 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QCoreApplication, QEvent, Qt
 from PySide6.QtWidgets import QApplication
+from shiboken6 import isValid
 
 from visverity.dataset.empty_workspace_dataset_provider import EmptyWorkspaceDatasetProvider
 from visverity.dataset.workspace_dataset_view import WorkspaceDatasetView
-from visverity.state.app_state import app_state
+from visverity.state.app_state import AppState, app_state
 import visverity.ui.main_window.main_window_controller as mw_module
 from visverity.ui.main_window.main_window_controller import MainWindowController
 
@@ -80,6 +81,10 @@ class _FakeRuntimeServices:
             commit=lambda *_args, **_kwargs: None,
         )
         self.settings_controller = SimpleNamespace(
+            get_backend=lambda: "ONNX",
+            get_color_palette=lambda: "glasby",
+            set_backend=lambda _value: None,
+            set_color_palette=lambda _value: None,
             wire_display_settings_bindings=lambda _app_state: None,
             save_window_settings=lambda *_args, **_kwargs: None,
             save_setting=lambda *_args, **_kwargs: None,
@@ -131,6 +136,32 @@ def _new_controller() -> MainWindowController:
     # Other tests leave fake dataset views on the shared app_state; the media list needs a real one.
     app_state.workspace_dataset_view = WorkspaceDatasetView(provider=EmptyWorkspaceDatasetProvider())
     return MainWindowController(app_state)
+
+
+def test_file_settings_opens_modal_dialog_without_project(monkeypatch) -> None:
+    _ensure_qapplication()
+    state = AppState()
+    controller = MainWindowController(state)
+    controller._services = _FakeRuntimeServices()
+    controller._wire_menu_actions()
+    opened = []
+
+    def execute(dialog):
+        assert dialog.isModal()
+        assert dialog.parent() is controller
+        assert state.project.current_project is None
+        assert dialog.ui.brushSizeSpinBox.value() == state.tool.brush_size_px
+        opened.append(dialog)
+        return 0
+
+    monkeypatch.setattr(mw_module.SettingsDialog, "exec", execute)
+    assert controller.ui.actionSettings in controller.ui.menuFile.actions()
+    controller.ui.actionSettings.trigger()
+
+    assert len(opened) == 1
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+    assert not isValid(opened[0])
+    controller.deleteLater()
 
 
 def test_is_unwired_by_default() -> None:

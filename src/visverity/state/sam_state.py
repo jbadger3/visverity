@@ -7,6 +7,8 @@ from typing import Any
 import numpy as np
 from PySide6.QtCore import QObject, Signal
 
+from visverity.services.settings import settings_defaults as defaults
+
 
 class SAMState(QObject):
     """Reactive SAM state with Qt signals for state changes."""
@@ -25,16 +27,16 @@ class SAMState(QObject):
 
     def __init__(
         self,
-        sam_model: str = "No model selected",
-        sam_input_mode: str = "point",
-        sam_point_label: str = "pos",
+        sam_model: str = defaults.SAM_MODEL,
+        sam_input_mode: str = defaults.SAM_INPUT_MODE,
+        sam_point_label: str = defaults.SAM_POINT_LABEL,
         sam_point_prompts: list[tuple[float, float, str]] | None = None,
         sam_box_prompt: tuple[float, float, float, float] | None = None,
         sam_current_masks: Any | None = None,
         sam_current_scores: list[float] | None = None,
         sam_review_selection: list[bool] | None = None,
         sam_review_active_mask_index: int | None = None,
-        sam_prompt: str = "",
+        sam_prompt: str = defaults.SAM_PROMPT,
         parent: QObject | None = None,
     ) -> None:
         super().__init__(parent)

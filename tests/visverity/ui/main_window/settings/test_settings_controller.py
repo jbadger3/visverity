@@ -2,12 +2,126 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
+import pytest
 from PySide6.QtCore import QByteArray
+from PySide6.QtWidgets import QApplication, QCheckBox, QMainWindow, QSlider
 
 import visverity.services.settings.settings_keys as settings_module
+from visverity.services.settings import settings_defaults as defaults
 import visverity.services.settings.settings_controller as settings_controller_module
 from visverity.services.settings.settings_controller import SettingsController
 from visverity.state.app_state import AppState, app_state
+
+def test_state_and_controller_defaults_share_settings_definitions() -> None:
+    from visverity.services.settings import SettingsController as ExportedSettingsController
+
+    state = AppState()
+    assert ExportedSettingsController is SettingsController
+    assert state.viewport.show_class_names == defaults.SHOW_CLASS_NAMES
+    assert state.viewport.show_annotation_ids == defaults.SHOW_ANNOTATION_IDS
+    assert state.viewport.marker_opacity == defaults.MARKER_OPACITY
+    assert state.tool.brush_size_px == defaults.BRUSH_SIZE
+    assert state.tool.eraser_size_px == defaults.ERASER_SIZE
+    assert state.sam.sam_model == defaults.SAM_MODEL
+    assert state.sam.sam_input_mode == defaults.SAM_INPUT_MODE
+    assert state.sam.sam_point_label == defaults.SAM_POINT_LABEL
+    assert state.sam.sam_prompt == defaults.SAM_PROMPT
+    assert SettingsController.DEFAULT_BACKEND == defaults.BACKEND
+    assert SettingsController.DEFAULT_COLOR_PALETTE == defaults.COLOR_PALETTE
+
+
+def test_missing_settings_restore_shared_defaults_not_widget_values(monkeypatch) -> None:
+    class _EmptySettings:
+        def value(self, key, default=None, type=None):
+            return default
+
+        def contains(self, key):
+            return False
+
+    monkeypatch.setattr(settings_controller_module, "QSettings", _EmptySettings)
+    app = QApplication.instance() or QApplication([])
+    state = AppState()
+    state.tool.brush_size_px = 77
+    state.tool.eraser_size_px = 88
+    state.sam.sam_input_mode = "box"
+    state.sam.sam_point_label = "neg"
+    state.sam.sam_prompt = "previous prompt"
+    window = QMainWindow()
+    window.resize(900, 600)
+    names = QCheckBox(window)
+    names.setObjectName("showClassNamesCheckBox")
+    names.setChecked(not defaults.SHOW_CLASS_NAMES)
+    identifiers = QCheckBox(window)
+    identifiers.setObjectName("showAnnoIdsCheckBox")
+    identifiers.setChecked(not defaults.SHOW_ANNOTATION_IDS)
+    opacity = QSlider(window)
+    opacity.setObjectName("markerOpacitySlider")
+    opacity.setRange(0, 99)
+    opacity.setValue(5)
+
+    SettingsController().restore_application_settings(window, state)
+
+    assert state.viewport.show_class_names == names.isChecked() == defaults.SHOW_CLASS_NAMES
+    assert state.viewport.show_annotation_ids == identifiers.isChecked() == defaults.SHOW_ANNOTATION_IDS
+    assert state.viewport.marker_opacity == opacity.value() == defaults.MARKER_OPACITY
+    assert state.tool.brush_size_px == defaults.BRUSH_SIZE
+    assert state.tool.eraser_size_px == defaults.ERASER_SIZE
+    assert state.sam.sam_input_mode == defaults.SAM_INPUT_MODE
+    assert state.sam.sam_point_label == defaults.SAM_POINT_LABEL
+    assert state.sam.sam_prompt == defaults.SAM_PROMPT
+    assert (window.width(), window.height()) == (900, 600)
+    window.deleteLater()
+
+
+def test_stub_preferences_use_defaults_and_validate_saved_choices(monkeypatch) -> None:
+    values = {}
+    monkeypatch.setattr(
+        SettingsController, "get_setting",
+        lambda self, key, default=None: values.get(key, default),
+    )
+    monkeypatch.setattr(
+        SettingsController, "save_setting",
+        lambda self, key, value: values.update({key: value}),
+    )
+    controller = SettingsController()
+    assert controller.get_backend() == "ONNX"
+    assert controller.get_color_palette() == "glasby"
+    assert values == {}
+    controller.set_backend("PyTorch")
+    controller.set_color_palette("glasby-cool")
+    assert controller.get_backend() == "PyTorch"
+    assert controller.get_color_palette() == "glasby-cool"
+    with pytest.raises(ValueError):
+        controller.set_backend("unknown")
+    with pytest.raises(ValueError):
+        controller.set_color_palette("unknown")
+    values[settings_module.SettingKeys.backend] = "obsolete"
+    values[settings_module.SettingKeys.color_palette] = "obsolete"
+    assert controller.get_backend() == "ONNX"
+    assert controller.get_color_palette() == "glasby"
+
+
+def test_tool_sizes_persist_immediately_without_duplicate_bindings(monkeypatch) -> None:
+    saved: list[tuple[str, object]] = []
+    isolated_state = AppState()
+    controller = SettingsController()
+    monkeypatch.setattr(
+        SettingsController,
+        "save_setting",
+        lambda self, key, value: saved.append((key, value)),
+    )
+    controller.wire_display_settings_bindings(isolated_state)
+    controller.wire_display_settings_bindings(isolated_state)
+
+    isolated_state.tool.brush_size_px = 40
+    isolated_state.tool.eraser_size_px = 60
+    isolated_state.tool.brush_size_px = 40
+
+    assert saved == [
+        (settings_module.SettingKeys.brush_size, 40),
+        (settings_module.SettingKeys.eraser_size, 60),
+    ]
+
 
 def test_get_setting_reads_value_from_qsettings(monkeypatch) -> None:
     class _FakeQSettings:

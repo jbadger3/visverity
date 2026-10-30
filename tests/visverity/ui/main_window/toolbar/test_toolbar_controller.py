@@ -2,10 +2,39 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
-from PySide6.QtWidgets import QApplication
+from PySide6.QtGui import QAction
+from PySide6.QtWidgets import QApplication, QLabel, QSlider
 
 from visverity.ui.main_window.toolbar_controller import ToolbarController
 from visverity.state.app_state import app_state
+from visverity.state.tool_state import ToolState
+
+
+def test_external_size_changes_update_toolbar_controls_without_feedback() -> None:
+    app = QApplication.instance() or QApplication([])
+    state = ToolState()
+    controller = ToolbarController()
+    brush_action = QAction(controller)
+    brush_action.setObjectName("actionModeBrush")
+    eraser_action = QAction(controller)
+    eraser_action.setObjectName("actionModeEraser")
+    controller.addActions([brush_action, eraser_action])
+    controller.bind_and_wire(state)
+    emitted: list[int] = []
+    state.brushSizeChanged.connect(emitted.append)
+
+    state.brush_size_px = 55
+    state.eraser_size_px = 70
+
+    assert emitted == [55]
+    assert sorted(slider.value() for slider in controller.findChildren(QSlider)) == [55, 70]
+    assert {label.text() for label in controller.findChildren(QLabel)} >= {
+        "Diameter: 55px", "Diameter: 70px",
+    }
+    assert brush_action.toolTip() == "Brush (B) - Diameter: 55px"
+    assert eraser_action.statusTip() == "Eraser (E) - Diameter: 70px"
+    assert state.current_tool_mode == "pan_zoom"
+    controller.deleteLater()
 
 
 def _new_controller() -> ToolbarController:

@@ -24,6 +24,7 @@ from visverity.ui.main_window.annotation_view.annotation_view_keyfilter import A
 from visverity.ui.main_window.sam_dock_controller import SamDockController
 from visverity.ui.main_window.sam_tableview_controller import SamTableViewController
 from visverity.ui.main_window.toolbar_controller import ToolbarController
+from visverity.ui.settings.settings_dialog import SettingsDialog
 from visverity.ui.main_window.view_controllers.annotation_tableview_controller import AnnotationTableViewController
 
 if TYPE_CHECKING:
@@ -113,6 +114,7 @@ class MainWindowController(QMainWindow):
         )
         self.ui.actionClose_project.triggered.connect(self._require_services().project_controller.close_active_project)
         self.ui.actionImport.triggered.connect(self.show_import_wizard_dialog)
+        self.ui.actionSettings.triggered.connect(self.show_settings_dialog)
         self.ui.actionExport.triggered.connect(
             lambda: run_export_wizard(
                 self,
@@ -147,6 +149,18 @@ class MainWindowController(QMainWindow):
 
         # View menu
         # wired in .ui file
+
+    def show_settings_dialog(self) -> None:
+        dialog = SettingsDialog(
+            tool_state=self._app_state.tool,
+            viewport_state=self._app_state.viewport,
+            settings_controller=self._require_services().settings_controller,
+            parent=self,
+        )
+        try:
+            dialog.exec()
+        finally:
+            dialog.deleteLater()
 
     def _wire_tool_mode_actions_and_hotkeys(self) -> None:
         self.ui.toolBarController.bind_and_wire(self._app_state.tool)

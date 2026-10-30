@@ -40,12 +40,13 @@ from visverity.sam.sam_controller import SamController
 from visverity.sam.sam2_controller import SAM2Controller
 from visverity.sam.sam3_controller import SAM3Controller
 from visverity.services.runtime_jobs import BaseWorker, RuntimeJobsService
+from visverity.services.settings import settings_defaults as defaults
 from visverity.ui.dialogs import LicenseAgreementDialog
 
 
 # Constants
 LINUX_SAM_ONNXRUNTIME_GPU_SPEC = "onnxruntime-gpu==1.21.0"
-SAM_MODEL_NO_SELECTION = "No model selected"
+SAM_MODEL_NO_SELECTION = defaults.SAM_MODEL
 SAM_MODEL_OPTIONS = (SAM_MODEL_NO_SELECTION, *(model.display_name for model in MODEL_REGISTRY))
 SAM_MODELS_BY_DISPLAY_NAME = {model.display_name: model for model in MODEL_REGISTRY}
 SAM_MODELS_BY_ID = {model.model_id: model for model in MODEL_REGISTRY}
@@ -795,9 +796,8 @@ class SAMManager(QObject):
     def _ensure_license_accepted(self, window: QMainWindow, model_spec: ModelSpec) -> bool:
         """Ensure required SAM model license has been accepted by user."""
         from PySide6.QtCore import QSettings
-
         settings = QSettings()
-        if settings.value(model_spec.license.settings_key, False, type=bool):
+        if settings.value(model_spec.license.settings_key, defaults.LICENSE_ACCEPTED, type=bool):
             return True
 
         self._show_license_intro_dialog(window, model_spec)

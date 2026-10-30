@@ -7,6 +7,7 @@ from pathlib import Path
 from PySide6.QtCore import QSettings
 
 from visverity.projects.project import Project
+from visverity.services.settings import settings_defaults as defaults
 
 
 class RecentProjectsController:
@@ -14,7 +15,7 @@ class RecentProjectsController:
 
     SETTINGS_KEY = "recentProjects"
 
-    def __init__(self, max_items: int = 10) -> None:
+    def __init__(self, max_items: int = defaults.RECENT_PROJECTS_MAX_ITEMS) -> None:
         self._settings = QSettings("DabblingBadgerLLC", "VisVerity")
         self._max_items = max_items
 
@@ -32,7 +33,7 @@ class RecentProjectsController:
 
     def get_recent_projects(self) -> list[Path]:
         """Return valid recent VisVerity project folders in most-recent-first order."""
-        raw_value = self._settings.value(self.SETTINGS_KEY, [])
+        raw_value = self._settings.value(self.SETTINGS_KEY, list(defaults.RECENT_PROJECTS))
 
         if isinstance(raw_value, str):
             raw_paths = [raw_value]

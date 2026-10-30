@@ -26,6 +26,7 @@ from visverity.oxen.ui_oxen_widget import Ui_OxenController
 from visverity.projects.project import Project
 from visverity.resources.icon_utils import load_themed_icon
 from visverity.services.app_services import AppServices
+from visverity.services.settings import settings_defaults as defaults
 from visverity.state.app_state import AppState
 
 QWIDGETSIZE_MAX = 16777215
@@ -141,7 +142,7 @@ class OxenController(QWidget):
         branches_tree.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         branches_tree.customContextMenuRequested.connect(self._on_branches_context_menu)
         # Widths survive model swaps, which reset the header's sections.
-        self._history_column_widths = [260, 100, 100, 70]
+        self._history_column_widths = list(defaults.OXEN_HISTORY_COLUMN_WIDTHS)
         history.header().sectionResized.connect(self._on_history_section_resized)
         history.setItemDelegateForColumn(0, self._history_delegate)
 
@@ -847,8 +848,8 @@ class OxenController(QWidget):
         }
 
     def apply_view_settings(self, settings: Mapping[str, Any]) -> None:
-        self.ui.historyToggleToolButton.setChecked(bool(settings.get("graph_expanded", False)))
-        self.ui.branchesToggleToolButton.setChecked(bool(settings.get("branches_expanded", False)))
+        self.ui.historyToggleToolButton.setChecked(bool(settings.get("graph_expanded", defaults.OXEN_GRAPH_EXPANDED)))
+        self.ui.branchesToggleToolButton.setChecked(bool(settings.get("branches_expanded", defaults.OXEN_BRANCHES_EXPANDED)))
         widths = self._parse_column_widths(settings.get("history_column_widths"))
         if widths is None:
             return
