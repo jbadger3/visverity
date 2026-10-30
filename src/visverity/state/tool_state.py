@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from PySide6.QtCore import QObject, Signal
 
+from visverity.services.settings.settings_defaults import BRUSH_SIZE, ERASER_SIZE
+
 
 class ToolState(QObject):
     """Reactive tool state with Qt signals for state changes."""
@@ -15,8 +17,8 @@ class ToolState(QObject):
     def __init__(
         self,
         current_tool_mode: str = "pan_zoom",
-        brush_size_px: int = 24,
-        eraser_size_px: int = 24,
+        brush_size_px: int = BRUSH_SIZE,
+        eraser_size_px: int = ERASER_SIZE,
         parent: QObject | None = None,
     ) -> None:
         super().__init__(parent)

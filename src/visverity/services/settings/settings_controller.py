@@ -2,14 +2,17 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, ClassVar, cast
 
 from PySide6.QtCore import QByteArray, QSettings, Qt
 from PySide6.QtGui import QAction
 from PySide6.QtWidgets import QCheckBox, QDockWidget, QMainWindow, QSlider, QWidget
 
-from visverity.state.app_state import AppState
+from visverity.services.settings import settings_defaults as defaults
 from visverity.services.settings.settings_keys import SettingKeys, WINDOW_STATE_SCHEMA, TOOL_SIZE_MIN, TOOL_SIZE_MAX
+
+if TYPE_CHECKING:
+    from visverity.state.app_state import AppState
 
 
 _DOCK_VISIBILITY_KEY_BY_OBJECT = {
@@ -31,6 +34,11 @@ _DOCK_ACTION_KEYS: tuple[tuple[str, str, str], ...] = (
 class SettingsController:
     """Controller scaffold for main-window settings workflow."""
 
+    BACKENDS: ClassVar[tuple[str, ...]] = defaults.BACKENDS
+    DEFAULT_BACKEND: ClassVar[str] = defaults.BACKEND
+    COLOR_PALETTES: ClassVar[tuple[str, ...]] = defaults.COLOR_PALETTES
+    DEFAULT_COLOR_PALETTE: ClassVar[str] = defaults.COLOR_PALETTE
+
     _display_settings_wired: bool = field(default=False, init=False)
 
     def get_setting(self, key: str, default: Any | None = None) -> Any:
@@ -42,12 +50,30 @@ class SettingsController:
         settings.setValue(key, value)
         settings.sync()
 
+    def get_backend(self) -> str:
+        value = self.get_setting(SettingKeys.backend, self.DEFAULT_BACKEND)
+        return value if value in self.BACKENDS else self.DEFAULT_BACKEND
+
+    def set_backend(self, value: str) -> None:
+        if value not in self.BACKENDS:
+            raise ValueError(f"Unsupported backend: {value}")
+        self.save_setting(SettingKeys.backend, value)
+
+    def get_color_palette(self) -> str:
+        value = self.get_setting(SettingKeys.color_palette, self.DEFAULT_COLOR_PALETTE)
+        return value if value in self.COLOR_PALETTES else self.DEFAULT_COLOR_PALETTE
+
+    def set_color_palette(self, value: str) -> None:
+        if value not in self.COLOR_PALETTES:
+            raise ValueError(f"Unsupported color palette: {value}")
+        self.save_setting(SettingKeys.color_palette, value)
+
     def save_window_settings(self, window: QMainWindow) -> None:
         state = window.saveState(1)
         self.save_setting("window/width", window.width())
         self.save_setting("window/height", window.height())
         self.save_setting("window/state", state)
-        self.save_setting("window/state_schema", "dock-layout-v2")
+        self.save_setting("window/state_schema", WINDOW_STATE_SCHEMA)
 
         find_child = getattr(window, "findChild", None)
         if not callable(find_child):
@@ -82,9 +108,9 @@ class SettingsController:
             return
         apply(
             {
-                "graph_expanded": settings.value(SettingKeys.oxen_graph_expanded, False, type=bool),
-                "branches_expanded": settings.value(SettingKeys.oxen_branches_expanded, False, type=bool),
-                "history_column_widths": settings.value(SettingKeys.oxen_history_column_widths, "", type=str),
+                "graph_expanded": settings.value(SettingKeys.oxen_graph_expanded, defaults.OXEN_GRAPH_EXPANDED, type=bool),
+                "branches_expanded": settings.value(SettingKeys.oxen_branches_expanded, defaults.OXEN_BRANCHES_EXPANDED, type=bool),
+                "history_column_widths": settings.value(SettingKeys.oxen_history_column_widths, defaults.OXEN_HISTORY_COLUMN_WIDTHS_UNSET, type=str),
             }
         )
 
@@ -110,6 +136,12 @@ class SettingsController:
         app_state.viewport.markerOpacityChanged.connect(
             lambda opacity: self.save_setting("display/marker_opacity", int(opacity))
         )
+        app_state.tool.brushSizeChanged.connect(
+            lambda size: self.save_setting(SettingKeys.brush_size, int(size))
+        )
+        app_state.tool.eraserSizeChanged.connect(
+            lambda size: self.save_setting(SettingKeys.eraser_size, int(size))
+        )
 
         self._display_settings_wired = True
 
@@ -123,29 +155,29 @@ class SettingsController:
 
         if media_dock is not None:
             window.addDockWidget(Qt.DockWidgetArea.LeftDockWidgetArea, media_dock)
-            media_dock.setVisible(True)
+            media_dock.setVisible(defaults.DOCK_VISIBLE)
         if classes_dock is not None:
             window.addDockWidget(Qt.DockWidgetArea.LeftDockWidgetArea, classes_dock)
-            classes_dock.setVisible(True)
+            classes_dock.setVisible(defaults.DOCK_VISIBLE)
         if media_dock is not None and classes_dock is not None:
             window.splitDockWidget(media_dock, classes_dock, Qt.Orientation.Vertical)
 
         if annotations_dock is not None:
             window.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, annotations_dock)
-            annotations_dock.setVisible(True)
+            annotations_dock.setVisible(defaults.DOCK_VISIBLE)
         if sam_dock is not None:
             window.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, sam_dock)
-            sam_dock.setVisible(True)
+            sam_dock.setVisible(defaults.DOCK_VISIBLE)
         if annotations_dock is not None and sam_dock is not None:
             window.splitDockWidget(annotations_dock, sam_dock, Qt.Orientation.Vertical)
 
     def _restore_or_apply_default_dock_layout(self, window: QMainWindow, settings: QSettings) -> None:
-        stored_schema = settings.value(SettingKeys.window_state_schema, "", type=str)
+        stored_schema = settings.value(SettingKeys.window_state_schema, defaults.WINDOW_STATE_SCHEMA_UNSET, type=str)
         if stored_schema != WINDOW_STATE_SCHEMA:
             self._apply_default_dock_layout(window)
             return
 
-        state_value = settings.value(SettingKeys.window_state)
+        state_value = settings.value(SettingKeys.window_state, defaults.WINDOW_STATE)
         restored = False
 
         if isinstance(state_value, QByteArray):
@@ -163,7 +195,7 @@ class SettingsController:
             if not settings.contains(key):
                 continue
 
-            visible = settings.value(key, True, type=bool)
+            visible = settings.value(key, defaults.DOCK_VISIBLE, type=bool)
             dock = window.findChild(QDockWidget, dock_name)
             action = window.findChild(QAction, action_name)
 
@@ -187,7 +219,7 @@ class SettingsController:
         if show_names_cb is not None:
             saved_value = cast(bool,settings.value(
                 SettingKeys.show_class_names,
-                show_names_cb.isChecked(),
+                defaults.SHOW_CLASS_NAMES,
                 type=bool,
             ))
             show_names_cb.setChecked(saved_value)
@@ -197,7 +229,7 @@ class SettingsController:
         if show_ids_cb is not None:
             saved_value = cast(bool,settings.value(
                 SettingKeys.show_annotation_ids,
-                show_ids_cb.isChecked(),
+                defaults.SHOW_ANNOTATION_IDS,
                 type=bool,
             ))
             show_ids_cb.setChecked(saved_value)
@@ -207,7 +239,7 @@ class SettingsController:
         if opacity_slider is not None:
             opacity_value = cast(int, settings.value(
                 SettingKeys.marker_opacity,
-                opacity_slider.value(),
+                defaults.MARKER_OPACITY,
                 type=int,
             ))
             opacity_value = max(opacity_slider.minimum(), min(opacity_slider.maximum(), opacity_value))
@@ -216,45 +248,44 @@ class SettingsController:
 
         eraser_size = cast(int, settings.value(
             SettingKeys.eraser_size,
-            app_state.tool.eraser_size_px,
+            defaults.ERASER_SIZE,
             type=int,
         ))
         app_state.tool.eraser_size_px = max(TOOL_SIZE_MIN, min(TOOL_SIZE_MAX, int(eraser_size)))
 
         brush_size = cast(int, settings.value(
             SettingKeys.brush_size,
-            app_state.tool.brush_size_px,
+            defaults.BRUSH_SIZE,
             type=int,
         ))
         app_state.tool.brush_size_px = max(TOOL_SIZE_MIN, min(TOOL_SIZE_MAX, int(brush_size)))
 
         sam_model = cast(str, settings.value(
             SettingKeys.sam_model,
-            app_state.sam.sam_model,
+            defaults.SAM_MODEL,
             type=str,
         ))
-        current_sam_model = app_state.sam.sam_model
-        app_state.sam.sam_model = (sam_model or current_sam_model).strip() or current_sam_model
+        app_state.sam.sam_model = (sam_model or defaults.SAM_MODEL).strip() or defaults.SAM_MODEL
 
         sam_input_mode = cast(str, settings.value(
             SettingKeys.sam_input_mode,
-            app_state.sam.sam_input_mode,
+            defaults.SAM_INPUT_MODE,
             type=str,
         ))
-        app_state.sam.sam_input_mode = "box" if sam_input_mode == "box" else "point"
+        app_state.sam.sam_input_mode = "box" if sam_input_mode == "box" else defaults.SAM_INPUT_MODE
 
         sam_point_label = cast(str, settings.value(
             SettingKeys.sam_point_label,
-            app_state.sam.sam_point_label,
+            defaults.SAM_POINT_LABEL,
             type=str,
         ))
-        app_state.sam.sam_point_label = "neg" if sam_point_label == "neg" else "pos"
+        app_state.sam.sam_point_label = "neg" if sam_point_label == "neg" else defaults.SAM_POINT_LABEL
 
         sam_prompt = cast(str, settings.value(
             SettingKeys.sam_prompt,
-            app_state.sam.sam_prompt,
+            defaults.SAM_PROMPT,
             type=str,
         ))
-        app_state.sam.sam_prompt = sam_prompt or ""
+        app_state.sam.sam_prompt = sam_prompt or defaults.SAM_PROMPT
 
         self._restore_oxen_view_settings(window, settings)

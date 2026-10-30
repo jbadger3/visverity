@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from PySide6.QtCore import QObject, Signal
 
+from visverity.services.settings.settings_defaults import MARKER_OPACITY, SHOW_ANNOTATION_IDS, SHOW_CLASS_NAMES
+
 
 class ViewportState(QObject):
     """Reactive viewport/display preference state with Qt signals."""
@@ -15,9 +17,9 @@ class ViewportState(QObject):
 
     def __init__(
         self,
-        show_class_names: bool = True,
-        show_annotation_ids: bool = False,
-        marker_opacity: int = 80,
+        show_class_names: bool = SHOW_CLASS_NAMES,
+        show_annotation_ids: bool = SHOW_ANNOTATION_IDS,
+        marker_opacity: int = MARKER_OPACITY,
         parent: QObject | None = None,
     ) -> None:
         super().__init__(parent)

@@ -1,0 +1,224 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ui version="4.0">
+ <class>SettingsDialog</class>
+ <widget class="QDialog" name="SettingsDialog">
+  <property name="geometry"><rect><x>0</x><y>0</y><width>800</width><height>540</height></rect></property>
+  <property name="minimumSize"><size><width>620</width><height>380</height></size></property>
+  <property name="windowTitle"><string>Settings</string></property>
+  <property name="modal"><bool>true</bool></property>
+  <layout class="QVBoxLayout" name="dialogLayout">
+   <property name="spacing"><number>12</number></property>
+   <property name="leftMargin"><number>16</number></property>
+   <property name="topMargin"><number>16</number></property>
+   <property name="rightMargin"><number>16</number></property>
+   <property name="bottomMargin"><number>16</number></property>
+   <item>
+    <widget class="QSplitter" name="settingsSplitter">
+     <property name="orientation"><enum>Qt::Horizontal</enum></property>
+     <property name="childrenCollapsible"><bool>false</bool></property>
+     <widget class="QTreeWidget" name="categoryTree">
+      <property name="minimumSize"><size><width>170</width><height>0</height></size></property>
+      <property name="accessibleName"><string>Settings categories</string></property>
+      <property name="frameShape"><enum>QFrame::NoFrame</enum></property>
+      <property name="editTriggers"><set>QAbstractItemView::NoEditTriggers</set></property>
+      <property name="headerHidden"><bool>true</bool></property>
+      <column><property name="text"><string>Category</string></property></column>
+      <item>
+       <property name="text"><string>Annotation</string></property>
+       <item><property name="text"><string>Display</string></property></item>
+       <item><property name="text"><string>Tools</string></property></item>
+      </item>
+    <item><property name="text"><string>Backend</string></property></item>
+    <item>
+     <property name="text"><string>Oxen</string></property>
+     <item><property name="text"><string>User</string></property></item>
+    </item>
+     </widget>
+     <widget class="QStackedWidget" name="settingsPages">
+      <widget class="QWidget" name="displayPage">
+       <layout class="QVBoxLayout" name="displayPageLayout">
+        <property name="leftMargin"><number>12</number></property>
+        <property name="topMargin"><number>0</number></property>
+        <property name="rightMargin"><number>0</number></property>
+        <property name="bottomMargin"><number>0</number></property>
+        <item>
+         <widget class="QScrollArea" name="displayScrollArea">
+          <property name="frameShape"><enum>QFrame::NoFrame</enum></property>
+          <property name="widgetResizable"><bool>true</bool></property>
+          <widget class="QWidget" name="displayContents">
+           <layout class="QVBoxLayout" name="displayLayout">
+            <property name="spacing"><number>20</number></property>
+            <item>
+             <widget class="QLabel" name="displayHeading">
+              <property name="font"><font><pointsize>14</pointsize><bold>true</bold></font></property>
+              <property name="text"><string>Annotation Display</string></property>
+              <property name="wordWrap"><bool>true</bool></property>
+             </widget>
+            </item>
+            <item>
+             <layout class="QHBoxLayout" name="classNamesLayout">
+              <item><widget class="QCheckBox" name="showClassNamesCheckBox"><property name="text"><string>Show class names</string></property></widget></item>
+              <item><widget class="QToolButton" name="resetClassNamesButton"><property name="text"><string/></property></widget></item>
+             </layout>
+            </item>
+            <item>
+             <layout class="QHBoxLayout" name="annotationIdsLayout">
+              <item><widget class="QCheckBox" name="showAnnotationIdsCheckBox"><property name="text"><string>Show annotation IDs</string></property></widget></item>
+              <item><widget class="QToolButton" name="resetAnnotationIdsButton"><property name="text"><string/></property></widget></item>
+             </layout>
+            </item>
+            <item>
+             <widget class="QLabel" name="opacityLabel">
+              <property name="text"><string>Marker opacity</string></property>
+              <property name="buddy"><cstring>markerOpacitySpinBox</cstring></property>
+             </widget>
+            </item>
+            <item>
+             <layout class="QHBoxLayout" name="opacityLayout">
+              <item><widget class="QSlider" name="markerOpacitySlider"><property name="maximum"><number>99</number></property><property name="orientation"><enum>Qt::Horizontal</enum></property><property name="accessibleName"><string>Marker opacity</string></property></widget></item>
+              <item><widget class="QSpinBox" name="markerOpacitySpinBox"><property name="keyboardTracking"><bool>false</bool></property><property name="maximum"><number>99</number></property><property name="suffix"><string>%</string></property></widget></item>
+              <item><widget class="QToolButton" name="resetOpacityButton"><property name="text"><string/></property></widget></item>
+             </layout>
+            </item>
+            <item>
+             <layout class="QHBoxLayout" name="paletteHeaderLayout">
+              <item><widget class="QLabel" name="colorPaletteLabel"><property name="text"><string>Color Pallet</string></property></widget></item>
+              <item><widget class="QToolButton" name="resetPaletteButton"><property name="text"><string/></property></widget></item>
+             </layout>
+            </item>
+            <item>
+             <widget class="QWidget" name="paletteOptions">
+              <layout class="QVBoxLayout" name="paletteLayout">
+               <property name="leftMargin"><number>0</number></property>
+               <property name="topMargin"><number>0</number></property>
+               <property name="rightMargin"><number>0</number></property>
+               <property name="bottomMargin"><number>0</number></property>
+               <item><widget class="QRadioButton" name="glasbyRadioButton"><property name="text"><string>glasby</string></property></widget></item>
+               <item><widget class="QRadioButton" name="glasbyCoolRadioButton"><property name="text"><string>glasby-cool</string></property></widget></item>
+               <item><widget class="QRadioButton" name="glasbyWarmRadioButton"><property name="text"><string>glasby-warm</string></property></widget></item>
+               <item><widget class="QRadioButton" name="glasbyDarkRadioButton"><property name="text"><string>glasby-dark</string></property></widget></item>
+               <item><widget class="QRadioButton" name="glasbyLightRadioButton"><property name="text"><string>glasby-light</string></property></widget></item>
+              </layout>
+             </widget>
+            </item>
+            <item><spacer name="displaySpacer"><property name="orientation"><enum>Qt::Vertical</enum></property><property name="sizeHint" stdset="0"><size><width>20</width><height>40</height></size></property></spacer></item>
+           </layout>
+          </widget>
+         </widget>
+        </item>
+       </layout>
+      </widget>
+      <widget class="QWidget" name="toolsPage">
+       <layout class="QVBoxLayout" name="toolsPageLayout">
+        <property name="leftMargin"><number>12</number></property>
+        <property name="topMargin"><number>0</number></property>
+        <property name="rightMargin"><number>0</number></property>
+        <property name="bottomMargin"><number>0</number></property>
+        <item>
+         <widget class="QScrollArea" name="toolsScrollArea">
+          <property name="frameShape"><enum>QFrame::NoFrame</enum></property>
+          <property name="widgetResizable"><bool>true</bool></property>
+          <widget class="QWidget" name="toolsContents">
+           <layout class="QVBoxLayout" name="toolsLayout">
+            <property name="spacing"><number>20</number></property>
+            <item>
+             <widget class="QLabel" name="toolsHeading">
+              <property name="font"><font><pointsize>14</pointsize><bold>true</bold></font></property>
+              <property name="text"><string>Annotation Tools</string></property>
+              <property name="wordWrap"><bool>true</bool></property>
+             </widget>
+            </item>
+            <item>
+             <layout class="QFormLayout" name="toolsForm">
+              <property name="verticalSpacing"><number>20</number></property>
+              <item row="0" column="0"><widget class="QLabel" name="brushSizeLabel"><property name="text"><string>Brush size</string></property><property name="buddy"><cstring>brushSizeSpinBox</cstring></property></widget></item>
+              <item row="0" column="1">
+               <layout class="QHBoxLayout" name="brushSizeLayout">
+                <item><widget class="QSpinBox" name="brushSizeSpinBox"><property name="keyboardTracking"><bool>false</bool></property><property name="minimum"><number>1</number></property><property name="maximum"><number>120</number></property><property name="suffix"><string> px</string></property></widget></item>
+                <item><widget class="QToolButton" name="resetBrushSizeButton"><property name="text"><string/></property></widget></item>
+               </layout>
+              </item>
+              <item row="1" column="0"><widget class="QLabel" name="eraserSizeLabel"><property name="text"><string>Eraser size</string></property><property name="buddy"><cstring>eraserSizeSpinBox</cstring></property></widget></item>
+              <item row="1" column="1">
+               <layout class="QHBoxLayout" name="eraserSizeLayout">
+                <item><widget class="QSpinBox" name="eraserSizeSpinBox"><property name="keyboardTracking"><bool>false</bool></property><property name="minimum"><number>1</number></property><property name="maximum"><number>120</number></property><property name="suffix"><string> px</string></property></widget></item>
+                <item><widget class="QToolButton" name="resetEraserSizeButton"><property name="text"><string/></property></widget></item>
+               </layout>
+              </item>
+             </layout>
+            </item>
+            <item><spacer name="toolsSpacer"><property name="orientation"><enum>Qt::Vertical</enum></property><property name="sizeHint" stdset="0"><size><width>20</width><height>40</height></size></property></spacer></item>
+           </layout>
+          </widget>
+         </widget>
+        </item>
+       </layout>
+      </widget>
+            <widget class="QWidget" name="backendPage">
+             <layout class="QVBoxLayout" name="backendPageLayout">
+                <property name="leftMargin"><number>12</number></property>
+                <property name="topMargin"><number>0</number></property>
+                <property name="rightMargin"><number>0</number></property>
+                <property name="bottomMargin"><number>0</number></property>
+                <item>
+                 <widget class="QScrollArea" name="backendScrollArea">
+                    <property name="frameShape"><enum>QFrame::NoFrame</enum></property>
+                    <property name="widgetResizable"><bool>true</bool></property>
+                    <widget class="QWidget" name="backendContents">
+                     <layout class="QVBoxLayout" name="backendLayout">
+                        <property name="spacing"><number>20</number></property>
+                        <item>
+                         <layout class="QHBoxLayout" name="backendHeaderLayout">
+                            <item><widget class="QLabel" name="backendHeading"><property name="font"><font><pointsize>14</pointsize><bold>true</bold></font></property><property name="text"><string>Backend</string></property></widget></item>
+                            <item><widget class="QToolButton" name="resetBackendButton"><property name="text"><string/></property></widget></item>
+                         </layout>
+                        </item>
+                        <item><widget class="QRadioButton" name="onnxRadioButton"><property name="text"><string>ONNX</string></property></widget></item>
+                        <item><widget class="QRadioButton" name="pytorchRadioButton"><property name="text"><string>PyTorch</string></property></widget></item>
+                        <item><spacer name="backendSpacer"><property name="orientation"><enum>Qt::Vertical</enum></property><property name="sizeHint" stdset="0"><size><width>20</width><height>40</height></size></property></spacer></item>
+                     </layout>
+                    </widget>
+                 </widget>
+                </item>
+             </layout>
+            </widget>
+            <widget class="QWidget" name="oxenUserPage">
+             <layout class="QVBoxLayout" name="oxenUserLayout">
+                <property name="leftMargin"><number>24</number></property>
+                <property name="topMargin"><number>9</number></property>
+                <item><widget class="QLabel" name="oxenUserHeading"><property name="font"><font><pointsize>14</pointsize><bold>true</bold></font></property><property name="text"><string>Oxen User</string></property><property name="wordWrap"><bool>true</bool></property></widget></item>
+                <item><spacer name="oxenUserSpacer"><property name="orientation"><enum>Qt::Vertical</enum></property><property name="sizeHint" stdset="0"><size><width>20</width><height>40</height></size></property></spacer></item>
+             </layout>
+            </widget>
+         </widget>
+        </widget>
+     </item>
+     <item><widget class="QDialogButtonBox" name="buttonBox"><property name="standardButtons"><set>QDialogButtonBox::Close</set></property></widget></item>
+  </layout>
+ </widget>
+ <tabstops>
+  <tabstop>categoryTree</tabstop>
+  <tabstop>showClassNamesCheckBox</tabstop>
+  <tabstop>resetClassNamesButton</tabstop>
+  <tabstop>showAnnotationIdsCheckBox</tabstop>
+  <tabstop>resetAnnotationIdsButton</tabstop>
+  <tabstop>markerOpacitySlider</tabstop>
+  <tabstop>markerOpacitySpinBox</tabstop>
+  <tabstop>resetOpacityButton</tabstop>
+  <tabstop>brushSizeSpinBox</tabstop>
+  <tabstop>resetBrushSizeButton</tabstop>
+  <tabstop>eraserSizeSpinBox</tabstop>
+  <tabstop>resetEraserSizeButton</tabstop>
+    <tabstop>glasbyRadioButton</tabstop>
+    <tabstop>glasbyCoolRadioButton</tabstop>
+    <tabstop>glasbyWarmRadioButton</tabstop>
+    <tabstop>glasbyDarkRadioButton</tabstop>
+    <tabstop>glasbyLightRadioButton</tabstop>
+    <tabstop>resetPaletteButton</tabstop>
+    <tabstop>onnxRadioButton</tabstop>
+    <tabstop>pytorchRadioButton</tabstop>
+    <tabstop>resetBackendButton</tabstop>
+ </tabstops>
+ <resources/>
+ <connections/>
+</ui>
