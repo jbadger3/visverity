@@ -29,7 +29,6 @@ _DOCK_ACTION_KEYS: tuple[tuple[str, str, str], ...] = (
     ("samDockWidget", "actionShowSAM", SettingKeys.dock_sam_visible),
 )
 
-
 @dataclass(slots=True)
 class SettingsController:
     """Controller scaffold for main-window settings workflow."""
@@ -61,6 +60,8 @@ class SettingsController:
 
     def get_color_palette(self) -> str:
         value = self.get_setting(SettingKeys.color_palette, self.DEFAULT_COLOR_PALETTE)
+        if not isinstance(value, str):
+            return self.DEFAULT_COLOR_PALETTE
         return value if value in self.COLOR_PALETTES else self.DEFAULT_COLOR_PALETTE
 
     def set_color_palette(self, value: str) -> None:
@@ -136,6 +137,9 @@ class SettingsController:
         app_state.viewport.markerOpacityChanged.connect(
             lambda opacity: self.save_setting("display/marker_opacity", int(opacity))
         )
+        app_state.viewport.colorPaletteChanged.connect(
+            lambda value: self.set_color_palette(value) if value != self.get_color_palette() else None
+        )
         app_state.tool.brushSizeChanged.connect(
             lambda size: self.save_setting(SettingKeys.brush_size, int(size))
         )
@@ -206,6 +210,7 @@ class SettingsController:
 
     def restore_application_settings(self, window: QMainWindow, app_state: AppState) -> None:
         settings = QSettings()
+        app_state.viewport.color_palette = self.get_color_palette()
 
         width = cast(int, settings.value(SettingKeys.window_width, window.width(), type=int))
         height = cast(int, settings.value(SettingKeys.window_height, window.height(), type=int))

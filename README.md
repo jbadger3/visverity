@@ -1,4 +1,4 @@
-# visverity
+# VisVerity
 
 Cross platform computer vision labeling tool.
 
@@ -9,6 +9,51 @@ Install in editable mode so the CLI command is available:
 ```bash
 python -m pip install -e .
 ```
+
+## Extension API usage
+
+Extensions are initialized with an `ExtensionContext` and should only use the
+facades on that context:
+
+- `context.ui` for approved UI hooks (menu actions)
+- `context.state` for read-oriented app state access
+- `context.services` for safe service calls
+
+Extension code should not depend on `QMainWindow` or other Qt widget internals.
+The host binds the Qt implementation and passes only protocol-shaped facades.
+
+Example:
+
+```python
+from visverity.extensions.api import ExtensionContext, VisVerityExtension
+
+
+class ExampleExtension(VisVerityExtension):
+	extension_id = "example.menu.action"
+	display_name = "Example Menu Action"
+
+	def initialize(self, context: ExtensionContext) -> None:
+		context.ui.add_menu_action(
+			menu_object_name="menuTools",
+			action_object_name="actionExampleExtension",
+			text="Run Example Extension",
+			on_triggered=lambda: context.services.log_message("Example clicked"),
+		)
+```
+
+To override an existing action (by object name), call:
+
+```python
+context.ui.override_menu_action(
+	action_object_name="actionSomeExistingAction",
+	text="My Custom Label",
+	on_triggered=my_handler,
+)
+```
+
+## Icons
+
+Icons are predominantly from [phosphoricons](https://phosphoricons.com/)
 
 ## Regenerate Qt resources
 
@@ -22,6 +67,12 @@ pyside6-rcc src/visverity/resources/resources.qrc -o src/visverity/resources/res
 This compiles the `.qrc` manifest into Python so Qt can resolve bundled paths like
 `:/icons/undo.svg` at runtime.
 
+For UI changes run the following to regenerate the main_window.py file.
+
+```bash
+pyside6-uic src/visverity/ui/main_window/main_window.ui -o src/visverity/ui/main_window/main_window.py
+```
+
 ## Run
 
 Start the desktop app:
@@ -29,6 +80,19 @@ Start the desktop app:
 ```bash
 visverity
 ```
+
+### Class colors
+
+Open File > Settings > Annotation > Display to choose a Colorcet palette:
+Glasbey, Glasbey Cool, Glasbey Warm, Glasbey Dark, or Glasbey Light. Each option
+previews all 256 colors in assignment order. Colors are selected deterministically
+by class ID and repeat after 256 entries.
+
+The selected palette applies to new classes and missing or invalid class colors.
+Existing saved and imported colors remain unchanged when switching palettes.
+Double-click a class color swatch to choose a custom color.
+Use **Map classes to palette** below the previews to replace all current class
+colors, including custom colors, with the selected palette and save them.
 
 ## Build a standalone executable (PyInstaller)
 
@@ -66,24 +130,7 @@ You can also control this with an environment variable:
 VISVERITY_DEBUG_TRACE=1 python -m visverity
 ```
 
-## Current status
 
-- Loads the main application window from `src/visverity/ui/main_window.ui`
-- Package entry point is wired to `visverity.app:main`
-
-## Refactor status
-
-The refactor roadmap through Phase 6 is complete. Key structure changes:
-
-- `AnnotationView` is now a thinner UI shell.
-- Overlay rendering is handled by `src/visverity/ui/annotation_overlay_renderer.py`.
-- Overlay item classes/helpers live in `src/visverity/ui/annotation_view_overlays.py`.
-- Mode-specific input handling lives in `src/visverity/ui/annotation_view_modes.py`.
-- Transient interaction state lives in `src/visverity/ui/annotation_interaction_context.py`.
-- Brush/eraser/mask interaction workflows are coordinated by `src/visverity/ui/annotation_interaction_coordinator.py`.
-- `AppServices` has been split with focused services under `src/visverity/services/`.
-
-See `REFACTOR_ROADMAP.md` for metrics and phase logs.
 
 ## Loading the Qt Widgets Designer
 

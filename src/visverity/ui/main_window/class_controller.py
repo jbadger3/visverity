@@ -43,6 +43,10 @@ class ClassController(QObject):
         self._class_tableview_controller.classNameChanged.connect(self.on_class_name_changed)
         self._class_tableview_controller.classColorChanged.connect(self.on_class_color_changed)
         self._class_tableview_controller.classVisibilityChanged.connect(self.on_class_visibility_changed)
+        self._class_tableview_controller.set_color_palette(self._app_state.viewport.color_palette)
+        self._app_state.viewport.colorPaletteChanged.connect(
+            self._class_tableview_controller.set_color_palette
+        )
 
 
     def _wire_class_buttons(self) -> None:
@@ -105,6 +109,7 @@ class ClassController(QObject):
             color_hex = normalize_class_color(
                 normalized.get("color", existing_colors.get(class_id)),
                 class_id,
+                self._app_state.viewport.color_palette,
             )
             normalized["color"] = color_hex
             normalized_classes.append(normalized)
@@ -126,6 +131,35 @@ class ClassController(QObject):
         )
         self.update_remove_class_button_state()
         self._refresh_annotation_visibility()
+
+    def map_classes_to_palette(self) -> None:
+        project = self._app_state.project.current_project
+        classes = self._app_state.project.classes or []
+        if project is None or not classes:
+            return
+
+        palette_name = self._app_state.viewport.color_palette
+        remapped_classes: list[dict[str, Any]] = []
+        colors: dict[int, str] = {}
+        for class_def in classes:
+            if not isinstance(class_def, dict):
+                continue
+            class_id = class_id_value(class_def)
+            if class_id is None:
+                continue
+            remapped = dict(class_def)
+            remapped["color"] = normalize_class_color(None, class_id, palette_name)
+            colors[class_id] = remapped["color"]
+            remapped_classes.append(remapped)
+
+        if remapped_classes == classes and colors == self._app_state.project.class_colors:
+            return
+
+        project.save_class_colors(colors)
+        self._app_state.project.classes = remapped_classes
+        self._app_state.project.class_colors = colors
+        self._class_tableview_controller.update_class_colors(colors)
+        self._require_services().annotation_sync.request_overlay_refresh()
 
     def on_class_visibility_changed(self, class_id: int, visible: bool) -> None:
         visibility = self._app_state.project.class_visibility or {}
@@ -187,6 +221,7 @@ class ClassController(QObject):
         new_class = {
             "id": new_id,
             "name": clean_name if clean_name else f"Class {new_id}",
+            "color": normalize_class_color(None, new_id, self._app_state.viewport.color_palette),
         }
 
         command = AddClassCommand(

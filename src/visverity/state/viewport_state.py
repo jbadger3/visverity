@@ -4,7 +4,9 @@ from __future__ import annotations
 
 from PySide6.QtCore import QObject, Signal
 
-from visverity.services.settings.settings_defaults import MARKER_OPACITY, SHOW_ANNOTATION_IDS, SHOW_CLASS_NAMES
+from visverity.services.settings.settings_defaults import (
+    COLOR_PALETTE, COLOR_PALETTES, MARKER_OPACITY, SHOW_ANNOTATION_IDS, SHOW_CLASS_NAMES,
+)
 
 
 class ViewportState(QObject):
@@ -13,6 +15,7 @@ class ViewportState(QObject):
     showClassNamesChanged = Signal(bool)
     showAnnotationIdsChanged = Signal(bool)
     markerOpacityChanged = Signal(int)
+    colorPaletteChanged = Signal(str)
     changed = Signal(str)
 
     def __init__(
@@ -26,6 +29,21 @@ class ViewportState(QObject):
         self._show_class_names = bool(show_class_names)
         self._show_annotation_ids = bool(show_annotation_ids)
         self._marker_opacity = int(marker_opacity)
+        self._color_palette = COLOR_PALETTE
+
+    @property
+    def color_palette(self) -> str:
+        return self._color_palette
+
+    @color_palette.setter
+    def color_palette(self, value: str) -> None:
+        if value not in COLOR_PALETTES:
+            raise ValueError(f"Unsupported color palette: {value}")
+        if value == self._color_palette:
+            return
+        self._color_palette = value
+        self.colorPaletteChanged.emit(value)
+        self.changed.emit("color_palette")
 
     @property
     def show_class_names(self) -> bool:

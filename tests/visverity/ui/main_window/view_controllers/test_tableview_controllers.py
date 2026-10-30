@@ -9,6 +9,7 @@ from PySide6.QtWidgets import QAbstractItemView
 
 from visverity.dataset.project_workspace_dataset_provider import ProjectWorkspaceDatasetProvider
 from visverity.dataset.workspace_dataset_view import WorkspaceDatasetView
+from visverity.annotation.shared.class_colors import palette_colors
 import visverity.ui.main_window.view_controllers.classes_tableview_controller as class_controller_module
 from visverity.state.app_state import AppState
 from visverity.ui.main_window.view_controllers.annotation_tableview_controller import AnnotationTableViewController
@@ -100,16 +101,59 @@ def test_class_tableview_controller_sets_rows_and_updates_callbacks(monkeypatch)
     controller.class_table_model.item(0, 0).setCheckState(Qt.CheckState.Unchecked)
     controller.class_table_model.item(0, 2).setText("Updated Cat")
 
+    initial_colors = []
+
+    def choose_color(current, *args, **kwargs):
+        initial_colors.append(current.name())
+        return QColor("#123456")
+
     monkeypatch.setattr(
         class_controller_module.QColorDialog,
         "getColor",
-        lambda *_args, **_kwargs: QColor("#123456"),
+        choose_color,
     )
     controller._on_index_double_clicked(controller._proxy_model.index(0, 3))
 
     assert visibility_events == [(1, False)]
     assert name_events == [(1, "Updated Cat")]
     assert color_events == [(1, "#123456")]
+    assert initial_colors == ["#00ff00"]
+
+
+def test_class_table_defaults_follow_palette_without_recoloring_rows(monkeypatch) -> None:
+    _ensure_app()
+    controller = ClassesTableViewController()
+    controller.set_color_palette("glasbey-cool")
+    controller.set_classes([{"id": 2, "name": "New"}], {}, {})
+    item = controller.class_table_model.item(0, 3)
+    assert item.data(class_controller_module.CLASS_COLOR_ROLE) == palette_colors("glasbey-cool")[1]
+    controller.set_color_palette("glasbey-warm")
+    assert item.data(class_controller_module.CLASS_COLOR_ROLE) == palette_colors("glasbey-cool")[1]
+    original = item.data(class_controller_module.CLASS_COLOR_ROLE)
+    monkeypatch.setattr(class_controller_module.QColorDialog, "getColor", lambda *args: QColor())
+    controller._on_index_double_clicked(controller._proxy_model.index(0, 3))
+    assert item.data(class_controller_module.CLASS_COLOR_ROLE) == original
+
+
+def test_class_color_updates_preserve_rows_selection_and_visibility() -> None:
+    _ensure_app()
+    controller = ClassesTableViewController()
+    controller.set_classes(
+        [{"id": 1, "name": "First"}, {"id": 3, "name": "Third"}],
+        {1: True, 3: False}, {1: "#123456", 3: "#654321"},
+    )
+    controller.select_class_id(3)
+    color_events = []
+    controller.classColorChanged.connect(lambda *args: color_events.append(args))
+    original_items = [controller.class_table_model.item(row, 3) for row in range(2)]
+
+    controller.update_class_colors({1: "#FF0000", 3: "#00FF00"})
+
+    assert controller.selected_class_id() == 3
+    assert [controller.class_table_model.item(row, 3) for row in range(2)] == original_items
+    assert [item.data(class_controller_module.CLASS_COLOR_ROLE) for item in original_items] == ["#FF0000", "#00FF00"]
+    assert controller.class_table_model.item(1, 0).checkState() == Qt.CheckState.Unchecked
+    assert color_events == []
 
 
 def test_annotation_tableview_controller_updates_visibility_and_selection() -> None:

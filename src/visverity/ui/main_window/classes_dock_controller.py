@@ -47,3 +47,9 @@ class ClassesDockController(QDockWidget):
         if class_controller is None:
             raise RuntimeError("Classes dock controller has not been wired")
         class_controller.set_classes_in_state(classes)
+
+    def map_classes_to_palette(self) -> None:
+        class_controller = self._class_controller
+        if class_controller is None:
+            raise RuntimeError("Classes dock controller has not been wired")
+        class_controller.map_classes_to_palette()

@@ -20,6 +20,7 @@ def test_state_and_controller_defaults_share_settings_definitions() -> None:
     assert state.viewport.show_class_names == defaults.SHOW_CLASS_NAMES
     assert state.viewport.show_annotation_ids == defaults.SHOW_ANNOTATION_IDS
     assert state.viewport.marker_opacity == defaults.MARKER_OPACITY
+    assert state.viewport.color_palette == defaults.COLOR_PALETTE
     assert state.tool.brush_size_px == defaults.BRUSH_SIZE
     assert state.tool.eraser_size_px == defaults.ERASER_SIZE
     assert state.sam.sam_model == defaults.SAM_MODEL
@@ -85,12 +86,12 @@ def test_stub_preferences_use_defaults_and_validate_saved_choices(monkeypatch) -
     )
     controller = SettingsController()
     assert controller.get_backend() == "ONNX"
-    assert controller.get_color_palette() == "glasby"
+    assert controller.get_color_palette() == "glasbey"
     assert values == {}
     controller.set_backend("PyTorch")
-    controller.set_color_palette("glasby-cool")
+    controller.set_color_palette("glasbey-cool")
     assert controller.get_backend() == "PyTorch"
-    assert controller.get_color_palette() == "glasby-cool"
+    assert controller.get_color_palette() == "glasbey-cool"
     with pytest.raises(ValueError):
         controller.set_backend("unknown")
     with pytest.raises(ValueError):
@@ -98,7 +99,58 @@ def test_stub_preferences_use_defaults_and_validate_saved_choices(monkeypatch) -
     values[settings_module.SettingKeys.backend] = "obsolete"
     values[settings_module.SettingKeys.color_palette] = "obsolete"
     assert controller.get_backend() == "ONNX"
-    assert controller.get_color_palette() == "glasby"
+    assert controller.get_color_palette() == "glasbey"
+
+
+@pytest.mark.parametrize("palette_name", SettingsController.COLOR_PALETTES)
+def test_palette_preference_reads_correct_name_without_writing(monkeypatch, palette_name) -> None:
+    key = settings_module.SettingKeys.color_palette
+    values = {key: palette_name}
+    saved = []
+    monkeypatch.setattr(SettingsController, "get_setting", lambda self, key, default=None: values.get(key, default))
+    monkeypatch.setattr(SettingsController, "save_setting", lambda self, key, value: saved.append((key, value)))
+    controller = SettingsController()
+    assert controller.get_color_palette() == palette_name
+    assert saved == []
+
+
+def test_palette_state_validates_and_persists_once(monkeypatch) -> None:
+    state = AppState()
+    values = {}
+    saved = []
+    changed = []
+    state.viewport.colorPaletteChanged.connect(changed.append)
+    monkeypatch.setattr(SettingsController, "get_setting", lambda self, key, default=None: values.get(key, default))
+
+    def save(self, key, value):
+        values[key] = value
+        saved.append((key, value))
+
+    monkeypatch.setattr(SettingsController, "save_setting", save)
+    controller = SettingsController()
+    controller.wire_display_settings_bindings(state)
+    controller.wire_display_settings_bindings(state)
+    state.viewport.color_palette = "glasbey-cool"
+    state.viewport.color_palette = "glasbey-cool"
+    with pytest.raises(ValueError):
+        state.viewport.color_palette = "unknown"
+    assert changed == ["glasbey-cool"]
+    assert saved == [(settings_module.SettingKeys.color_palette, "glasbey-cool")]
+
+
+def test_palette_restores_into_live_state_without_rewriting(monkeypatch) -> None:
+    app = QApplication.instance() or QApplication([])
+    state = AppState()
+    saved = []
+    monkeypatch.setattr(SettingsController, "get_setting", lambda self, key, default=None: "glasbey-dark" if key == settings_module.SettingKeys.color_palette else default)
+    monkeypatch.setattr(SettingsController, "save_setting", lambda self, key, value: saved.append((key, value)))
+    controller = SettingsController()
+    controller.wire_display_settings_bindings(state)
+    window = QMainWindow()
+    controller.restore_application_settings(window, state)
+    assert state.viewport.color_palette == "glasbey-dark"
+    assert not any(key == settings_module.SettingKeys.color_palette for key, value in saved)
+    window.deleteLater()
 
 
 def test_tool_sizes_persist_immediately_without_duplicate_bindings(monkeypatch) -> None:

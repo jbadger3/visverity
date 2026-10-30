@@ -1,11 +1,13 @@
 from __future__ import annotations
 
 import pytest
+import qdarktheme
 from PySide6.QtCore import QCoreApplication, QEvent, QSettings, Qt, SIGNAL
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QDialogButtonBox
 from shiboken6 import isValid
 
+from visverity.annotation.shared.class_colors import palette_colors
 from visverity.services.settings.settings_controller import SettingsController
 import visverity.services.settings.settings_controller as settings_module
 from visverity.state.app_state import AppState
@@ -39,7 +41,7 @@ def test_stub_defaults_and_new_category_navigation(preferences) -> None:
     ui = dialog.ui
     assert ui.onnxRadioButton.isChecked()
     assert not ui.pytorchRadioButton.isChecked()
-    assert ui.glasbyRadioButton.isChecked()
+    assert ui.glasbeyRadioButton.isChecked()
     assert not ui.resetBackendButton.isEnabled()
     assert not ui.resetPaletteButton.isEnabled()
     ui.categoryTree.setCurrentItem(ui.categoryTree.topLevelItem(1))
@@ -52,16 +54,18 @@ def test_stub_defaults_and_new_category_navigation(preferences) -> None:
 
 @pytest.mark.parametrize("control,value,key", [
     ("pytorchRadioButton", "PyTorch", "backend/engine"),
-    ("glasbyCoolRadioButton", "glasby-cool", "display/color_palette"),
-    ("glasbyWarmRadioButton", "glasby-warm", "display/color_palette"),
-    ("glasbyDarkRadioButton", "glasby-dark", "display/color_palette"),
-    ("glasbyLightRadioButton", "glasby-light", "display/color_palette"),
+    ("glasbeyCoolRadioButton", "glasbey-cool", "display/color_palette"),
+    ("glasbeyWarmRadioButton", "glasbey-warm", "display/color_palette"),
+    ("glasbeyDarkRadioButton", "glasbey-dark", "display/color_palette"),
+    ("glasbeyLightRadioButton", "glasbey-light", "display/color_palette"),
 ])
-def test_stub_choices_save_without_runtime_changes(preferences, control, value, key) -> None:
+def test_choices_save_without_unrelated_runtime_changes(preferences, control, value, key) -> None:
     state, dialog, saved = preferences
     sam_model = state.sam.sam_model
     getattr(dialog.ui, control).setChecked(True)
     assert saved == [(key, value)]
+    if key == "display/color_palette":
+        assert state.viewport.color_palette == value
     assert state.sam.sam_model == sam_model
     assert state.viewport.show_class_names is True
     assert state.viewport.marker_opacity == 80
@@ -74,17 +78,18 @@ def test_stub_choices_save_without_runtime_changes(preferences, control, value, 
 def test_stub_choices_restore_and_reset_independently(preferences) -> None:
     state, dialog, saved = preferences
     dialog.ui.pytorchRadioButton.setChecked(True)
-    dialog.ui.glasbyDarkRadioButton.setChecked(True)
+    dialog.ui.glasbeyDarkRadioButton.setChecked(True)
     reopened = SettingsDialog(tool_state=state.tool, viewport_state=state.viewport)
     assert reopened.ui.pytorchRadioButton.isChecked()
-    assert reopened.ui.glasbyDarkRadioButton.isChecked()
+    assert reopened.ui.glasbeyDarkRadioButton.isChecked()
     assert len(saved) == 2
     reopened.ui.resetBackendButton.click()
     assert reopened.ui.onnxRadioButton.isChecked()
-    assert reopened.ui.glasbyDarkRadioButton.isChecked()
+    assert reopened.ui.glasbeyDarkRadioButton.isChecked()
     reopened.ui.resetPaletteButton.click()
-    assert reopened.ui.glasbyRadioButton.isChecked()
-    assert saved[-2:] == [("backend/engine", "ONNX"), ("display/color_palette", "glasby")]
+    assert reopened.ui.glasbeyRadioButton.isChecked()
+    assert state.viewport.color_palette == "glasbey"
+    assert saved[-2:] == [("backend/engine", "ONNX"), ("display/color_palette", "glasbey")]
     reopened.deleteLater()
 
 
@@ -105,6 +110,33 @@ def test_initial_values_and_navigation_do_not_save(preferences) -> None:
     ui.categoryTree.setCurrentItem(root)
     assert ui.settingsPages.currentWidget() is ui.displayPage
     assert saved == []
+
+
+def test_map_classes_button_is_disabled_without_classes(preferences) -> None:
+    state, dialog, saved = preferences
+    requests = []
+    dialog.mapClassesToPaletteRequested.connect(lambda: requests.append(True))
+    assert dialog.ui.mapClassesToPaletteButton.text() == "Map classes to palette"
+    assert not dialog.ui.mapClassesToPaletteButton.isEnabled()
+    assert not dialog.ui.mapClassesToPaletteButton.autoDefault()
+    dialog.ui.mapClassesToPaletteButton.click()
+    assert requests == []
+    assert saved == []
+
+
+def test_map_classes_button_emits_request_only_when_clicked(preferences) -> None:
+    state, dialog, saved = preferences
+    enabled_dialog = SettingsDialog(
+        tool_state=state.tool, viewport_state=state.viewport, can_map_classes=True,
+    )
+    requests = []
+    enabled_dialog.mapClassesToPaletteRequested.connect(lambda: requests.append(state.viewport.color_palette))
+    enabled_dialog.ui.glasbeyCoolRadioButton.setChecked(True)
+    assert requests == []
+    enabled_dialog.ui.mapClassesToPaletteButton.click()
+    assert requests == ["glasbey-cool"]
+    assert saved == [("display/color_palette", "glasbey-cool")]
+    enabled_dialog.deleteLater()
 
 
 @pytest.mark.parametrize("control,method,value,key", [
@@ -228,7 +260,7 @@ def test_preferences_restore_from_isolated_settings_file(monkeypatch, tmp_path) 
     dialog.ui.brushSizeSpinBox.setValue(60)
     dialog.ui.eraserSizeSpinBox.setValue(90)
     dialog.ui.pytorchRadioButton.setChecked(True)
-    dialog.ui.glasbyLightRadioButton.setChecked(True)
+    dialog.ui.glasbeyLightRadioButton.setChecked(True)
     dialog.close()
 
     restored_state = AppState()
@@ -240,13 +272,14 @@ def test_preferences_restore_from_isolated_settings_file(monkeypatch, tmp_path) 
     assert restored_state.tool.brush_size_px == 60
     assert restored_state.tool.eraser_size_px == 90
     assert SettingsController().get_backend() == "PyTorch"
-    assert SettingsController().get_color_palette() == "glasby-light"
+    assert SettingsController().get_color_palette() == "glasbey-light"
+    assert restored_state.viewport.color_palette == "glasbey-light"
     dialog.deleteLater()
     window.deleteLater()
     QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
 
 
-@pytest.mark.parametrize("size", [(620, 380), (800, 540)])
+@pytest.mark.parametrize("size", [(936, 380), (1056, 540)])
 def test_resized_dialog_keeps_controls_visible(preferences, size) -> None:
     state, dialog, saved = preferences
     dialog.resize(*size)
@@ -265,3 +298,59 @@ def test_resized_dialog_keeps_controls_visible(preferences, size) -> None:
             assert control.width() >= control.minimumSizeHint().width()
     assert saved == []
     dialog.close()
+
+
+def test_palette_previews_show_every_color_without_gaps(preferences) -> None:
+    state, dialog, saved = preferences
+    assert len(dialog._palette_previews) == 5
+    for palette_name, preview in dialog._palette_previews.items():
+        image = preview.pixmap().toImage()
+        ratio = preview.devicePixelRatioF()
+        assert (image.width(), image.height()) == (round(512 * ratio), round(30 * ratio))
+        assert preview.size() == image.deviceIndependentSize().toSize()
+        assert preview.accessibleName()
+        for index, color_hex in enumerate(palette_colors(palette_name)):
+            for height in range(image.height()):
+                for offset in range(round(2 * ratio)):
+                    assert image.pixelColor(round(index * 2 * ratio) + offset, height).name().upper() == color_hex
+    assert saved == []
+
+
+def test_external_palette_changes_sync_without_duplicate_saves(preferences) -> None:
+    state, dialog, saved = preferences
+    state.viewport.color_palette = "glasbey-light"
+    assert dialog.ui.glasbeyLightRadioButton.isChecked()
+    assert dialog.ui.resetPaletteButton.isEnabled()
+    assert saved == [("display/color_palette", "glasbey-light")]
+    assert sum(button.isChecked() for button in dialog._palette_buttons.values()) == 1
+    dialog.ui.resetPaletteButton.click()
+    assert dialog.ui.glasbeyRadioButton.isChecked()
+    assert not dialog.ui.resetPaletteButton.isEnabled()
+    assert saved[-1] == ("display/color_palette", "glasbey")
+
+
+@pytest.mark.parametrize("theme", ["light", "dark"])
+def test_themed_previews_render_every_stripe_without_padding(preferences, theme) -> None:
+    state, dialog, saved = preferences
+    app = QApplication.instance()
+    previous_stylesheet = app.styleSheet()
+    previous_palette = app.palette()
+    try:
+        app.setStyleSheet(qdarktheme.load_stylesheet(theme))
+        app.setPalette(qdarktheme.load_palette(theme))
+        dialog.resize(dialog.minimumSize())
+        dialog.show()
+        app.processEvents()
+        assert dialog.ui.displayScrollArea.horizontalScrollBar().maximum() == 0
+        for palette_name, preview in dialog._palette_previews.items():
+            image = preview.grab().toImage()
+            ratio = preview.devicePixelRatioF()
+            assert preview.contentsRect() == preview.rect()
+            for index, color_hex in enumerate(palette_colors(palette_name)):
+                for height in (0, image.height() - 1):
+                    for offset in range(round(2 * ratio)):
+                        assert image.pixelColor(round(index * 2 * ratio) + offset, height).name().upper() == color_hex
+    finally:
+        dialog.close()
+        app.setStyleSheet(previous_stylesheet)
+        app.setPalette(previous_palette)

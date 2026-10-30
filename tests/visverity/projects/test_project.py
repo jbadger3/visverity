@@ -12,6 +12,24 @@ def _new_project(tmp_path: Path) -> Project:
     return Project.create(project_path)
 
 
+def test_save_class_colors_updates_cache_and_persisted_colors(tmp_path: Path) -> None:
+    project = Project(tmp_path)
+    project.save_classes([
+        {"id": 1, "name": "First", "color": "#123456", "extra": "retained"},
+        {"id": 3, "name": "Third", "color": "#654321"},
+    ])
+
+    project.save_class_colors({1: "#FF0000", 3: "#00FF00"})
+
+    assert project.classes == [
+        {"id": 1, "name": "First", "color": "#FF0000", "extra": "retained"},
+        {"id": 3, "name": "Third", "color": "#00FF00"},
+    ]
+    assert [(entry["id"], entry["color"]) for entry in project.load_classes()] == [
+        (1, "#FF0000"), (3, "#00FF00"),
+    ]
+
+
 def test_migrate_legacy_media_folder_renames_and_rewrites_rel_paths(tmp_path: Path) -> None:
     project = _new_project(tmp_path)
     legacy_dir = project.path / "images"

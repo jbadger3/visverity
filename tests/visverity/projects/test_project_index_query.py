@@ -52,6 +52,77 @@ def test_empty_query_returns_all_active_media_in_id_order(index: ProjectIndex) -
     assert index.count_media(DatasetQuery()) == 1
 
 
+def test_replace_classes_commits_once(index: ProjectIndex) -> None:
+    statements = []
+    index._get_connection().set_trace_callback(statements.append)
+    classes = [{"id": class_id, "name": f"Class {class_id}", "color": "#123456"} for class_id in range(1, 257)]
+
+    index.replace_classes(classes)
+
+    assert statements.count("BEGIN TRANSACTION") == 1
+    assert statements.count("COMMIT") == 1
+    assert len(index.list_classes()) == 256
+
+
+def test_replace_classes_rolls_back_partial_updates(index: ProjectIndex) -> None:
+    index.replace_classes([{"id": 1, "name": "Original", "color": "#123456"}])
+    original = index.list_classes()
+
+    with pytest.raises(ValueError):
+        index.replace_classes([
+            {"id": 1, "name": "Changed", "color": "#654321"},
+            {"id": "invalid", "name": "Invalid"},
+        ])
+
+    assert index.list_classes() == original
+    assert not index._get_connection().in_transaction
+
+
+def test_replace_classes_respects_outer_transaction(index: ProjectIndex) -> None:
+    statements = []
+    connection = index._get_connection()
+    connection.set_trace_callback(statements.append)
+
+    with index.transaction():
+        index.replace_classes([{"id": 1, "name": "First"}])
+        assert connection.in_transaction
+        assert "COMMIT" not in statements
+
+    assert statements.count("BEGIN TRANSACTION") == 1
+    assert statements.count("COMMIT") == 1
+
+
+def test_update_class_colors_only_changes_class_rows(index: ProjectIndex) -> None:
+    index.replace_classes([
+        {"id": 1, "name": "Person", "color": "#123456", "extra": "retained"},
+        {"id": 2, "name": "Car", "color": "#654321"},
+    ])
+    media_id = _add_media(index, "media/a.png")
+    index.replace_media_class_counts(media_id, {1: 1, 2: 1}, object_count=2)
+    connection = index._get_connection()
+    before = connection.total_changes
+    statements = []
+    connection.set_trace_callback(statements.append)
+
+    index.update_class_colors({1: "#FF0000", 2: "#00FF00"})
+
+    assert connection.total_changes - before == 2
+    assert statements.count("COMMIT") == 1
+    assert [(entry.name, entry.color) for entry in index.list_classes()] == [
+        ("Person", "#FF0000"), ("Car", "#00FF00"),
+    ]
+    payload = connection.execute(
+        "SELECT json_extract(jsondata, '$.color'), json_extract(jsondata, '$.extra') FROM classes WHERE id = 1"
+    ).fetchone()
+    assert tuple(payload) == ("#FF0000", "retained")
+    assert _ids(index, DatasetQuery(search_text="Person")) == [media_id]
+    assert index.get_media(media_id).object_count == 2
+
+    before = connection.total_changes
+    index.update_class_colors({1: "#FF0000", 2: "#00FF00"})
+    assert connection.total_changes == before
+
+
 def test_paging_has_no_gaps_or_duplicates(index: ProjectIndex) -> None:
     ids = [_add_media(index, f"media/{i:02d}.png") for i in range(7)]
 

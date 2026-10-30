@@ -9,7 +9,7 @@ from PySide6.QtCore import QObject
 
 from visverity.ui.main_window import class_controller as class_controller_module
 from visverity.ui.main_window.class_controller import ClassController
-from visverity.annotation.shared.class_colors import normalize_class_color
+from visverity.annotation.shared.class_colors import class_color_from_state, normalize_class_color, palette_colors
 from visverity.state.app_state import AppState, app_state
 
 class _FakeSignal:
@@ -82,6 +82,12 @@ class _FakeClassesTableController:
         self.classVisibilityChanged = _FakeSignal()
         self.set_classes_calls: list[tuple[list[dict[str, Any]], dict[int, bool], dict[int, str]]] = []
 
+    def set_color_palette(self, palette_name: str) -> None:
+        self.color_palette = palette_name
+
+    def update_class_colors(self, colors: dict[int, str]) -> None:
+        self.color_updates = dict(colors)
+
     def selected_class_id(self) -> int | None:
         return self._selected_id
 
@@ -112,6 +118,10 @@ class _FakeProject:
         self.classes = [dict(class_def) for class_def in classes]
         self.save_calls += 1
 
+    def save_class_colors(self, colors: dict[int, str]) -> None:
+        self.classes = [dict(entry, color=colors.get(entry["id"], entry.get("color"))) for entry in self.classes]
+        self.save_calls += 1
+
 
 class _FakeUndoManager:
     def __init__(self, pushed: list[Any]) -> None:
@@ -126,9 +136,14 @@ class _FakeServices:
         self.pushed = pushed if pushed is not None else []
         self.undo_manager = _FakeUndoManager(self.pushed)
         self.refresh_calls = 0
+        self.overlay_refresh_calls = 0
         self.annotation_sync = SimpleNamespace(
-            refresh_annotation_visibility=self._refresh_annotation_visibility
+            refresh_annotation_visibility=self._refresh_annotation_visibility,
+            request_overlay_refresh=self._request_overlay_refresh,
         )
+
+    def _request_overlay_refresh(self) -> None:
+        self.overlay_refresh_calls += 1
 
     def _refresh_annotation_visibility(self) -> None:
         self.refresh_calls += 1
@@ -257,7 +272,10 @@ def test_add_class_pushes_add_command_with_fallback_name(monkeypatch) -> None:
     controller.add_class()
 
     assert captured["state"] is app_state
-    assert captured["class_def"] == {"id": 4, "name": "Class 4"}
+    assert captured["class_def"] == {
+        "id": 4, "name": "Class 4",
+        "color": normalize_class_color(None, 4, app_state.viewport.color_palette),
+    }
     assert callable(captured["on_apply"])
     assert len(pushed) == 1
 
@@ -402,3 +420,137 @@ def test_on_class_visibility_changed_updates_state(class_id: int, visible: bool)
 
     assert app_state.project.class_visibility[class_id] is visible
     assert services.refresh_calls == 1
+
+
+def test_palette_changes_only_affect_missing_colors_and_new_classes() -> None:
+    state = AppState()
+    state.project.current_project = _FakeProject(classes=[])
+    table = _FakeClassesTableController()
+    controller = _controller(state, table, app_services=_FakeServices())
+    controller.set_classes_in_state([
+        {"id": 1, "name": "Auto"},
+        {"id": 2, "name": "Custom", "color": "#123456"},
+    ])
+    original = dict(state.project.class_colors)
+    state.viewport.color_palette = "glasbey-cool"
+    assert table.color_palette == "glasbey-cool"
+    assert state.project.class_colors == original
+    controller.set_classes_in_state([
+        *state.project.classes,
+        {"id": 3, "name": "New"},
+        {"id": 4, "name": "Invalid", "color": "invalid"},
+        {"id": 5, "name": "Imported", "color": [255, 0, 0]},
+    ])
+    assert state.project.class_colors == {
+        **original, 3: palette_colors("glasbey-cool")[2],
+        4: palette_colors("glasbey-cool")[3], 5: "#FF0000",
+    }
+    saved = [dict(entry) for entry in state.project.current_project.classes]
+    state.viewport.color_palette = "glasbey-warm"
+    controller.set_classes_in_state(saved)
+    assert state.project.current_project.classes == saved
+    for class_id, color_hex in state.project.class_colors.items():
+        overlay = class_color_from_state(state, class_id)
+        assert overlay.name().upper() == color_hex
+        assert overlay.alpha() == 220
+    assert class_color_from_state(state, 6).name().upper() == palette_colors("glasbey-warm")[5]
+
+
+def test_add_class_redo_preserves_color_after_palette_change(monkeypatch) -> None:
+    state = AppState()
+    state.project.current_project = _FakeProject(classes=[])
+    state.viewport.color_palette = "glasbey-cool"
+    services = _FakeServices()
+    controller = _controller(state, _FakeClassesTableController(), app_services=services)
+    monkeypatch.setattr(class_controller_module.QInputDialog, "getText", lambda *args: ("New", True))
+    controller.add_class()
+    command = services.pushed[0]
+    command.redo()
+    original = [dict(entry) for entry in state.project.classes]
+    assert original[0]["color"] == palette_colors("glasbey-cool")[0]
+    command.undo()
+    state.viewport.color_palette = "glasbey-warm"
+    command.redo()
+    assert state.project.classes == original
+
+
+def test_map_classes_to_palette_replaces_all_colors_and_persists() -> None:
+    state = AppState()
+    state.project.classes = [
+        {"id": 3, "name": "Custom", "color": "#123456", "extra": "retained"},
+        {"id": 1, "name": "Automatic", "color": palette_colors()[0]},
+        {"id": 257, "name": "Wraparound", "color": "#654321"},
+    ]
+    original = [dict(entry) for entry in state.project.classes]
+    state.project.class_visibility = {3: False, 1: True, 257: True}
+    state.project.current_project = _FakeProject(classes=original)
+    state.viewport.color_palette = "glasbey-cool"
+    table = _FakeClassesTableController()
+    services = _FakeServices()
+    controller = _controller(state, table, app_services=services)
+
+    controller.map_classes_to_palette()
+
+    expected_colors = {
+        3: palette_colors("glasbey-cool")[2],
+        1: palette_colors("glasbey-cool")[0],
+        257: palette_colors("glasbey-cool")[0],
+    }
+    assert state.project.class_colors == expected_colors
+    assert state.project.classes == [dict(entry, color=expected_colors[entry["id"]]) for entry in original]
+    assert state.project.class_visibility == {3: False, 1: True, 257: True}
+    assert state.project.current_project.classes == state.project.classes
+    assert state.project.current_project.save_calls == 1
+    assert table.set_classes_calls == []
+    assert table.color_updates == expected_colors
+    assert services.refresh_calls == 0
+    assert services.overlay_refresh_calls == 1
+    for class_id, color_hex in expected_colors.items():
+        assert class_color_from_state(state, class_id).name().upper() == color_hex
+
+    controller.map_classes_to_palette()
+    assert state.project.current_project.save_calls == 1
+    assert services.overlay_refresh_calls == 1
+
+
+@pytest.mark.parametrize("has_project,classes", [(False, [{"id": 1}]), (True, [])])
+def test_map_classes_to_palette_without_project_or_classes_is_noop(has_project, classes) -> None:
+    state = AppState()
+    state.project.classes = classes
+    project = _FakeProject(classes=classes)
+    state.project.current_project = project if has_project else None
+    table = _FakeClassesTableController()
+    services = _FakeServices()
+    controller = _controller(state, table, app_services=services)
+
+    controller.map_classes_to_palette()
+
+    assert state.project.classes == classes
+    assert project.save_calls == 0
+    assert table.set_classes_calls == []
+    assert services.refresh_calls == 0
+
+
+def test_map_classes_save_failure_leaves_state_and_view_unchanged(monkeypatch) -> None:
+    state = AppState()
+    original = [{"id": 1, "name": "Custom", "color": "#123456"}]
+    state.project.classes = original
+    state.project.class_colors = {1: "#123456"}
+    project = _FakeProject(classes=original)
+    state.project.current_project = project
+    table = _FakeClassesTableController()
+    services = _FakeServices()
+    controller = _controller(state, table, app_services=services)
+
+    def fail_save(colors):
+        raise OSError("save failed")
+
+    monkeypatch.setattr(project, "save_class_colors", fail_save)
+    with pytest.raises(OSError, match="save failed"):
+        controller.map_classes_to_palette()
+
+    assert state.project.classes == original
+    assert state.project.class_colors == {1: "#123456"}
+    assert project.classes == original
+    assert not hasattr(table, "color_updates")
+    assert services.overlay_refresh_calls == 0

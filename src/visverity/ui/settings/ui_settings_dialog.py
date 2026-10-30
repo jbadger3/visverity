@@ -17,17 +17,18 @@ from PySide6.QtGui import (QBrush, QColor, QConicalGradient, QCursor,
     QPalette, QPixmap, QRadialGradient, QTransform)
 from PySide6.QtWidgets import (QAbstractButton, QAbstractItemView, QApplication, QCheckBox,
     QDialog, QDialogButtonBox, QFormLayout, QFrame,
-    QHBoxLayout, QHeaderView, QLabel, QRadioButton,
-    QScrollArea, QSizePolicy, QSlider, QSpacerItem,
-    QSpinBox, QSplitter, QStackedWidget, QToolButton,
-    QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
+    QGridLayout, QHBoxLayout, QHeaderView, QLabel,
+    QPushButton, QRadioButton, QScrollArea, QSizePolicy,
+    QSlider, QSpacerItem, QSpinBox, QSplitter,
+    QStackedWidget, QToolButton, QTreeWidget, QTreeWidgetItem,
+    QVBoxLayout, QWidget)
 
 class Ui_SettingsDialog(object):
     def setupUi(self, SettingsDialog):
         if not SettingsDialog.objectName():
             SettingsDialog.setObjectName(u"SettingsDialog")
-        SettingsDialog.resize(800, 540)
-        SettingsDialog.setMinimumSize(QSize(620, 380))
+        SettingsDialog.resize(1056, 540)
+        SettingsDialog.setMinimumSize(QSize(936, 380))
         SettingsDialog.setModal(True)
         self.dialogLayout = QVBoxLayout(SettingsDialog)
         self.dialogLayout.setSpacing(12)
@@ -152,36 +153,68 @@ class Ui_SettingsDialog(object):
 
         self.paletteOptions = QWidget(self.displayContents)
         self.paletteOptions.setObjectName(u"paletteOptions")
-        self.paletteLayout = QVBoxLayout(self.paletteOptions)
+        self.paletteLayout = QGridLayout(self.paletteOptions)
         self.paletteLayout.setObjectName(u"paletteLayout")
         self.paletteLayout.setContentsMargins(0, 0, 0, 0)
-        self.glasbyRadioButton = QRadioButton(self.paletteOptions)
-        self.glasbyRadioButton.setObjectName(u"glasbyRadioButton")
+        self.glasbeyRadioButton = QRadioButton(self.paletteOptions)
+        self.glasbeyRadioButton.setObjectName(u"glasbeyRadioButton")
 
-        self.paletteLayout.addWidget(self.glasbyRadioButton)
+        self.paletteLayout.addWidget(self.glasbeyRadioButton, 0, 0, 1, 1)
 
-        self.glasbyCoolRadioButton = QRadioButton(self.paletteOptions)
-        self.glasbyCoolRadioButton.setObjectName(u"glasbyCoolRadioButton")
+        self.glasbeyPreview = QLabel(self.paletteOptions)
+        self.glasbeyPreview.setObjectName(u"glasbeyPreview")
 
-        self.paletteLayout.addWidget(self.glasbyCoolRadioButton)
+        self.paletteLayout.addWidget(self.glasbeyPreview, 0, 1, 1, 1)
 
-        self.glasbyWarmRadioButton = QRadioButton(self.paletteOptions)
-        self.glasbyWarmRadioButton.setObjectName(u"glasbyWarmRadioButton")
+        self.glasbeyCoolRadioButton = QRadioButton(self.paletteOptions)
+        self.glasbeyCoolRadioButton.setObjectName(u"glasbeyCoolRadioButton")
 
-        self.paletteLayout.addWidget(self.glasbyWarmRadioButton)
+        self.paletteLayout.addWidget(self.glasbeyCoolRadioButton, 1, 0, 1, 1)
 
-        self.glasbyDarkRadioButton = QRadioButton(self.paletteOptions)
-        self.glasbyDarkRadioButton.setObjectName(u"glasbyDarkRadioButton")
+        self.glasbeyCoolPreview = QLabel(self.paletteOptions)
+        self.glasbeyCoolPreview.setObjectName(u"glasbeyCoolPreview")
 
-        self.paletteLayout.addWidget(self.glasbyDarkRadioButton)
+        self.paletteLayout.addWidget(self.glasbeyCoolPreview, 1, 1, 1, 1)
 
-        self.glasbyLightRadioButton = QRadioButton(self.paletteOptions)
-        self.glasbyLightRadioButton.setObjectName(u"glasbyLightRadioButton")
+        self.glasbeyWarmRadioButton = QRadioButton(self.paletteOptions)
+        self.glasbeyWarmRadioButton.setObjectName(u"glasbeyWarmRadioButton")
 
-        self.paletteLayout.addWidget(self.glasbyLightRadioButton)
+        self.paletteLayout.addWidget(self.glasbeyWarmRadioButton, 2, 0, 1, 1)
+
+        self.glasbeyWarmPreview = QLabel(self.paletteOptions)
+        self.glasbeyWarmPreview.setObjectName(u"glasbeyWarmPreview")
+
+        self.paletteLayout.addWidget(self.glasbeyWarmPreview, 2, 1, 1, 1)
+
+        self.glasbeyDarkRadioButton = QRadioButton(self.paletteOptions)
+        self.glasbeyDarkRadioButton.setObjectName(u"glasbeyDarkRadioButton")
+
+        self.paletteLayout.addWidget(self.glasbeyDarkRadioButton, 3, 0, 1, 1)
+
+        self.glasbeyDarkPreview = QLabel(self.paletteOptions)
+        self.glasbeyDarkPreview.setObjectName(u"glasbeyDarkPreview")
+
+        self.paletteLayout.addWidget(self.glasbeyDarkPreview, 3, 1, 1, 1)
+
+        self.glasbeyLightRadioButton = QRadioButton(self.paletteOptions)
+        self.glasbeyLightRadioButton.setObjectName(u"glasbeyLightRadioButton")
+
+        self.paletteLayout.addWidget(self.glasbeyLightRadioButton, 4, 0, 1, 1)
+
+        self.glasbeyLightPreview = QLabel(self.paletteOptions)
+        self.glasbeyLightPreview.setObjectName(u"glasbeyLightPreview")
+
+        self.paletteLayout.addWidget(self.glasbeyLightPreview, 4, 1, 1, 1)
 
 
         self.displayLayout.addWidget(self.paletteOptions)
+
+        self.mapClassesToPaletteButton = QPushButton(self.displayContents)
+        self.mapClassesToPaletteButton.setObjectName(u"mapClassesToPaletteButton")
+        self.mapClassesToPaletteButton.setEnabled(False)
+        self.mapClassesToPaletteButton.setAutoDefault(False)
+
+        self.displayLayout.addWidget(self.mapClassesToPaletteButton, 0, Qt.AlignLeft)
 
         self.displaySpacer = QSpacerItem(20, 40, QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Expanding)
 
@@ -366,12 +399,13 @@ class Ui_SettingsDialog(object):
         QWidget.setTabOrder(self.brushSizeSpinBox, self.resetBrushSizeButton)
         QWidget.setTabOrder(self.resetBrushSizeButton, self.eraserSizeSpinBox)
         QWidget.setTabOrder(self.eraserSizeSpinBox, self.resetEraserSizeButton)
-        QWidget.setTabOrder(self.resetEraserSizeButton, self.glasbyRadioButton)
-        QWidget.setTabOrder(self.glasbyRadioButton, self.glasbyCoolRadioButton)
-        QWidget.setTabOrder(self.glasbyCoolRadioButton, self.glasbyWarmRadioButton)
-        QWidget.setTabOrder(self.glasbyWarmRadioButton, self.glasbyDarkRadioButton)
-        QWidget.setTabOrder(self.glasbyDarkRadioButton, self.glasbyLightRadioButton)
-        QWidget.setTabOrder(self.glasbyLightRadioButton, self.resetPaletteButton)
+        QWidget.setTabOrder(self.resetEraserSizeButton, self.glasbeyRadioButton)
+        QWidget.setTabOrder(self.glasbeyRadioButton, self.glasbeyCoolRadioButton)
+        QWidget.setTabOrder(self.glasbeyCoolRadioButton, self.glasbeyWarmRadioButton)
+        QWidget.setTabOrder(self.glasbeyWarmRadioButton, self.glasbeyDarkRadioButton)
+        QWidget.setTabOrder(self.glasbeyDarkRadioButton, self.glasbeyLightRadioButton)
+        QWidget.setTabOrder(self.glasbeyLightRadioButton, self.mapClassesToPaletteButton)
+        QWidget.setTabOrder(self.mapClassesToPaletteButton, self.resetPaletteButton)
         QWidget.setTabOrder(self.resetPaletteButton, self.onnxRadioButton)
         QWidget.setTabOrder(self.onnxRadioButton, self.pytorchRadioButton)
         QWidget.setTabOrder(self.pytorchRadioButton, self.resetBackendButton)
@@ -416,13 +450,22 @@ class Ui_SettingsDialog(object):
 #endif // QT_CONFIG(accessibility)
         self.markerOpacitySpinBox.setSuffix(QCoreApplication.translate("SettingsDialog", u"%", None))
         self.resetOpacityButton.setText("")
-        self.colorPaletteLabel.setText(QCoreApplication.translate("SettingsDialog", u"Color Pallet", None))
+        self.colorPaletteLabel.setText(QCoreApplication.translate("SettingsDialog", u"Color Palette", None))
         self.resetPaletteButton.setText("")
-        self.glasbyRadioButton.setText(QCoreApplication.translate("SettingsDialog", u"glasby", None))
-        self.glasbyCoolRadioButton.setText(QCoreApplication.translate("SettingsDialog", u"glasby-cool", None))
-        self.glasbyWarmRadioButton.setText(QCoreApplication.translate("SettingsDialog", u"glasby-warm", None))
-        self.glasbyDarkRadioButton.setText(QCoreApplication.translate("SettingsDialog", u"glasby-dark", None))
-        self.glasbyLightRadioButton.setText(QCoreApplication.translate("SettingsDialog", u"glasby-light", None))
+        self.glasbeyRadioButton.setText(QCoreApplication.translate("SettingsDialog", u"Glasbey", None))
+        self.glasbeyPreview.setText("")
+        self.glasbeyCoolRadioButton.setText(QCoreApplication.translate("SettingsDialog", u"Glasbey Cool", None))
+        self.glasbeyCoolPreview.setText("")
+        self.glasbeyWarmRadioButton.setText(QCoreApplication.translate("SettingsDialog", u"Glasbey Warm", None))
+        self.glasbeyWarmPreview.setText("")
+        self.glasbeyDarkRadioButton.setText(QCoreApplication.translate("SettingsDialog", u"Glasbey Dark", None))
+        self.glasbeyDarkPreview.setText("")
+        self.glasbeyLightRadioButton.setText(QCoreApplication.translate("SettingsDialog", u"Glasbey Light", None))
+        self.glasbeyLightPreview.setText("")
+        self.mapClassesToPaletteButton.setText(QCoreApplication.translate("SettingsDialog", u"Map classes to palette", None))
+#if QT_CONFIG(tooltip)
+        self.mapClassesToPaletteButton.setToolTip(QCoreApplication.translate("SettingsDialog", u"Replace all current class colors, including custom colors, with the selected palette.", None))
+#endif // QT_CONFIG(tooltip)
         self.toolsHeading.setText(QCoreApplication.translate("SettingsDialog", u"Annotation Tools", None))
         self.brushSizeLabel.setText(QCoreApplication.translate("SettingsDialog", u"Brush size", None))
         self.brushSizeSpinBox.setSuffix(QCoreApplication.translate("SettingsDialog", u" px", None))

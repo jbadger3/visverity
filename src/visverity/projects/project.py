@@ -174,6 +174,18 @@ class Project:
 
         self.classes = [dict(class_def) for class_def in classes]
 
+    def save_class_colors(self, colors: dict[int, str]) -> None:
+        index = self.get_index()
+        try:
+            index.update_class_colors(colors)
+        finally:
+            index.close()
+
+        for class_def in self.classes:
+            color = colors.get(int(class_def["id"]))
+            if color is not None:
+                class_def["color"] = color
+
     def annotation_path_for_image(self, image_path: Path | str) -> Path:
         """Return the annotation JSONL path for a given image path, mirroring subdirectory structure under annotations_dir.
 

@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import colorcet
+import pytest
+
 from visverity.annotation.shared import annotation_identity
 from visverity.annotation.shared import annotation_modalities
 from visverity.annotation.shared import class_colors
@@ -68,3 +71,30 @@ def test_class_helpers_behave_as_expected() -> None:
     assert class_helpers.class_id_value({"id": True}) is None
     assert class_helpers.class_label({"name": " Person "}, 9) == "Person"
     assert class_helpers.class_label({}, 9) == "Class 9"
+
+
+@pytest.mark.parametrize("palette_name", [
+    "glasbey", "glasbey-cool", "glasbey-warm", "glasbey-dark", "glasbey-light",
+])
+def test_class_colors_use_exact_colorcet_palette(palette_name) -> None:
+    expected = tuple(color.upper() for color in colorcet.palette[palette_name.replace("-", "_")])
+    assert class_colors.palette_colors(palette_name) == expected
+    assert len(expected) == 256
+    for class_id, color_hex in enumerate(expected, start=1):
+        color = class_colors.default_class_color(class_id, palette_name)
+        assert color.name().upper() == color_hex
+        assert color.alpha() == 220
+    assert class_colors.normalize_class_color(None, 3, palette_name) == expected[2]
+    assert class_colors.normalize_class_color("invalid", 3, palette_name) == expected[2]
+    assert class_colors.normalize_class_color("#abcDEF", 3, palette_name) == "#ABCDEF"
+    assert class_colors.normalize_class_color([12, 34, 56], 3, palette_name) == "#0C2238"
+
+
+@pytest.mark.parametrize("class_id", [None, -1, 0, 1, 257])
+def test_class_color_index_boundaries(class_id) -> None:
+    assert class_colors.default_class_color(class_id).name().upper() == class_colors.palette_colors()[0]
+
+
+def test_unknown_palette_is_rejected() -> None:
+    with pytest.raises(ValueError, match="Unsupported color palette"):
+        class_colors.palette_colors("unknown")

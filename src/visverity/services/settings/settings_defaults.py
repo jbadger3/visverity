@@ -6,8 +6,8 @@ ERASER_SIZE = 24
 
 BACKENDS = ("ONNX", "PyTorch")
 BACKEND = "ONNX"
-COLOR_PALETTES = ("glasby", "glasby-cool", "glasby-warm", "glasby-dark", "glasby-light")
-COLOR_PALETTE = "glasby"
+COLOR_PALETTES = ("glasbey", "glasbey-cool", "glasbey-warm", "glasbey-dark", "glasbey-light")
+COLOR_PALETTE = "glasbey"
 
 SAM_MODEL = "No model selected"
 SAM_INPUT_MODE = "point"

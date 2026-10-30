@@ -6,6 +6,7 @@ from PySide6.QtCore import QCoreApplication, QEvent, Qt
 from PySide6.QtWidgets import QApplication
 from shiboken6 import isValid
 
+from visverity.annotation.shared.class_colors import palette_colors
 from visverity.dataset.empty_workspace_dataset_provider import EmptyWorkspaceDatasetProvider
 from visverity.dataset.workspace_dataset_view import WorkspaceDatasetView
 from visverity.state.app_state import AppState, app_state
@@ -82,7 +83,7 @@ class _FakeRuntimeServices:
         )
         self.settings_controller = SimpleNamespace(
             get_backend=lambda: "ONNX",
-            get_color_palette=lambda: "glasby",
+            get_color_palette=lambda: "glasbey",
             set_backend=lambda _value: None,
             set_color_palette=lambda _value: None,
             wire_display_settings_bindings=lambda _app_state: None,
@@ -150,6 +151,7 @@ def test_file_settings_opens_modal_dialog_without_project(monkeypatch) -> None:
         assert dialog.isModal()
         assert dialog.parent() is controller
         assert state.project.current_project is None
+        assert not dialog.ui.mapClassesToPaletteButton.isEnabled()
         assert dialog.ui.brushSizeSpinBox.value() == state.tool.brush_size_px
         opened.append(dialog)
         return 0
@@ -162,6 +164,49 @@ def test_file_settings_opens_modal_dialog_without_project(monkeypatch) -> None:
     QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
     assert not isValid(opened[0])
     controller.deleteLater()
+
+
+def test_settings_map_classes_button_updates_and_saves_current_project(monkeypatch) -> None:
+    _ensure_qapplication()
+    state = AppState()
+    controller = MainWindowController(state)
+    monkeypatch.setattr(mw_module, "ImportWizard", _FakeImportWizard)
+    services = _FakeRuntimeServices()
+    controller.bind_and_wire(services)
+    saved = []
+
+    def save_classes(classes):
+        project.classes = [dict(entry) for entry in classes]
+        saved.append(project.classes)
+
+    def save_class_colors(colors):
+        save_classes([dict(entry, color=colors[entry["id"]]) for entry in project.classes])
+
+    project = SimpleNamespace(classes=[], save_classes=save_classes, save_class_colors=save_class_colors)
+    state.project.current_project = project
+    controller.classes_dock_controller.set_classes_in_state([
+        {"id": 1, "name": "First", "color": "#123456"},
+        {"id": 3, "name": "Third", "color": "#654321"},
+    ])
+    saved.clear()
+
+    def execute(dialog):
+        assert dialog.ui.mapClassesToPaletteButton.isEnabled()
+        dialog.ui.glasbeyCoolRadioButton.setChecked(True)
+        assert state.project.class_colors == {1: "#123456", 3: "#654321"}
+        dialog.ui.mapClassesToPaletteButton.click()
+        assert state.project.class_colors == {
+            1: palette_colors("glasbey-cool")[0],
+            3: palette_colors("glasbey-cool")[2],
+        }
+        return 0
+
+    monkeypatch.setattr(mw_module.SettingsDialog, "exec", execute)
+    controller.show_settings_dialog()
+    assert len(saved) == 1
+    assert project.classes == state.project.classes
+    controller.deleteLater()
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
 
 
 def test_is_unwired_by_default() -> None:

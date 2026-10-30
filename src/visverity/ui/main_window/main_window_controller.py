@@ -155,8 +155,13 @@ class MainWindowController(QMainWindow):
             tool_state=self._app_state.tool,
             viewport_state=self._app_state.viewport,
             settings_controller=self._require_services().settings_controller,
+            can_map_classes=(
+                self._app_state.project.current_project is not None
+                and bool(self._app_state.project.classes)
+            ),
             parent=self,
         )
+        dialog.mapClassesToPaletteRequested.connect(self.classes_dock_controller.map_classes_to_palette)
         try:
             dialog.exec()
         finally:

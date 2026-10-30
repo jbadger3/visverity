@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (
 
 from visverity.annotation.shared.class_colors import default_class_color, normalize_class_color
 from visverity.annotation.shared.class_helpers import class_id_value, class_label
+from visverity.services.settings import settings_defaults as defaults
 from visverity.ui.main_window.view_controllers._shared import CLASS_COLOR_ROLE, CLASS_ID_ROLE, _ClassSortProxyModel
 
 
@@ -53,6 +54,7 @@ class ClassesTableViewController(QTableView):
         self._suppress_changes = False
         self._sort_section = 1
         self._sort_order = Qt.SortOrder.AscendingOrder
+        self._color_palette = defaults.COLOR_PALETTE
 
         self._proxy_model.setSourceModel(self.class_table_model)
         self._proxy_model.setDynamicSortFilter(True)
@@ -88,6 +90,11 @@ class ClassesTableViewController(QTableView):
         if self.class_table_model.rowCount() > 0:
             self.class_table_model.removeRows(0, self.class_table_model.rowCount())
 
+    def set_color_palette(self, palette_name: str) -> None:
+        if palette_name not in defaults.COLOR_PALETTES:
+            raise ValueError(f"Unsupported color palette: {palette_name}")
+        self._color_palette = palette_name
+
     def set_classes(
         self,
         classes: list[dict[str, Any]],
@@ -116,7 +123,7 @@ class ClassesTableViewController(QTableView):
 
             color_hex = colors_by_id.get(
                 class_id,
-                normalize_class_color(class_def.get("color"), class_id),
+                normalize_class_color(class_def.get("color"), class_id, self._color_palette),
             )
             color_item = QStandardItem("")
             color_item.setEditable(False)
@@ -129,6 +136,19 @@ class ClassesTableViewController(QTableView):
 
         self._suppress_changes = False
         self.sortByColumn(self._sort_section, self._sort_order)
+
+    def update_class_colors(self, colors_by_id: dict[int, str]) -> None:
+        self._suppress_changes = True
+        try:
+            for row in range(self.class_table_model.rowCount()):
+                class_id = self._class_id_for_row(row)
+                color_hex = colors_by_id.get(class_id) if class_id is not None else None
+                color_item = self.class_table_model.item(row, 3)
+                if color_hex is not None and color_item is not None:
+                    if color_item.data(CLASS_COLOR_ROLE) != color_hex:
+                        self._apply_color_item_style(color_item, color_hex)
+        finally:
+            self._suppress_changes = False
 
     def _on_item_changed(self, item: QStandardItem) -> None:
         if self._suppress_changes:
@@ -168,9 +188,9 @@ class ClassesTableViewController(QTableView):
         if color_item is None:
             return
 
-        current_color = QColor(color_item.text())
+        current_color = QColor(color_item.data(CLASS_COLOR_ROLE))
         if not current_color.isValid():
-            current_color = default_class_color(class_id)
+            current_color = default_class_color(class_id, self._color_palette)
 
         selected = QColorDialog.getColor(
             current_color,

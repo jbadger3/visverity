@@ -1,8 +1,10 @@
 from __future__ import annotations
 
-from PySide6.QtCore import QSignalBlocker, Qt, Slot
+from PySide6.QtCore import QSignalBlocker, Qt, Signal, Slot
+from PySide6.QtGui import QColor, QImage, QPixmap
 from PySide6.QtWidgets import QDialog, QStyle, QToolButton, QWidget
 
+from visverity.annotation.shared.class_colors import palette_colors
 from visverity.services.settings.settings_controller import SettingsController
 from visverity.services.settings import settings_defaults as defaults
 from visverity.state.tool_state import ToolState
@@ -11,12 +13,15 @@ from visverity.ui.settings.ui_settings_dialog import Ui_SettingsDialog
 
 
 class SettingsDialog(QDialog):
+    mapClassesToPaletteRequested = Signal()
+
     def __init__(
         self,
         *,
         tool_state: ToolState,
         viewport_state: ViewportState,
         settings_controller: SettingsController | None = None,
+        can_map_classes: bool = False,
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
@@ -25,6 +30,8 @@ class SettingsDialog(QDialog):
         self._settings_controller = settings_controller or SettingsController()
         self.ui = Ui_SettingsDialog()
         self.ui.setupUi(self)
+        self.ui.mapClassesToPaletteButton.setEnabled(can_map_classes)
+        self.ui.mapClassesToPaletteButton.clicked.connect(self.mapClassesToPaletteRequested.emit)
         self.ui.settingsSplitter.setStretchFactor(0, 0)
         self.ui.settingsSplitter.setStretchFactor(1, 1)
         self.ui.settingsSplitter.setSizes([190, 570])
@@ -56,19 +63,46 @@ class SettingsDialog(QDialog):
             "PyTorch": self.ui.pytorchRadioButton,
         }
         self._palette_buttons = {
-            "glasby": self.ui.glasbyRadioButton,
-            "glasby-cool": self.ui.glasbyCoolRadioButton,
-            "glasby-warm": self.ui.glasbyWarmRadioButton,
-            "glasby-dark": self.ui.glasbyDarkRadioButton,
-            "glasby-light": self.ui.glasbyLightRadioButton,
+            "glasbey": self.ui.glasbeyRadioButton,
+            "glasbey-cool": self.ui.glasbeyCoolRadioButton,
+            "glasbey-warm": self.ui.glasbeyWarmRadioButton,
+            "glasbey-dark": self.ui.glasbeyDarkRadioButton,
+            "glasbey-light": self.ui.glasbeyLightRadioButton,
         }
+        self._palette_previews = {
+            "glasbey": self.ui.glasbeyPreview,
+            "glasbey-cool": self.ui.glasbeyCoolPreview,
+            "glasbey-warm": self.ui.glasbeyWarmPreview,
+            "glasbey-dark": self.ui.glasbeyDarkPreview,
+            "glasbey-light": self.ui.glasbeyLightPreview,
+        }
+        for value, preview in self._palette_previews.items():
+            colors = palette_colors(value)
+            image = QImage(len(colors), 1, QImage.Format.Format_RGB32)
+            for index, color in enumerate(colors):
+                image.setPixelColor(index, 0, QColor(color))
+            ratio = self.devicePixelRatioF()
+            preview_width = len(colors) * 2
+            preview_height = 30
+            image = image.scaled(
+                round(preview_width * ratio), round(preview_height * ratio),
+                Qt.AspectRatioMode.IgnoreAspectRatio,
+                Qt.TransformationMode.FastTransformation,
+            )
+            image.setDevicePixelRatio(ratio)
+            preview.setPixmap(QPixmap.fromImage(image))
+            preview.setFixedSize(preview_width, preview_height)
+            preview.setStyleSheet("padding: 0; border: 0; border-radius: 0;")
+            preview.setAccessibleName(f"{self._palette_buttons[value].text()} color palette preview")
         self._configure_reset_button(
             self.ui.resetBackendButton, "backend", defaults.BACKEND,
         )
         self._configure_reset_button(
             self.ui.resetPaletteButton, "color palette", defaults.COLOR_PALETTE,
         )
-        self._sync_stub_preferences()
+        self._sync_backend()
+        self._sync_palette()
+        viewport_state.colorPaletteChanged.connect(self._sync_palette)
         for value, button in self._backend_buttons.items():
             button.toggled.connect(lambda checked, value=value: self._set_backend(value) if checked else None)
         for value, button in self._palette_buttons.items():
@@ -102,22 +136,24 @@ class SettingsDialog(QDialog):
 
     def _set_backend(self, value: str) -> None:
         self._settings_controller.set_backend(value)
-        self._sync_stub_preferences()
+        self._sync_backend()
 
     def _set_palette(self, value: str) -> None:
-        self._settings_controller.set_color_palette(value)
-        self._sync_stub_preferences()
+        self._viewport_state.color_palette = value
 
-    def _sync_stub_preferences(self) -> None:
+    def _sync_backend(self) -> None:
         backend = self._settings_controller.get_backend()
-        palette = self._settings_controller.get_color_palette()
         for value, button in self._backend_buttons.items():
             with QSignalBlocker(button):
                 button.setChecked(value == backend)
+        self.ui.resetBackendButton.setEnabled(backend != defaults.BACKEND)
+
+    @Slot()
+    def _sync_palette(self) -> None:
+        palette = self._viewport_state.color_palette
         for value, button in self._palette_buttons.items():
             with QSignalBlocker(button):
                 button.setChecked(value == palette)
-        self.ui.resetBackendButton.setEnabled(backend != defaults.BACKEND)
         self.ui.resetPaletteButton.setEnabled(palette != defaults.COLOR_PALETTE)
 
     @Slot()

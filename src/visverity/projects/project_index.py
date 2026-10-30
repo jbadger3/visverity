@@ -481,15 +481,24 @@ class ProjectIndex:
     def replace_classes(self, classes: Sequence[dict[str, Any]]) -> None:
         conn = self._get_connection()
         # Upsert instead of DELETE-all: deleting classes cascades away media_class_counts.
-        kept_ids: list[int] = []
-        for sort_order, class_def in enumerate(classes):
-            class_id = int(class_def["id"])
-            name = str(class_def.get("name") or f"Class {class_id}")
-            color = class_def.get("color")
-            kept_ids.append(class_id)
-            conn.execute("INSERT INTO classes(id, name, color, sort_order, jsondata) VALUES (?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET name=excluded.name, color=excluded.color, sort_order=excluded.sort_order, jsondata=excluded.jsondata", (class_id, name, color, sort_order, orjson.dumps(dict(class_def, name=name, color=color, sort_order=sort_order)).decode("utf-8")))
-        placeholders = ",".join("?" for _ in kept_ids)
-        conn.execute(f"DELETE FROM classes WHERE id NOT IN ({placeholders})", kept_ids)
+        with self.transaction():
+            kept_ids: list[int] = []
+            for sort_order, class_def in enumerate(classes):
+                class_id = int(class_def["id"])
+                name = str(class_def.get("name") or f"Class {class_id}")
+                color = class_def.get("color")
+                kept_ids.append(class_id)
+                conn.execute("INSERT INTO classes(id, name, color, sort_order, jsondata) VALUES (?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET name=excluded.name, color=excluded.color, sort_order=excluded.sort_order, jsondata=excluded.jsondata", (class_id, name, color, sort_order, orjson.dumps(dict(class_def, name=name, color=color, sort_order=sort_order)).decode("utf-8")))
+            placeholders = ",".join("?" for _ in kept_ids)
+            conn.execute(f"DELETE FROM classes WHERE id NOT IN ({placeholders})", kept_ids)
+
+    def update_class_colors(self, colors: dict[int, str]) -> None:
+        conn = self._get_connection()
+        with self.transaction():
+            conn.executemany(
+                "UPDATE classes SET color = ?, jsondata = json_set(COALESCE(jsondata, '{}'), '$.color', ?) WHERE id = ? AND color IS NOT ?",
+                [(color, color, class_id, color) for class_id, color in colors.items()],
+            )
 
     def replace_media_class_counts(self, media_id: int, class_counts: dict[int, int], *, object_count: int) -> None:
         """Replace per-class annotation counts and the object total for one media item."""
