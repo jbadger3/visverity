@@ -50,6 +50,7 @@ class AnnotationViewController(QObject):
         self._tool_mode = "pan_zoom"
         self._polygon_draw_start_guard: Callable[[], bool] | None = None
         self._can_edit_mask_handler: Callable[[], bool] | None = None
+        self._can_create_mask_handler: Callable[[], bool] | None = None
         self._request_apply_mask_brush_handler: Callable[
             [str | None, np.ndarray | None, np.ndarray],
             str | None,
@@ -90,11 +91,13 @@ class AnnotationViewController(QObject):
         self,
         *,
         can_edit_mask: Callable[[], bool] | None = None,
+        can_create_mask: Callable[[], bool] | None = None,
         on_request_apply_mask_brush: Callable[[str | None, np.ndarray | None, np.ndarray], str | None] | None = None,
         on_request_apply_mask_erase: Callable[[str, np.ndarray, np.ndarray], None] | None = None,
         on_request_commit_sam: Callable[[], None] | None = None,
     ) -> None:
         self._can_edit_mask_handler = can_edit_mask
+        self._can_create_mask_handler = can_create_mask
         self._request_apply_mask_brush_handler = on_request_apply_mask_brush
         self._request_apply_mask_erase_handler = on_request_apply_mask_erase
         self._request_commit_sam_handler = on_request_commit_sam
@@ -103,6 +106,12 @@ class AnnotationViewController(QObject):
         handler = self._can_edit_mask_handler
         if handler is None:
             return False
+        return bool(handler())
+
+    def can_create_mask(self) -> bool:
+        handler = self._can_create_mask_handler
+        if handler is None:
+            return True
         return bool(handler())
 
     def request_apply_mask_brush(

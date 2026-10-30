@@ -1,12 +1,13 @@
 from __future__ import annotations
 
-import json
 import shutil
 from pathlib import Path
 from typing import Any
 
+import orjson
 from PySide6.QtCore import Slot
 
+from visverity.dataset.domain import DatasetQuery
 from visverity.exporters.base import ExportWorkerBase
 from visverity.projects.project import Project
 
@@ -47,31 +48,31 @@ def _coerce_int(value: Any) -> int | None:
     return None
 
 
-def _normalize_categories(raw_categories: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def _normalize_classes(raw_classes: list[dict[str, Any]]) -> list[dict[str, Any]]:
     normalized: list[dict[str, Any]] = []
     seen_ids: set[int] = set()
     next_id = 1
 
-    for category in raw_categories:
-        if not isinstance(category, dict):
+    for class_def in raw_classes:
+        if not isinstance(class_def, dict):
             continue
 
-        category_id = _coerce_int(category.get("id"))
-        if category_id is None or category_id in seen_ids:
+        class_id = _coerce_int(class_def.get("id"))
+        if class_id is None or class_id in seen_ids:
             while next_id in seen_ids:
                 next_id += 1
-            category_id = next_id
+            class_id = next_id
 
-        seen_ids.add(category_id)
-        if category_id >= next_id:
-            next_id = category_id + 1
+        seen_ids.add(class_id)
+        if class_id >= next_id:
+            next_id = class_id + 1
 
-        normalized_category = dict(category)
-        normalized_category["id"] = category_id
-        raw_name = normalized_category.get("name")
+        normalized_class = dict(class_def)
+        normalized_class["id"] = class_id
+        raw_name = normalized_class.get("name")
         if not isinstance(raw_name, str) or not raw_name.strip():
-            normalized_category["name"] = f"Category {category_id}"
-        normalized.append(normalized_category)
+            normalized_class["name"] = f"Class {class_id}"
+        normalized.append(normalized_class)
 
     return normalized
 
@@ -125,8 +126,8 @@ class CocoExportWorker(ExportWorkerBase):
     def run(self) -> None:
         try:
             project = Project.open(self._project_path)
-            categories = _normalize_categories(
-                [item for item in project.categories if isinstance(item, dict)]
+            categories = _normalize_classes(
+                [item for item in project.classes if isinstance(item, dict)]
             )
             dataset_path = self._dataset_path()
             output_json_path = self._output_json_path()
@@ -142,36 +143,33 @@ class CocoExportWorker(ExportWorkerBase):
             copied_images = 0
             page_size = 200
             offset = 0
-            total_assets = index.total_assets()
-            processed_assets = 0
+            total_media = index.total_media()
+            processed_media = 0
 
             try:
                 while True:
-                    assets = index.list_assets(limit=page_size, offset=offset)
-                    if not assets:
+                    media_records = index.query_media(DatasetQuery(), limit=page_size, offset=offset)
+                    if not media_records:
                         break
 
-                    offset += len(assets)
-                    for asset in assets:
-                        processed_assets += 1
+                    offset += len(media_records)
+                    for media in media_records:
+                        processed_media += 1
                         if self._is_canceled():
                             canceled = True
                             break
 
                         self.progress.emit(
-                            processed_assets,
-                            total_assets,
-                            f"Processing image {processed_assets}/{total_assets}",
+                            processed_media,
+                            total_media,
+                            f"Processing image {processed_media}/{total_media}",
                         )
 
                         image_path = None
                         file_name = None
-                        if asset.rel_path:
-                            file_name = Path(asset.rel_path).as_posix()
-                            image_path = project.path / asset.rel_path
-                        elif asset.source_path:
-                            image_path = Path(asset.source_path)
-                            file_name = image_path.name
+                        if media.rel_path:
+                            file_name = Path(media.rel_path).as_posix()
+                            image_path = project.path / media.rel_path
 
                         if image_path is None or file_name is None:
                             continue
@@ -201,20 +199,24 @@ class CocoExportWorker(ExportWorkerBase):
                                     if self._include_images
                                     else export_file_name
                                 ),
-                                "width": int(asset.width or 0),
-                                "height": int(asset.height or 0),
+                                "width": int(media.width or 0),
+                                "height": int(media.height or 0),
                             }
                         )
 
-                        annotation_path = project.annotations_dir / f"{image_path.name}.json"
+                        annotation_path = project.annotation_path_for_image(image_path)
                         if not annotation_path.exists():
                             continue
 
+                        annotation_payload: list[dict[str, Any]] = []
                         with open(annotation_path, "r", encoding="utf-8") as handle:
-                            annotation_payload = json.load(handle)
-
-                        if not isinstance(annotation_payload, list):
-                            continue
+                            for line in handle:
+                                stripped = line.strip()
+                                if not stripped:
+                                    continue
+                                entry = orjson.loads(stripped)
+                                if isinstance(entry, dict):
+                                    annotation_payload.append(entry)
 
                         for annotation in annotation_payload:
                             if not isinstance(annotation, dict):
@@ -233,7 +235,7 @@ class CocoExportWorker(ExportWorkerBase):
             if not canceled:
                 coco_payload = {
                     "info": {
-                        "description": project.description,
+                        "description": project.name,
                     },
                     "images": images,
                     "annotations": annotations,
@@ -241,7 +243,9 @@ class CocoExportWorker(ExportWorkerBase):
                 }
                 output_json_path.parent.mkdir(parents=True, exist_ok=True)
                 with open(output_json_path, "w", encoding="utf-8") as handle:
-                    json.dump(coco_payload, handle, indent=2)
+                    handle.write(
+                        orjson.dumps(coco_payload, option=orjson.OPT_INDENT_2).decode("utf-8")
+                    )
 
             self.finished.emit(
                 _export_result_payload(

@@ -1,470 +1,749 @@
-"""SQLite-backed project index for assets and annotation status."""
+"""SQLite-backed project index for queryable media and annotation lineage."""
 
 from __future__ import annotations
 
 from contextlib import contextmanager
-from dataclasses import dataclass
 from datetime import UTC, datetime
+import hashlib
 from pathlib import Path
+import re
 import sqlite3
-from typing import Iterator, Sequence
+from tempfile import TemporaryDirectory
+from typing import TYPE_CHECKING, Any, Callable, Iterator, Sequence
 
+import orjson
+import polars as pl
 
-VALID_STORAGE_MODES = {"reference", "copied"}
-VALID_STATUSES = {"unstarted", "in_progress", "done", "skipped", "review"}
+from visverity.projects.schema import FTS_REBUILD_SQL, SCHEMA, SUMMARY_TRIGGER_NAMES, VALID_MEDIA_TYPES, VALID_STATUSES, VALID_RUN_STATUSES, TABLE_NAMES
+from visverity.projects.index_models import ClassRecord, DatasetSummaryStatsRecord, MediaRecord, UserRecord
+
+if TYPE_CHECKING:
+    from visverity.dataset.domain import DatasetQuery
+
+_MEDIA_COLUMNS = (
+    "m.id, m.rel_path, m.width, m.height, m.media_type, m.annotation_status, m.current_run_id, m.annotator_id, "
+    "m.object_count, m.is_deleted, m.deleted_at, m.deleted_in_run_id, m.deleted_commit_hash, m.deletion_reason, m.updated_at"
+)
+_FILENAME_EXPR = "replace(m.rel_path, rtrim(m.rel_path, replace(m.rel_path, '/', '')), '')"
+_SORT_EXPRESSIONS = {
+    "id": "m.id",
+    "filename": f"LOWER({_FILENAME_EXPR})",
+    "status": "m.annotation_status",
+    "object_count": "m.object_count",
+    "updated_at": "m.updated_at",
+}
+_SEARCH_TOKEN = re.compile(r"\w+")
+_TRIGRAM_MIN_LENGTH = 3
+
+# columns computed by SQLite (GENERATED ALWAYS) that must be excluded from rehydration inserts
+_GENERATED_COLUMNS: dict[str, frozenset[str]] = {"media": frozenset({"has_annotations"})}
 
 
 def _utc_now_iso() -> str:
     return datetime.now(UTC).isoformat(timespec="seconds")
-
-
-@dataclass(slots=True)
-class AssetRecord:
-    id: int
-    storage_mode: str
-    rel_path: str | None
-    source_path: str | None
-    width: int | None
-    height: int | None
-    checksum: str | None
-    discovered_at: str
-
-
-@dataclass(slots=True)
-class AnnotationStateRecord:
-    asset_id: int
-    status: str
-    has_annotations: bool
-    object_count: int
-    updated_at: str
-
-
 class ProjectIndex:
-    """Stores project asset index and annotation progress in SQLite."""
+    """Stores the local, rebuildable SQLite index for an Oxen-versioned project."""
 
-    def __init__(self, sqlite_path: Path | str) -> None:
-        self._sqlite_path = Path(sqlite_path)
+    def __init__(self, db_path: Path | str) -> None:
+        self._db_path = Path(db_path)
         self._conn: sqlite3.Connection | None = None
         self._transaction_depth = 0
 
     def initialize(self) -> None:
-        """Create DB file and schema if needed."""
-        self._sqlite_path.parent.mkdir(parents=True, exist_ok=True)
+        self._db_path.parent.mkdir(parents=True, exist_ok=True)
         conn = self._get_connection()
-        conn.execute("PRAGMA foreign_keys = ON")
-        conn.execute("PRAGMA journal_mode = WAL")
-        conn.execute("PRAGMA synchronous = NORMAL")
-        conn.executescript(
-            """
-            CREATE TABLE IF NOT EXISTS assets (
-              id INTEGER PRIMARY KEY,
-              storage_mode TEXT NOT NULL CHECK (storage_mode IN ('reference', 'copied')),
-              rel_path TEXT,
-              source_path TEXT,
-              width INTEGER,
-              height INTEGER,
-              checksum TEXT,
-              discovered_at TEXT NOT NULL
-            );
-
-            CREATE UNIQUE INDEX IF NOT EXISTS idx_assets_rel_path
-              ON assets(rel_path) WHERE rel_path IS NOT NULL;
-
-            CREATE UNIQUE INDEX IF NOT EXISTS idx_assets_source_path
-              ON assets(source_path) WHERE source_path IS NOT NULL;
-
-            CREATE TABLE IF NOT EXISTS annotation_state (
-              asset_id INTEGER PRIMARY KEY REFERENCES assets(id) ON DELETE CASCADE,
-              status TEXT NOT NULL CHECK (status IN ('unstarted','in_progress','done','skipped','review')),
-              has_annotations INTEGER NOT NULL DEFAULT 0 CHECK (has_annotations IN (0,1)),
-              object_count INTEGER NOT NULL DEFAULT 0,
-              updated_at TEXT NOT NULL
-            );
-
-            CREATE INDEX IF NOT EXISTS idx_annotation_state_status
-              ON annotation_state(status);
-            """
-        )
-        conn.commit()
+        placeholders = ",".join("?" for _ in SUMMARY_TRIGGER_NAMES)
+        existing_triggers = conn.execute(
+            f"SELECT COUNT(*) FROM sqlite_master WHERE type = 'trigger' AND name IN ({placeholders})",
+            SUMMARY_TRIGGER_NAMES,
+        ).fetchone()[0]
+        conn.executescript(SCHEMA)
+        has_summary_row = conn.execute("SELECT 1 FROM dataset_summary_stats WHERE id = 1").fetchone() is not None
+        # Triggers only track changes made after they exist, so existing data needs a one-time backfill.
+        if not has_summary_row or existing_triggers < len(SUMMARY_TRIGGER_NAMES):
+            self.recompute_summary_stats()
 
     def close(self) -> None:
-        """Close the DB connection."""
         if self._conn is not None:
             self._conn.close()
             self._conn = None
 
     @contextmanager
     def transaction(self) -> Iterator[None]:
-        """Run operations in a transaction."""
         conn = self._get_connection()
         try:
             self._transaction_depth += 1
-            conn.execute("BEGIN")
+            if self._transaction_depth == 1:
+                conn.execute("BEGIN TRANSACTION")
             yield
         except Exception:
-            conn.rollback()
+            if self._transaction_depth == 1:
+                conn.execute("ROLLBACK")
             raise
         else:
-            conn.commit()
+            if self._transaction_depth == 1:
+                conn.execute("COMMIT")
         finally:
             self._transaction_depth -= 1
 
-    def upsert_asset(
+    def upsert_media(self, *, rel_path: str, media_type: str = "image", width: int | None = None, height: int | None = None) -> int:
+        if media_type not in VALID_MEDIA_TYPES:
+            raise ValueError(f"Invalid media type: {media_type}")
+        if not rel_path:
+            raise ValueError("rel_path must be provided")
+        conn = self._get_connection()
+        existing = self.find_media_by_rel_path(rel_path)
+        if existing is None:
+            media_id = self._next_id(conn, "media")
+            payload = MediaRecord(media_id, rel_path, width, height, media_type).to_dict()
+            conn.execute("INSERT INTO media(id, rel_path, media_type, width, height, jsondata, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)", (media_id, rel_path, media_type, width, height, orjson.dumps(payload).decode("utf-8"), _utc_now_iso()))
+            return media_id
+        media_id = existing.id
+        stored = conn.execute("SELECT jsondata FROM media WHERE id = ?", (media_id,)).fetchone()
+        payload = orjson.loads(stored[0]) if stored and stored[0] else existing.to_dict()
+        payload.update({"width": width if width is not None else existing.width, "height": height if height is not None else existing.height, "media_type": media_type})
+        conn.execute("UPDATE media SET media_type = ?, width = ?, height = ?, jsondata = ?, updated_at = ? WHERE id = ?", (media_type, payload["width"], payload["height"], orjson.dumps(payload).decode("utf-8"), _utc_now_iso(), media_id))
+        return media_id
+
+    def restore_media(
         self,
+        media: MediaRecord,
         *,
-        storage_mode: str,
-        rel_path: str | None = None,
-        source_path: str | None = None,
-        width: int | None = None,
-        height: int | None = None,
-        checksum: str | None = None,
         discovered_at: str | None = None,
     ) -> int:
-        """Insert or update an asset and return its ID."""
-        if storage_mode not in VALID_STORAGE_MODES:
-            raise ValueError(f"Invalid storage mode: {storage_mode}")
-        if not rel_path and not source_path:
-            raise ValueError("Either rel_path or source_path must be provided")
-
-        match = None
-        if rel_path:
-            match = self.find_asset_by_rel_path(rel_path)
-        if match is None and source_path:
-            match = self.find_asset_by_source_path(source_path)
-
         conn = self._get_connection()
-        discovered_value = discovered_at or _utc_now_iso()
-        if match is None:
-            cursor = conn.execute(
-                """
-                INSERT INTO assets (
-                    storage_mode, rel_path, source_path, width, height, checksum, discovered_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?)
-                """,
-                (
-                    storage_mode,
-                    rel_path,
-                    source_path,
-                    width,
-                    height,
-                    checksum,
-                    discovered_value,
-                ),
-            )
-            self._maybe_commit(conn)
-            last_row_id = cursor.lastrowid
-            if last_row_id is None:
-                raise RuntimeError("Failed to determine inserted asset id")
-            return int(last_row_id)
+        extra_metadata = orjson.dumps({"discovered_at": discovered_at}).decode("utf-8") if discovered_at else None
+        conn.execute("UPDATE media SET rel_path = ?, media_type = ?, width = ?, height = ?, extra_metadata = COALESCE(?, extra_metadata), is_deleted = 0, deleted_at = NULL, deleted_in_run_id = NULL, deleted_commit_hash = NULL, deletion_reason = NULL, updated_at = ? WHERE id = ?", (media.rel_path, media.media_type, media.width, media.height, extra_metadata, _utc_now_iso(), media.id))
+        if conn.execute("SELECT changes()").fetchone()[0] == 0:
+            conn.execute("INSERT INTO media(id, rel_path, media_type, width, height, extra_metadata, jsondata, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)", (media.id, media.rel_path, media.media_type, media.width, media.height, extra_metadata, orjson.dumps(media.to_dict()).decode("utf-8"), _utc_now_iso()))
+        return media.id
 
-        conn.execute(
-            """
-            UPDATE assets
-            SET storage_mode = ?,
-                rel_path = ?,
-                source_path = ?,
-                width = COALESCE(?, width),
-                height = COALESCE(?, height),
-                checksum = COALESCE(?, checksum)
-            WHERE id = ?
-            """,
-            (storage_mode, rel_path, source_path, width, height, checksum, match.id),
-        )
-        self._maybe_commit(conn)
-        return match.id
-
-    def restore_asset(self, asset: AssetRecord) -> int:
-        """Restore an asset with its original ID for deterministic undo behavior."""
-        if asset.storage_mode not in VALID_STORAGE_MODES:
-            raise ValueError(f"Invalid storage mode: {asset.storage_mode}")
-
+    def rewrite_rel_path_prefix(self, old_prefix: str, new_prefix: str) -> int:
         conn = self._get_connection()
-        conn.execute(
-            """
-            INSERT OR REPLACE INTO assets (
-                id, storage_mode, rel_path, source_path, width, height, checksum, discovered_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-            """,
-            (
-                asset.id,
-                asset.storage_mode,
-                asset.rel_path,
-                asset.source_path,
-                asset.width,
-                asset.height,
-                asset.checksum,
-                asset.discovered_at,
-            ),
-        )
-        self._maybe_commit(conn)
-        return asset.id
+        rows = conn.execute("SELECT id, rel_path FROM media WHERE rel_path LIKE ?", (f"{old_prefix}%",)).fetchall()
+        for media_id, rel_path in rows:
+            new_path = new_prefix + rel_path[len(old_prefix):]
+            conn.execute("UPDATE media SET rel_path = ?, jsondata = json_set(COALESCE(jsondata, '{}'), '$.rel_path', ?) WHERE id = ?", (new_path, new_path, media_id))
+        return len(rows)
 
-    def get_asset(self, asset_id: int) -> AssetRecord | None:
-        conn = self._get_connection()
-        row = conn.execute(
-            """
-            SELECT id, storage_mode, rel_path, source_path, width, height, checksum, discovered_at
-            FROM assets
-            WHERE id = ?
-            """,
-            (asset_id,),
-        ).fetchone()
-        return self._to_asset_record(row)
+    def get_media(self, media_id: int) -> MediaRecord | None:
+        row = self._get_connection().execute("SELECT id, rel_path, width, height, media_type, annotation_status, current_run_id, annotator_id, object_count, is_deleted, deleted_at, deleted_in_run_id, deleted_commit_hash, deletion_reason, updated_at FROM media WHERE id = ? AND is_deleted = 0", (media_id,)).fetchone()
+        return MediaRecord.from_row(row)
 
-    def find_asset_by_rel_path(self, rel_path: str) -> AssetRecord | None:
-        conn = self._get_connection()
-        row = conn.execute(
-            """
-            SELECT id, storage_mode, rel_path, source_path, width, height, checksum, discovered_at
-            FROM assets
-            WHERE rel_path = ?
-            """,
-            (rel_path,),
-        ).fetchone()
-        return self._to_asset_record(row)
+    def find_media_by_rel_path(self, rel_path: str) -> MediaRecord | None:
+        row = self._get_connection().execute("SELECT id, rel_path, width, height, media_type, annotation_status, current_run_id, annotator_id, object_count, is_deleted, deleted_at, deleted_in_run_id, deleted_commit_hash, deletion_reason, updated_at FROM media WHERE rel_path = ? AND is_deleted = 0", (rel_path,)).fetchone()
+        return MediaRecord.from_row(row)
 
-    def find_asset_by_source_path(self, source_path: str) -> AssetRecord | None:
-        conn = self._get_connection()
-        row = conn.execute(
-            """
-            SELECT id, storage_mode, rel_path, source_path, width, height, checksum, discovered_at
-            FROM assets
-            WHERE source_path = ?
-            """,
-            (source_path,),
-        ).fetchone()
-        return self._to_asset_record(row)
-
-    def get_annotation_state(self, asset_id: int) -> AnnotationStateRecord | None:
-        conn = self._get_connection()
-        row = conn.execute(
-            """
-            SELECT asset_id, status, has_annotations, object_count, updated_at
-            FROM annotation_state
-            WHERE asset_id = ?
-            """,
-            (asset_id,),
-        ).fetchone()
-        if row is None:
+    def get_annotation_state(self, media_id: int, *, run_id: int | None = None, annotator_id: str = "local_user") -> MediaRecord | None:
+        row = self._get_connection().execute("SELECT id, rel_path, width, height, media_type, annotation_status, current_run_id, annotator_id, object_count, is_deleted, deleted_at, deleted_in_run_id, deleted_commit_hash, deletion_reason, updated_at FROM media WHERE id = ? AND is_deleted = 0", (media_id,)).fetchone()
+        record = MediaRecord.from_row(row)
+        if record is None or (run_id is not None and record.current_run_id != run_id) or (run_id is None and record.annotator_id != annotator_id):
             return None
-        return AnnotationStateRecord(
-            asset_id=int(row[0]),
-            status=str(row[1]),
-            has_annotations=bool(row[2]),
-            object_count=int(row[3]),
-            updated_at=str(row[4]),
-        )
+        return record
 
-    def get_annotation_states(self, asset_ids: Sequence[int]) -> dict[int, AnnotationStateRecord]:
-        if not asset_ids:
+    def get_annotation_states(self, media_ids: Sequence[int]) -> dict[int, MediaRecord]:
+        if not media_ids:
             return {}
-
-        ids = [int(asset_id) for asset_id in asset_ids]
-        placeholders = ",".join("?" for _ in ids)
-        conn = self._get_connection()
-        rows = conn.execute(
-            f"""
-            SELECT asset_id, status, has_annotations, object_count, updated_at
-            FROM annotation_state
-            WHERE asset_id IN ({placeholders})
-            """,
-            ids,
-        ).fetchall()
-
+        placeholders = ",".join("?" for _ in media_ids)
+        rows = self._get_connection().execute(f"SELECT id, rel_path, width, height, media_type, annotation_status, current_run_id, annotator_id, object_count, is_deleted, deleted_at, deleted_in_run_id, deleted_commit_hash, deletion_reason, updated_at FROM media WHERE id IN ({placeholders}) AND is_deleted = 0 AND annotator_id = 'local_user'", [int(value) for value in media_ids]).fetchall()
         return {
-            int(row[0]): AnnotationStateRecord(
-                asset_id=int(row[0]),
-                status=str(row[1]),
-                has_annotations=bool(row[2]),
-                object_count=int(row[3]),
-                updated_at=str(row[4]),
-            )
+            int(row[0]): status
             for row in rows
+            if (status := MediaRecord.from_row(row)) is not None
         }
 
-    def delete_asset(self, asset_id: int) -> bool:
+    def delete_media(self, media_id: int) -> bool:
         conn = self._get_connection()
-        cursor = conn.execute("DELETE FROM assets WHERE id = ?", (asset_id,))
-        self._maybe_commit(conn)
-        return int(cursor.rowcount or 0) > 0
+        existed = conn.execute("SELECT 1 FROM media WHERE id = ? AND is_deleted = 0", (media_id,)).fetchone() is not None
+        conn.execute("UPDATE media SET is_deleted = 1, deleted_at = ?, deleted_in_run_id = current_run_id, deletion_reason = 'user_deleted', updated_at = ? WHERE id = ? AND is_deleted = 0", (_utc_now_iso(), _utc_now_iso(), media_id))
+        return existed
 
-    def delete_asset_by_rel_path(self, rel_path: str) -> bool:
-        conn = self._get_connection()
-        cursor = conn.execute("DELETE FROM assets WHERE rel_path = ?", (rel_path,))
-        self._maybe_commit(conn)
-        return int(cursor.rowcount or 0) > 0
+    def delete_media_by_rel_path(self, rel_path: str) -> bool:
+        media = self.find_media_by_rel_path(rel_path)
+        return self.delete_media(media.id) if media else False
 
-    def delete_asset_by_source_path(self, source_path: str) -> bool:
-        conn = self._get_connection()
-        cursor = conn.execute("DELETE FROM assets WHERE source_path = ?", (source_path,))
-        self._maybe_commit(conn)
-        return int(cursor.rowcount or 0) > 0
+    def find_media_including_deleted(self, rel_path: str) -> MediaRecord | None:
+        row = self._get_connection().execute("SELECT id, rel_path, width, height, media_type, annotation_status, current_run_id, annotator_id, object_count, is_deleted, deleted_at, deleted_in_run_id, deleted_commit_hash, deletion_reason, updated_at FROM media WHERE rel_path = ?", (rel_path,)).fetchone()
+        return MediaRecord.from_row(row)
 
-    def list_assets(
-        self,
-        *,
-        status: str | None = None,
-        limit: int = 200,
-        offset: int = 0,
-    ) -> list[AssetRecord]:
-        conn = self._get_connection()
-        if status is None:
-            rows = conn.execute(
-                """
-                SELECT id, storage_mode, rel_path, source_path, width, height, checksum, discovered_at
-                FROM assets
-                ORDER BY id
-                LIMIT ? OFFSET ?
-                """,
-                (limit, offset),
-            ).fetchall()
-        else:
-            rows = conn.execute(
-                """
-                SELECT a.id, a.storage_mode, a.rel_path, a.source_path, a.width, a.height, a.checksum, a.discovered_at
-                FROM assets a
-                INNER JOIN annotation_state s ON s.asset_id = a.id
-                WHERE s.status = ?
-                ORDER BY a.id
-                LIMIT ? OFFSET ?
-                """,
-                (status, limit, offset),
-            ).fetchall()
-        records = [self._to_asset_record(row) for row in rows]
-        return [record for record in records if record is not None]
+    def purge_media_by_rel_path(self, rel_path: str) -> bool:
+        """Hard-delete a media row (soft-deleted or not); dependent rows go via ON DELETE CASCADE."""
+        cursor = self._get_connection().execute("DELETE FROM media WHERE rel_path = ?", (rel_path,))
+        return cursor.rowcount > 0
 
-    def set_annotation_state(
-        self,
-        asset_id: int,
-        *,
-        status: str,
-        has_annotations: bool,
-        object_count: int,
-    ) -> None:
+    def undelete_media(self, media_id: int) -> None:
+        self._get_connection().execute("UPDATE media SET is_deleted = 0, deleted_at = NULL, deleted_in_run_id = NULL, deleted_commit_hash = NULL, deletion_reason = NULL, updated_at = ? WHERE id = ?", (_utc_now_iso(), media_id))
+
+    def update_media_dimensions(self, media_id: int, *, width: int, height: int) -> None:
+        self._get_connection().execute("UPDATE media SET width = ?, height = ?, jsondata = json_set(COALESCE(jsondata, '{}'), '$.width', ?, '$.height', ?), updated_at = ? WHERE id = ?", (width, height, width, height, _utc_now_iso(), media_id))
+
+    @staticmethod
+    def _build_query_parts(query: DatasetQuery) -> tuple[str, str, list[Any], bool]:
+        """Return (joins, where, params, has_search) for a DatasetQuery."""
+        joins = ""
+        clauses = ["m.is_deleted = 0"]
+        params: list[Any] = []
+        tokens = _SEARCH_TOKEN.findall(query.search_text or "")
+        fts_tokens = [token for token in tokens if len(token) >= _TRIGRAM_MIN_LENGTH]
+        if fts_tokens:
+            joins += " JOIN media_fts ON media_fts.rowid = m.id"
+            clauses.append("media_fts MATCH ?")
+            params.append(" ".join(f'"{token}"' for token in fts_tokens))
+        for token in tokens:
+            if len(token) < _TRIGRAM_MIN_LENGTH:
+                # Trigram FTS cannot match under 3 chars, so fall back to a path substring match.
+                escaped = token.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+                clauses.append("m.rel_path LIKE ? ESCAPE '\\'")
+                params.append(f"%{escaped}%")
+        if query.media_ids is not None:
+            joins += " JOIN json_each(?) AS ids ON ids.value = m.id"
+            params.insert(0, orjson.dumps(list(query.media_ids)).decode("utf-8"))
+        if query.statuses:
+            clauses.append(f"m.annotation_status IN ({','.join('?' for _ in query.statuses)})")
+            params.extend(query.statuses)
+        if query.min_object_count is not None:
+            clauses.append("m.object_count >= ?")
+            params.append(int(query.min_object_count))
+        if query.class_names:
+            clauses.append(
+                "EXISTS (SELECT 1 FROM media_class_counts cc JOIN classes c ON c.id = cc.class_id "
+                f"WHERE cc.media_id = m.id AND cc.count > 0 AND c.name IN ({','.join('?' for _ in query.class_names)}))"
+            )
+            params.extend(query.class_names)
+        if query.tags:
+            clauses.append(
+                "EXISTS (SELECT 1 FROM media_tags mt JOIN tags t ON t.id = mt.tag_id "
+                f"WHERE mt.media_id = m.id AND t.name IN ({','.join('?' for _ in query.tags)}))"
+            )
+            params.extend(query.tags)
+        return joins, f" WHERE {' AND '.join(clauses)}", params, bool(fts_tokens)
+
+    @staticmethod
+    def _build_order_by(query: DatasetQuery, *, has_search: bool) -> str:
+        direction = "DESC" if query.sort_direction.value == "desc" else "ASC"
+        sort_key = query.sort_key.value if query.sort_key is not None else None
+        if sort_key is None:
+            if query.media_ids is not None:
+                return "ids.key, m.id"
+            sort_key = "relevance" if has_search else "id"
+            direction = "ASC"
+        if sort_key == "relevance":
+            return f"bm25(media_fts) {direction}, m.id" if has_search else "m.id"
+        return f"{_SORT_EXPRESSIONS[sort_key]} {direction}, m.id"
+
+    def query_media(self, query: DatasetQuery, *, limit: int = 200, offset: int = 0) -> list[MediaRecord]:
+        joins, where, params, has_search = self._build_query_parts(query)
+        order_by = self._build_order_by(query, has_search=has_search)
+        rows = self._get_connection().execute(
+            f"SELECT {_MEDIA_COLUMNS} FROM media m{joins}{where} ORDER BY {order_by} LIMIT ? OFFSET ?",
+            [*params, int(limit), int(offset)],
+        ).fetchall()
+        return [record for row in rows if (record := MediaRecord.from_row(row)) is not None]
+
+    def count_media(self, query: DatasetQuery) -> int:
+        joins, where, params, _ = self._build_query_parts(query)
+        row = self._get_connection().execute(f"SELECT COUNT(*) FROM media m{joins}{where}", params).fetchone()
+        return int(row[0])
+
+    def set_annotation_state(self, media_id: int, *, status: str, has_annotations: bool, object_count: int, run_id: int | None = None, annotator_id: str = "local_user", updated_at: str | None = None) -> None:
         if status not in VALID_STATUSES:
             raise ValueError(f"Invalid annotation status: {status}")
+        timestamp = updated_at or _utc_now_iso()
+        conn = self._get_connection()
+        conn.execute("UPDATE media SET annotation_status = ?, current_run_id = ?, annotator_id = ?, object_count = ?, updated_at = ? WHERE id = ? AND is_deleted = 0", (status, run_id, annotator_id, object_count, timestamp, media_id))
 
+    def mark_started(self, media_id: int) -> None:
+        self.set_annotation_state(media_id, status="in_progress", has_annotations=True, object_count=1)
+
+    def mark_done(self, media_id: int) -> None:
+        existing = self.get_annotation_state(media_id)
+        count = existing.object_count if existing else 0
+        self.set_annotation_state(media_id, status="done", has_annotations=count > 0, object_count=count)
+
+    def mark_review(self, media_id: int) -> None:
+        existing = self.get_annotation_state(media_id)
+        count = existing.object_count if existing else 0
+        self.set_annotation_state(media_id, status="review", has_annotations=count > 0, object_count=count)
+
+    def counts_by_status(self) -> dict[str, int]:
+        rows = self._get_connection().execute("SELECT annotation_status, COUNT(*) FROM media WHERE is_deleted = 0 GROUP BY annotation_status").fetchall()
+        counts = {status: 0 for status in VALID_STATUSES}
+        counts.update({str(status): int(count) for status, count in rows})
+        return counts
+
+    def total_media(self) -> int:
+        row = self._get_connection().execute("SELECT total_media FROM dataset_summary_stats WHERE id = 1").fetchone()
+        return int(row[0]) if row else 0
+
+    def summary_stats(self) -> DatasetSummaryStatsRecord:
+        row = self._get_connection().execute(
+            "SELECT id, total_media, total_active_media, total_annotations, unstarted_count, in_progress_count, "
+            "review_count, done_count, skipped_count, last_updated_at FROM dataset_summary_stats WHERE id = 1"
+        ).fetchone()
+        record = DatasetSummaryStatsRecord.from_row(row)
+        if record is None:
+            raise RuntimeError("dataset_summary_stats row is missing; call initialize() first")
+        return record
+
+    def recompute_summary_stats(self) -> None:
+        """Rebuild the single summary row from media; triggers keep it current afterwards."""
+        status_sums = ", ".join(
+            f"COALESCE(SUM(is_deleted = 0 AND annotation_status = '{status}'), 0)"
+            for status in ("unstarted", "in_progress", "review", "done", "skipped")
+        )
+        self._get_connection().execute(
+            f"""
+            INSERT INTO dataset_summary_stats(
+                id, total_media, total_active_media, total_annotations,
+                unstarted_count, in_progress_count, review_count, done_count,
+                skipped_count, last_updated_at
+            )
+            SELECT 1, COUNT(*), COALESCE(SUM(is_deleted = 0), 0),
+                COALESCE(SUM(CASE WHEN is_deleted = 0 THEN object_count END), 0),
+                {status_sums}, ?
+            FROM media WHERE true
+            ON CONFLICT(id) DO UPDATE SET
+                total_media=excluded.total_media,
+                total_active_media=excluded.total_active_media,
+                total_annotations=excluded.total_annotations,
+                unstarted_count=excluded.unstarted_count,
+                in_progress_count=excluded.in_progress_count,
+                review_count=excluded.review_count,
+                done_count=excluded.done_count,
+                skipped_count=excluded.skipped_count,
+                last_updated_at=excluded.last_updated_at
+            """,
+            (_utc_now_iso(),),
+        )
+
+    def completed_media(self) -> int:
+        row = self._get_connection().execute("SELECT COUNT(*) FROM media WHERE annotation_status = 'done' AND is_deleted = 0").fetchone()
+        return int(row[0]) if row else 0
+
+    def prune_missing_files(self, project_root: Path) -> int:
+        conn = self._get_connection()
+        rows = conn.execute("SELECT id, rel_path FROM media").fetchall()
+        ids = [int(media_id) for media_id, rel_path in rows if not rel_path or not (project_root / rel_path).exists()]
+        for media_id in ids:
+            self.delete_media(media_id)
+        return len(ids)
+
+    def create_annotation_run(self, *, name: str, oxen_commit_hash: str | None = None) -> int:
+        cursor = self._get_connection().execute("INSERT INTO annotation_runs(name, status, oxen_commit_hash, created_at, completed_at) VALUES (?, 'active', ?, ?, NULL)", (name, oxen_commit_hash, _utc_now_iso()))
+        if cursor.lastrowid is None:
+            raise RuntimeError("Unable to create annotation run")
+        return int(cursor.lastrowid)
+
+    def complete_annotation_run(self, run_id: int, *, oxen_commit_hash: str | None = None) -> None:
+        """Mark an annotation run complete and record its closing timestamp."""
+        if oxen_commit_hash is None:
+            cursor = self._get_connection().execute(
+                "UPDATE annotation_runs SET status = 'completed', completed_at = ? WHERE id = ? AND status = 'active'",
+                (_utc_now_iso(), run_id),
+            )
+        else:
+            cursor = self._get_connection().execute(
+                "UPDATE annotation_runs SET status = 'completed', completed_at = ?, oxen_commit_hash = ? WHERE id = ? AND status = 'active'",
+                (_utc_now_iso(), oxen_commit_hash, run_id),
+            )
+        if cursor.rowcount != 1:
+            raise ValueError(f"Active annotation run not found: {run_id}")
+
+    def record_audit_event(
+        self,
+        *,
+        user_id: str = "local_user",
+        oxen_commit_hash: str | None = None,
+        summary: dict[str, Any] | None = None,
+        timestamp: str | None = None,
+    ) -> int:
+        if not user_id:
+            raise ValueError("user_id must be provided")
+        conn = self._get_connection()
+        conn.execute(
+            "INSERT INTO users(user_id, name) VALUES (?, ?) ON CONFLICT(user_id) DO NOTHING",
+            (user_id, user_id),
+        )
+        previous = conn.execute(
+            "SELECT oxen_commit_hash, entry_hash FROM dataset_traceability_logs ORDER BY id DESC LIMIT 1"
+        ).fetchone()
+        previous_commit = previous[0] if previous is not None else None
+        previous_entry_hash = previous[1] if previous is not None else None
+        event_timestamp = timestamp or _utc_now_iso()
+        canonical_payload = {
+            "user_id": user_id,
+            "prev_oxen_commit_hash": previous_commit,
+            "oxen_commit_hash": oxen_commit_hash,
+            "timestamp": event_timestamp,
+            "summary": summary,
+            "previous_entry_hash": previous_entry_hash,
+        }
+        entry_hash = hashlib.sha256(
+            orjson.dumps(canonical_payload, option=orjson.OPT_SORT_KEYS)
+        ).hexdigest()
+        cursor = conn.execute(
+            """
+            INSERT INTO dataset_traceability_logs(
+                user_id, prev_oxen_commit_hash, oxen_commit_hash, timestamp,
+                summary, previous_entry_hash, entry_hash
+            ) VALUES (?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                user_id,
+                previous_commit,
+                oxen_commit_hash,
+                event_timestamp,
+                orjson.dumps(summary, option=orjson.OPT_SORT_KEYS).decode("utf-8") if summary is not None else None,
+                previous_entry_hash,
+                entry_hash,
+            ),
+        )
+        if cursor.lastrowid is None:
+            raise RuntimeError("Unable to record annotation audit event")
+        return int(cursor.lastrowid)
+
+    def find_user_by_identity(self, *, user_id: str, name: str, email: str) -> UserRecord | None:
+        row = self._get_connection().execute(
+            "SELECT id, user_id, name, email, is_active FROM users "
+            "WHERE user_id = ? AND name = ? AND email = ? AND is_active = 1 LIMIT 1",
+            (user_id, name, email),
+        ).fetchone()
+        return UserRecord.from_row(row)
+
+    def upsert_user(self, *, user_id: str, name: str, email: str) -> UserRecord:
+        if not user_id.strip() or not name.strip() or not email.strip():
+            raise ValueError("user_id, name, and email must be provided")
         conn = self._get_connection()
         conn.execute(
             """
-            INSERT INTO annotation_state (asset_id, status, has_annotations, object_count, updated_at)
-            VALUES (?, ?, ?, ?, ?)
-            ON CONFLICT(asset_id) DO UPDATE SET
-                status = excluded.status,
-                has_annotations = excluded.has_annotations,
-                object_count = excluded.object_count,
-                updated_at = excluded.updated_at
+            INSERT INTO users(user_id, name, email, is_active)
+            VALUES (?, ?, ?, 1)
+            ON CONFLICT(user_id) DO UPDATE SET
+                name = excluded.name,
+                email = excluded.email,
+                is_active = 1,
+                updated_at = datetime('now')
             """,
-            (asset_id, status, int(has_annotations), object_count, _utc_now_iso()),
+            (user_id.strip(), name.strip(), email.strip()),
         )
-        self._maybe_commit(conn)
-
-    def mark_started(self, asset_id: int) -> None:
-        self.set_annotation_state(
-            asset_id,
-            status="in_progress",
-            has_annotations=True,
-            object_count=1,
-        )
-
-    def mark_done(self, asset_id: int) -> None:
-        conn = self._get_connection()
         row = conn.execute(
-            "SELECT object_count FROM annotation_state WHERE asset_id = ?",
-            (asset_id,),
+            "SELECT id, user_id, name, email, is_active FROM users WHERE user_id = ?",
+            (user_id.strip(),),
         ).fetchone()
-        object_count = int(row[0]) if row is not None else 0
-        self.set_annotation_state(
-            asset_id,
-            status="done",
-            has_annotations=object_count > 0,
-            object_count=object_count,
-        )
+        record = UserRecord.from_row(row)
+        if record is None:
+            raise RuntimeError("Unable to persist project user")
+        return record
 
-    def mark_review(self, asset_id: int) -> None:
+    def hydrate_from_annotations(self, annotations_dir: Path | str, *, default_annotator_id: str = "local_user", default_status: str | None = None) -> int:
+        """Rebuild annotation counts and ad-hoc status from versioned JSONL files."""
+        root = Path(annotations_dir)
+        if not root.exists():
+            return 0
+        hydrated = 0
+        with self.transaction():
+            for path in sorted(root.rglob("*.jsonl")):
+                relative = path.relative_to(root).with_suffix("")
+                rel_path = (Path("media") / relative).as_posix()
+                if rel_path.endswith(".json"):
+                    rel_path = rel_path[:-5]
+                media = self.find_media_by_rel_path(rel_path)
+                if media is None:
+                    continue
+                annotations: list[dict[str, Any]] = []
+                with path.open("r", encoding="utf-8") as handle:
+                    for line in handle:
+                        if line.strip():
+                            value = orjson.loads(line)
+                            if isinstance(value, dict):
+                                annotations.append(value)
+                counts: dict[int, int] = {}
+                for annotation in annotations:
+                    class_value = annotation.get("class_id", annotation.get("category_id"))
+                    if class_value is not None:
+                        class_id = int(class_value)
+                        counts[class_id] = counts.get(class_id, 0) + 1
+                conn = self._get_connection()
+                conn.execute("DELETE FROM media_class_counts WHERE media_id = ?", (media.id,))
+                for class_id, count in counts.items():
+                    conn.execute("INSERT OR REPLACE INTO media_class_counts(media_id, class_id, count) VALUES (?, ?, ?)", (media.id, class_id, count))
+                existing = self.get_annotation_state(media.id, annotator_id=default_annotator_id)
+                status = existing.annotation_status if existing is not None else (default_status or ("done" if annotations else "unstarted"))
+                timestamp = datetime.fromtimestamp(path.stat().st_mtime, UTC).isoformat(timespec="seconds")
+                self.set_annotation_state(media.id, status=status, has_annotations=bool(annotations), object_count=len(annotations), annotator_id=default_annotator_id, updated_at=timestamp)
+                hydrated += 1
+        return hydrated
+
+    def list_classes(self) -> list[ClassRecord]:
+        rows = self._get_connection().execute("SELECT id, name, color, sort_order FROM classes ORDER BY sort_order, id").fetchall()
+        return [record for row in rows if (record := ClassRecord.from_row(row)) is not None]
+
+    def replace_classes(self, classes: Sequence[dict[str, Any]]) -> None:
         conn = self._get_connection()
-        row = conn.execute(
-            "SELECT object_count FROM annotation_state WHERE asset_id = ?",
-            (asset_id,),
-        ).fetchone()
-        object_count = int(row[0]) if row is not None else 0
-        self.set_annotation_state(
-            asset_id,
-            status="review",
-            has_annotations=object_count > 0,
-            object_count=object_count,
-        )
+        # Upsert instead of DELETE-all: deleting classes cascades away media_class_counts.
+        kept_ids: list[int] = []
+        for sort_order, class_def in enumerate(classes):
+            class_id = int(class_def["id"])
+            name = str(class_def.get("name") or f"Class {class_id}")
+            color = class_def.get("color")
+            kept_ids.append(class_id)
+            conn.execute("INSERT INTO classes(id, name, color, sort_order, jsondata) VALUES (?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET name=excluded.name, color=excluded.color, sort_order=excluded.sort_order, jsondata=excluded.jsondata", (class_id, name, color, sort_order, orjson.dumps(dict(class_def, name=name, color=color, sort_order=sort_order)).decode("utf-8")))
+        placeholders = ",".join("?" for _ in kept_ids)
+        conn.execute(f"DELETE FROM classes WHERE id NOT IN ({placeholders})", kept_ids)
 
-    def counts_by_status(self) -> dict[str, int]:
+    def replace_media_class_counts(self, media_id: int, class_counts: dict[int, int], *, object_count: int) -> None:
+        """Replace per-class annotation counts and the object total for one media item."""
         conn = self._get_connection()
-        rows = conn.execute(
-            """
-            SELECT status, COUNT(*)
-            FROM annotation_state
-            GROUP BY status
-            """
-        ).fetchall()
-        counts = {status: 0 for status in VALID_STATUSES}
-        for status, count in rows:
-            counts[str(status)] = int(count)
-        return counts
+        with self.transaction():
+            conn.execute("DELETE FROM media_class_counts WHERE media_id = ?", (media_id,))
+            for class_id, count in class_counts.items():
+                # SELECT from classes so annotations referencing unknown class ids are skipped, not FK errors.
+                conn.execute("INSERT INTO media_class_counts(media_id, class_id, count) SELECT ?, id, ? FROM classes WHERE id = ?", (media_id, int(count), int(class_id)))
+            conn.execute("UPDATE media SET object_count = ? WHERE id = ? AND is_deleted = 0", (int(object_count), media_id))
 
-    def total_assets(self) -> int:
+    def upsert_class(self, *, class_id: int, name: str, color: str | None) -> None:
         conn = self._get_connection()
-        row = conn.execute("SELECT COUNT(*) FROM assets").fetchone()
-        return int(row[0]) if row is not None else 0
+        row = conn.execute("SELECT sort_order, jsondata FROM classes WHERE id = ?", (class_id,)).fetchone()
+        sort_order = int(row[0]) if row else self._next_class_sort_order(conn)
+        existing = orjson.loads(row[1]) if row and row[1] else {}
+        existing.update({"name": name, "color": color, "sort_order": sort_order})
+        conn.execute("INSERT INTO classes(id, name, color, sort_order, jsondata) VALUES (?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET name=excluded.name, color=excluded.color, sort_order=excluded.sort_order, jsondata=excluded.jsondata", (class_id, name, color, sort_order, orjson.dumps(existing).decode("utf-8")))
 
-    def completed_assets(self) -> int:
+    def delete_class(self, class_id: int) -> bool:
         conn = self._get_connection()
-        row = conn.execute(
-            "SELECT COUNT(*) FROM annotation_state WHERE status = 'done'"
-        ).fetchone()
-        return int(row[0]) if row is not None else 0
+        before = conn.execute("SELECT 1 FROM classes WHERE id = ?", (class_id,)).fetchone() is not None
+        conn.execute("DELETE FROM classes WHERE id = ?", (class_id,))
+        return before
 
-    def prune_missing_files(self, project_root: Path) -> int:
-        """Remove assets whose backing files no longer exist."""
-        conn = self._get_connection()
-        rows = conn.execute(
-            "SELECT id, storage_mode, rel_path, source_path FROM assets"
-        ).fetchall()
-        to_delete: list[int] = []
-        for asset_id, storage_mode, rel_path, source_path in rows:
-            if storage_mode == "copied" and rel_path:
-                file_path = project_root / rel_path
-            elif source_path:
-                file_path = Path(source_path)
-            else:
-                to_delete.append(int(asset_id))
-                continue
+    def next_class_id(self) -> int:
+        return self._next_id(self._get_connection(), "classes")
 
-            if not file_path.exists():
-                to_delete.append(int(asset_id))
+    def _next_class_sort_order(self, conn: sqlite3.Connection) -> int:
+        row = conn.execute("SELECT COALESCE(MAX(sort_order), -1) + 1 FROM classes").fetchone()
+        return int(row[0]) if row else 0
 
-        for asset_id in to_delete:
-            conn.execute("DELETE FROM assets WHERE id = ?", (asset_id,))
-        self._maybe_commit(conn)
-        return len(to_delete)
-
-    def _maybe_commit(self, conn: sqlite3.Connection) -> None:
-        if self._transaction_depth == 0:
-            conn.commit()
+    def _next_id(self, conn: sqlite3.Connection, table: str) -> int:
+        row = conn.execute(f"SELECT COALESCE(MAX(id), 0) + 1 FROM {table}").fetchone()
+        return int(row[0]) if row else 1
 
     def _get_connection(self) -> sqlite3.Connection:
         if self._conn is None:
-            self._conn = sqlite3.connect(self._sqlite_path)
+            self._conn = sqlite3.connect(str(self._db_path), isolation_level=None)
+            self._conn.row_factory = sqlite3.Row
+            self._conn.execute("PRAGMA foreign_keys = ON")
         return self._conn
 
-    @staticmethod
-    def _to_asset_record(row: sqlite3.Row | tuple | None) -> AssetRecord | None:
-        if row is None:
-            return None
-        return AssetRecord(
-            id=int(row[0]),
-            storage_mode=str(row[1]),
-            rel_path=row[2],
-            source_path=row[3],
-            width=row[4],
-            height=row[5],
-            checksum=row[6],
-            discovered_at=str(row[7]),
-        )
+    def export_table(
+        self,
+        table_name: str,
+        export_dir: Path,
+        cursor: sqlite3.Cursor,
+        chunk_size: int = 100_000,
+        on_chunk: Callable[[int, int], None] | None = None,
+    ) -> None:
+        """Exports the specified table to the given directory as a | separated csv in chunks.
+
+        on_chunk, when given, is called with (rows_exported, total_rows) after each chunk.
+        """
+        assert table_name in TABLE_NAMES, f"Invalid table name: {table_name}"
+        export_dir.mkdir(parents=True, exist_ok=True)
+        export_path = export_dir / f"{table_name}.csv"
+
+        cursor.execute(f"SELECT COUNT(*) FROM {table_name}")
+        total_rows = cursor.fetchone()[0]
+
+        if total_rows == 0:
+            pl.read_database(
+                query=f"SELECT * FROM {table_name} LIMIT 0", connection=cursor.connection,
+            ).write_csv(export_path, separator="|")
+            return
+
+        #ensure clean overwrite by truncating 
+        with open(export_path, "w") as fh:
+            for chunk_index, offset in enumerate(range(0, total_rows, chunk_size)):
+                query = f"SELECT * FROM {table_name} LIMIT {chunk_size} OFFSET {offset}"
+                df_chunk = pl.read_database(query=query, connection=cursor.connection)
+                df_chunk.write_csv(fh, separator="|", include_header=chunk_index == 0)
+                if on_chunk is not None:
+                    on_chunk(min(offset + chunk_size, total_rows), total_rows)
+
+
+    def archive(
+        self,
+        export_dir: Path,
+        chunk_size: int = 100_000,
+        progress: Callable[[int, int, str], None] | None = None,
+    ) -> None:
+        """Archives all tables in the project index to the specified directory.
+
+        progress, when given, is called with (tables_done, total_tables, message).
+        """
+        cursor = self._get_connection().cursor()
+        total_tables = len(TABLE_NAMES)
+        for table_index, table_name in enumerate(TABLE_NAMES):
+            on_chunk = None
+            if progress is not None:
+                progress(table_index, total_tables, f"Exporting {table_name}...")
+
+                def on_chunk(done: int, rows: int, *, _i: int = table_index, _name: str = table_name) -> None:
+                    progress(_i, total_tables, f"Exporting {_name}: {done:,}/{rows:,} rows")
+
+            self.export_table(table_name, export_dir, cursor, chunk_size=chunk_size, on_chunk=on_chunk)
+        cursor.close()
+        if progress is not None:
+            progress(total_tables, total_tables, "Project index export complete")
+
+    def rehydrate_table(
+        self, table_name: str, import_dir: Path, cursor: sqlite3.Cursor, chunk_size: int = 100_000,
+        on_chunk: Callable[[int], None] | None = None,
+    ) -> None:
+        assert table_name in TABLE_NAMES, f"Invalid table name: {table_name}"
+        import_path = import_dir / f"{table_name}.csv"
+
+        if not import_path.exists():
+            print(f"{table_name} import file does not exist. Skipping rehydration.")
+            return
+
+        csv_reader = pl.scan_csv(import_path, separator="|", has_header=True, infer_schema_length=0, null_values=["", "NULL", "null", "None"])
+        # generated columns (e.g. media.has_annotations) are computed by SQLite and cannot be inserted
+        generated_columns = _GENERATED_COLUMNS.get(table_name, frozenset())
+        # CSVs archived by older versions may carry columns that no longer exist (e.g. media.checksum).
+        table_columns = {str(row[1]) for row in cursor.execute(f"PRAGMA table_info({table_name})")}
+        columns = [name for name in csv_reader.collect_schema().names() if name not in generated_columns and name in table_columns]
+        col_name = ", ".join([f'"{col}"' for col in columns])
+        placeholders = ", ".join(["?" for _ in columns])
+        insert_query = f"INSERT INTO {table_name} ({col_name}) VALUES ({placeholders})"
+
+        imported = 0
+        for df_chunk in csv_reader.select(columns).collect_batches(chunk_size=chunk_size, engine="streaming"):
+            cursor.executemany(insert_query, df_chunk.iter_rows())
+            imported += df_chunk.height
+            if on_chunk is not None:
+                on_chunk(imported)
+
+
+    
+
+    def rehydrate(
+        self, metadata_dir: Path, *, progress: Callable[[int, int, str], None] | None = None,
+    ) -> None:
+        """Build and validate a replacement index before publishing it."""
+        if not metadata_dir.is_dir():
+            raise FileNotFoundError(f"Project metadata directory does not exist: {metadata_dir}")
+        self.close()
+        self._db_path.parent.mkdir(parents=True, exist_ok=True)
+        with TemporaryDirectory(prefix=f".{self._db_path.name}-", dir=self._db_path.parent) as directory:
+            temporary_path = Path(directory) / "index.sqlite"
+            replacement = type(self)(temporary_path)
+            replacement._rehydrate(metadata_dir, progress=progress)
+            if self._db_path.exists():
+                with sqlite3.connect(self._db_path, isolation_level=None) as previous:
+                    checkpoint = previous.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
+                    if checkpoint[0] != 0:
+                        raise sqlite3.OperationalError("Project index is still in use; close readers before rebuilding.")
+                previous.close()
+                if any(Path(f"{self._db_path}{suffix}").exists() for suffix in ("-wal", "-shm")):
+                    raise sqlite3.OperationalError("Project index readers must be closed before publication.")
+            if progress is not None:
+                progress(0, 0, "Publishing rebuilt project index...")
+            temporary_path.replace(self._db_path)
+
+    def _rehydrate(
+        self, metadata_dir: Path, *, progress: Callable[[int, int, str], None] | None = None,
+    ) -> None:
+        """Creates a clean project index by rehydrating it from the specified metadata directory.
+        
+        Args:
+            metadata_dir: Directory containing the exported project index tables.
+        
+        """
+        self.close()
+
+        if self._db_path.exists(): #delete old index
+            self._db_path.unlink()
+
+        conn = self._get_connection()
+        cursor = conn.cursor()
+        try:
+            if progress is not None:
+                progress(0, 0, "Preparing project index...")
+            self.initialize()
+            cursor.execute("PRAGMA foreign_keys = OFF;")
+            cursor.execute("PRAGMA synchronous = OFF;")
+            cursor.execute("PRAGMA journal_mode = MEMORY;")
+            cursor.execute("PRAGMA cache_size = -65536;")
+            cursor.execute("INSERT INTO media_fts(media_fts, rank) VALUES ('pgsz', 16384)")
+            indexes = cursor.execute(
+                'SELECT schema.name, schema.sql FROM sqlite_master AS schema '
+                'JOIN pragma_index_list(schema.tbl_name) AS indexes ON indexes.name = schema.name '
+                'WHERE schema.type = \'index\' AND schema.sql IS NOT NULL AND indexes."unique" = 0'
+            ).fetchall()
+            triggers = cursor.execute("SELECT name FROM sqlite_master WHERE type = 'trigger'").fetchall()
+            if progress is not None:
+                progress(0, 0, f"Disabling {len(triggers)} triggers and {len(indexes)} secondary indexes for bulk import...")
+            for (name,) in triggers:
+                cursor.execute(f'DROP TRIGGER "{name}"')
+            for name, _ in indexes:
+                cursor.execute(f'DROP INDEX "{name}"')
+
+            cursor.execute("BEGIN TRANSACTION;")
+            print("\nBeginning bulk import...")
+            for table_name in TABLE_NAMES:
+                print(f"Rehydrating table: {table_name}")
+                if progress is None:
+                    self.rehydrate_table(table_name, metadata_dir, cursor)
+                else:
+                    progress(0, 0, f"Importing {table_name}...")
+                    self.rehydrate_table(
+                        table_name, metadata_dir, cursor, chunk_size=5_000,
+                        on_chunk=lambda count, name=table_name: progress(0, 0, f"Importing {name}: {count:,} rows"),
+                    )
+            cursor.execute("COMMIT;")
+            if progress is not None:
+                progress(0, 0, "Building secondary indexes...")
+            print("\nRebuilding secondary indexes...")
+            cursor.execute("BEGIN TRANSACTION;")
+            for name, statement in indexes:
+                if progress is not None:
+                    progress(0, 0, f"Building secondary index {name}...")
+                cursor.execute(statement)
+            cursor.execute("COMMIT;")
+            if progress is not None:
+                progress(0, 0, "Building search index...")
+            print("\nRebuilding FTS5 search index...")
+            cursor.execute("BEGIN TRANSACTION;")
+            cursor.execute(FTS_REBUILD_SQL)
+            cursor.execute("COMMIT;")
+            if progress is not None:
+                progress(0, 0, "Restoring triggers and rebuilding summary...")
+            self.initialize()
+            if progress is not None:
+                progress(0, 0, "Checking foreign keys...")
+
+            cursor.execute("PRAGMA foreign_keys = ON;")
+            fk_errors = cursor.execute("PRAGMA foreign_key_check;").fetchall()
+            if fk_errors:
+                raise sqlite3.IntegrityError(f"Foreign key violations detected: {fk_errors}")
+            print("Foreign key check passed successfully.")
+            if progress is not None:
+                progress(0, 0, "Checking SQLite integrity...")
+            if cursor.execute("PRAGMA quick_check").fetchall()[0][0] != "ok":
+                raise sqlite3.IntegrityError("Project index validation failed.")
+            if progress is not None:
+                progress(0, 0, "Checking search index integrity...")
+            cursor.execute("INSERT INTO media_fts(media_fts) VALUES ('integrity-check')")
+            if progress is not None:
+                progress(0, 0, "Finalizing project index...")
+            cursor.execute("PRAGMA SYNCHRONOUS = NORMAL;")
+            cursor.execute("PRAGMA JOURNAL_MODE = WAL;")
+            print("Analyzing table statistics for query planner...")
+            cursor.execute("ANALYZE;")
+            cursor.execute("PRAGMA optimize;")
+        except Exception:
+            if conn.in_transaction:
+                conn.rollback()
+            self.close()
+            self._db_path.unlink(missing_ok=True)
+            raise
+        finally:
+            self.close()

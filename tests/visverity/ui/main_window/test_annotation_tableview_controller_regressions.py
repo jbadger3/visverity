@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from PySide6.QtCore import QItemSelectionModel, Qt
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QApplication
 
 from visverity.ui.main_window.view_controllers.annotation_tableview_controller import (
@@ -25,17 +25,7 @@ def test_clicking_unselected_row_keeps_it_selected() -> None:
         ]
     )
 
-    proxy_index = controller._proxy_model.index(0, 0)
-    selection_model = controller.selectionModel()
-    assert selection_model is not None
-
-    controller._on_table_pressed(proxy_index)
-    selection_model.select(
-        proxy_index,
-        QItemSelectionModel.SelectionFlag.ClearAndSelect
-        | QItemSelectionModel.SelectionFlag.Rows,
-    )
-    controller._on_table_clicked(proxy_index)
+    controller.apply_click_selection("id:1", Qt.KeyboardModifier.NoModifier)
 
     assert controller.selected_annotation_keys() == ["id:1"]
 

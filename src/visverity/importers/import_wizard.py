@@ -4,7 +4,6 @@ from pathlib import Path
 from typing import Any
 
 from PySide6.QtWidgets import (
-    QCheckBox,
     QFileDialog,
     QDialog,
     QDialogButtonBox,
@@ -43,10 +42,6 @@ class ImportWizardDialog(QDialog):
         source_layout.addWidget(self._coco_radio)
         layout.addRow("Import source:", source_widget)
 
-        self._copy_checkbox = QCheckBox("Copy images into project")
-        self._copy_checkbox.setChecked(False)
-        layout.addRow(self._copy_checkbox)
-
         buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
         )
@@ -60,10 +55,6 @@ class ImportWizardDialog(QDialog):
     @property
     def import_type(self) -> str:
         return "coco" if self._coco_radio.isChecked() else "raw_images"
-
-    @property
-    def should_copy_images(self) -> bool:
-        return self._copy_checkbox.isChecked()
 
 
 class DirectorySelectionDialog(QDialog):
@@ -101,6 +92,7 @@ class DirectorySelectionDialog(QDialog):
 class ImportWizard(QObject):
     importCompleted = Signal(object)
     importFailed = Signal(str)
+    importStarted = Signal()  # a worker is about to write many files
     
     def __init__(
         self,
@@ -124,14 +116,12 @@ class ImportWizard(QObject):
         if dialog.exec() != QDialog.DialogCode.Accepted:
             return
 
-        copy_images = dialog.should_copy_images
-
         if dialog.import_type == "coco":
-            self._import_coco_dataset(copy_images)
+            self._import_coco_dataset()
             return
-        self._import_raw_images(copy_images)
+        self._import_raw_images()
 
-    def _import_raw_images(self, copy_images: bool,) -> None:
+    def _import_raw_images(self) -> None:
         self._import_type = "raw_images"
         project = app_state.project.current_project
         if project is None:
@@ -152,7 +142,8 @@ class ImportWizard(QObject):
 
         source_root = Path(source_dir)
 
-        worker = RawImportWorker(project.path, source_root, copy_images)
+        worker = RawImportWorker(project.path, source_root)
+        self.importStarted.emit()
         run_import_worker(
             self._window,
             self._runtime_jobs,
@@ -162,7 +153,7 @@ class ImportWizard(QObject):
         )
 
 
-    def _import_coco_dataset(self, copy_images: bool) -> None:
+    def _import_coco_dataset(self) -> None:
         self._import_type = "coco"
         project = app_state.project.current_project
         if project is None:
@@ -194,7 +185,8 @@ class ImportWizard(QObject):
 
         images_root = Path(selected_images_root)
 
-        worker = CocoImportWorker(project.path, coco_json_path, images_root, copy_images)
+        worker = CocoImportWorker(project.path, coco_json_path, images_root)
+        self.importStarted.emit()
         run_import_worker(
             self._window,
             self._runtime_jobs,

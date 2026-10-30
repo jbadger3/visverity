@@ -5,7 +5,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
-from visverity.dataset.domain import DatasetSlice
+from visverity.dataset.domain import DatasetQuery
 from visverity.dataset.workspace_dataset_protocols import WorkspaceDatasetWriteResult
 from visverity.extensions.api.app_state import AppStateExtensionFacade
 from visverity.extensions.extension_protocols import ExtensionAppStateAPI
@@ -26,7 +26,7 @@ class _FakeSelectionState:
 
 class _FakeWorkspaceDatasetView:
     def __init__(self) -> None:
-        self.override_calls: list[tuple[object | None, object | None, DatasetSlice | None]] = []
+        self.override_calls: list[tuple[object | None, object | None, DatasetQuery | None]] = []
         self.get_annotations_snapshot_calls: list[int] = []
         self.get_annotations_snapshot_value: object = object()
         self.count_media_value = 0
@@ -45,9 +45,9 @@ class _FakeWorkspaceDatasetView:
         *,
         provider: object | None = None,
         writer: object | None = None,
-        active_slice: DatasetSlice | None = None,
+        active_query: DatasetQuery | None = None,
     ):
-        self.override_calls.append((provider, writer, active_slice))
+        self.override_calls.append((provider, writer, active_query))
         yield self
 
     def count_media(self) -> int:
@@ -161,16 +161,16 @@ def test_override_workspace_dataset_view_delegates_to_workspace_dataset_view() -
     facade, workspace_dataset_view = _build_facade(None)
     provider: Any = object()
     writer: Any = object()
-    active_slice = DatasetSlice.id_subset([7, 8])
+    active_query = DatasetQuery.from_ids([7, 8])
 
     with facade.override_workspace_dataset_view(
         provider=provider,
         writer=writer,
-        active_slice=active_slice,
+        active_query=active_query,
     ) as override_view:
         assert override_view is workspace_dataset_view
 
-    assert workspace_dataset_view.override_calls == [(provider, writer, active_slice)]
+    assert workspace_dataset_view.override_calls == [(provider, writer, active_query)]
 
 
 def test_count_media_delegates_to_workspace_dataset_view() -> None:

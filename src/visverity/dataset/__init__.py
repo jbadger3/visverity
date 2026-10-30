@@ -3,8 +3,9 @@ from __future__ import annotations
 from .domain import (
     DatasetAnnotationsSnapshot,
     DatasetMediaItem,
-    DatasetSlice,
-    DatasetSliceKind,
+    DatasetQuery,
+    SortDirection,
+    SortKey,
 )
 from visverity.dataset.empty_workspace_dataset_provider import EmptyWorkspaceDatasetProvider
 from visverity.dataset.empty_workspace_dataset_writer import EmptyWorkspaceDatasetWriter
@@ -20,8 +21,9 @@ from visverity.dataset.workspace_dataset_view import WorkspaceDatasetView
 __all__ = [
     "DatasetAnnotationsSnapshot",
     "DatasetMediaItem",
-    "DatasetSlice",
-    "DatasetSliceKind",
+    "DatasetQuery",
+    "SortDirection",
+    "SortKey",
     "EmptyWorkspaceDatasetProvider",
     "EmptyWorkspaceDatasetWriter",
     "ProjectWorkspaceDatasetProvider",

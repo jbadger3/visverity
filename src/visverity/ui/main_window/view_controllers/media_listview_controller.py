@@ -5,19 +5,20 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from PySide6.QtCore import QModelIndex, Qt, Signal
-from PySide6.QtGui import QStandardItem, QStandardItemModel
+from PySide6.QtGui import QStandardItem, QStandardItemModel, QPalette
 from PySide6.QtWidgets import QListView, QWidget
 
+from visverity.dataset.domain import DatasetQuery
 from visverity.projects.project import Project
 from visverity.state.app_state import app_state
 from visverity.state.selection_state import SelectionState
 from visverity.ui.main_window.view_controllers._shared import IMAGE_LIST_PAGE_SIZE, IMAGE_PATH_ROLE, _debug_trace
 
 if TYPE_CHECKING:
-    from visverity.projects.project_index import AssetRecord
+    from visverity.projects.project_index import MediaRecord
 
 
-ASSET_ID_ROLE = Qt.ItemDataRole.UserRole + 110
+MEDIA_ID_ROLE = Qt.ItemDataRole.UserRole + 110
 
 
 class MediaListViewController(QListView):
@@ -37,6 +38,7 @@ class MediaListViewController(QListView):
         self._model = QStandardItemModel(self)
         self._project: Project | None = None
         self._workspace_dataset_view = workspace_dataset_view or self._create_workspace_dataset_view()
+        self._connect_query_signal(self._workspace_dataset_view)
         self._offset = 0
         self._is_loading = False
         self._has_more = True
@@ -44,6 +46,9 @@ class MediaListViewController(QListView):
         self.setModel(self._model)
         scrollbar = self.verticalScrollBar()
         scrollbar.valueChanged.connect(self._on_scroll)
+
+
+
 
     def setModel(self, model) -> None:
         previous_selection_model = self.selectionModel()
@@ -72,11 +77,27 @@ class MediaListViewController(QListView):
     def set_workspace_dataset_view(self, workspace_dataset_view: Any) -> None:
         if workspace_dataset_view is self._workspace_dataset_view:
             return
+        self._disconnect_query_signal(self._workspace_dataset_view)
         self._workspace_dataset_view = workspace_dataset_view
+        self._connect_query_signal(workspace_dataset_view)
 
         # If a project is already active, reload rows from the newly bound seam.
         if self._project is not None:
             self.set_project(self._project)
+
+    def _connect_query_signal(self, view: Any) -> None:
+        view.activeQueryChanged.connect(self._on_active_query_changed)
+
+    def _disconnect_query_signal(self, view: Any) -> None:
+        view.activeQueryChanged.disconnect(self._on_active_query_changed)
+
+    def _on_active_query_changed(self, query: Any) -> None:
+        del query
+        if self._project is not None:
+            self._reload()
+
+    def _is_default_query(self) -> bool:
+        return self._workspace_dataset_view.active_query == DatasetQuery()
 
     def set_project(self, project: Project | None) -> None:
         if project is None:
@@ -84,12 +105,16 @@ class MediaListViewController(QListView):
             return
 
         self._project = project
+        self._reload()
+
+    def _reload(self) -> None:
         self._offset = 0
         self._is_loading = False
         self._has_more = True
         self._model.clear()
         self.load_next_page()
         if self._model.rowCount() <= 0:
+            self.setCurrentIndex(QModelIndex())
             return
         first_index = self._model.index(0, 0)
         if not first_index.isValid():
@@ -182,18 +207,21 @@ class MediaListViewController(QListView):
     def restore_image_path(self, path_value: str) -> bool:
         if self._project is None:
             return False
+        if not self._is_default_query():
+            # Ordered re-insertion is only valid for the unfiltered id-ordered list.
+            return False
         if self._find_row_by_path(path_value) >= 0:
             return False
 
-        asset = self._find_asset_for_path(path_value)
-        if asset is None:
+        media = self._find_media_for_path(path_value)
+        if media is None:
             return False
 
-        item = self._create_item_from_asset(asset)
+        item = self._create_item_from_media(media)
         insert_row = self._model.rowCount()
         for row in range(self._model.rowCount()):
-            existing_asset_id = self._model.item(row, 0).data(ASSET_ID_ROLE)
-            if isinstance(existing_asset_id, int) and existing_asset_id > asset.id:
+            existing_media_id = self._model.item(row, 0).data(MEDIA_ID_ROLE)
+            if isinstance(existing_media_id, int) and existing_media_id > media.id:
                 insert_row = row
                 break
 
@@ -207,14 +235,14 @@ class MediaListViewController(QListView):
                 return True
         return False
 
-    def _create_item_from_asset(self, asset: AssetRecord) -> QStandardItem:
-        resolved_path = self._resolve_asset_path(asset.rel_path, asset.source_path)
+    def _create_item_from_media(self, media: MediaRecord) -> QStandardItem:
+        resolved_path = self._resolve_asset_path(media.rel_path)
         if resolved_path is not None:
             label = resolved_path.name
             tooltip = str(resolved_path)
             path_value = str(resolved_path)
         else:
-            label = f"asset:{asset.id}"
+            label = f"media:{media.id}"
             tooltip = label
             path_value = None
 
@@ -222,7 +250,7 @@ class MediaListViewController(QListView):
         item.setEditable(False)
         item.setToolTip(tooltip)
         item.setData(path_value, IMAGE_PATH_ROLE)
-        item.setData(asset.id, ASSET_ID_ROLE)
+        item.setData(media.id, MEDIA_ID_ROLE)
         return item
 
     def _create_item_from_media_item(self, media_item: Any) -> QStandardItem:
@@ -234,7 +262,7 @@ class MediaListViewController(QListView):
         item.setEditable(False)
         item.setToolTip(tooltip)
         item.setData(str(resolved_path), IMAGE_PATH_ROLE)
-        item.setData(media_item.media_id, ASSET_ID_ROLE)
+        item.setData(media_item.media_id, MEDIA_ID_ROLE)
         return item
 
     def _create_workspace_dataset_view(self) -> Any:
@@ -248,7 +276,7 @@ class MediaListViewController(QListView):
         provider_cls = getattr(module, "EmptyWorkspaceDatasetProvider")
         return provider_cls()
 
-    def _find_asset_for_path(self, path_value: str) -> AssetRecord | None:
+    def _find_media_for_path(self, path_value: str) -> MediaRecord | None:
         if self._project is None:
             return None
 
@@ -263,10 +291,7 @@ class MediaListViewController(QListView):
 
         index = self._project.get_index()
         try:
-            asset = index.find_asset_by_rel_path(rel_path) if rel_path else None
-            if asset is None:
-                asset = index.find_asset_by_source_path(str(normalized))
-            return asset
+            return index.find_media_by_rel_path(rel_path) if rel_path else None
         finally:
             index.close()
 
@@ -276,7 +301,7 @@ class MediaListViewController(QListView):
         if value >= threshold:
             self.load_next_page()
 
-    def _on_current_changed(self, current, previous) -> None:
+    def _on_current_changed(self, current: QModelIndex, previous: QModelIndex) -> None:
         del previous
         _debug_trace(
             f"MediaListViewController._on_current_changed valid={current.isValid() if current is not None else False} row={current.row() if current is not None and current.isValid() else -1}"
@@ -301,15 +326,9 @@ class MediaListViewController(QListView):
 
         self.selectedImageChanged.emit(None)
 
-    def _resolve_asset_path(
-        self,
-        rel_path: str | None,
-        source_path: str | None,
-    ) -> Path | None:
+    def _resolve_asset_path(self, rel_path: str | None) -> Path | None:
         if self._project is None:
             return None
         if rel_path:
             return self._project.path / rel_path
-        if source_path:
-            return Path(source_path)
         return None

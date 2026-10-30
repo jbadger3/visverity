@@ -79,11 +79,11 @@ class _FakeIndex:
     def counts_by_status(self) -> dict[str, int]:
         return {"unstarted": 3, "done": 2}
 
-    def total_assets(self) -> int:
+    def total_media(self) -> int:
         return 5
 
-    def list_assets(self, *, status: str | None = None, limit: int = 0, offset: int = 0) -> list[Any]:
-        del status, limit, offset
+    def query_media(self, query: Any, *, limit: int = 0, offset: int = 0) -> list[Any]:
+        del query, limit, offset
         return []
 
     def close(self) -> None:
@@ -94,7 +94,7 @@ class _FakeProject:
     def __init__(self, path: Path, *, name: str = "Demo") -> None:
         self.path = path
         self.name = name
-        self.categories = [{"id": 1, "name": "A"}]
+        self.classes = [{"id": 1, "name": "A"}]
         self._index = _FakeIndex()
 
     def get_index(self) -> _FakeIndex:
@@ -141,7 +141,7 @@ def _build_services() -> tuple[Any, _FakeWindow, AppState, Any, Any, Any]:
 
     trace = SimpleNamespace(
         cache_clears=0,
-        categories_sets=[],
+        classes_sets=[],
         hotkeys_refreshes=0,
         undo_clears=0,
         provider_swaps=0,
@@ -150,6 +150,30 @@ def _build_services() -> tuple[Any, _FakeWindow, AppState, Any, Any, Any]:
     workspace_dataset_view = _FakeWorkspaceDatasetView()
 
     app_state.workspace_dataset_view = workspace_dataset_view  # type: ignore[assignment]
+    oxen_manager = SimpleNamespace(
+        oxen_configured=lambda: True,
+        init_calls=[],
+        add_calls=[],
+        commit_calls=[],
+        open_calls=[],
+        close_calls=[],
+        init=lambda path: oxen_manager.init_calls.append(path),
+        add=lambda path: oxen_manager.add_calls.append(path),
+        commit=lambda message: oxen_manager.commit_calls.append(message),
+        open=lambda path: oxen_manager.open_calls.append(path),
+        close=lambda: oxen_manager.close_calls.append(True),
+    )
+
+    def request(action, data=None, **callbacks):
+        data = data or {}
+        value = Path(data["path"]) if "path" in data else data.get("message", True)
+        getattr(oxen_manager, f"{action}_calls").append(value)
+        callbacks["on_finished"]({})
+        return 1
+
+    oxen_manager.request = request
+    oxen_manager.open = lambda path, **callbacks: request("open", {"path": str(path)}, **callbacks)
+    oxen_manager.close = lambda **callbacks: request("close", **callbacks)
     services = SimpleNamespace(
         window=window,
         app_state=app_state,
@@ -157,15 +181,16 @@ def _build_services() -> tuple[Any, _FakeWindow, AppState, Any, Any, Any]:
         annotation_sync=SimpleNamespace(
             clear_annotation_render_cache=lambda: setattr(trace, "cache_clears", trace.cache_clears + 1)
         ),
-        category_controller=SimpleNamespace(
-            set_categories_in_state=lambda categories: trace.categories_sets.append(categories)
+        class_controller=SimpleNamespace(
+            set_classes_in_state=lambda classes: trace.classes_sets.append(classes)
         ),
         annotations_tableview_controller=lambda: annotations_controller,
         media_listview_controller=lambda: media_controller,
-        refresh_category_hotkeys=lambda: setattr(trace, "hotkeys_refreshes", trace.hotkeys_refreshes + 1),
+        refresh_class_hotkeys=lambda: setattr(trace, "hotkeys_refreshes", trace.hotkeys_refreshes + 1),
         undo_manager=SimpleNamespace(clear=lambda: setattr(trace, "undo_clears", trace.undo_clears + 1)),
         workspace_dataset_view=workspace_dataset_view,
-        runtime_jobs=object(),
+        runtime_jobs=SimpleNamespace(active_jobs=lambda: []),
+        oxen_manager=oxen_manager,
     )
     return services, window, app_state, media_controller, annotations_controller, trace
 
@@ -176,7 +201,7 @@ def test_set_active_project_updates_state_and_ui() -> None:
     project = _FakeProject(Path("/tmp/demo.slproj"), name="Demo")
 
     app_state.selection.selected_image_path = Path("/tmp/old.png")
-    app_state.selection.selected_annotation_key = "id:1"
+    app_state.selection.selected_annotation_keys = ["id:1"]
     app_state.project.selected_image_annotations = [{"id": 9}]
     app_state.project.annotation_visibility = {"id:1": True}
     app_state.project.is_dirty = True
@@ -185,14 +210,14 @@ def test_set_active_project_updates_state_and_ui() -> None:
 
     assert app_state.project.current_project is project
     assert app_state.selection.selected_image_path is None
-    assert app_state.selection.selected_annotation_key is None
+    assert app_state.selection.selected_annotation_keys == []
     assert app_state.project.selected_image_annotations == []
     assert app_state.project.annotation_visibility == {}
     assert app_state.project.is_dirty is False
     assert trace.cache_clears == 1
     assert services.workspace_dataset_view.provider_swap_calls == 1
     assert services.workspace_dataset_view.writer_swap_calls == 1
-    assert window.title == "VisVerity - Demo"
+    assert window.title == "Demo - VisVerity"
     assert "Opened project" in window.statusBar().messages[0][0]
 
 
@@ -231,3 +256,118 @@ def test_open_project_path_rejects_non_project_folder(monkeypatch) -> None:
 
     assert len(warnings) == 1
     assert warnings[0][0] == "Open Project"
+
+
+def test_create_initial_oxen_commit_stages_project_paths() -> None:
+    services, _window, _app_state, _media_controller, _annotations_controller, _trace = _build_services()
+    controller = ProjectController(services)
+    controller._activate_project = lambda project: None
+    project_path = Path("/tmp/demo.slproj")
+    project = SimpleNamespace(
+        path=project_path,
+        oxenignore_path=project_path / ".oxenignore",
+        metadata_dir=project_path / "metadata",
+        annotations_dir=project_path / "annotations",
+        media_dir=project_path / "media",
+    )
+
+    controller._create_initial_oxen_commit(project)
+
+    oxen_manager = services.oxen_manager
+    assert oxen_manager.init_calls == [project_path]
+    assert oxen_manager.add_calls == [
+        project.oxenignore_path,
+        project.metadata_dir,
+        project.annotations_dir,
+        project.media_dir,
+    ]
+    assert oxen_manager.commit_calls == ["Initial project commit."]
+
+
+def _project_with_real_index(tmp_path: Path) -> Any:
+    from visverity.projects.project_index import ProjectIndex
+
+    def _get_index() -> ProjectIndex:
+        index = ProjectIndex(tmp_path / "index.db")
+        index.initialize()
+        return index
+
+    return SimpleNamespace(get_index=_get_index)
+
+
+def test_require_oxen_user_configured_registers_system_user_in_project(tmp_path: Path) -> None:
+    services, *_rest = _build_services()
+    services.oxen_manager.get_current_user = lambda: SimpleNamespace(
+        user_id="jonathan", name="Jon", email="jon@example.com"
+    )
+    controller = ProjectController(services)
+    project = _project_with_real_index(tmp_path)
+
+    assert controller.require_oxen_user_configured(project) is True
+
+    index = project.get_index()
+    try:
+        assert index.find_user_by_identity(user_id="jonathan", name="Jon", email="jon@example.com") is not None
+    finally:
+        index.close()
+
+
+def test_require_oxen_user_configured_prompts_for_name_and_email_when_unconfigured(monkeypatch) -> None:
+    from visverity.oxen.oxen_exceptions import OxenNoUserConfiguredError
+    from visverity.projects import project_controller as project_controller_module
+
+    services, *_rest = _build_services()
+    configured: list[tuple[str, str]] = []
+    state = {"configured": False}
+
+    def _get_current_user() -> Any:
+        if not state["configured"]:
+            raise OxenNoUserConfiguredError()
+        return SimpleNamespace(user_id="jonathan", name="Jon", email="jon@example.com")
+
+    def _set_user_config(name: str, email: str) -> None:
+        configured.append((name, email))
+        state["configured"] = True
+
+    services.oxen_manager.get_current_user = _get_current_user
+    services.oxen_manager.set_user_config = _set_user_config
+
+    class _Dialog:
+        def __init__(self, *, parent: Any = None) -> None:
+            del parent
+
+        def exec(self) -> Any:
+            return project_controller_module.QDialog.DialogCode.Accepted
+
+        def get_data(self) -> tuple[str, str]:
+            return "Jon", "jon@example.com"
+
+    monkeypatch.setattr(project_controller_module, "OxenUserConfigInputDialog", _Dialog)
+    controller = ProjectController(services)
+
+    assert controller.require_oxen_user_configured() is True
+    assert configured == [("Jon", "jon@example.com")]
+
+
+def test_require_oxen_user_configured_returns_false_when_dialog_rejected(monkeypatch) -> None:
+    from visverity.oxen.oxen_exceptions import OxenNoUserConfiguredError
+    from visverity.projects import project_controller as project_controller_module
+
+    services, *_rest = _build_services()
+
+    def _raise() -> Any:
+        raise OxenNoUserConfiguredError()
+
+    services.oxen_manager.get_current_user = _raise
+
+    class _Dialog:
+        def __init__(self, *, parent: Any = None) -> None:
+            del parent
+
+        def exec(self) -> Any:
+            return project_controller_module.QDialog.DialogCode.Rejected
+
+    monkeypatch.setattr(project_controller_module, "OxenUserConfigInputDialog", _Dialog)
+
+    assert ProjectController(services).require_oxen_user_configured() is False
+

@@ -4,6 +4,9 @@ from PySide6.QtWidgets import QCheckBox, QDockWidget, QPushButton, QSlider, QWid
 from visverity.annotation.annotation_workflow_controller import AnnotationWorkflowController
 from visverity.services.app_services import AppServices
 from visverity.state.app_state import AppState
+from visverity.ui.main_window.view_controllers.annotation_tableview_controller import (
+    AnnotationTableViewController,
+)
 
 
 class AnnotationsDockController(QDockWidget):
@@ -16,6 +19,7 @@ class AnnotationsDockController(QDockWidget):
         self._services = services
         self._app_state: AppState | None = None
         self._annotation_workflow_controller: AnnotationWorkflowController | None = None
+        self._annotations_tableview_controller: AnnotationTableViewController | None = None
         self._signal_connections: list[tuple[SignalInstance, object]] = []
 
     def _disconnect_signal_connections(self) -> None:
@@ -26,14 +30,14 @@ class AnnotationsDockController(QDockWidget):
                 pass
         self._signal_connections.clear()
 
-    def _set_show_category_names(self, state: int) -> None:
+    def _set_show_class_names(self, state: int) -> None:
         if self._app_state is None:
             return
-        self._app_state.viewport.show_category_names = bool(state)
+        self._app_state.viewport.show_class_names = bool(state)
 
-    def _sync_show_category_names(self, value: bool) -> None:
-        if hasattr(self, "_show_category_names_checkbox"):
-            self._show_category_names_checkbox.setChecked(value)
+    def _sync_show_class_names(self, value: bool) -> None:
+        if hasattr(self, "_show_class_names_checkbox"):
+            self._show_class_names_checkbox.setChecked(value)
 
     def _set_show_anno_ids(self, state: int) -> None:
         if self._app_state is None:
@@ -53,6 +57,15 @@ class AnnotationsDockController(QDockWidget):
         if hasattr(self, "_marker_opacity_slider"):
             self._marker_opacity_slider.setValue(opacity)
 
+    def _sync_change_annotation_class_button_state(self, *_args: object) -> None:
+        if hasattr(self, "_change_annotation_class_button"):
+            tableview_controller = self._annotations_tableview_controller
+            has_selection = bool(
+                tableview_controller is not None
+                and tableview_controller.selected_annotation_keys()
+            )
+            self._change_annotation_class_button.setEnabled(has_selection)
+
     def _refresh_annotation_visibility(self) -> None:
         if self._services is not None:
             self._services.annotation_sync.refresh_annotation_visibility()
@@ -62,8 +75,8 @@ class AnnotationsDockController(QDockWidget):
         super().closeEvent(event)
 
     @property
-    def show_category_names_checkbox(self) -> QCheckBox:
-        return self._show_category_names_checkbox
+    def show_class_names_checkbox(self) -> QCheckBox:
+        return self._show_class_names_checkbox
 
     @property
     def show_anno_ids_checkbox(self) -> QCheckBox:
@@ -82,14 +95,14 @@ class AnnotationsDockController(QDockWidget):
         return self._hide_all_annotations_button
     
     @property
-    def change_annotation_category_button(self) -> QPushButton:
-        return self._change_annotation_category_button
+    def change_annotation_class_button(self) -> QPushButton:
+        return self._change_annotation_class_button
 
     def _set_and_ensure_ui_components(self) -> None:
-        show_category_names_checkbox = self.findChild(QCheckBox, "showCategoryNamesCheckBox")
-        if show_category_names_checkbox is None:
-            raise RuntimeError("Could not find 'showCategoryNamesCheckBox' in the UI.")
-        self._show_category_names_checkbox = show_category_names_checkbox
+        show_class_names_checkbox = self.findChild(QCheckBox, "showClassNamesCheckBox")
+        if show_class_names_checkbox is None:
+            raise RuntimeError("Could not find 'showClassNamesCheckBox' in the UI.")
+        self._show_class_names_checkbox = show_class_names_checkbox
         show_anno_ids_checkbox = self.findChild(QCheckBox, "showAnnoIdsCheckBox")
         if show_anno_ids_checkbox is None:
             raise RuntimeError("Could not find 'showAnnoIdsCheckBox' in the UI.")
@@ -107,33 +120,48 @@ class AnnotationsDockController(QDockWidget):
         if hide_all_annotations_button is None:
             raise RuntimeError("Could not find 'hideAllAnnotationsButton' in the UI.")
         self._hide_all_annotations_button = hide_all_annotations_button
-        change_annotation_category_button = self.findChild(QPushButton, "changeAnnotationCategoryButton")
-        if change_annotation_category_button is None:
-            raise RuntimeError("Could not find 'changeAnnotationCategoryButton' in the UI.")
-        self._change_annotation_category_button = change_annotation_category_button
+        change_annotation_class_button = self.findChild(QPushButton, "changeAnnotationClassButton")
+        if change_annotation_class_button is None:
+            raise RuntimeError("Could not find 'changeAnnotationClassButton' in the UI.")
+        self._change_annotation_class_button = change_annotation_class_button
 
-    def _wire(self, app_state: AppState, annotation_workflow_controller: AnnotationWorkflowController) -> None:
+    def _wire(
+        self,
+        app_state: AppState,
+        annotation_workflow_controller: AnnotationWorkflowController,
+        annotation_tableview_controller: AnnotationTableViewController,
+    ) -> None:
         if self._services is None:
             raise RuntimeError("Services have not been bound!")
 
         self._disconnect_signal_connections()
         self._app_state = app_state
         self._annotation_workflow_controller = annotation_workflow_controller
+        self._annotations_tableview_controller = annotation_tableview_controller
 
-        self.show_category_names_checkbox.stateChanged.connect(self._set_show_category_names)
-        self._signal_connections.append((self.show_category_names_checkbox.stateChanged, self._set_show_category_names))
+        self.show_class_names_checkbox.stateChanged.connect(self._set_show_class_names)
+        self._signal_connections.append((self.show_class_names_checkbox.stateChanged, self._set_show_class_names))
 
-        app_state.viewport.showCategoryNamesChanged.connect(self._sync_show_category_names)
-        self._signal_connections.append((app_state.viewport.showCategoryNamesChanged, self._sync_show_category_names))
+        app_state.viewport.showClassNamesChanged.connect(self._sync_show_class_names)
+        self._signal_connections.append((app_state.viewport.showClassNamesChanged, self._sync_show_class_names))
 
-        self.show_category_names_checkbox.stateChanged.connect(self._refresh_annotation_visibility)
-        self._signal_connections.append((self.show_category_names_checkbox.stateChanged, self._refresh_annotation_visibility))
+        self.show_class_names_checkbox.stateChanged.connect(self._refresh_annotation_visibility)
+        self._signal_connections.append((self.show_class_names_checkbox.stateChanged, self._refresh_annotation_visibility))
 
         self.show_anno_ids_checkbox.stateChanged.connect(self._set_show_anno_ids)
         self._signal_connections.append((self.show_anno_ids_checkbox.stateChanged, self._set_show_anno_ids))
 
         app_state.viewport.showAnnotationIdsChanged.connect(self._sync_show_anno_ids)
         self._signal_connections.append((app_state.viewport.showAnnotationIdsChanged, self._sync_show_anno_ids))
+
+        annotation_tableview_controller.selectedAnnotationsChanged.connect(self._sync_change_annotation_class_button_state)
+        self._signal_connections.append(
+            (
+                annotation_tableview_controller.selectedAnnotationsChanged,
+                self._sync_change_annotation_class_button_state,
+            )
+        )
+
 
         self.show_anno_ids_checkbox.stateChanged.connect(self._refresh_annotation_visibility)
         self._signal_connections.append((self.show_anno_ids_checkbox.stateChanged, self._refresh_annotation_visibility))
@@ -149,10 +177,19 @@ class AnnotationsDockController(QDockWidget):
 
         self.show_all_annotations_button.clicked.connect(self._services.show_all_annotations)
         self.hide_all_annotations_button.clicked.connect(self._services.hide_all_annotations)
-        self.change_annotation_category_button.clicked.connect(annotation_workflow_controller.change_selected_annotation_category)
+        self.change_annotation_class_button.clicked.connect(annotation_workflow_controller.change_selected_annotation_class)
+        self._sync_change_annotation_class_button_state(
+            app_state.selection.selected_annotation_keys
+        )
 
-    def bind_and_wire(self, services: AppServices, app_state: AppState, annotation_workflow_controller: AnnotationWorkflowController) -> None:
+    def bind_and_wire(
+        self,
+        services: AppServices,
+        app_state: AppState,
+        annotation_workflow_controller: AnnotationWorkflowController,
+        annotation_tableview_controller: AnnotationTableViewController,
+    ) -> None:
         self._services = services
         self._app_state = app_state
         self._set_and_ensure_ui_components()
-        self._wire(app_state, annotation_workflow_controller)
+        self._wire(app_state, annotation_workflow_controller, annotation_tableview_controller)

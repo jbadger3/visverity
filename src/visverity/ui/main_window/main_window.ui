@@ -13,83 +13,6 @@
   <property name="windowTitle">
    <string>Visverity</string>
   </property>
-  <property name="styleSheet">
-   <string notr="true">/* ==================================================================== */
-/* MODERN LIGHT SLATE THEME                                             */
-/* ==================================================================== */
-
-/* --- Global &amp; Main Window Layout --- */
-QMainWindow {
-    background-color: #f1f3f5; /* Light slate background */
-}
-
-/* --- Splitters / Separator Lines between Panels --- */
-QMainWindow::separator {
-    background-color: #cbd5e1; /* Subtle border line between sections */
-    width: 3px;                 /* Visible spacing thickness */
-    height: 3px;
-}
-
-QMainWindow::separator:hover {
-    background-color: #3b82f6; /* Accent blue glow when dragging panels */
-}
-
-/* --- Dock Widgets --- */
-QDockWidget {
-    color: #1e293b;            /* Deep charcoal text */
-    font-size: 14px;
-    font-weight: 500;
-}
-
-/* The structural wrapper inside the dock */
-QDockWidget &gt; QWidget {
-    background-color: #ffffff; /* Clean white interior workspace */
-    border: 1px solid #e2e8f0; /* Crisp outer edge border */
-    border-radius: 6px;        /* Smooth modern corners */
-}
-
-/* --- Standard Controls Inside Docks --- */
-/* Text inputs, dropdowns, buttons */
-QLineEdit, QComboBox, QSpinBox {
-    background-color: #f8fafc;
-    border: 1px solid #cbd5e1;
-    border-radius: 4px;
-    padding: 4px 8px;
-    color: #1e293b;
-}
-
-QLineEdit:focus, QComboBox:focus, QSpinBox:focus {
-    border: 1px solid #3b82f6; /* Modern blue focus ring */
-    background-color: #ffffff;
-}
-
-QPushButton {
-    background-color: #e2e8f0;
-    color: #334155;
-    border: 1px solid #cbd5e1;
-    border-radius: 4px;
-    padding: 5px 12px;
-    font-weight: 500;
-}
-
-QPushButton:hover {
-    background-color: #cbd5e1;
-}
-
-QPushButton:pressed {
-    background-color: #94a3b8;
-}
-
-*:focus {
-    border: 2px solid #FF5500;
-    background-color: #FFF8F5;
-}
-
-QAbstractItemView:focus {
-    border: 2px solid #FF5500;
-    background-color: transparent;
-}</string>
-  </property>
   <property name="dockOptions">
    <set>QMainWindow::DockOption::AllowTabbedDocks|QMainWindow::DockOption::AnimatedDocks</set>
   </property>
@@ -158,7 +81,7 @@ QAbstractItemView:focus {
      <string>&amp;View</string>
     </property>
     <addaction name="actionShowMedia"/>
-    <addaction name="actionShowCategories"/>
+    <addaction name="actionShowClasses"/>
     <addaction name="actionShowAnnotations"/>
     <addaction name="actionShowSAM"/>
    </widget>
@@ -166,6 +89,7 @@ QAbstractItemView:focus {
     <property name="title">
      <string>&amp;Oxen</string>
     </property>
+    <addaction name="actionOxenServer"/>
    </widget>
    <addaction name="menuFile"/>
    <addaction name="menuEdit"/>
@@ -196,7 +120,7 @@ QAbstractItemView:focus {
    <addaction name="actionModePan"/>
    <addaction name="actionModeSelect"/>
    <addaction name="actionModeBBox"/>
-   <addaction name="actionModePoint"/>
+   <addaction name="actionModeKeyPoint"/>
    <addaction name="actionModePolygon"/>
    <addaction name="actionModeBrush"/>
    <addaction name="actionModeEraser"/>
@@ -205,7 +129,6 @@ QAbstractItemView:focus {
   <widget class="AnnotationsDockController" name="annotationsDockController">
    <property name="font">
     <font>
-     <pointsize>-1</pointsize>
      <fontweight>Medium</fontweight>
     </font>
    </property>
@@ -242,9 +165,9 @@ QAbstractItemView:focus {
          </widget>
         </item>
         <item>
-         <widget class="QCheckBox" name="showCategoryNamesCheckBox">
+         <widget class="QCheckBox" name="showClassNamesCheckBox">
           <property name="text">
-           <string>Show category names</string>
+           <string>Show class names</string>
           </property>
           <property name="checked">
            <bool>true</bool>
@@ -295,9 +218,9 @@ QAbstractItemView:focus {
            </widget>
           </item>
           <item>
-           <widget class="QPushButton" name="changeAnnotationCategoryButton">
+           <widget class="QPushButton" name="changeAnnotationClassButton">
             <property name="text">
-             <string>Change category</string>
+             <string>Change class</string>
             </property>
            </widget>
           </item>
@@ -309,9 +232,9 @@ QAbstractItemView:focus {
     </layout>
    </widget>
   </widget>
-  <widget class="QDockWidget" name="categoriesDockWidget">
+    <widget class="ClassesDockController" name="classesDockWidget">
    <property name="windowTitle">
-    <string>Categories</string>
+    <string>Classes</string>
    </property>
    <property name="dockLocation">
     <enum>Qt::DockWidgetArea::LeftDockWidgetArea</enum>
@@ -322,7 +245,7 @@ QAbstractItemView:focus {
    <widget class="QWidget" name="dockWidgetContents_2">
     <layout class="QVBoxLayout" name="verticalLayout_7">
      <item>
-      <widget class="QGroupBox" name="categoriesGroupBox">
+      <widget class="QGroupBox" name="classesGroupBox">
        <property name="title">
         <string/>
        </property>
@@ -331,26 +254,26 @@ QAbstractItemView:focus {
        </property>
        <layout class="QVBoxLayout" name="verticalLayout_2">
         <item>
-         <widget class="CategoryTableViewController" name="categoriesTableViewController"/>
+         <widget class="ClassesTableViewController" name="classesTableViewController"/>
         </item>
         <item>
-         <layout class="QHBoxLayout" name="categoriesButtonsLayout">
+         <layout class="QHBoxLayout" name="classesButtonsLayout">
           <item>
-           <widget class="QPushButton" name="addCategoryButton">
+           <widget class="QPushButton" name="addClassButton">
             <property name="text">
              <string>+</string>
             </property>
            </widget>
           </item>
           <item>
-           <widget class="QPushButton" name="removeCategoryButton">
+           <widget class="QPushButton" name="removeClassButton">
             <property name="text">
              <string>-</string>
             </property>
            </widget>
           </item>
           <item>
-           <spacer name="categoriesButtonsSpacer">
+           <spacer name="classesButtonsSpacer">
             <property name="orientation">
              <enum>Qt::Orientation::Horizontal</enum>
             </property>
@@ -370,7 +293,7 @@ QAbstractItemView:focus {
     </layout>
    </widget>
   </widget>
-  <widget class="QDockWidget" name="mediaDockWidget">
+  <widget class="MediaDockController" name="mediaDockWidget">
    <property name="windowTitle">
     <string>Media</string>
    </property>
@@ -380,22 +303,23 @@ QAbstractItemView:focus {
    <widget class="QWidget" name="dockWidgetContents_3">
     <layout class="QVBoxLayout" name="verticalLayout_8">
      <item>
-      <widget class="QGroupBox" name="mediaGroupBox">
-       <property name="title">
-        <string/>
+      <widget class="QTabWidget" name="mediaTabWidget">
+       <property name="tabsClosable">
+        <bool>false</bool>
        </property>
-       <property name="alignment">
-        <set>Qt::AlignmentFlag::AlignCenter</set>
+       <property name="movable">
+        <bool>false</bool>
        </property>
-       <layout class="QVBoxLayout" name="verticalLayout_3">
-        <item>
-         <widget class="MediaListViewController" name="mediaListViewController">
-          <property name="alternatingRowColors">
-           <bool>true</bool>
-          </property>
-         </widget>
-        </item>
-       </layout>
+       <widget class="MediaViewWidgetController" name="mediaViewWidgetController">
+        <attribute name="title">
+         <string>Files</string>
+        </attribute>
+       </widget>
+       <widget class="OxenController" name="oxenController">
+        <attribute name="title">
+         <string>Oxen</string>
+        </attribute>
+       </widget>
       </widget>
      </item>
     </layout>
@@ -741,15 +665,15 @@ QAbstractItemView:focus {
     <string>Bounding Box (R)</string>
    </property>
   </action>
-  <action name="actionModePoint">
+  <action name="actionModeKeyPoint">
    <property name="checkable">
     <bool>true</bool>
    </property>
    <property name="text">
-    <string>Point</string>
+    <string>KeyPoint</string>
    </property>
    <property name="toolTip">
-    <string>Keypoint Skeleton (K) - K for Keypoint (CVAT and Label Studio standard).</string>
+    <string>Keypoint Skeleton (K)</string>
    </property>
   </action>
   <action name="actionModePolygon">
@@ -823,7 +747,7 @@ QAbstractItemView:focus {
     <string>annotations</string>
    </property>
   </action>
-  <action name="actionShowCategories">
+  <action name="actionShowClasses">
    <property name="checkable">
     <bool>true</bool>
    </property>
@@ -831,7 +755,7 @@ QAbstractItemView:focus {
     <bool>true</bool>
    </property>
    <property name="text">
-    <string>categories</string>
+    <string>classes</string>
    </property>
   </action>
   <action name="actionShowMedia">
@@ -866,6 +790,11 @@ QAbstractItemView:focus {
     <string>Image Quality Assessment</string>
    </property>
   </action>
+  <action name="actionOxenServer">
+   <property name="text">
+    <string>Server...</string>
+   </property>
+  </action>
  </widget>
  <customwidgets>
   <customwidget>
@@ -874,14 +803,15 @@ QAbstractItemView:focus {
    <header>visverity.ui.main_window.annotation_view.annotation_view</header>
   </customwidget>
   <customwidget>
-   <class>CategoryTableViewController</class>
-   <extends>QTableView</extends>
-   <header>visverity.ui.main_window.view_controllers.category_tableview_controller</header>
+    <class>ClassesDockController</class>
+    <extends>QDockWidget</extends>
+    <header>visverity.ui.main_window.classes_dock_controller</header>
+    <container>1</container>
   </customwidget>
   <customwidget>
-   <class>MediaListViewController</class>
-   <extends>QListView</extends>
-   <header>visverity.ui.main_window.view_controllers.media_listview_controller</header>
+   <class>ClassesTableViewController</class>
+   <extends>QTableView</extends>
+   <header>visverity.ui.main_window.view_controllers.classes_tableview_controller</header>
   </customwidget>
   <customwidget>
    <class>AnnotationTableViewController</class>
@@ -909,6 +839,22 @@ QAbstractItemView:focus {
    <extends>QDockWidget</extends>
    <header>visverity.ui.main_window.annotations_dock_controller</header>
    <container>1</container>
+  </customwidget>
+  <customwidget>
+   <class>MediaDockController</class>
+   <extends>QDockWidget</extends>
+   <header>visverity.ui.main_window.media_dock_controller</header>
+   <container>1</container>
+  </customwidget>
+  <customwidget>
+   <class>MediaViewWidgetController</class>
+   <extends>QWidget</extends>
+   <header>visverity.ui.main_window.view_controllers.media_view_widget_controller</header>
+  </customwidget>
+  <customwidget>
+   <class>OxenController</class>
+   <extends>QWidget</extends>
+   <header>visverity.oxen.oxen_controller</header>
   </customwidget>
  </customwidgets>
  <resources/>
@@ -946,9 +892,9 @@ QAbstractItemView:focus {
    </hints>
   </connection>
   <connection>
-   <sender>actionShowCategories</sender>
+   <sender>actionShowClasses</sender>
    <signal>toggled(bool)</signal>
-   <receiver>categoriesDockWidget</receiver>
+   <receiver>classesDockWidget</receiver>
    <slot>setVisible(bool)</slot>
    <hints>
     <hint type="sourcelabel">
@@ -962,9 +908,9 @@ QAbstractItemView:focus {
    </hints>
   </connection>
   <connection>
-   <sender>categoriesDockWidget</sender>
+   <sender>classesDockWidget</sender>
    <signal>visibilityChanged(bool)</signal>
-   <receiver>actionShowCategories</receiver>
+   <receiver>actionShowClasses</receiver>
    <slot>setChecked(bool)</slot>
    <hints>
     <hint type="sourcelabel">

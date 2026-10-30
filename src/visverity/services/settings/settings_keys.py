@@ -6,7 +6,7 @@ TOOL_SIZE_MIN = ToolbarController.TOOL_SIZE_MIN
 TOOL_SIZE_MAX = ToolbarController.TOOL_SIZE_MAX
 
 class SettingKeys:
-    show_category_names = "display/show_category_names"
+    show_class_names = "display/show_class_names"
     show_annotation_ids = "display/show_annotation_ids"
     marker_opacity = "display/marker_opacity"
     window_width = "window/width"
@@ -14,9 +14,12 @@ class SettingKeys:
     window_state = "window/state"
     window_state_schema = "window/state_schema"
     dock_media_visible = "window/docks/media_visible"
-    dock_categories_visible = "window/docks/categories_visible"
+    dock_classes_visible = "window/docks/classes_visible"
     dock_annotations_visible = "window/docks/annotations_visible"
     dock_sam_visible = "window/docks/sam_visible"
+    oxen_graph_expanded = "oxen/graph_expanded"
+    oxen_branches_expanded = "oxen/branches_expanded"
+    oxen_history_column_widths = "oxen/history_column_widths"
     brush_size = "tools/brush_size"
     eraser_size = "tools/eraser_size"
     sam_model = "tools/sam_model"

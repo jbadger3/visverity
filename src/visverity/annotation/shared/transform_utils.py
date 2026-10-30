@@ -17,7 +17,7 @@ from visverity.annotation.shared.annotation_modalities import (
 
 # Annotation transform code
 
-def annotation_category_id(payload: dict[str, Any]) -> int | None:
+def annotation_class_id(payload: dict[str, Any]) -> int | None:
     raw_value = payload.get("category_id")
     if isinstance(raw_value, bool):
         return None
@@ -194,7 +194,7 @@ def build_annotation_render_entry(
         "annotation": annotation,
         "annotation_key": annotation_key,
         "annotation_id": _annotation_id_value(annotation, index),
-        "category_id": annotation_category_id(annotation),
+        "category_id": annotation_class_id(annotation),
         "annotation_type": _annotation_type(annotation),
         "primary_modality": _annotation_display_modality(annotation),
         "bbox": annotation_bbox(annotation),

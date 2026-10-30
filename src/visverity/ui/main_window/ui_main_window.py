@@ -16,104 +16,30 @@ from PySide6.QtGui import (QAction, QBrush, QColor, QConicalGradient,
     QIcon, QImage, QKeySequence, QLinearGradient,
     QPainter, QPalette, QPixmap, QRadialGradient,
     QTransform)
-from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDockWidget,
-    QGroupBox, QHBoxLayout, QHeaderView, QLabel,
-    QLineEdit, QMainWindow, QMenu, QMenuBar,
-    QPushButton, QRadioButton, QSizePolicy, QSlider,
-    QSpacerItem, QStatusBar, QToolButton, QVBoxLayout,
+from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QGroupBox,
+    QHBoxLayout, QHeaderView, QLabel, QLineEdit,
+    QMainWindow, QMenu, QMenuBar, QPushButton,
+    QRadioButton, QSizePolicy, QSlider, QSpacerItem,
+    QStatusBar, QTabWidget, QToolButton, QVBoxLayout,
     QWidget)
 
+from visverity.oxen.oxen_controller import OxenController
 from visverity.ui.main_window.annotation_view.annotation_view import AnnotationView
 from visverity.ui.main_window.annotations_dock_controller import AnnotationsDockController
+from visverity.ui.main_window.classes_dock_controller import ClassesDockController
+from visverity.ui.main_window.media_dock_controller import MediaDockController
 from visverity.ui.main_window.sam_dock_controller import SamDockController
 from visverity.ui.main_window.sam_tableview_controller import SamTableViewController
 from visverity.ui.main_window.toolbar_controller import ToolbarController
 from visverity.ui.main_window.view_controllers.annotation_tableview_controller import AnnotationTableViewController
-from visverity.ui.main_window.view_controllers.category_tableview_controller import CategoryTableViewController
-from visverity.ui.main_window.view_controllers.media_listview_controller import MediaListViewController
+from visverity.ui.main_window.view_controllers.classes_tableview_controller import ClassesTableViewController
+from visverity.ui.main_window.view_controllers.media_view_widget_controller import MediaViewWidgetController
 
 class Ui_MainWindow(object):
     def setupUi(self, MainWindow):
         if not MainWindow.objectName():
             MainWindow.setObjectName(u"MainWindow")
         MainWindow.resize(1070, 813)
-        MainWindow.setStyleSheet(u"/* ==================================================================== */\n"
-"/* MODERN LIGHT SLATE THEME                                             */\n"
-"/* ==================================================================== */\n"
-"\n"
-"/* --- Global & Main Window Layout --- */\n"
-"QMainWindow {\n"
-"    background-color: #f1f3f5; /* Light slate background */\n"
-"}\n"
-"\n"
-"/* --- Splitters / Separator Lines between Panels --- */\n"
-"QMainWindow::separator {\n"
-"    background-color: #cbd5e1; /* Subtle border line between sections */\n"
-"    width: 3px;                 /* Visible spacing thickness */\n"
-"    height: 3px;\n"
-"}\n"
-"\n"
-"QMainWindow::separator:hover {\n"
-"    background-color: #3b82f6; /* Accent blue glow when dragging panels */\n"
-"}\n"
-"\n"
-"/* --- Dock Widgets --- */\n"
-"QDockWidget {\n"
-"    color: #1e293b;            /* Deep charcoal text */\n"
-"    font-size: 14px;\n"
-"    font-weight: 500;\n"
-"}\n"
-"\n"
-"/* The structural wrapper inside the dock */\n"
-"QDockWidget > QWidget {\n"
-"    "
-                        "background-color: #ffffff; /* Clean white interior workspace */\n"
-"    border: 1px solid #e2e8f0; /* Crisp outer edge border */\n"
-"    border-radius: 6px;        /* Smooth modern corners */\n"
-"}\n"
-"\n"
-"/* --- Standard Controls Inside Docks --- */\n"
-"/* Text inputs, dropdowns, buttons */\n"
-"QLineEdit, QComboBox, QSpinBox {\n"
-"    background-color: #f8fafc;\n"
-"    border: 1px solid #cbd5e1;\n"
-"    border-radius: 4px;\n"
-"    padding: 4px 8px;\n"
-"    color: #1e293b;\n"
-"}\n"
-"\n"
-"QLineEdit:focus, QComboBox:focus, QSpinBox:focus {\n"
-"    border: 1px solid #3b82f6; /* Modern blue focus ring */\n"
-"    background-color: #ffffff;\n"
-"}\n"
-"\n"
-"QPushButton {\n"
-"    background-color: #e2e8f0;\n"
-"    color: #334155;\n"
-"    border: 1px solid #cbd5e1;\n"
-"    border-radius: 4px;\n"
-"    padding: 5px 12px;\n"
-"    font-weight: 500;\n"
-"}\n"
-"\n"
-"QPushButton:hover {\n"
-"    background-color: #cbd5e1;\n"
-"}\n"
-"\n"
-"QPushButton:pressed {\n"
-"    background-color: #94a3b8;\n"
-"}\n"
-"\n"
-"*:focus {\n"
-"    bo"
-                        "rder: 2px solid #FF5500;\n"
-"    background-color: #FFF8F5;\n"
-"}\n"
-"\n"
-"QAbstractItemView:focus {\n"
-"    border: 2px solid #FF5500;\n"
-"    background-color: transparent;\n"
-"}")
         MainWindow.setDockOptions(QMainWindow.DockOption.AllowTabbedDocks|QMainWindow.DockOption.AnimatedDocks)
         self.actionQuit = QAction(MainWindow)
         self.actionQuit.setObjectName(u"actionQuit")
@@ -139,9 +65,9 @@ class Ui_MainWindow(object):
         self.actionModeBBox = QAction(MainWindow)
         self.actionModeBBox.setObjectName(u"actionModeBBox")
         self.actionModeBBox.setCheckable(True)
-        self.actionModePoint = QAction(MainWindow)
-        self.actionModePoint.setObjectName(u"actionModePoint")
-        self.actionModePoint.setCheckable(True)
+        self.actionModeKeyPoint = QAction(MainWindow)
+        self.actionModeKeyPoint.setObjectName(u"actionModeKeyPoint")
+        self.actionModeKeyPoint.setCheckable(True)
         self.actionModePolygon = QAction(MainWindow)
         self.actionModePolygon.setObjectName(u"actionModePolygon")
         self.actionModePolygon.setCheckable(True)
@@ -162,10 +88,10 @@ class Ui_MainWindow(object):
         self.actionShowAnnotations.setObjectName(u"actionShowAnnotations")
         self.actionShowAnnotations.setCheckable(True)
         self.actionShowAnnotations.setChecked(True)
-        self.actionShowCategories = QAction(MainWindow)
-        self.actionShowCategories.setObjectName(u"actionShowCategories")
-        self.actionShowCategories.setCheckable(True)
-        self.actionShowCategories.setChecked(True)
+        self.actionShowClasses = QAction(MainWindow)
+        self.actionShowClasses.setObjectName(u"actionShowClasses")
+        self.actionShowClasses.setCheckable(True)
+        self.actionShowClasses.setChecked(True)
         self.actionShowMedia = QAction(MainWindow)
         self.actionShowMedia.setObjectName(u"actionShowMedia")
         self.actionShowMedia.setCheckable(True)
@@ -178,6 +104,8 @@ class Ui_MainWindow(object):
         self.actionTIDE.setObjectName(u"actionTIDE")
         self.actionImage_Quality_Assessment = QAction(MainWindow)
         self.actionImage_Quality_Assessment.setObjectName(u"actionImage_Quality_Assessment")
+        self.actionOxenServer = QAction(MainWindow)
+        self.actionOxenServer.setObjectName(u"actionOxenServer")
         self.centralwidget = QWidget(MainWindow)
         self.centralwidget.setObjectName(u"centralwidget")
         self.verticalLayout = QVBoxLayout(self.centralwidget)
@@ -242,11 +170,11 @@ class Ui_MainWindow(object):
 
         self.verticalLayout_5.addWidget(self.annotationsTableViewController)
 
-        self.showCategoryNamesCheckBox = QCheckBox(self.annotationsGroupBox)
-        self.showCategoryNamesCheckBox.setObjectName(u"showCategoryNamesCheckBox")
-        self.showCategoryNamesCheckBox.setChecked(True)
+        self.showClassNamesCheckBox = QCheckBox(self.annotationsGroupBox)
+        self.showClassNamesCheckBox.setObjectName(u"showClassNamesCheckBox")
+        self.showClassNamesCheckBox.setChecked(True)
 
-        self.verticalLayout_5.addWidget(self.showCategoryNamesCheckBox)
+        self.verticalLayout_5.addWidget(self.showClassNamesCheckBox)
 
         self.showAnnoIdsCheckBox = QCheckBox(self.annotationsGroupBox)
         self.showAnnoIdsCheckBox.setObjectName(u"showAnnoIdsCheckBox")
@@ -278,10 +206,10 @@ class Ui_MainWindow(object):
 
         self.annotationButtonsLayout.addWidget(self.hideAllAnnotationsButton)
 
-        self.changeAnnotationCategoryButton = QPushButton(self.annotationsGroupBox)
-        self.changeAnnotationCategoryButton.setObjectName(u"changeAnnotationCategoryButton")
+        self.changeAnnotationClassButton = QPushButton(self.annotationsGroupBox)
+        self.changeAnnotationClassButton.setObjectName(u"changeAnnotationClassButton")
 
-        self.annotationButtonsLayout.addWidget(self.changeAnnotationCategoryButton)
+        self.annotationButtonsLayout.addWidget(self.changeAnnotationClassButton)
 
 
         self.verticalLayout_5.addLayout(self.annotationButtonsLayout)
@@ -291,66 +219,65 @@ class Ui_MainWindow(object):
 
         self.annotationsDockController.setWidget(self.dockWidgetContents)
         MainWindow.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, self.annotationsDockController)
-        self.categoriesDockWidget = QDockWidget(MainWindow)
-        self.categoriesDockWidget.setObjectName(u"categoriesDockWidget")
-        self.categoriesDockWidget.setDockLocation(Qt.DockWidgetArea.LeftDockWidgetArea)
+        self.classesDockWidget = ClassesDockController(MainWindow)
+        self.classesDockWidget.setObjectName(u"classesDockWidget")
+        self.classesDockWidget.setDockLocation(Qt.DockWidgetArea.LeftDockWidgetArea)
         self.dockWidgetContents_2 = QWidget()
         self.dockWidgetContents_2.setObjectName(u"dockWidgetContents_2")
         self.verticalLayout_7 = QVBoxLayout(self.dockWidgetContents_2)
         self.verticalLayout_7.setObjectName(u"verticalLayout_7")
-        self.categoriesGroupBox = QGroupBox(self.dockWidgetContents_2)
-        self.categoriesGroupBox.setObjectName(u"categoriesGroupBox")
-        self.categoriesGroupBox.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.verticalLayout_2 = QVBoxLayout(self.categoriesGroupBox)
+        self.classesGroupBox = QGroupBox(self.dockWidgetContents_2)
+        self.classesGroupBox.setObjectName(u"classesGroupBox")
+        self.classesGroupBox.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.verticalLayout_2 = QVBoxLayout(self.classesGroupBox)
         self.verticalLayout_2.setObjectName(u"verticalLayout_2")
-        self.categoriesTableViewController = CategoryTableViewController(self.categoriesGroupBox)
-        self.categoriesTableViewController.setObjectName(u"categoriesTableViewController")
+        self.classesTableViewController = ClassesTableViewController(self.classesGroupBox)
+        self.classesTableViewController.setObjectName(u"classesTableViewController")
 
-        self.verticalLayout_2.addWidget(self.categoriesTableViewController)
+        self.verticalLayout_2.addWidget(self.classesTableViewController)
 
-        self.categoriesButtonsLayout = QHBoxLayout()
-        self.categoriesButtonsLayout.setObjectName(u"categoriesButtonsLayout")
-        self.addCategoryButton = QPushButton(self.categoriesGroupBox)
-        self.addCategoryButton.setObjectName(u"addCategoryButton")
+        self.classesButtonsLayout = QHBoxLayout()
+        self.classesButtonsLayout.setObjectName(u"classesButtonsLayout")
+        self.addClassButton = QPushButton(self.classesGroupBox)
+        self.addClassButton.setObjectName(u"addClassButton")
 
-        self.categoriesButtonsLayout.addWidget(self.addCategoryButton)
+        self.classesButtonsLayout.addWidget(self.addClassButton)
 
-        self.removeCategoryButton = QPushButton(self.categoriesGroupBox)
-        self.removeCategoryButton.setObjectName(u"removeCategoryButton")
+        self.removeClassButton = QPushButton(self.classesGroupBox)
+        self.removeClassButton.setObjectName(u"removeClassButton")
 
-        self.categoriesButtonsLayout.addWidget(self.removeCategoryButton)
+        self.classesButtonsLayout.addWidget(self.removeClassButton)
 
-        self.categoriesButtonsSpacer = QSpacerItem(40, 20, QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
+        self.classesButtonsSpacer = QSpacerItem(40, 20, QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
 
-        self.categoriesButtonsLayout.addItem(self.categoriesButtonsSpacer)
-
-
-        self.verticalLayout_2.addLayout(self.categoriesButtonsLayout)
+        self.classesButtonsLayout.addItem(self.classesButtonsSpacer)
 
 
-        self.verticalLayout_7.addWidget(self.categoriesGroupBox)
+        self.verticalLayout_2.addLayout(self.classesButtonsLayout)
 
-        self.categoriesDockWidget.setWidget(self.dockWidgetContents_2)
-        MainWindow.addDockWidget(Qt.DockWidgetArea.LeftDockWidgetArea, self.categoriesDockWidget)
-        self.mediaDockWidget = QDockWidget(MainWindow)
+
+        self.verticalLayout_7.addWidget(self.classesGroupBox)
+
+        self.classesDockWidget.setWidget(self.dockWidgetContents_2)
+        MainWindow.addDockWidget(Qt.DockWidgetArea.LeftDockWidgetArea, self.classesDockWidget)
+        self.mediaDockWidget = MediaDockController(MainWindow)
         self.mediaDockWidget.setObjectName(u"mediaDockWidget")
         self.dockWidgetContents_3 = QWidget()
         self.dockWidgetContents_3.setObjectName(u"dockWidgetContents_3")
         self.verticalLayout_8 = QVBoxLayout(self.dockWidgetContents_3)
         self.verticalLayout_8.setObjectName(u"verticalLayout_8")
-        self.mediaGroupBox = QGroupBox(self.dockWidgetContents_3)
-        self.mediaGroupBox.setObjectName(u"mediaGroupBox")
-        self.mediaGroupBox.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.verticalLayout_3 = QVBoxLayout(self.mediaGroupBox)
-        self.verticalLayout_3.setObjectName(u"verticalLayout_3")
-        self.mediaListViewController = MediaListViewController(self.mediaGroupBox)
-        self.mediaListViewController.setObjectName(u"mediaListViewController")
-        self.mediaListViewController.setAlternatingRowColors(True)
+        self.mediaTabWidget = QTabWidget(self.dockWidgetContents_3)
+        self.mediaTabWidget.setObjectName(u"mediaTabWidget")
+        self.mediaTabWidget.setTabsClosable(False)
+        self.mediaTabWidget.setMovable(False)
+        self.mediaViewWidgetController = MediaViewWidgetController()
+        self.mediaViewWidgetController.setObjectName(u"mediaViewWidgetController")
+        self.mediaTabWidget.addTab(self.mediaViewWidgetController, "")
+        self.oxenController = OxenController()
+        self.oxenController.setObjectName(u"oxenController")
+        self.mediaTabWidget.addTab(self.oxenController, "")
 
-        self.verticalLayout_3.addWidget(self.mediaListViewController)
-
-
-        self.verticalLayout_8.addWidget(self.mediaGroupBox)
+        self.verticalLayout_8.addWidget(self.mediaTabWidget)
 
         self.mediaDockWidget.setWidget(self.dockWidgetContents_3)
         MainWindow.addDockWidget(Qt.DockWidgetArea.LeftDockWidgetArea, self.mediaDockWidget)
@@ -512,9 +439,10 @@ class Ui_MainWindow(object):
         self.menuTools.addAction(self.actionImage_Quality_Assessment)
         self.menuModel_performance.addAction(self.actionTIDE)
         self.menuView.addAction(self.actionShowMedia)
-        self.menuView.addAction(self.actionShowCategories)
+        self.menuView.addAction(self.actionShowClasses)
         self.menuView.addAction(self.actionShowAnnotations)
         self.menuView.addAction(self.actionShowSAM)
+        self.menuOxen.addAction(self.actionOxenServer)
         self.toolBarController.addAction(self.actionNew)
         self.toolBarController.addAction(self.actionOpen)
         self.toolBarController.addAction(self.actionUndo)
@@ -523,7 +451,7 @@ class Ui_MainWindow(object):
         self.toolBarController.addAction(self.actionModePan)
         self.toolBarController.addAction(self.actionModeSelect)
         self.toolBarController.addAction(self.actionModeBBox)
-        self.toolBarController.addAction(self.actionModePoint)
+        self.toolBarController.addAction(self.actionModeKeyPoint)
         self.toolBarController.addAction(self.actionModePolygon)
         self.toolBarController.addAction(self.actionModeBrush)
         self.toolBarController.addAction(self.actionModeEraser)
@@ -532,8 +460,8 @@ class Ui_MainWindow(object):
         self.retranslateUi(MainWindow)
         self.actionShowAnnotations.toggled.connect(self.annotationsDockController.setVisible)
         self.annotationsDockController.visibilityChanged.connect(self.actionShowAnnotations.setChecked)
-        self.actionShowCategories.toggled.connect(self.categoriesDockWidget.setVisible)
-        self.categoriesDockWidget.visibilityChanged.connect(self.actionShowCategories.setChecked)
+        self.actionShowClasses.toggled.connect(self.classesDockWidget.setVisible)
+        self.classesDockWidget.visibilityChanged.connect(self.actionShowClasses.setChecked)
         self.actionShowMedia.toggled.connect(self.mediaDockWidget.setVisible)
         self.mediaDockWidget.visibilityChanged.connect(self.actionShowMedia.setChecked)
         self.actionShowSAM.toggled.connect(self.samDockController.setVisible)
@@ -581,9 +509,9 @@ class Ui_MainWindow(object):
 #if QT_CONFIG(tooltip)
         self.actionModeBBox.setToolTip(QCoreApplication.translate("MainWindow", u"Bounding Box (R)", None))
 #endif // QT_CONFIG(tooltip)
-        self.actionModePoint.setText(QCoreApplication.translate("MainWindow", u"Point", None))
+        self.actionModeKeyPoint.setText(QCoreApplication.translate("MainWindow", u"KeyPoint", None))
 #if QT_CONFIG(tooltip)
-        self.actionModePoint.setToolTip(QCoreApplication.translate("MainWindow", u"Keypoint Skeleton (K) - K for Keypoint (CVAT and Label Studio standard).", None))
+        self.actionModeKeyPoint.setToolTip(QCoreApplication.translate("MainWindow", u"Keypoint Skeleton (K)", None))
 #endif // QT_CONFIG(tooltip)
         self.actionModePolygon.setText(QCoreApplication.translate("MainWindow", u"Polygon", None))
 #if QT_CONFIG(tooltip)
@@ -610,11 +538,12 @@ class Ui_MainWindow(object):
         self.actionClose_project.setShortcut(QCoreApplication.translate("MainWindow", u"Ctrl+C", None))
 #endif // QT_CONFIG(shortcut)
         self.actionShowAnnotations.setText(QCoreApplication.translate("MainWindow", u"annotations", None))
-        self.actionShowCategories.setText(QCoreApplication.translate("MainWindow", u"categories", None))
+        self.actionShowClasses.setText(QCoreApplication.translate("MainWindow", u"classes", None))
         self.actionShowMedia.setText(QCoreApplication.translate("MainWindow", u"media", None))
         self.actionShowSAM.setText(QCoreApplication.translate("MainWindow", u"SAM", None))
         self.actionTIDE.setText(QCoreApplication.translate("MainWindow", u"TIDE...", None))
         self.actionImage_Quality_Assessment.setText(QCoreApplication.translate("MainWindow", u"Image Quality Assessment", None))
+        self.actionOxenServer.setText(QCoreApplication.translate("MainWindow", u"Server...", None))
         self.menuFile.setTitle(QCoreApplication.translate("MainWindow", u"&File", None))
         self.menuEdit.setTitle(QCoreApplication.translate("MainWindow", u"&Edit", None))
         self.menuHelp.setTitle(QCoreApplication.translate("MainWindow", u"&Help", None))
@@ -625,18 +554,19 @@ class Ui_MainWindow(object):
         self.toolBarController.setWindowTitle(QCoreApplication.translate("MainWindow", u"toolBar", None))
         self.annotationsDockController.setWindowTitle(QCoreApplication.translate("MainWindow", u"Annotations", None))
         self.annotationsGroupBox.setTitle("")
-        self.showCategoryNamesCheckBox.setText(QCoreApplication.translate("MainWindow", u"Show category names", None))
+        self.showClassNamesCheckBox.setText(QCoreApplication.translate("MainWindow", u"Show class names", None))
         self.showAnnoIdsCheckBox.setText(QCoreApplication.translate("MainWindow", u"Show anno IDs", None))
         self.label.setText(QCoreApplication.translate("MainWindow", u"Marker Opacity", None))
         self.showAllAnnotationsButton.setText(QCoreApplication.translate("MainWindow", u"Show all", None))
         self.hideAllAnnotationsButton.setText(QCoreApplication.translate("MainWindow", u"Hide all", None))
-        self.changeAnnotationCategoryButton.setText(QCoreApplication.translate("MainWindow", u"Change category", None))
-        self.categoriesDockWidget.setWindowTitle(QCoreApplication.translate("MainWindow", u"Categories", None))
-        self.categoriesGroupBox.setTitle("")
-        self.addCategoryButton.setText(QCoreApplication.translate("MainWindow", u"+", None))
-        self.removeCategoryButton.setText(QCoreApplication.translate("MainWindow", u"-", None))
+        self.changeAnnotationClassButton.setText(QCoreApplication.translate("MainWindow", u"Change class", None))
+        self.classesDockWidget.setWindowTitle(QCoreApplication.translate("MainWindow", u"Classes", None))
+        self.classesGroupBox.setTitle("")
+        self.addClassButton.setText(QCoreApplication.translate("MainWindow", u"+", None))
+        self.removeClassButton.setText(QCoreApplication.translate("MainWindow", u"-", None))
         self.mediaDockWidget.setWindowTitle(QCoreApplication.translate("MainWindow", u"Media", None))
-        self.mediaGroupBox.setTitle("")
+        self.mediaTabWidget.setTabText(self.mediaTabWidget.indexOf(self.mediaViewWidgetController), QCoreApplication.translate("MainWindow", u"Files", None))
+        self.mediaTabWidget.setTabText(self.mediaTabWidget.indexOf(self.oxenController), QCoreApplication.translate("MainWindow", u"Oxen", None))
         self.samDockController.setWindowTitle(QCoreApplication.translate("MainWindow", u"SAM", None))
         self.samGroupBox.setTitle("")
         self.samModelLabel.setText(QCoreApplication.translate("MainWindow", u"Model:", None))

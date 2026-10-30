@@ -1,7 +1,23 @@
 <!DOCTYPE RCC>
 <RCC version="1.0">
     <qresource prefix="/icons">
-        <file alias="undo.svg">icons/undo.svg</file>
-        <file alias="redo.svg">icons/redo.svg</file>
+        <file alias="undo.svg">icons/arrow-bend-up-left-light.svg</file>
+        <file alias="redo.svg">icons/arrow-bend-up-right-light.svg</file>
+        <file alias="bounding-box.svg">icons/bounding-box-light.svg</file>
+        <file alias="select.svg">icons/cursor-light.svg</file>
+        <file alias="eraser.svg">icons/eraser-light.svg</file>
+        <file alias="new.svg">icons/file-text-light.svg</file>
+        <file alias="open.svg">icons/folder-open-light.svg</file>
+        <file alias="git-branch.svg">icons/git-branch-light.svg</file>
+        <file alias="git-merge.svg">icons/git-merge-light.svg</file>
+        <file alias="push-pin.svg">icons/push-pin-light.svg</file>
+        <file alias="trash.svg">icons/trash-light.svg</file>
+        <file alias="refresh.svg">icons/arrow-clockwise-light.svg</file>
+        <file alias="hand.svg">icons/hand-light.svg</file>
+        <file alias="files.svg">icons/files-light.svg</file>
+        <file alias="brush.svg">icons/paint-brush-light.svg</file>
+        <file alias="polygon.svg">icons/polygon-light.svg</file>
+        <file alias="sam.svg">icons/sam.svg</file>
+        <file alias="keypoint.svg">icons/line-segments-light.svg</file>
     </qresource>
 </RCC>

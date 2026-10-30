@@ -10,7 +10,7 @@ from PySide6.QtWidgets import QMainWindow
 from visverity.dataset.domain import DatasetAnnotationsSnapshot
 
 if TYPE_CHECKING:
-    from visverity.dataset.domain import DatasetMediaItem, DatasetSlice
+    from visverity.dataset.domain import DatasetMediaItem, DatasetQuery
     from visverity.dataset.workspace_dataset_protocols import (
         WorkspaceDatasetProvider,
         WorkspaceDatasetWriteResult,
@@ -70,7 +70,7 @@ class ExtensionAppStateAPI(Protocol):
         *,
         provider: WorkspaceDatasetProvider | None = None,
         writer: WorkspaceDatasetWriter | None = None,
-        active_slice: DatasetSlice | None = None,
+        active_query: DatasetQuery | None = None,
     ) -> AbstractContextManager[WorkspaceDatasetView]:
         """Temporarily override workspace dataset seam state for extension-owned workflows."""
         ...

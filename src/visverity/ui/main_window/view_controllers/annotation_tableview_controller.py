@@ -3,7 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Callable, Iterable
 
-from PySide6.QtCore import QItemSelectionModel, QModelIndex, Qt, Signal
+from PySide6.QtCore import QItemSelectionModel, QModelIndex, Qt, Signal, QItemSelection
 from PySide6.QtGui import QStandardItem, QStandardItemModel
 from PySide6.QtWidgets import QApplication, QAbstractItemView, QHeaderView, QTableView, QWidget
 
@@ -15,7 +15,7 @@ class AnnotationTableRow:
     annotation_key: str
     visible: bool
     row_id: str
-    category: str
+    class_name: str
     annotype: str
     score: str
 
@@ -29,7 +29,7 @@ class AnnotationTableModel(QStandardItemModel):
         super().__init__(parent)
         self._suppress_visibility_changes = False
         self.setColumnCount(5)
-        self.setHorizontalHeaderLabels(["Visibility", "ID", "Category", "Type", "Score"])
+        self.setHorizontalHeaderLabels(["Visibility", "ID", "Class", "Type", "Score"])
         self.itemChanged.connect(self._on_item_changed)
         self.rowsAboutToBeReplaced.connect(self._on_model_rows_about_to_be_replaced)
         self.rowsReplaced.connect(self._on_model_rows_replaced)
@@ -49,7 +49,7 @@ class AnnotationTableModel(QStandardItemModel):
     def set_rows(
         self,
         rows: list[tuple[str, bool, str, str, str, str]],
-        selected_annotation_keys: list[str] | None = None,
+        selected_annotation_keys: list[str]  = [],
     ) -> None:
         self.rowsAboutToBeReplaced.emit()
         model_rows = [
@@ -57,11 +57,11 @@ class AnnotationTableModel(QStandardItemModel):
                 annotation_key=annotation_key,
                 visible=visible,
                 row_id=row_id,
-                category=category,
+                class_name=class_name,
                 annotype=annotype,
                 score=score,
             )
-            for annotation_key, visible, row_id, category, annotype, score in rows
+            for annotation_key, visible, row_id, class_name, annotype, score in rows
         ]
         self.set_annotation_rows(model_rows)
         self.rowsReplaced.emit(selected_annotation_keys)
@@ -75,13 +75,13 @@ class AnnotationTableModel(QStandardItemModel):
 
         id_item = QStandardItem(row.row_id)
         id_item.setEditable(False)
-        category_item = QStandardItem(row.category)
-        category_item.setEditable(False)
+        class_item = QStandardItem(row.class_name)
+        class_item.setEditable(False)
         type_item = QStandardItem(row.annotype)
         type_item.setEditable(False)
         score_item = QStandardItem(row.score)
         score_item.setEditable(False)
-        self.appendRow([visible_item, id_item, category_item, type_item, score_item])
+        self.appendRow([visible_item, id_item, class_item, type_item, score_item])
 
     def annotation_key_for_source_index(self, source_index: QModelIndex) -> str | None:
         if not source_index.isValid():
@@ -114,7 +114,7 @@ class AnnotationTableModel(QStandardItemModel):
 
 
 class AnnotationTableViewController(QTableView):
-    selectedAnnotationChanged: Signal = Signal(object)
+    selectedAnnotationsChanged: Signal = Signal(object) 
     
     def __init__(
         self,
@@ -124,10 +124,6 @@ class AnnotationTableViewController(QTableView):
         self.annotation_table_model = AnnotationTableModel(self)
         self._proxy_model = _AnnotationSortProxyModel(self)
         self._suppress_selection_changes = False
-        self._pressed_selected_keys: list[str] = []
-        self._pressed_clicked_key: str | None = None
-        self._pressed_modifiers: Qt.KeyboardModifier = Qt.KeyboardModifier.NoModifier
-        self._last_emitted_selected_key: str | None = None
         self._sort_section = 1
         self._sort_order = Qt.SortOrder.AscendingOrder
         self._proxy_model.setSourceModel(self.annotation_table_model)
@@ -140,8 +136,6 @@ class AnnotationTableViewController(QTableView):
         self.verticalHeader().setVisible(False)
 
         self.selectionModel().selectionChanged.connect(self._on_selection_changed_internal)
-        self.pressed.connect(self._on_table_pressed)
-        self.clicked.connect(self._on_table_clicked)
 
         header = self.horizontalHeader()
         if header is not None:
@@ -161,9 +155,15 @@ class AnnotationTableViewController(QTableView):
     def set_annotations(
         self,
         rows: list[tuple[str, bool, str, str, str, str]],
-        selected_annotation_keys: list[str] | None = None,
+        selected_annotation_keys: list[str] = [],
     ) -> None:
-        self.annotation_table_model.set_rows(rows, selected_annotation_keys)
+        # Removing the old rows makes Qt emit selectionChanged, so suppress before the replace starts.
+        previous_suppression = self._suppress_selection_changes
+        self._suppress_selection_changes = True
+        try:
+            self.annotation_table_model.set_rows(rows, selected_annotation_keys)
+        finally:
+            self._suppress_selection_changes = previous_suppression
 
     def _clear_selection_model_state(self) -> None:
         selection_model = self.selectionModel()
@@ -182,7 +182,7 @@ class AnnotationTableViewController(QTableView):
         finally:
             self._suppress_selection_changes = previous_suppression
 
-    def _sync_view_after_rows_replaced(self, selected_annotation_keys: list[str] | None) -> None:
+    def _sync_view_after_rows_replaced(self, selected_annotation_keys: list[str]) -> None:
         previous_selection_suppression = self._suppress_selection_changes
         self._suppress_selection_changes = True
         self.sortByColumn(self._sort_section, self._sort_order)
@@ -229,25 +229,15 @@ class AnnotationTableViewController(QTableView):
 
         self.sortByColumn(self._sort_section, self._sort_order)
 
-    def _on_selection_changed_internal(self, *_: Any) -> None:
-        _debug_trace(
-            f"AnnotationTableViewController._on_selection_changed_internal suppress={self._suppress_selection_changes}"
-        )
+    def _on_selection_changed_internal(self, selected: QItemSelection, deselected: QItemSelection) -> None:
+        """Emit the full current selection; the selected/deselected args are deltas and are ignored."""
+
         if self._suppress_selection_changes:
             return
 
-        selected_key = self._selected_annotation_key()
-        if selected_key == self._last_emitted_selected_key:
-            return
-        self._last_emitted_selected_key = selected_key
-        _debug_trace(
-            f"AnnotationTableViewController._on_selection_changed_internal selected_key={selected_key!s}"
-        )
-        self.selectedAnnotationChanged.emit(selected_key)
+        selected_annotation_keys = self.selected_annotation_keys()
+        self.selectedAnnotationsChanged.emit(selected_annotation_keys)
 
-    def _selected_annotation_key(self) -> str | None:
-        keys = self.selected_annotation_keys()
-        return keys[0] if keys else None
 
     def selected_annotation_keys(self) -> list[str]:
         selection_model = self.selectionModel()
@@ -291,31 +281,6 @@ class AnnotationTableViewController(QTableView):
 
         return toggled_any
 
-    def _on_table_pressed(self, index: QModelIndex) -> None:
-        self._pressed_selected_keys = self.selected_annotation_keys()
-        self._pressed_modifiers = QApplication.keyboardModifiers()
-        self._pressed_clicked_key = None
-        _debug_trace(
-            f"AnnotationTableViewController._on_table_pressed selected_keys={self._pressed_selected_keys!r} modifiers={self._pressed_modifiers!s}"
-        )
-        if not index.isValid():
-            return
-        source_index = self._proxy_model.mapToSource(index)
-        if not source_index.isValid():
-            return
-        key_value = self.annotation_table_model.annotation_key_for_source_index(source_index)
-        if isinstance(key_value, str):
-            self._pressed_clicked_key = key_value
-        _debug_trace(
-            f"AnnotationTableViewController._on_table_pressed clicked_key={self._pressed_clicked_key!s}"
-        )
-
-    def _on_table_clicked(self, _index: QModelIndex) -> None:
-        clicked_key = self._pressed_clicked_key
-        _debug_trace(f"AnnotationTableViewController._on_table_clicked clicked_key={clicked_key!s}")
-        if not isinstance(clicked_key, str):
-            return
-        self.apply_click_selection(clicked_key, self._pressed_modifiers)
 
     def _proxy_index_for_annotation_key(self, annotation_key: str) -> QModelIndex:
         source_row = self.annotation_table_model.source_row_for_annotation_key(annotation_key)
@@ -326,8 +291,6 @@ class AnnotationTableViewController(QTableView):
                 return proxy_index
         return QModelIndex()
 
-    def clear_selection(self) -> None:
-        self._clear_selection_model_state()
 
     def apply_click_selection(self, annotation_key: str | None, modifiers: Qt.KeyboardModifier) -> None:
         _debug_trace(
@@ -349,49 +312,25 @@ class AnnotationTableViewController(QTableView):
             return
 
         selected_keys = self.selected_annotation_keys()
-        is_table_click_context = self._pressed_clicked_key == annotation_key
-        selected_keys_before_click = (
-            self._pressed_selected_keys
-            if is_table_click_context
-            else selected_keys
-        )
         has_ctrl = bool(modifiers & Qt.KeyboardModifier.ControlModifier)
         has_shift = bool(modifiers & Qt.KeyboardModifier.ShiftModifier)
         _debug_trace(
-            f"AnnotationTableViewController.apply_click_selection selected_keys_before={selected_keys_before_click!r} has_ctrl={has_ctrl} has_shift={has_shift}"
+            f"AnnotationTableViewController.apply_click_selection selected_keys_before={selected_keys!r} has_ctrl={has_ctrl} has_shift={has_shift}"
         )
 
-        if not has_ctrl and not has_shift:
-            if len(selected_keys_before_click) == 1 and selected_keys_before_click[0] == annotation_key:
-                _debug_trace("AnnotationTableViewController.apply_click_selection toggling off single-selected row")
-                self._clear_selection_model_state()
-                return
-            _debug_trace("AnnotationTableViewController.apply_click_selection replacing selection")
-            self._clear_selection_model_state()
-            selection_model.select(
-                proxy_index,
-                QItemSelectionModel.SelectionFlag.Select | QItemSelectionModel.SelectionFlag.Rows,
-            )
-            self.scrollTo(
-                proxy_index,
-                QAbstractItemView.ScrollHint.PositionAtTop,
-            )
-            return
+        rows = QItemSelectionModel.SelectionFlag.Rows
 
         if has_ctrl and annotation_key in selected_keys:
-            _debug_trace("AnnotationTableViewController.apply_click_selection ctrl-deselect")
-            selection_model.select(
-                proxy_index,
-                QItemSelectionModel.SelectionFlag.Deselect | QItemSelectionModel.SelectionFlag.Rows,
-            )
+            selection_model.select(proxy_index, QItemSelectionModel.SelectionFlag.Deselect | rows)
             return
 
-        _debug_trace("AnnotationTableViewController.apply_click_selection additive select")
-        selection_model.select(
-            proxy_index,
-            QItemSelectionModel.SelectionFlag.Select | QItemSelectionModel.SelectionFlag.Rows,
-        )
-        self.scrollTo(
-            proxy_index,
-            QAbstractItemView.ScrollHint.PositionAtTop,
-        )
+        if has_ctrl or has_shift:
+            selection_model.select(proxy_index, QItemSelectionModel.SelectionFlag.Select | rows)
+        elif selected_keys == [annotation_key]:
+            self._clear_selection_model_state()
+            return
+        else:
+            # ClearAndSelect emits one change, avoiding an intermediate empty selection.
+            selection_model.select(proxy_index, QItemSelectionModel.SelectionFlag.ClearAndSelect | rows)
+
+        self.scrollTo(proxy_index, QAbstractItemView.ScrollHint.PositionAtTop)

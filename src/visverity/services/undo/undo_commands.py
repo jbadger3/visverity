@@ -11,7 +11,7 @@ from PySide6.QtGui import QUndoCommand
 if TYPE_CHECKING:
     from visverity.state.app_state import AppState
     from visverity.projects.project import Project
-    from visverity.projects.project_index import AnnotationStateRecord, AssetRecord
+    from visverity.projects.project_index import MediaRecord
 
 
 class VisverityCommand(QUndoCommand):
@@ -251,11 +251,11 @@ class UpdateAnnotationPolygonCommand(AnnotationCommand):
         )
 
 
-class CategoryCommand(VisverityCommand):
-    """Base class for category-related undo commands."""
+class ClassCommand(VisverityCommand):
+    """Base class for class-related undo commands."""
 
-    def __init__(self, description: str = "Modify Category"):
-        """Initialize category command.
+    def __init__(self, description: str = "Modify Class"):
+        """Initialize class command.
         
         Args:
             description: Human-readable description.
@@ -263,87 +263,87 @@ class CategoryCommand(VisverityCommand):
         super().__init__(description)
 
     def redo(self) -> None:
-        """Execute the category change."""
+        """Execute the class change."""
         raise NotImplementedError("Subclasses must implement redo()")
 
     def undo(self) -> None:
-        """Undo the category change."""
+        """Undo the class change."""
         raise NotImplementedError("Subclasses must implement undo()")
 
 
-class AddCategoryCommand(CategoryCommand):
-    """Command for adding a new category."""
+class AddClassCommand(ClassCommand):
+    """Command for adding a new class."""
 
     def __init__(
         self,
         app_state: AppState,
-        category: dict[str, Any],
+        class_def: dict[str, Any],
         on_apply: Callable[[list[dict[str, Any]]], None],
     ):
-        """Initialize add category command.
+        """Initialize add class command.
         
         Args:
             app_state: The application state.
-            category: The category dict to add.
-            on_apply: Callback to apply category changes (typically _set_categories_in_state).
+            class_def: The class dict to add.
+            on_apply: Callback to apply class changes (typically _set_classes_in_state).
         """
-        super().__init__(f"Add Category '{category.get('name', 'New Category')}'")
-        self.category = category
+        super().__init__(f"Add Class '{class_def.get('name', 'New Class')}'")
+        self.class_def = class_def
         self.on_apply = on_apply
         # Store the state before this command
-        self.old_categories = [dict(c) for c in (app_state.project.categories or [])]
+        self.old_classes = [dict(c) for c in (app_state.project.classes or [])]
 
     def redo(self) -> None:
-        """Add the category."""
-        new_categories = [dict(c) for c in self.old_categories]
-        new_categories.append(dict(self.category))
-        self.on_apply(new_categories)
+        """Add the class."""
+        new_classes = [dict(c) for c in self.old_classes]
+        new_classes.append(dict(self.class_def))
+        self.on_apply(new_classes)
 
     def undo(self) -> None:
-        """Remove the category."""
-        self.on_apply(self.old_categories)
+        """Remove the class."""
+        self.on_apply(self.old_classes)
 
 
-class RemoveCategoryCommand(CategoryCommand):
-    """Command for removing a category."""
+class RemoveClassCommand(ClassCommand):
+    """Command for removing a class."""
 
     def __init__(
         self,
         app_state: AppState,
-        category_id: int,
+        class_id: int,
         on_apply: Callable[[list[dict[str, Any]]], None],
     ):
-        """Initialize remove category command.
+        """Initialize remove class command.
         
         Args:
             app_state: The application state.
-            category_id: The ID of the category to remove.
-            on_apply: Callback to apply category changes (typically _set_categories_in_state).
+            class_id: The ID of the class to remove.
+            on_apply: Callback to apply class changes (typically _set_classes_in_state).
         """
-        # Find category name for better description
-        category_name = "Unknown"
-        for cat in (app_state.project.categories or []):
-            if isinstance(cat, dict) and cat.get("id") == category_id:
-                category_name = cat.get("name", "Unknown")
+        # Find class name for better description
+        class_name = "Unknown"
+        for cls_def in (app_state.project.classes or []):
+            if isinstance(cls_def, dict) and cls_def.get("id") == class_id:
+                class_name = cls_def.get("name", "Unknown")
                 break
         
-        super().__init__(f"Remove Category '{category_name}'")
-        self.category_id = category_id
+        super().__init__(f"Remove Class '{class_name}'")
+        self.class_id = class_id
         self.on_apply = on_apply
         # Store the state before this command
-        self.old_categories = [dict(c) for c in (app_state.project.categories or [])]
+        self.old_classes = [dict(c) for c in (app_state.project.classes or [])]
 
     def redo(self) -> None:
-        """Remove the category."""
-        new_categories = [
-            dict(c) for c in self.old_categories
-            if c.get("id") != self.category_id
+        """Remove the class."""
+        new_classes = [
+            dict(c) for c in self.old_classes
+            if c.get("id") != self.class_id
         ]
-        self.on_apply(new_categories)
+        self.on_apply(new_classes)
 
     def undo(self) -> None:
-        """Restore the category."""
-        self.on_apply(self.old_categories)
+        """Restore the class."""
+        self.on_apply(self.old_classes)
 
 
 class ReplaceImageAnnotationsCommand(AnnotationCommand):
@@ -353,10 +353,10 @@ class ReplaceImageAnnotationsCommand(AnnotationCommand):
         self,
         old_annotations: list[dict[str, Any]],
         new_annotations: list[dict[str, Any]],
-        old_selected_key: str | None,
-        new_selected_key: str | None,
+        old_selected_keys: list[str],
+        new_selected_keys: list[str],
         on_apply: Callable[
-            [list[dict[str, Any]], str | None],
+            [list[dict[str, Any]], list[str]],
             bool,
         ],
         description: str = "Update Annotations",
@@ -364,20 +364,20 @@ class ReplaceImageAnnotationsCommand(AnnotationCommand):
         super().__init__(description)
         self.old_annotations = copy.deepcopy(old_annotations)
         self.new_annotations = copy.deepcopy(new_annotations)
-        self.old_selected_key = old_selected_key
-        self.new_selected_key = new_selected_key
+        self.old_selected_keys = list(old_selected_keys)
+        self.new_selected_keys = list(new_selected_keys)
         self.on_apply = on_apply
 
     def redo(self) -> None:
         self.on_apply(
             copy.deepcopy(self.new_annotations),
-            self.new_selected_key,
+            list(self.new_selected_keys),
         )
 
     def undo(self) -> None:
         self.on_apply(
             copy.deepcopy(self.old_annotations),
-            self.old_selected_key,
+            list(self.old_selected_keys),
         )
 
 
@@ -387,10 +387,10 @@ class DeleteImageAnnotationsCommand(AnnotationCommand):
     def __init__(
         self,
         removed_entries: list[tuple[int, dict[str, Any]]],
-        old_selected_key: str | None,
-        new_selected_key: str | None,
+        old_selected_keys: list[str],
+        new_selected_keys: list[str],
         on_apply: Callable[
-            [list[tuple[int, dict[str, Any]]], str | None, bool],
+            [list[tuple[int, dict[str, Any]]], list[str], bool],
             bool,
         ],
         description: str = "Delete Annotation",
@@ -400,27 +400,27 @@ class DeleteImageAnnotationsCommand(AnnotationCommand):
             (int(index), copy.deepcopy(annotation))
             for index, annotation in sorted(removed_entries, key=lambda item: item[0])
         ]
-        self.old_selected_key = old_selected_key
-        self.new_selected_key = new_selected_key
+        self.old_selected_keys = list(old_selected_keys)
+        self.new_selected_keys = list(new_selected_keys)
         self.on_apply = on_apply
 
     def redo(self) -> None:
         self.on_apply(
             copy.deepcopy(self.removed_entries),
-            self.new_selected_key,
+            list(self.new_selected_keys),
             False,
         )
 
     def undo(self) -> None:
         self.on_apply(
             copy.deepcopy(self.removed_entries),
-            self.old_selected_key,
+            list(self.old_selected_keys),
             True,
         )
 
 
 class DeleteProjectImageCommand(VisverityCommand):
-    """Undoable delete for project image assets and associated annotation files."""
+    """Undoable delete for project image media and associated annotation files."""
 
     def __init__(
         self,
@@ -435,8 +435,8 @@ class DeleteProjectImageCommand(VisverityCommand):
         self._on_after_apply = on_after_apply
         self._image_path = self._normalize_path(target_path)
 
-        self._asset_snapshot: AssetRecord | None = None
-        self._annotation_state_snapshot: AnnotationStateRecord | None = None
+        self._media_snapshot: MediaRecord | None = None
+        self._annotation_state_snapshot: MediaRecord | None = None
         self._annotation_file_snapshots: dict[Path, str] = {}
         self._capture_snapshot()
 
@@ -447,38 +447,29 @@ class DeleteProjectImageCommand(VisverityCommand):
         except OSError:
             return path
 
-    def _annotation_paths(self) -> tuple[Path, Path]:
-        primary = self._project.annotations_dir / f"{self._image_path.name}.json"
-        legacy = self._project.annotation_path(self._image_path.name)
-        return (primary, legacy)
-
     def _capture_snapshot(self) -> None:
         project_root = self._project.path.resolve()
-        rel_path: str | None
-        try:
-            rel_path = self._image_path.relative_to(project_root).as_posix()
-        except ValueError:
-            rel_path = None
-
         index = self._project.get_index()
         try:
-            asset = index.find_asset_by_rel_path(rel_path) if rel_path else None
-            if asset is None:
-                asset = index.find_asset_by_source_path(str(self._image_path))
-            self._asset_snapshot = asset
-            if asset is not None:
-                self._annotation_state_snapshot = index.get_annotation_state(asset.id)
+            try:
+                rel_path = self._image_path.relative_to(project_root).as_posix()
+                media = index.find_media_by_rel_path(rel_path)
+            except ValueError:
+                media = None
+            self._media_snapshot = media
+            if media is not None:
+                self._annotation_state_snapshot = index.get_annotation_state(media.id)
         finally:
             index.close()
 
-        for annotation_path in self._annotation_paths():
-            if annotation_path.exists() and annotation_path.is_file():
-                try:
-                    self._annotation_file_snapshots[annotation_path] = annotation_path.read_text(
-                        encoding="utf-8"
-                    )
-                except OSError:
-                    continue
+        annotation_path = self._project.annotation_path_for_image(self._image_path)
+        if annotation_path.exists() and annotation_path.is_file():
+            try:
+                self._annotation_file_snapshots[annotation_path] = annotation_path.read_text(
+                    encoding="utf-8"
+                )
+            except OSError:
+                pass
 
     def _after_apply(self, phase: Literal["redo", "undo"]) -> None:
         if self._on_after_apply is not None:
@@ -489,17 +480,17 @@ class DeleteProjectImageCommand(VisverityCommand):
         self._after_apply("redo")
 
     def undo(self) -> None:
-        asset = self._asset_snapshot
-        if asset is not None:
+        media = self._media_snapshot
+        if media is not None:
             index = self._project.get_index()
             try:
-                restored_asset_id = index.restore_asset(asset)
+                restored_media_id = index.restore_media(media)
                 annotation_state = self._annotation_state_snapshot
                 if annotation_state is not None:
                     index.set_annotation_state(
-                        restored_asset_id,
-                        status=annotation_state.status,
-                        has_annotations=annotation_state.has_annotations,
+                        restored_media_id,
+                        status=annotation_state.annotation_status,
+                        has_annotations=annotation_state.object_count > 0,
                         object_count=annotation_state.object_count,
                     )
             finally:

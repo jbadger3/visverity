@@ -16,6 +16,45 @@ from PySide6.QtWidgets import (
 )
 
 
+class OxenUserConfigInputDialog(QDialog):
+    """Collect the Oxen name and email; the user ID comes from the system login."""
+
+    def __init__(self, *, name: str = "", email: str = "", parent=None) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("Configure Oxen User")
+        self.setMinimumWidth(480)
+        layout = QFormLayout(self)
+
+        self._name_edit = QLineEdit(name)
+        self._email_edit = QLineEdit(email)
+        layout.addRow("Name:", self._name_edit)
+        layout.addRow("Email:", self._email_edit)
+
+        buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
+        )
+        buttons.accepted.connect(self._validate_and_accept)
+        buttons.rejected.connect(self.reject)
+        layout.addRow(buttons)
+
+    def _validate_and_accept(self) -> None:
+        if not all((self.name, self.email)):
+            QMessageBox.warning(self, "Configure Oxen User", "Name and email are required.")
+            return
+        self.accept()
+
+    @property
+    def name(self) -> str:
+        return self._name_edit.text().strip()
+
+    @property
+    def email(self) -> str:
+        return self._email_edit.text().strip()
+
+    def get_data(self) -> tuple[str, str]:
+        return self.name, self.email
+
+
 class NewProjectDialog(QDialog):
     """Single dialog for naming and locating a new project."""
 

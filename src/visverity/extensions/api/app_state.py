@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable
 
-from visverity.dataset.domain import DatasetAnnotationsSnapshot, DatasetMediaItem, DatasetSlice
+from visverity.dataset.domain import DatasetAnnotationsSnapshot, DatasetMediaItem, DatasetQuery
 from visverity.dataset.workspace_dataset_protocols import (
     WorkspaceDatasetProvider,
     WorkspaceDatasetWriteResult,
@@ -45,12 +45,12 @@ class AppStateExtensionFacade(ExtensionAppStateAPI):
         *,
         provider: WorkspaceDatasetProvider | None = None,
         writer: WorkspaceDatasetWriter | None = None,
-        active_slice: DatasetSlice | None = None,
+        active_query: DatasetQuery | None = None,
     ) -> AbstractContextManager[WorkspaceDatasetView]:
         return self._app_state.workspace_dataset_view.override(
             provider=provider,
             writer=writer,
-            active_slice=active_slice,
+            active_query=active_query,
         )
 
     def get_current_annotations_snapshot(self) -> DatasetAnnotationsSnapshot | None:

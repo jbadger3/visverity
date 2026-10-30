@@ -4,11 +4,11 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
 
-from visverity.annotation.annotation_io_controller import ImageLoadResult
+from visverity.annotation.image_loader import ImageLoadResult
 from visverity.dataset.domain import (
     DatasetAnnotationsSnapshot,
     DatasetMediaItem,
-    DatasetSlice,
+    DatasetQuery,
 )
 
 
@@ -20,13 +20,13 @@ class WorkspaceDatasetProvider(Protocol):
         *,
         limit: int,
         offset: int,
-        active_slice: DatasetSlice,
+        query: DatasetQuery,
     ) -> list[DatasetMediaItem]:
-        """Return a deterministic page of media rows for the active slice."""
+        """Return a deterministic page of media rows matching the query."""
         ...
 
-    def count_media(self, *, active_slice: DatasetSlice) -> int:
-        """Return the number of media rows visible in the active slice."""
+    def count_media(self, *, query: DatasetQuery) -> int:
+        """Return the number of media rows matching the query."""
         ...
 
     def resolve_media(

@@ -3,16 +3,18 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from visverity.annotation.annotation_io_controller import ImageLoadResult
-from visverity.dataset.domain import DatasetAnnotationsSnapshot, DatasetMediaItem, DatasetSlice
+import pytest
+
+from visverity.annotation.image_loader import ImageLoadResult
+from visverity.dataset.domain import DatasetAnnotationsSnapshot, DatasetMediaItem, DatasetQuery
 from visverity.dataset.workspace_dataset_protocols import WorkspaceDatasetWriteResult
 from visverity.dataset.workspace_dataset_view import WorkspaceDatasetView
 
 
 class _RecordingProvider:
     def __init__(self) -> None:
-        self.page_calls: list[tuple[int, int, DatasetSlice]] = []
-        self.count_calls: list[DatasetSlice] = []
+        self.page_calls: list[tuple[int, int, DatasetQuery]] = []
+        self.count_calls: list[DatasetQuery] = []
         self.snapshot_calls: list[int] = []
         self.media_load_calls: list[tuple[int | None, Path | str | None]] = []
 
@@ -21,9 +23,9 @@ class _RecordingProvider:
         *,
         limit: int,
         offset: int,
-        active_slice: DatasetSlice,
+        query: DatasetQuery,
     ) -> list[DatasetMediaItem]:
-        self.page_calls.append((limit, offset, active_slice))
+        self.page_calls.append((limit, offset, query))
         return [
             DatasetMediaItem(
                 media_id=11,
@@ -31,8 +33,8 @@ class _RecordingProvider:
             )
         ]
 
-    def count_media(self, *, active_slice: DatasetSlice) -> int:
-        self.count_calls.append(active_slice)
+    def count_media(self, *, query: DatasetQuery) -> int:
+        self.count_calls.append(query)
         return 1
 
     def resolve_media(
@@ -118,27 +120,63 @@ class _RecordingWriter:
         return WorkspaceDatasetWriteResult(ok=True)
 
 
-def test_workspace_dataset_view_defaults_to_mirror_all_slice() -> None:
+def test_workspace_dataset_view_defaults_to_unfiltered_query() -> None:
     provider = _RecordingProvider()
 
     view = WorkspaceDatasetView(provider=provider)
 
-    assert view.active_slice == DatasetSlice.mirror_all()
+    assert view.active_query == DatasetQuery()
 
 
-def test_workspace_dataset_view_slice_transition_refreshes_page_and_emits_signal() -> None:
+def test_suspended_workspace_does_not_read_or_write_project_data() -> None:
+    provider = _RecordingProvider()
+    writer = _RecordingWriter()
+    view = WorkspaceDatasetView(provider=provider, writer=writer)
+    view.set_suspended(True)
+
+    assert view.get_media_page(limit=10) == []
+    assert view.count_media() == 0
+    assert view.resolve_media(media_id=11) is None
+    assert view.select_media(11) is None
+    assert not view.replace_annotations(media_id=11, annotations=[], reason="test").ok
+    assert not view.update_annotation(media_id=11, annotation_key="1", patch={}).ok
+    assert not view.delete_annotations(media_id=11, annotation_keys=["1"], reason="test").ok
+    with pytest.raises(RuntimeError, match="unavailable"):
+        view.load_media(media_id=11)
+    with pytest.raises(RuntimeError, match="unavailable"):
+        view.get_annotations_snapshot(media_id=11)
+    assert provider.page_calls == provider.count_calls == provider.snapshot_calls == provider.media_load_calls == []
+    assert writer.replace_calls == writer.update_calls == writer.delete_calls == []
+
+    view.set_suspended(False)
+    assert view.count_media() == 1
+
+
+def test_workspace_dataset_view_query_transition_refreshes_page_and_emits_signal() -> None:
     provider = _RecordingProvider()
     view = WorkspaceDatasetView(provider=provider, default_page_limit=25)
-    seen_slices: list[DatasetSlice] = []
+    seen_queries: list[DatasetQuery] = []
 
-    view.activeSliceChanged.connect(seen_slices.append)
+    view.activeQueryChanged.connect(seen_queries.append)
 
-    next_slice = DatasetSlice.id_subset([5, 4, 5])
-    view.set_active_slice(next_slice)
+    next_query = DatasetQuery.from_ids([5, 4, 5])
+    view.set_active_query(next_query)
 
-    assert view.active_slice == next_slice
-    assert seen_slices == [next_slice]
-    assert provider.page_calls == [(25, 0, next_slice)]
+    assert view.active_query == next_query
+    assert seen_queries == [next_query]
+    assert provider.page_calls == [(25, 0, next_query)]
+
+
+def test_workspace_dataset_view_update_active_query_patches_single_field() -> None:
+    provider = _RecordingProvider()
+    view = WorkspaceDatasetView(provider=provider)
+    view.set_active_query(DatasetQuery(tags=("a",)))
+
+    view.update_active_query(search_text="cat")
+    view.update_active_query(search_text="cat")
+
+    assert view.active_query == DatasetQuery(tags=("a",), search_text="cat")
+    assert len(provider.page_calls) == 2
 
 
 def test_workspace_dataset_view_tracks_selected_media_identity() -> None:
@@ -195,10 +233,10 @@ def test_workspace_dataset_view_emits_changed_events_for_slice_and_selection() -
 
     view.changed.connect(changed_keys.append)
 
-    view.set_active_slice(DatasetSlice.predicate("review-queue"))
+    view.set_active_query(DatasetQuery(tags=("review-queue",)))
     view.select_media(3)
 
-    assert "active_slice" in changed_keys
+    assert "active_query" in changed_keys
     assert "media_page" in changed_keys
     assert "selected_media_id" in changed_keys
     assert "annotations_snapshot" in changed_keys
@@ -214,7 +252,7 @@ def test_workspace_dataset_view_set_provider_swaps_source_and_clears_selection()
 
     assert view.selected_media_id is None
     assert view.annotations_snapshot is None
-    assert second_provider.page_calls == [(12, 0, DatasetSlice.mirror_all())]
+    assert second_provider.page_calls == [(12, 0, DatasetQuery())]
 
 
 def test_workspace_dataset_view_replace_annotations_uses_selected_media_by_default() -> None:
@@ -275,13 +313,13 @@ def test_workspace_dataset_view_override_applies_temporary_provider_writer_and_s
     view.changed.connect(changed_keys.append)
     view.selectedMediaIdChanged.connect(selected_ids.append)
 
-    temp_slice = DatasetSlice.id_subset([10, 20, 30])
-    with view.override(provider=temp_provider, writer=temp_writer, active_slice=temp_slice) as taken_view:
+    temp_query = DatasetQuery.from_ids([10, 20, 30])
+    with view.override(provider=temp_provider, writer=temp_writer, active_query=temp_query) as taken_view:
         assert taken_view is view
-        assert view.active_slice == temp_slice
+        assert view.active_query == temp_query
         assert view.selected_media_id is None
         assert view.annotations_snapshot is None
-        assert temp_provider.page_calls == [(9, 0, temp_slice)]
+        assert temp_provider.page_calls == [(9, 0, temp_query)]
 
         replace_result = view.replace_annotations(annotations=[{"id": 99}], reason="temp")
         assert replace_result.ok is False
@@ -299,35 +337,35 @@ def test_workspace_dataset_view_override_restores_state_after_exit() -> None:
     temp_provider = _RecordingProvider()
     temp_writer = _RecordingWriter()
     view = WorkspaceDatasetView(provider=base_provider, writer=base_writer, default_page_limit=6)
-    baseline_slice = DatasetSlice.id_subset([1, 2, 3])
-    view.set_active_slice(baseline_slice)
+    baseline_query = DatasetQuery.from_ids([1, 2, 3])
+    view.set_active_query(baseline_query)
     baseline_snapshot = view.select_media(2)
 
-    with view.override(provider=temp_provider, writer=temp_writer, active_slice=DatasetSlice.mirror_all()):
+    with view.override(provider=temp_provider, writer=temp_writer, active_query=DatasetQuery()):
         assert view.selected_media_id is None
         assert view.annotations_snapshot is None
 
-    assert view.active_slice == baseline_slice
+    assert view.active_query == baseline_query
     assert view.selected_media_id == 2
     assert view.annotations_snapshot == baseline_snapshot
-    assert base_provider.page_calls[-1] == (6, 0, baseline_slice)
+    assert base_provider.page_calls[-1] == (6, 0, baseline_query)
 
 
 def test_workspace_dataset_view_override_restores_on_exception() -> None:
     base_provider = _RecordingProvider()
     temp_provider = _RecordingProvider()
     view = WorkspaceDatasetView(provider=base_provider)
-    baseline_slice = DatasetSlice.predicate("status:done")
-    view.set_active_slice(baseline_slice)
+    baseline_query = DatasetQuery(statuses=("done",))
+    view.set_active_query(baseline_query)
     baseline_snapshot = view.select_media(4)
 
     try:
-        with view.override(provider=temp_provider, active_slice=DatasetSlice.id_subset([8])):
+        with view.override(provider=temp_provider, active_query=DatasetQuery.from_ids([8])):
             raise RuntimeError("boom")
     except RuntimeError:
         pass
 
-    assert view.active_slice == baseline_slice
+    assert view.active_query == baseline_query
     assert view.selected_media_id == 4
     assert view.annotations_snapshot == baseline_snapshot
 
@@ -337,18 +375,54 @@ def test_workspace_dataset_view_override_supports_nested_contexts() -> None:
     first_provider = _RecordingProvider()
     second_provider = _RecordingProvider()
     view = WorkspaceDatasetView(provider=base_provider, default_page_limit=4)
-    original_slice = DatasetSlice.id_subset([1, 3])
-    first_slice = DatasetSlice.id_subset([10])
-    second_slice = DatasetSlice.id_subset([20])
+    original_query = DatasetQuery.from_ids([1, 3])
+    first_query = DatasetQuery.from_ids([10])
+    second_query = DatasetQuery.from_ids([20])
 
-    view.set_active_slice(original_slice)
+    view.set_active_query(original_query)
     view.select_media(1)
 
-    with view.override(provider=first_provider, active_slice=first_slice):
-        assert view.active_slice == first_slice
-        with view.override(provider=second_provider, active_slice=second_slice):
-            assert view.active_slice == second_slice
-        assert view.active_slice == first_slice
+    with view.override(provider=first_provider, active_query=first_query):
+        assert view.active_query == first_query
+        with view.override(provider=second_provider, active_query=second_query):
+            assert view.active_query == second_query
+        assert view.active_query == first_query
 
-    assert view.active_slice == original_slice
+    assert view.active_query == original_query
     assert view.selected_media_id == 1
+
+
+def test_workspace_dataset_view_select_media_reload_rereads_snapshot_for_same_media() -> None:
+    provider = _RecordingProvider()
+    view = WorkspaceDatasetView(provider=provider)
+    selected_ids: list[object] = []
+    view.selectedMediaIdChanged.connect(selected_ids.append)
+
+    view.select_media(7)
+    view.select_media(7)
+    assert provider.snapshot_calls == [7]
+
+    view.select_media(7, reload=True)
+
+    assert provider.snapshot_calls == [7, 7]
+    assert selected_ids == [7]
+
+
+def test_workspace_dataset_view_emits_write_completed_only_for_successful_writes() -> None:
+    class _FailingWriter(_RecordingWriter):
+        def replace_annotations(self, **kwargs):
+            return WorkspaceDatasetWriteResult(ok=False, error="nope")
+
+    writes: list[int] = []
+    view = WorkspaceDatasetView(provider=_RecordingProvider(), writer=_RecordingWriter())
+    view.writeCompleted.connect(lambda: writes.append(1))
+    view.select_media(7)
+
+    view.replace_annotations(annotations=[{"id": 1}], reason="ok")
+    assert writes == [1]
+
+    failing = WorkspaceDatasetView(provider=_RecordingProvider(), writer=_FailingWriter())
+    failing.writeCompleted.connect(lambda: writes.append(1))
+    failing.select_media(7)
+    failing.replace_annotations(annotations=[{"id": 1}], reason="bad")
+    assert writes == [1]

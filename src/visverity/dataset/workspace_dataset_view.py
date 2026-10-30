@@ -6,8 +6,8 @@ from typing import Any, Generator
 
 from PySide6.QtCore import QObject, Signal
 
-from visverity.annotation.annotation_io_controller import ImageLoadResult
-from visverity.dataset.domain import DatasetAnnotationsSnapshot, DatasetMediaItem, DatasetSlice
+from visverity.annotation.image_loader import ImageLoadResult
+from visverity.dataset.domain import DatasetAnnotationsSnapshot, DatasetMediaItem, DatasetQuery
 from visverity.dataset.empty_workspace_dataset_writer import EmptyWorkspaceDatasetWriter
 from visverity.dataset.project_workspace_dataset_provider import ProjectWorkspaceDatasetProvider
 from visverity.dataset.workspace_dataset_protocols import (
@@ -20,11 +20,12 @@ from visverity.dataset.workspace_dataset_protocols import (
 class WorkspaceDatasetView(QObject):
     """Reactive workspace dataset facade with slice and selection state."""
 
-    activeSliceChanged = Signal(object)  # DatasetSlice
+    activeQueryChanged = Signal(object)  # DatasetQuery
     selectedMediaIdChanged = Signal(object)  # int | None
     mediaPageChanged = Signal(object)  # list[DatasetMediaItem]
     annotationsSnapshotChanged = Signal(object)  # DatasetAnnotationsSnapshot | None
     changed = Signal(str)
+    writeCompleted = Signal()  # an annotation write succeeded and files on disk changed
 
     def __init__(
         self,
@@ -37,15 +38,19 @@ class WorkspaceDatasetView(QObject):
         super().__init__(parent)
         self._provider = provider
         self._writer = writer or EmptyWorkspaceDatasetWriter()
-        self._active_slice = DatasetSlice.mirror_all()
+        self._active_query = DatasetQuery()
         self._selected_media_id: int | None = None
         self._annotations_snapshot: DatasetAnnotationsSnapshot | None = None
         self._default_page_limit = max(1, int(default_page_limit))
         self._history: list[dict[str, Any]] = []
+        self._suspended = False
+
+    def set_suspended(self, suspended: bool) -> None:
+        self._suspended = bool(suspended)
 
     @property
-    def active_slice(self) -> DatasetSlice:
-        return self._active_slice
+    def active_query(self) -> DatasetQuery:
+        return self._active_query
 
     @property
     def selected_media_id(self) -> int | None:
@@ -61,13 +66,13 @@ class WorkspaceDatasetView(QObject):
         *,
         provider: WorkspaceDatasetProvider | None = None,
         writer: WorkspaceDatasetWriter | None = None,
-        active_slice: DatasetSlice | None = None,
+        active_query: DatasetQuery | None = None,
     ) -> Generator[WorkspaceDatasetView, None, None]:
         """Temporarily apply data sources and restore previous state on exit."""
         state_snapshot = {
             "provider": self._provider,
             "writer": self._writer,
-            "active_slice": self._active_slice,
+            "active_query": self._active_query,
             "selected_media_id": self._selected_media_id,
             "annotations_snapshot": self._annotations_snapshot,
         }
@@ -82,10 +87,10 @@ class WorkspaceDatasetView(QObject):
                 self._writer = writer
                 self.changed.emit("writer")
 
-            if active_slice is not None:
-                self._active_slice = active_slice
-                self.activeSliceChanged.emit(active_slice)
-                self.changed.emit("active_slice")
+            if active_query is not None:
+                self._active_query = active_query
+                self.activeQueryChanged.emit(active_query)
+                self.changed.emit("active_query")
 
             self._selected_media_id = None
             self.selectedMediaIdChanged.emit(None)
@@ -102,14 +107,14 @@ class WorkspaceDatasetView(QObject):
 
             self._provider = previous["provider"]
             self._writer = previous["writer"]
-            self._active_slice = previous["active_slice"]
+            self._active_query = previous["active_query"]
             self._selected_media_id = previous["selected_media_id"]
             self._annotations_snapshot = previous["annotations_snapshot"]
 
             self.changed.emit("provider")
             self.changed.emit("writer")
-            self.activeSliceChanged.emit(self._active_slice)
-            self.changed.emit("active_slice")
+            self.activeQueryChanged.emit(self._active_query)
+            self.changed.emit("active_query")
             self.selectedMediaIdChanged.emit(self._selected_media_id)
             self.changed.emit("selected_media_id")
             self.annotationsSnapshotChanged.emit(self._annotations_snapshot)
@@ -138,16 +143,21 @@ class WorkspaceDatasetView(QObject):
         self._writer = writer
         self.changed.emit("writer")
 
-    def set_active_slice(self, active_slice: DatasetSlice) -> None:
-        if active_slice == self._active_slice:
+    def set_active_query(self, active_query: DatasetQuery) -> None:
+        if active_query == self._active_query:
             return
-        self._active_slice = active_slice
-        self.activeSliceChanged.emit(active_slice)
-        self.changed.emit("active_slice")
+        self._active_query = active_query
+        self.activeQueryChanged.emit(active_query)
+        self.changed.emit("active_query")
         self.refresh_media_page(limit=self._default_page_limit, offset=0)
 
+    def update_active_query(self, **changes: Any) -> None:
+        self.set_active_query(self._active_query.with_changes(**changes))
+
     def count_media(self) -> int:
-        return self._provider.count_media(active_slice=self._active_slice)
+        if self._suspended:
+            return 0
+        return self._provider.count_media(query=self._active_query)
 
     def resolve_media(
         self,
@@ -155,15 +165,19 @@ class WorkspaceDatasetView(QObject):
         media_id: int | None = None,
         media_path: Path | str | None = None,
     ) -> DatasetMediaItem | None:
+        if self._suspended:
+            return None
         return self._provider.resolve_media(media_id=media_id, media_path=media_path)
 
     def get_media_page(self, *, limit: int, offset: int = 0) -> list[DatasetMediaItem]:
+        if self._suspended:
+            return []
         normalized_limit = max(1, int(limit))
         normalized_offset = max(0, int(offset))
         return self._provider.get_media_page(
             limit=normalized_limit,
             offset=normalized_offset,
-            active_slice=self._active_slice,
+            query=self._active_query,
         )
 
     def refresh_media_page(self, *, limit: int | None = None, offset: int = 0) -> list[DatasetMediaItem]:
@@ -172,14 +186,18 @@ class WorkspaceDatasetView(QObject):
         self.changed.emit("media_page")
         return page
 
-    def select_media(self, media_id: int | None) -> DatasetAnnotationsSnapshot | None:
+    def select_media(self, media_id: int | None, *, reload: bool = False) -> DatasetAnnotationsSnapshot | None:
+        """Select a media row; reload=True re-reads the snapshot even when the selection is unchanged."""
+        if self._suspended:
+            return None
         normalized_media_id = None if media_id is None else int(media_id)
-        if normalized_media_id == self._selected_media_id:
+        if normalized_media_id == self._selected_media_id and not reload:
             return self._annotations_snapshot
 
-        self._selected_media_id = normalized_media_id
-        self.selectedMediaIdChanged.emit(normalized_media_id)
-        self.changed.emit("selected_media_id")
+        if normalized_media_id != self._selected_media_id:
+            self._selected_media_id = normalized_media_id
+            self.selectedMediaIdChanged.emit(normalized_media_id)
+            self.changed.emit("selected_media_id")
 
         if normalized_media_id is None:
             self._annotations_snapshot = None
@@ -199,10 +217,14 @@ class WorkspaceDatasetView(QObject):
         media_id: int | None = None,
         media_path: Path | str | None = None,
     ) -> ImageLoadResult:
+        if self._suspended:
+            raise RuntimeError("Project data is unavailable during a repository operation.")
         return self._provider.load_media(media_id=media_id, media_path=media_path)
 
     def get_annotations_snapshot(self, *, media_id: int) -> DatasetAnnotationsSnapshot:
         """Load annotations snapshot for a media row without changing current selection."""
+        if self._suspended:
+            raise RuntimeError("Project data is unavailable during a repository operation.")
         return self._provider.load_annotations_snapshot(media_id=int(media_id))
 
     def replace_annotations(
@@ -221,6 +243,7 @@ class WorkspaceDatasetView(QObject):
             reason=reason,
         )
         if result.ok:
+            self.writeCompleted.emit()
             self._refresh_annotations_snapshot_for_selected_media(target_media_id)
         return result
 
@@ -240,6 +263,7 @@ class WorkspaceDatasetView(QObject):
             patch=patch,
         )
         if result.ok:
+            self.writeCompleted.emit()
             self._refresh_annotations_snapshot_for_selected_media(target_media_id)
         return result
 
@@ -261,10 +285,13 @@ class WorkspaceDatasetView(QObject):
             reason=reason,
         )
         if result.ok:
+            self.writeCompleted.emit()
             self._refresh_annotations_snapshot_for_selected_media(target_media_id)
         return result
 
     def _refresh_annotations_snapshot_for_selected_media(self, media_id: int) -> None:
+        if self._suspended:
+            return
         if self._selected_media_id != int(media_id):
             return
         snapshot = self._provider.load_annotations_snapshot(media_id=int(media_id))
@@ -273,6 +300,8 @@ class WorkspaceDatasetView(QObject):
         self.changed.emit("annotations_snapshot")
 
     def _resolve_target_media_id(self, media_id: int | None) -> int | None:
+        if self._suspended:
+            return None
         if media_id is not None:
             return int(media_id)
         if self._selected_media_id is not None:

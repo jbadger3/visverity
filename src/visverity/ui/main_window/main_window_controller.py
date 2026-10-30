@@ -1,27 +1,30 @@
 from __future__ import annotations
 from pathlib import Path
+from time import perf_counter
 from typing import TYPE_CHECKING, Any
 
 from PySide6.QtCore import QEvent, QObject, QTimer, Qt
 from PySide6.QtGui import QAction, QActionGroup, QKeySequence, QShortcut
-from PySide6.QtWidgets import QApplication, QMainWindow, QMenu, QMessageBox
+from PySide6.QtWidgets import QApplication, QDockWidget, QMainWindow, QMenu, QMessageBox, QToolBar, QWidget
 
 
 from visverity.annotation.annotation_workflow_controller import AnnotationWorkflowController
-from visverity.ui.main_window.category_controller import CategoryController
+from visverity.ui.main_window.classes_dock_controller import ClassesDockController
 from visverity.annotation.shared.annotation_view_controller import AnnotationViewController
 from visverity.exporters.export_wizard import run_export_wizard
 from visverity.importers.import_wizard import ImportWizard
 from visverity.projects.project import Project
+from visverity.projects.index_archive_worker import ProjectIndexArchiveWorker
+from visverity.projects.project_index import ProjectIndex
+from visverity.services.runtime_jobs import BaseWorker
 from visverity.state.app_state import AppState
 from visverity.services.undo.undo_commands import DeleteProjectImageCommand
-from visverity.ui.main_window.main_window import Ui_MainWindow
+from visverity.ui.main_window.ui_main_window import Ui_MainWindow
 from visverity.ui.main_window.annotation_view.annotation_view_keyfilter import AnnotationViewKeyFilter
 from visverity.ui.main_window.sam_dock_controller import SamDockController
 from visverity.ui.main_window.sam_tableview_controller import SamTableViewController
 from visverity.ui.main_window.toolbar_controller import ToolbarController
 from visverity.ui.main_window.view_controllers.annotation_tableview_controller import AnnotationTableViewController
-from visverity.ui.main_window.view_controllers.category_tableview_controller import CategoryTableViewController
 
 if TYPE_CHECKING:
     from visverity.services.app_services import AppServices
@@ -42,23 +45,21 @@ class MainWindowController(QMainWindow):
         self._app_state = app_state
         self.ui = Ui_MainWindow()
         self.ui.setupUi(self)
+        #ensure proper application display name
+        self.setWindowTitle(self._app_state.display_name)
         self._wired = False
         self._services: AppServices | None = None
         self._import_wizard: ImportWizard | None = None
         self._annotation_workflow_controller: AnnotationWorkflowController | None = None
         self._annotation_view_key_filter: AnnotationViewKeyFilter | None = None
+        self._project_operation_active = False
+        self._operation_generation = 0
+        self._locked_widgets: list[tuple[QWidget, bool]] = []
+        self._locked_actions: list[tuple[QAction, bool]] = []
         
-        
-
-        self._category_controller = CategoryController(
-            window=self,
-            app_state=app_state,
-            app_services=self._services,  # type: ignore
-            category_tableview_controller=self.ui.categoriesTableViewController,
-        )
         self._annotation_view_controller = AnnotationViewController(self.ui.annotationView)
-        self.ui.mediaListViewController.deleteSelectedImage.connect(self.on_deleteSelectedImage)
-        self.ui.mediaListViewController.selectedImageChanged.connect(lambda path: setattr(self._app_state.selection, 'selected_image_path', path))
+        self.ui.mediaDockWidget.media_list_view.deleteSelectedImage.connect(self.on_deleteSelectedImage)
+        self.ui.mediaDockWidget.media_list_view.selectedImageChanged.connect(lambda path: setattr(self._app_state.selection, 'selected_image_path', path))
 
     @property
     def toolbar_controller(self) -> ToolbarController:
@@ -73,12 +74,8 @@ class MainWindowController(QMainWindow):
         return self._annotation_view_controller
 
     @property
-    def category_controller(self) -> CategoryController:
-        return self._category_controller
-
-    @property
-    def categories_tableview_controller(self) -> CategoryTableViewController:
-        return self.ui.categoriesTableViewController
+    def classes_dock_controller(self) -> ClassesDockController:
+        return self.ui.classesDockWidget
 
     @property
     def annotations_tableview_controller(self) -> AnnotationTableViewController:
@@ -95,6 +92,10 @@ class MainWindowController(QMainWindow):
     @property
     def is_wired(self) -> bool:
         return self._wired
+
+    @property
+    def project_operation_active(self) -> bool:
+        return self._project_operation_active
     
 
 
@@ -121,7 +122,7 @@ class MainWindowController(QMainWindow):
         )
         app = QApplication.instance()
         if app is not None:
-            self.ui.actionQuit.triggered.connect(app.quit)
+            self.ui.actionQuit.triggered.connect(self.close)
         #Edit menu
         undo_action = self.ui.actionUndo
         redo_action = self.ui.actionRedo
@@ -274,8 +275,8 @@ class MainWindowController(QMainWindow):
             self._require_services().annotation_sync.set_annotation_visibility
         )
         # connect annotation selection in annotation table view to annotation sync for highlithing
-        self.ui.annotationsTableViewController.selectedAnnotationChanged.connect(
-            self._handle_selected_annotation_changed
+        self.ui.annotationsTableViewController.selectedAnnotationsChanged.connect(
+            self._handle_selected_annotations_changed
         )
         self._app_state.selection.selectedImagePathChanged.connect(
             self._handle_selected_image_path_changed
@@ -286,7 +287,12 @@ class MainWindowController(QMainWindow):
         )
         self._wire_menu_actions()
         self._wire_tool_mode_actions_and_hotkeys()
-        self.ui.annotationsDockController.bind_and_wire(services=self._require_services(), app_state=self._app_state, annotation_workflow_controller=self.annotation_workflow_controller)
+        self.ui.annotationsDockController.bind_and_wire(
+            services=self._require_services(),
+            app_state=self._app_state,
+            annotation_workflow_controller=self.annotation_workflow_controller,
+            annotation_tableview_controller=self.annotations_tableview_controller,
+        )
         self._wire_annotation_view_controller()
         self._wire_annotation_overlay_refresh_triggering_signals()
         self._wire_application_shutdown()
@@ -294,22 +300,66 @@ class MainWindowController(QMainWindow):
 
     def bind_and_wire(self, services: AppServices) -> None:
         self._services = services
-        self.ui.mediaListViewController.set_workspace_dataset_view(self._app_state.workspace_dataset_view)
-        self._category_controller.set_services(services)
+        self.ui.mediaDockWidget.bind_and_wire(services=services, app_state=self._app_state)
+        self.ui.mediaDockWidget.media_view_widget_controller.set_workspace_dataset_view(self._app_state.workspace_dataset_view)
+        self.classes_dock_controller.bind_and_wire(
+            app_state=self._app_state,
+            services=services,
+        )
         self._import_wizard = ImportWizard(
             window=self,
             runtime_jobs=services.runtime_jobs,
         )
         self._import_wizard.importCompleted.connect(self._handle_import_payload)
         self._import_wizard.importFailed.connect(self._handle_import_failure)
+        self._wire_working_tree_monitor(services)
+        self.ui.mediaDockWidget.oxen_controller.changesDiscarded.connect(self._handle_changes_discarded)
+        self.ui.mediaDockWidget.oxen_controller.branchChanged.connect(self._handle_branch_changed)
+        self.ui.mediaDockWidget.oxen_controller.checkoutRequested.connect(self._start_checkout)
+        self.ui.mediaDockWidget.oxen_controller.commitRequested.connect(self._start_commit)
         self._annotation_workflow_controller = self.create_annotation_workflow_controller(services)
         services.settings_controller.wire_display_settings_bindings(self._app_state)
         self._wire_connections_with_runtime_dependencies()
 
+    def _wire_working_tree_monitor(self, services: AppServices) -> None:
+        monitor = services.working_tree_monitor
+        # Undo, redo and every command push (annotation edits, image deletes) change project files.
+        services.undo_manager.undo_stack.indexChanged.connect(lambda _index: monitor.notify())
+        self._app_state.workspace_dataset_view.writeCompleted.connect(monitor.notify)
+
+        wizard = self._require_import_wizard()
+        # An import writes thousands of files from a worker, so hold the signal and announce once at the end.
+        wizard.importStarted.connect(monitor.hold)
+        wizard.importCompleted.connect(lambda _payload: self._end_import_hold(monitor))
+        wizard.importFailed.connect(lambda _message: self._end_import_hold(monitor))
+
+    @staticmethod
+    def _end_import_hold(monitor: Any) -> None:
+        monitor.release()
+        monitor.notify()
+
     def _wire_application_shutdown(self) -> None:
         app = QApplication.instance()
         services = self._require_services()
-        state = {"saved": False}
+        state = {"saved": False, "closing": False, "ready": False}
+
+        def finish_close():
+            state["ready"] = True
+            drain.stop()
+            self.close()
+
+        def drain_shutdown():
+            if services.runtime_jobs.active_jobs() or services.oxen_manager.busy:
+                return
+            if not services.oxen_manager.worker_running:
+                finish_close()
+            else:
+                services.oxen_manager.stop_worker()
+
+        drain = QTimer(self)
+        drain.setInterval(25)
+        drain.timeout.connect(drain_shutdown)
+        services.oxen_manager.workerStopped.connect(lambda: drain_shutdown() if state["closing"] else None)
 
         def _save_ui_settings() -> None:
             if state["saved"]:
@@ -331,8 +381,20 @@ class MainWindowController(QMainWindow):
 
         class _WindowClosePersistenceFilter(QObject):
             def eventFilter(self, watched: QObject, event: QEvent) -> bool:
+                if watched is app and event.type() == QEvent.Type.Quit and not state["ready"]:
+                    QTimer.singleShot(0, self_window.close)
+                    return True
                 if watched is self_window and event.type() == QEvent.Type.Close:
                     _save_ui_settings()
+                    if not state["ready"]:
+                        event.ignore()
+                        if not state["closing"]:
+                            state["closing"] = True
+                            self_window.ui.mediaDockWidget.oxen_controller.prepare_shutdown()
+                            self_window.setEnabled(False)
+                            services.runtime_jobs.cancel_all()
+                            drain.start()
+                        return True
                 return False
 
         self_window = self
@@ -349,6 +411,7 @@ class MainWindowController(QMainWindow):
             pass
         
         if app is not None:
+            app.installEventFilter(close_filter)
             app.aboutToQuit.connect(_save_ui_settings)
             app.aboutToQuit.connect(services.annotation_sync.shutdown_annotation_cache_jobs)
             app.aboutToQuit.connect(services.shutdown_runtime_jobs)
@@ -366,7 +429,7 @@ class MainWindowController(QMainWindow):
             self,
             self._app_state,
             app_services=services,
-            categories_tableview_controller=self.categories_tableview_controller,
+            selected_class_id=self.classes_dock_controller.selected_class_id,
             annotations_tableview_controller=self.annotations_tableview_controller,
             annotation_view_controller=self.annotation_view_controller,
         )
@@ -422,13 +485,13 @@ class MainWindowController(QMainWindow):
     
     def _handle_active_project_changed(self, project: Project | None) -> None:
         if project is not None:
-            self.category_controller.set_categories_in_state(project.categories)
+            self.classes_dock_controller.set_classes_in_state(project.classes)
             self.annotations_tableview_controller.clear()
         else:
-            self.category_controller.set_categories_in_state([])
+            self.classes_dock_controller.set_classes_in_state([])
             self.annotations_tableview_controller.clear()
-            self.ui.mediaListViewController.clear()
-        self.ui.mediaListViewController.set_project(project)
+            self.ui.mediaDockWidget.media_view_widget_controller.clear()
+        self.ui.mediaDockWidget.media_view_widget_controller.set_project(project)
 
     def on_overlay_annotation_clicked(
         self,
@@ -442,15 +505,17 @@ class MainWindowController(QMainWindow):
         self.annotations_tableview_controller.apply_click_selection(annotation_key, modifiers)
         services.debug_trace("_on_overlay_annotation_clicked apply_click_selection done")
 
-    def _handle_selected_annotation_changed(self, annotation_key: str | None) -> None:
+    def _handle_selected_annotations_changed(self, annotation_keys: list[str]) -> None:
+
         self._debug_trace(
             "_on_annotation_selected start "
-            f"previous={self._app_state.selection.selected_annotation_key!s} incoming={annotation_key!s}"
+            f"previous={self._app_state.selection.selected_annotation_keys!s} incoming={annotation_keys!s}"
         )
-        previous_key = self._app_state.selection.selected_annotation_key
-        if previous_key == annotation_key:
-            self._debug_trace("_on_annotation_selected no-op (selection unchanged)")
-            self._debug_trace("_on_annotation_selected end")
+
+        previous_keys = self._app_state.selection.selected_annotation_keys
+        if previous_keys == annotation_keys:
+            self._debug_trace("_handle_selected_annotations_changed no-op (selection unchanged)")
+            self._debug_trace("_handle_selected_annotations_changed end")
             return
 
         
@@ -463,24 +528,322 @@ class MainWindowController(QMainWindow):
             self._debug_trace("_on_annotation_selected flushing brush session due to selection change")
             self.annotation_view_controller.flush_brush_session()
 
-        self._app_state.selection.selected_annotation_key = annotation_key
+        self._app_state.selection.selected_annotation_keys = annotation_keys
   
         self._require_services().annotation_sync.refresh_annotation_visibility()
         self._debug_trace(
             "_on_annotation_selected applied state "
-            f"selected_annotation={self._app_state.selection.selected_annotation_key!s}"
+            f"selected_annotation={self._app_state.selection.selected_annotation_keys!s}"
         )
 
         if (
             self.annotation_view_controller is not None
             and self._app_state.tool.current_tool_mode == "brush"
+            and len(annotation_keys) <= 1
         ):
+            annotation_key = annotation_keys[0] if annotation_keys else None
             self._debug_trace("_on_annotation_selected preparing brush session")
             self.annotation_view_controller.prepare_brush_session(annotation_key)
 
         self._debug_trace("_on_annotation_selected end")
 
+    def _handle_changes_discarded(self, media_set_changed: bool) -> None:
+        # Undo commands may reference media or annotation files that were just removed or replaced.
+        self._require_services().undo_manager.clear()
+        project = self._app_state.project.current_project
+        if project is None:
+            return
+        if media_set_changed:
+            self.ui.mediaDockWidget.media_view_widget_controller.set_project(project)
+            return
+        selected_image_path = self._app_state.selection.selected_image_path
+        if selected_image_path is not None:
+            # Reload from disk so stale in-memory annotations are never autosaved over the restored file.
+            self._handle_selected_image_path_changed(selected_image_path)
+
+    def _handle_branch_changed(self) -> None:
+        self._start_checkout(None)
+
+    def _set_project_operation_active(self, active: bool) -> None:
+        if self._project_operation_active == active:
+            return
+        self._project_operation_active = active
+        services = self._require_services()
+        self._app_state.workspace_dataset_view.set_suspended(active)
+        if active:
+            services.working_tree_monitor.hold()
+            self._locked_actions = [(action, action.isEnabled()) for action in self.findChildren(QAction)]
+            for action, enabled in self._locked_actions:
+                action.setEnabled(False)
+            widgets = [self.centralWidget(), self.menuBar(), *self.findChildren(QDockWidget), *self.findChildren(QToolBar)]
+            self._locked_widgets = [(widget, widget.isEnabled()) for widget in widgets if widget is not None]
+            for widget, enabled in self._locked_widgets:
+                widget.setEnabled(False)
+        else:
+            for action, enabled in self._locked_actions:
+                action.setEnabled(enabled)
+            self._locked_actions = []
+            for widget, enabled in self._locked_widgets:
+                widget.setEnabled(enabled)
+            self._locked_widgets = []
+            services.working_tree_monitor.release()
+        self.ui.mediaDockWidget.oxen_controller.set_project_operation_active(active)
+
+    def _start_commit(self, message: str) -> None:
+        message = message.strip()
+        if self._project_operation_active or not message:
+            return
+        services = self._require_services()
+        if not services.oxen_manager.repository_ready:
+            QMessageBox.warning(self, "Repository Unavailable", "Reopen the project before committing. Inspect history before retrying an interrupted commit.")
+            return
+        project = self._app_state.project.current_project
+        if project is None:
+            return
+        if services.runtime_jobs.active_jobs():
+            QMessageBox.information(self, "Commit", "Wait for the current background tasks to finish before committing.")
+            return
+        self.annotation_view_controller.flush_brush_session()
+        services.ui_state.image_update_generation += 1
+        self._operation_generation += 1
+        generation = self._operation_generation
+        self.ui.mediaDockWidget.oxen_controller._set_commit_in_flight(True)
+        self._set_project_operation_active(True)
+        state = {"phase": "preflight", "staging_started": False, "commit_started": False, "terminal": False}
+        try:
+            operation = services.runtime_jobs.begin_operation(
+                window=self, category="oxen_commit", title="Commit",
+                on_finished=lambda payload: self._commit_finished(project, generation, payload),
+                on_failed=lambda error: self._commit_failed(project, generation, state, error),
+            )
+        except Exception as exc:
+            self._commit_failed(project, generation, state, str(exc))
+            return
+
+        def fail(error):
+            if not state["terminal"]:
+                state["terminal"] = True
+                operation.failed.emit(error)
+
+        def complete(refresh_error=""):
+            if not state["terminal"]:
+                state["terminal"] = True
+                operation.finished.emit({"message": message, "refresh_error": refresh_error})
+
+        def refreshed(payload):
+            services.oxen_manager.oxenSnapshotChanged.emit(payload["snapshot"])
+            complete()
+
+        def committed(payload):
+            state["phase"] = "refresh"
+            operation.progress.emit(0, 0, "Refreshing repository...")
+            services.oxen_manager.request(
+                "refresh", {"include_history": True}, on_finished=refreshed, on_failed=complete,
+            )
+
+        def staged(payload):
+            state["phase"] = "commit"
+            state["commit_started"] = True
+            operation.progress.emit(0, 0, "Committing staged changes...")
+            services.oxen_manager.request(
+                "commit", {"message": message}, on_finished=committed, on_failed=fail,
+                on_output=lambda text: operation.output.emit("stderr", text),
+            )
+
+        def exported(payload):
+            state["phase"] = "staging"
+            state["staging_started"] = True
+            operation.progress.emit(0, 0, "Staging project metadata...")
+            services.oxen_manager.request(
+                "add", {"path": str(project.metadata_dir)}, on_finished=staged, on_failed=fail,
+                on_output=lambda text: operation.output.emit("stderr", text),
+            )
+
+        def checked(payload):
+            state["phase"] = "export"
+            operation.progress.emit(0, 0, "Exporting project index...")
+            operation.run_local(ProjectIndexArchiveWorker(project), on_finished=exported, on_failed=fail)
+
+        operation.progress.emit(0, 0, "Checking repository...")
+        services.oxen_manager.request("ensure_no_merge", {"action": "committing"}, on_finished=checked, on_failed=fail)
+
+    def _commit_finished(self, project: Project, generation: int, payload: dict[str, Any]) -> None:
+        if generation != self._operation_generation:
+            return
+        controller = self.ui.mediaDockWidget.oxen_controller
+        if self._app_state.project.current_project is project:
+            controller.ui.messageLineEdit.clear()
+        controller._set_commit_in_flight(False)
+        self._set_project_operation_active(False)
+        if self._app_state.project.current_project is not project:
+            return
+        message = str(payload.get("message", ""))
+        self.statusBar().showMessage(f"Committed: {message}", 7000)
+        if payload.get("refresh_error"):
+            QMessageBox.warning(self, "Commit Completed", f"The commit succeeded, but the repository view could not be refreshed. Do not repeat the commit; refresh the view instead.\n\n{payload['refresh_error']}")
+
+    def _commit_failed(self, project: Project, generation: int, state: dict, message: str) -> None:
+        if generation != self._operation_generation:
+            return
+        self.ui.mediaDockWidget.oxen_controller._set_commit_in_flight(False)
+        self._set_project_operation_active(False)
+        if self._app_state.project.current_project is not project:
+            return
+        if state["commit_started"]:
+            prefix = "The commit did not report success. Verify repository history before retrying; exported metadata and staged changes were retained."
+        elif state["staging_started"]:
+            prefix = "Commit not performed. Staging metadata failed; some files may already be staged."
+        elif state["phase"] == "export":
+            prefix = "Commit not performed. Project index export failed."
+        else:
+            prefix = "Commit not performed. Repository checks failed."
+        QMessageBox.warning(self, "Commit Failed", f"{prefix}\n\n{message}")
+
+    def _start_checkout(self, target: str | None, detached: bool = False) -> None:
+        if self._project_operation_active:
+            return
+        services = self._require_services()
+        if not services.oxen_manager.repository_ready:
+            QMessageBox.warning(self, "Repository Unavailable", "Reopen the project before switching revisions.")
+            return
+        project = self._app_state.project.current_project
+        if project is None:
+            return
+        if services.runtime_jobs.active_jobs():
+            QMessageBox.information(self, "Switch Revision", "Wait for the current background tasks to finish before switching revisions.")
+            return
+        self.annotation_view_controller.flush_brush_session()
+        services.ui_state.image_update_generation += 1
+        self._operation_generation += 1
+        self._set_project_operation_active(True)
+        self._submit_checkout(project, target, detached, self._operation_generation)
+
+    def _submit_checkout(self, project: Project, target: str | None, detached: bool, generation: int) -> None:
+        services = self._require_services()
+        started = perf_counter()
+        checkout_started: float | None = None
+        state = {"requires_recovery": target is None, "checkout_completed": target is None, "terminal": False}
+        try:
+            operation = services.runtime_jobs.begin_operation(
+                window=self, category="oxen_checkout", title="Switch Revision",
+                on_finished=lambda payload: self._checkout_finished(project, generation),
+                on_failed=lambda message: self._checkout_failed(project, generation, state, message),
+            )
+        except Exception as exc:
+            self._checkout_failed(project, generation, state, str(exc))
+            return
+
+        def report(value: int, total: int, message: str) -> None:
+            operation.progress.emit(value, total, message)
+            operation.output.emit("stdout", f"[{perf_counter() - started:.1f}s] {message}\n")
+
+        def fail(message):
+            if not state["terminal"]:
+                state["terminal"] = True
+                operation.output.emit("stderr", f"[{perf_counter() - started:.1f}s] Revision switch failed: {message}\n")
+                operation.failed.emit(message)
+
+        def complete(payload):
+            if not state["terminal"]:
+                state["terminal"] = True
+                operation.finished.emit(payload)
+
+        def rebuild(payload):
+            state["checkout_completed"] = True
+            if checkout_started is not None:
+                operation.output.emit("stdout", f"Oxen revision file restoration completed in {perf_counter() - checkout_started:.1f}s.\n")
+            report(0, 0, "Rebuilding project index from metadata CSVs...")
+
+            def rehydrate(progress):
+                rebuild_started = perf_counter()
+                index = ProjectIndex(project.path / "project_index.sqlite")
+                index.rehydrate(project.metadata_dir, progress=report)
+                project.annotations_dir.mkdir(exist_ok=True)
+                project.media_dir.mkdir(exist_ok=True)
+                report(0, 0, f"Project index rebuilt in {perf_counter() - rebuild_started:.1f}s. Reloading project views...")
+                return {}
+
+            operation.run_local(BaseWorker(cancelable=False, task=rehydrate), on_finished=complete, on_failed=fail)
+
+        def checked(payload):
+            nonlocal checkout_started
+            state["requires_recovery"] = True
+            checkout_started = perf_counter()
+            report(0, 0, "Restoring revision files with Oxen (media, annotations and metadata)...")
+            action = "checkout_commit" if detached else "checkout_branch"
+            data = {"commit_id": target} if detached else {"name": target}
+            services.oxen_manager.request(
+                action, data, on_finished=rebuild, on_failed=fail,
+                on_output=lambda text: operation.output.emit("stderr", text),
+            )
+
+        if target is None:
+            rebuild({})
+        else:
+            report(0, 0, "Checking working tree for uncommitted changes...")
+            services.oxen_manager.request("ensure_clean", {"action": "switching revisions"}, on_finished=checked, on_failed=fail)
+
+    def _checkout_finished(self, project: Project, generation: int) -> None:
+        if generation != self._operation_generation:
+            return
+        self._set_project_operation_active(False)
+        if self._app_state.project.current_project is not project:
+            return
+        try:
+            self._reload_after_branch_change()
+            self.ui.mediaDockWidget.oxen_controller._request_refresh(include_history=True)
+            self.statusBar().showMessage("Revision switched and project index rebuilt.", 7000)
+        except Exception as exc:
+            self._set_project_operation_active(True)
+            self._show_checkout_recovery(project, generation, f"The revision changed, but the views could not be reloaded:\n{exc}")
+
+    def _checkout_failed(self, project: Project, generation: int, state: dict, message: str) -> None:
+        if generation != self._operation_generation:
+            return
+        if self._app_state.project.current_project is not project:
+            self._set_project_operation_active(False)
+            return
+        if not state["requires_recovery"]:
+            self._set_project_operation_active(False)
+            QMessageBox.warning(self, "Revision Switch Failed", message)
+            return
+        prefix = "The revision switched, but its project index could not be rebuilt." if state["checkout_completed"] else "Checkout did not complete. The working tree may have changed."
+        self._show_checkout_recovery(project, generation, f"{prefix}\n\n{message}")
+
+    def _show_checkout_recovery(self, project: Project, generation: int, message: str) -> None:
+        dialog = QMessageBox(QMessageBox.Icon.Warning, "Project Recovery Required", message, parent=self)
+        retry = dialog.addButton("Retry Rebuild", QMessageBox.ButtonRole.AcceptRole)
+        close = dialog.addButton("Close Project", QMessageBox.ButtonRole.DestructiveRole)
+        dialog.setEscapeButton(close)
+        dialog.exec()
+        if dialog.clickedButton() is retry:
+            self._submit_checkout(project, None, False, generation)
+        else:
+            self._set_project_operation_active(False)
+            self._require_services().project_controller.close_active_project()
+
+    def _reload_after_branch_change(self) -> None:
+        services = self._require_services()
+        services.undo_manager.clear()
+        services.annotation_sync.annotation_cache.clear()
+        project = self._app_state.project.current_project
+        if project is None:
+            return
+        selection = self._app_state.selection
+        previous_image_path = selection.selected_image_path
+        project.load_classes()
+        self.classes_dock_controller.set_classes_in_state(project.classes)
+        self.ui.mediaDockWidget.media_view_widget_controller.set_project(project)
+        # The path setter emits only on change, so an unchanged selection would keep the old branch's annotations.
+        if previous_image_path is not None and selection.selected_image_path == previous_image_path:
+            if previous_image_path.exists():
+                self._handle_selected_image_path_changed(previous_image_path)
+            else:
+                selection.selected_image_path = None
+
     def _handle_selected_image_path_changed(self, image_path: Path | None) -> None:
+        if image_path is not None and getattr(self, "_project_operation_active", False):
+            return
         services = self._require_services()
         services.debug_trace(
             f"_update_selected_image requested image_path={image_path!s} "
@@ -540,6 +903,9 @@ class MainWindowController(QMainWindow):
         QMessageBox.critical(self, "Import", message)
 
     def _handle_import_payload(self, payload: dict[str, Any]) -> None:
+        project = self._app_state.project.current_project
+        if project is None or (payload.get("project_path") and Path(payload["project_path"]) != project.path):
+            return
         import_type = payload.get("import_type")
         if import_type == "raw_images":
             self._handle_raw_import_payload(payload)
@@ -552,24 +918,23 @@ class MainWindowController(QMainWindow):
             return
 
         counts = payload.get("counts", {})
-        total_assets = int(payload.get("total_assets", 0))
+        total_media = int(payload.get("total_media", 0))
         imported_count = int(payload.get("imported_count", 0))
         copied_count = int(payload.get("copied_count", 0))
-        referenced_count = int(payload.get("referenced_count", 0))
         canceled = bool(payload.get("canceled", False))
         prefix = "Import canceled. " if canceled else "Import complete. "
 
         self.statusBar().showMessage(
             (
                 f"{prefix}Processed {imported_count} images "
-                f"({referenced_count} referenced, {copied_count} copied). "
-                f"Total assets: {total_assets}, Unstarted: {counts.get('unstarted', 0)}, "
+                f"({copied_count} copied). "
+                f"Total media: {total_media}, Unstarted: {counts.get('unstarted', 0)}, "
                 f"Done: {counts.get('done', 0)}"
             ),
             12000,
         )
 
-        self.ui.mediaListViewController.set_project(project)
+        self.ui.mediaDockWidget.media_view_widget_controller.set_project(project)
         self._require_services().annotation_sync.refresh_annotation_visibility()
     
     def _handle_coco_import_payload(self, payload: dict[str, Any]) -> None:
@@ -577,18 +942,15 @@ class MainWindowController(QMainWindow):
         if project is None:
             return
 
-        project.load_metadata()
-
-        imported_categories = payload.get("categories", [])
-        if isinstance(imported_categories, list):
-            project.categories = [item for item in imported_categories if isinstance(item, dict)]
-            self.category_controller.set_categories_in_state(project.categories)
+        imported_classes = payload.get("classes", [])
+        if isinstance(imported_classes, list):
+            project.save_classes([item for item in imported_classes if isinstance(item, dict)])
+            self.classes_dock_controller.set_classes_in_state(project.classes)
 
         counts = payload.get("counts", {})
-        total_assets = int(payload.get("total_assets", 0))
+        total_media = int(payload.get("total_media", 0))
         imported_count = int(payload.get("imported_count", 0))
         copied_count = int(payload.get("copied_count", 0))
-        referenced_count = int(payload.get("referenced_count", 0))
         missing_count = int(payload.get("missing_count", 0))
         canceled = bool(payload.get("canceled", False))
         prefix = "Import canceled. " if canceled else "Import complete. "
@@ -596,14 +958,14 @@ class MainWindowController(QMainWindow):
         self.statusBar().showMessage(
             (
                 f"{prefix}Processed COCO images: {imported_count} "
-                f"({referenced_count} referenced, {copied_count} copied, {missing_count} missing). "
-                f"Total assets: {total_assets}, Unstarted: {counts.get('unstarted', 0)}, "
+                f"({copied_count} copied, {missing_count} missing). "
+                f"Total media: {total_media}, Unstarted: {counts.get('unstarted', 0)}, "
                 f"Done: {counts.get('done', 0)}"
             ),
             12000,
         )
 
-        self.ui.mediaListViewController.set_project(project)
+        self.ui.mediaDockWidget.media_view_widget_controller.set_project(project)
         self._require_services().annotation_sync.refresh_annotation_visibility()
 
     def on_deleteSelectedImage(self, path: str) -> None:
@@ -621,7 +983,7 @@ class MainWindowController(QMainWindow):
 
         def _refresh_after_delete(phase: str) -> None:
             if phase == "redo":
-                changed_selection = self.ui.mediaListViewController.remove_image_path(path)
+                changed_selection = self.ui.mediaDockWidget.media_list_view.remove_image_path(path)
                 selected_image_path = self._app_state.selection.selected_image_path
                 if (
                     not changed_selection
@@ -632,11 +994,11 @@ class MainWindowController(QMainWindow):
                     changed_selection = True
 
                 if changed_selection:
-                    self._app_state.selection.selected_annotation_key = None
+                    self._app_state.selection.selected_annotation_keys = []
                     self._app_state.project.selected_image_annotations = []
                 return
 
-            self.ui.mediaListViewController.restore_image_path(path)
+            self.ui.mediaDockWidget.media_list_view.restore_image_path(path)
 
         command = DeleteProjectImageCommand(
             project=project,

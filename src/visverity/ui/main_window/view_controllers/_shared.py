@@ -6,8 +6,8 @@ from visverity.app_support.debug_trace import is_enabled as is_debug_trace_enabl
 
 IMAGE_LIST_PAGE_SIZE = 200
 IMAGE_PATH_ROLE = Qt.ItemDataRole.UserRole + 1
-CATEGORY_ID_ROLE = Qt.ItemDataRole.UserRole + 2
-CATEGORY_COLOR_ROLE = Qt.ItemDataRole.UserRole + 3
+CLASS_ID_ROLE = Qt.ItemDataRole.UserRole + 2
+CLASS_COLOR_ROLE = Qt.ItemDataRole.UserRole + 3
 ANNOTATION_KEY_ROLE = Qt.ItemDataRole.UserRole + 4
 _DEBUG_TRACE_COUNTER = 0
 
@@ -20,7 +20,7 @@ def _debug_trace(message: str) -> None:
     print(f"[TRACE list {_DEBUG_TRACE_COUNTER:05d}] {message}", flush=True)
 
 
-class _CategorySortProxyModel(QSortFilterProxyModel):
+class _ClassSortProxyModel(QSortFilterProxyModel):
     def lessThan(self, left: QModelIndex, right: QModelIndex) -> bool:
         if left.column() == 1:
             left_value = left.data(Qt.ItemDataRole.DisplayRole)

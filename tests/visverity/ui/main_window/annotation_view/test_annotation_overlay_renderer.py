@@ -35,8 +35,11 @@ def _ensure_qapplication() -> QApplication:
     return app
 
 
+_APPLICATION = _ensure_qapplication()
+
+
 def test_set_segmentation_overlays_cancels_stale_mask_raster_job() -> None:
-    _ensure_qapplication()
+    application = _ensure_qapplication()
     scene = QGraphicsScene()
     bridge = MaskRasterBridge()
     runtime_jobs = _FakeRuntimeJobs()
@@ -45,7 +48,7 @@ def test_set_segmentation_overlays_cancels_stale_mask_raster_job() -> None:
     mask_a = np.zeros((4, 4), dtype=np.uint8)
     mask_a[1:3, 1:3] = 1
     mask_b = np.zeros((4, 4), dtype=np.uint8)
-    mask_b[0:2, 0:2] = 1
+    mask_b[0:1, 0:2] = 1
 
     renderer.set_segmentation_overlays(
         [],
