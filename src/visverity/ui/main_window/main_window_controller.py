@@ -250,6 +250,8 @@ class MainWindowController(QMainWindow):
         self._app_state.tool.brushSizeChanged.connect(self._annotation_view_controller.set_brush_size)
         self._app_state.tool.eraserSizeChanged.connect(self._annotation_view_controller.set_eraser_size)
         self._app_state.viewport.bboxBorderWidthChanged.connect(self._annotation_view_controller.set_bbox_border_width)
+        self._app_state.viewport.showMaskBordersChanged.connect(self._annotation_view_controller.set_show_mask_borders)
+        self._app_state.viewport.maskBorderWidthChanged.connect(self._annotation_view_controller.set_mask_border_width)
         self._app_state.sam.inputModeChanged.connect(self._annotation_view_controller.set_sam_input_mode)
         self._app_state.sam.pointLabelChanged.connect(self._annotation_view_controller.set_sam_point_label)
 
@@ -258,6 +260,8 @@ class MainWindowController(QMainWindow):
         self._annotation_view_controller.set_brush_size(self._app_state.tool.brush_size_px)
         self._annotation_view_controller.set_eraser_size(self._app_state.tool.eraser_size_px)
         self._annotation_view_controller.set_bbox_border_width(self._app_state.viewport.bbox_border_width)
+        self._annotation_view_controller.set_show_mask_borders(self._app_state.viewport.show_mask_borders)
+        self._annotation_view_controller.set_mask_border_width(self._app_state.viewport.mask_border_width)
         self._annotation_view_controller.set_sam_input_mode(self._app_state.sam.sam_input_mode)
         self._annotation_view_controller.set_sam_point_label(self._app_state.sam.sam_point_label)
 
@@ -270,6 +274,8 @@ class MainWindowController(QMainWindow):
         refresh_annotation_visibility = services.annotation_sync.refresh_annotation_visibility
         request_overlay_refresh = services.annotation_sync.request_overlay_refresh
         self._app_state.viewport.bboxBorderWidthChanged.connect(request_overlay_refresh)
+        self._app_state.viewport.showMaskBordersChanged.connect(request_overlay_refresh)
+        self._app_state.viewport.maskBorderWidthChanged.connect(request_overlay_refresh)
         self._app_state.selection.selectedImagePathChanged.connect(refresh_annotation_visibility)
         self._app_state.sam.pointPromptsChanged.connect(request_overlay_refresh)
         self._app_state.sam.boxPromptChanged.connect(request_overlay_refresh)

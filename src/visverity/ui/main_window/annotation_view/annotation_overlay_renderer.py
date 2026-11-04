@@ -3,6 +3,7 @@ from __future__ import annotations
 from visverity.services.settings import settings_defaults as defaults
 
 from collections.abc import Callable
+from math import ceil, isfinite
 from typing import Any
 
 import numpy as np
@@ -23,7 +24,13 @@ class MaskRasterBridge(QObject):
     raster_ready = Signal(str, int)
 
 
-def build_mask_rgba(mask_array: np.ndarray, rgba_color: tuple[int, int, int, int]) -> np.ndarray:
+def build_mask_rgba(
+    mask_array: np.ndarray,
+    rgba_color: tuple[int, int, int, int],
+    *,
+    show_border: bool = defaults.SHOW_MASK_BORDERS,
+    border_width: float = defaults.MASK_BORDER_WIDTH,
+) -> np.ndarray:
     mask_2d = mask_array
     if mask_2d.ndim == 3:
         mask_2d = mask_2d[:, :, 0]
@@ -32,25 +39,52 @@ def build_mask_rgba(mask_array: np.ndarray, rgba_color: tuple[int, int, int, int
 
     height, width = mask_2d.shape
     rgba = np.zeros((height, width, 4), dtype=np.uint8)
-    rgba[mask_2d.astype(bool)] = [
+    foreground = mask_2d.astype(bool)
+    rgba[foreground] = [
         int(rgba_color[0]),
         int(rgba_color[1]),
         int(rgba_color[2]),
         int(rgba_color[3]),
     ]
+    if show_border:
+        if not isfinite(border_width) or border_width < 0:
+            raise ValueError("Mask border width must be finite and nonnegative")
+        remaining = foreground
+        for layer in range(ceil(border_width)):
+            if not np.any(remaining):
+                break
+            padded = np.pad(remaining, 1, mode="constant", constant_values=False)
+            interior = remaining.copy()
+            for row in range(3):
+                for column in range(3):
+                    if row != 1 or column != 1:
+                        interior &= padded[row:row + height, column:column + width]
+            coverage = min(1.0, border_width - layer)
+            alpha = round(int(rgba_color[3]) + (255 - int(rgba_color[3])) * coverage)
+            rgba[remaining & ~interior, 3] = alpha
+            remaining = interior
     return rgba
 
 
 class _MaskRasterBuildWorker(BaseWorker):
-    def __init__(self, mask_array: np.ndarray, rgba_color: tuple[int, int, int, int]) -> None:
+    def __init__(
+        self, mask_array: np.ndarray, rgba_color: tuple[int, int, int, int],
+        *, show_border: bool = defaults.SHOW_MASK_BORDERS,
+        border_width: float = defaults.MASK_BORDER_WIDTH,
+    ) -> None:
         super().__init__()
         self._mask_array = np.array(mask_array, copy=True)
         self._rgba_color = rgba_color
+        self._show_border = bool(show_border)
+        self._border_width = float(border_width)
 
     def run(self) -> None:
         try:
             self.check_interruption_points()
-            rgba = build_mask_rgba(self._mask_array, self._rgba_color)
+            rgba = build_mask_rgba(
+                self._mask_array, self._rgba_color,
+                show_border=self._show_border, border_width=self._border_width,
+            )
             self.check_interruption_points()
             self.finished.emit({"rgba": rgba})
         except InterruptedError:
@@ -69,6 +103,8 @@ class AnnotationOverlayRenderer:
         self._scene = scene
         self._mask_raster_bridge = mask_raster_bridge
         self._runtime_jobs = runtime_jobs or RuntimeJobsService()
+        self._show_mask_borders = defaults.SHOW_MASK_BORDERS
+        self._mask_border_width = defaults.MASK_BORDER_WIDTH
 
         self._overlay_items: list[Any] = []
         self._bbox_overlay_items: dict[str, BBoxQGraphicItem] = {}
@@ -87,6 +123,12 @@ class AnnotationOverlayRenderer:
         self._sam_prompt_overlay_items: dict[str, list[Any]] = {}
         self._sam_prompt_overlay_state: dict[str, tuple[Any, ...]] = {}
         self._selected_mask_annotation_key: str | None = None
+
+    def set_show_mask_borders(self, show: bool) -> None:
+        self._show_mask_borders = bool(show)
+
+    def set_mask_border_width(self, width: float) -> None:
+        self._mask_border_width = float(width)
 
     @property
     def selected_mask_annotation_key(self) -> str | None:
@@ -456,6 +498,8 @@ class AnnotationOverlayRenderer:
                 bool(is_selected),
                 bool(is_select_mode),
                 int(id_font_size),
+                self._show_mask_borders,
+                self._mask_border_width,
             )
 
             mask_entry = self._mask_overlay_items.get(key)
@@ -522,7 +566,10 @@ class AnnotationOverlayRenderer:
                         return
 
                 self._mask_overlay_job_ids[key] = self._runtime_jobs.submit_worker(
-                    worker=_MaskRasterBuildWorker(mask_copy, rgba_color),
+                    worker=_MaskRasterBuildWorker(
+                        mask_copy, rgba_color,
+                        show_border=self._show_mask_borders, border_width=self._mask_border_width,
+                    ),
                     category="mask_raster",
                     on_finished=_emit_ready,
                     on_failed=_emit_failed,
@@ -725,6 +772,8 @@ class AnnotationOverlayRenderer:
         rgba = build_mask_rgba(
             mask_array,
             (color.red(), color.green(), color.blue(), color.alpha()),
+            show_border=self._show_mask_borders,
+            border_width=self._mask_border_width,
         )
         self._set_mask_entry_pixmap(mask_entry, rgba)
         pixmap_item = mask_entry.get("pixmap_item")

@@ -9,6 +9,8 @@ from PySide6.QtCore import QObject, Signal
 from visverity.services.settings.settings_defaults import (
     BBOX_BORDER_WIDTH, BBOX_BORDER_WIDTH_MIN, BBOX_BORDER_WIDTH_MAX,
     COLOR_PALETTE, COLOR_PALETTES, MARKER_OPACITY, SHOW_ANNOTATION_IDS, SHOW_CLASS_NAMES,
+    SHOW_MASK_BORDERS,
+    MASK_BORDER_WIDTH, MASK_BORDER_WIDTH_MIN, MASK_BORDER_WIDTH_MAX,
 )
 
 
@@ -20,6 +22,8 @@ class ViewportState(QObject):
     markerOpacityChanged = Signal(int)
     colorPaletteChanged = Signal(str)
     bboxBorderWidthChanged = Signal(float)
+    showMaskBordersChanged = Signal(bool)
+    maskBorderWidthChanged = Signal(float)
     changed = Signal(str)
 
     def __init__(
@@ -35,6 +39,37 @@ class ViewportState(QObject):
         self._marker_opacity = int(marker_opacity)
         self._color_palette = COLOR_PALETTE
         self._bbox_border_width = BBOX_BORDER_WIDTH
+        self._show_mask_borders = SHOW_MASK_BORDERS
+        self._mask_border_width = MASK_BORDER_WIDTH
+
+    @property
+    def mask_border_width(self) -> float:
+        return self._mask_border_width
+
+    @mask_border_width.setter
+    def mask_border_width(self, value: float) -> None:
+        normalized = float(value)
+        if not isfinite(normalized):
+            raise ValueError("Mask border width must be finite")
+        normalized = max(MASK_BORDER_WIDTH_MIN, min(MASK_BORDER_WIDTH_MAX, normalized))
+        if normalized == self._mask_border_width:
+            return
+        self._mask_border_width = normalized
+        self.maskBorderWidthChanged.emit(normalized)
+        self.changed.emit("mask_border_width")
+
+    @property
+    def show_mask_borders(self) -> bool:
+        return self._show_mask_borders
+
+    @show_mask_borders.setter
+    def show_mask_borders(self, value: bool) -> None:
+        normalized = bool(value)
+        if normalized == self._show_mask_borders:
+            return
+        self._show_mask_borders = normalized
+        self.showMaskBordersChanged.emit(normalized)
+        self.changed.emit("show_mask_borders")
 
     @property
     def bbox_border_width(self) -> float:

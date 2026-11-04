@@ -11,6 +11,8 @@ class SettingKeys:
     color_palette = "display/color_palette"
     show_class_names = "display/show_class_names"
     show_annotation_ids = "display/show_annotation_ids"
+    show_mask_borders = "display/show_mask_borders"
+    mask_border_width = "display/mask_border_width"
     marker_opacity = "display/marker_opacity"
     bbox_border_width = "display/bbox_border_width"
     window_width = "window/width"

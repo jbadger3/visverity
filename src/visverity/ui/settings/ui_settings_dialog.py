@@ -161,6 +161,46 @@ class Ui_SettingsDialog(object):
 
         self.displayLayout.addLayout(self.bboxBorderWidthLayout)
 
+        self.maskBordersLayout = QHBoxLayout()
+        self.maskBordersLayout.setObjectName(u"maskBordersLayout")
+        self.showMaskBordersCheckBox = QCheckBox(self.displayContents)
+        self.showMaskBordersCheckBox.setObjectName(u"showMaskBordersCheckBox")
+
+        self.maskBordersLayout.addWidget(self.showMaskBordersCheckBox)
+
+        self.resetMaskBordersButton = QToolButton(self.displayContents)
+        self.resetMaskBordersButton.setObjectName(u"resetMaskBordersButton")
+
+        self.maskBordersLayout.addWidget(self.resetMaskBordersButton)
+
+
+        self.displayLayout.addLayout(self.maskBordersLayout)
+
+        self.maskBorderWidthLayout = QHBoxLayout()
+        self.maskBorderWidthLayout.setObjectName(u"maskBorderWidthLayout")
+        self.maskBorderWidthLabel = QLabel(self.displayContents)
+        self.maskBorderWidthLabel.setObjectName(u"maskBorderWidthLabel")
+
+        self.maskBorderWidthLayout.addWidget(self.maskBorderWidthLabel)
+
+        self.maskBorderWidthSpinBox = QDoubleSpinBox(self.displayContents)
+        self.maskBorderWidthSpinBox.setObjectName(u"maskBorderWidthSpinBox")
+        self.maskBorderWidthSpinBox.setKeyboardTracking(False)
+        self.maskBorderWidthSpinBox.setDecimals(1)
+        self.maskBorderWidthSpinBox.setMinimum(1.000000000000000)
+        self.maskBorderWidthSpinBox.setMaximum(8.000000000000000)
+        self.maskBorderWidthSpinBox.setSingleStep(0.500000000000000)
+
+        self.maskBorderWidthLayout.addWidget(self.maskBorderWidthSpinBox)
+
+        self.resetMaskBorderWidthButton = QToolButton(self.displayContents)
+        self.resetMaskBorderWidthButton.setObjectName(u"resetMaskBorderWidthButton")
+
+        self.maskBorderWidthLayout.addWidget(self.resetMaskBorderWidthButton)
+
+
+        self.displayLayout.addLayout(self.maskBorderWidthLayout)
+
         self.paletteHeaderLayout = QHBoxLayout()
         self.paletteHeaderLayout.setObjectName(u"paletteHeaderLayout")
         self.colorPaletteLabel = QLabel(self.displayContents)
@@ -411,6 +451,7 @@ class Ui_SettingsDialog(object):
 #if QT_CONFIG(shortcut)
         self.opacityLabel.setBuddy(self.markerOpacitySpinBox)
         self.bboxBorderWidthLabel.setBuddy(self.bboxBorderWidthSpinBox)
+        self.maskBorderWidthLabel.setBuddy(self.maskBorderWidthSpinBox)
         self.brushSizeLabel.setBuddy(self.brushSizeSpinBox)
         self.eraserSizeLabel.setBuddy(self.eraserSizeSpinBox)
 #endif // QT_CONFIG(shortcut)
@@ -423,7 +464,11 @@ class Ui_SettingsDialog(object):
         QWidget.setTabOrder(self.markerOpacitySpinBox, self.resetOpacityButton)
         QWidget.setTabOrder(self.resetOpacityButton, self.bboxBorderWidthSpinBox)
         QWidget.setTabOrder(self.bboxBorderWidthSpinBox, self.resetBboxBorderWidthButton)
-        QWidget.setTabOrder(self.resetBboxBorderWidthButton, self.brushSizeSpinBox)
+        QWidget.setTabOrder(self.resetBboxBorderWidthButton, self.showMaskBordersCheckBox)
+        QWidget.setTabOrder(self.showMaskBordersCheckBox, self.resetMaskBordersButton)
+        QWidget.setTabOrder(self.resetMaskBordersButton, self.maskBorderWidthSpinBox)
+        QWidget.setTabOrder(self.maskBorderWidthSpinBox, self.resetMaskBorderWidthButton)
+        QWidget.setTabOrder(self.resetMaskBorderWidthButton, self.brushSizeSpinBox)
         QWidget.setTabOrder(self.brushSizeSpinBox, self.resetBrushSizeButton)
         QWidget.setTabOrder(self.resetBrushSizeButton, self.eraserSizeSpinBox)
         QWidget.setTabOrder(self.eraserSizeSpinBox, self.resetEraserSizeButton)
@@ -481,6 +526,11 @@ class Ui_SettingsDialog(object):
         self.bboxBorderWidthLabel.setText(QCoreApplication.translate("SettingsDialog", u"Bounding-box border width", None))
         self.bboxBorderWidthSpinBox.setSuffix(QCoreApplication.translate("SettingsDialog", u" px", None))
         self.resetBboxBorderWidthButton.setText("")
+        self.showMaskBordersCheckBox.setText(QCoreApplication.translate("SettingsDialog", u"Show mask borders", None))
+        self.resetMaskBordersButton.setText("")
+        self.maskBorderWidthLabel.setText(QCoreApplication.translate("SettingsDialog", u"Mask border width", None))
+        self.maskBorderWidthSpinBox.setSuffix(QCoreApplication.translate("SettingsDialog", u" px", None))
+        self.resetMaskBorderWidthButton.setText("")
         self.colorPaletteLabel.setText(QCoreApplication.translate("SettingsDialog", u"Color Palette", None))
         self.resetPaletteButton.setText("")
         self.glasbeyRadioButton.setText(QCoreApplication.translate("SettingsDialog", u"Glasbey", None))

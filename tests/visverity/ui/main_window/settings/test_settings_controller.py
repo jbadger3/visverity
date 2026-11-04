@@ -21,6 +21,8 @@ def test_state_and_controller_defaults_share_settings_definitions() -> None:
     assert state.viewport.show_annotation_ids == defaults.SHOW_ANNOTATION_IDS
     assert state.viewport.marker_opacity == defaults.MARKER_OPACITY
     assert state.viewport.bbox_border_width == defaults.BBOX_BORDER_WIDTH
+    assert state.viewport.show_mask_borders == defaults.SHOW_MASK_BORDERS
+    assert state.viewport.mask_border_width == defaults.MASK_BORDER_WIDTH
     assert state.viewport.color_palette == defaults.COLOR_PALETTE
     assert state.tool.brush_size_px == defaults.BRUSH_SIZE
     assert state.tool.eraser_size_px == defaults.ERASER_SIZE
@@ -48,6 +50,7 @@ def test_missing_settings_restore_shared_defaults_not_widget_values(monkeypatch)
     state.sam.sam_input_mode = "box"
     state.sam.sam_point_label = "neg"
     state.sam.sam_prompt = "previous prompt"
+    state.viewport.show_mask_borders = False
     window = QMainWindow()
     window.resize(900, 600)
     names = QCheckBox(window)
@@ -66,6 +69,7 @@ def test_missing_settings_restore_shared_defaults_not_widget_values(monkeypatch)
     assert state.viewport.show_class_names == names.isChecked() == defaults.SHOW_CLASS_NAMES
     assert state.viewport.show_annotation_ids == identifiers.isChecked() == defaults.SHOW_ANNOTATION_IDS
     assert state.viewport.marker_opacity == opacity.value() == defaults.MARKER_OPACITY
+    assert state.viewport.show_mask_borders == defaults.SHOW_MASK_BORDERS
     assert state.tool.brush_size_px == defaults.BRUSH_SIZE
     assert state.tool.eraser_size_px == defaults.ERASER_SIZE
     assert state.sam.sam_input_mode == defaults.SAM_INPUT_MODE
@@ -111,6 +115,57 @@ def test_bbox_border_width_signals_and_persistence_are_idempotent(monkeypatch) -
         state.viewport.bbox_border_width = float("nan")
     assert changed == [1.5]
     assert saved == [(settings_module.SettingKeys.bbox_border_width, 1.5)]
+
+
+@pytest.mark.parametrize("saved_width,expected", [
+    (None, 4.0), ("invalid", 4.0), (float("nan"), 4.0), (float("inf"), 4.0),
+    (-10.0, 1.0), (10.0, 8.0), ("2.5", 2.5),
+])
+def test_mask_border_width_restore_validates_saved_values(monkeypatch, saved_width, expected) -> None:
+    class _Settings:
+        def value(self, key, default=None, type=None):
+            return saved_width if key == settings_module.SettingKeys.mask_border_width else default
+
+        def contains(self, key):
+            return False
+
+    monkeypatch.setattr(settings_controller_module, "QSettings", _Settings)
+    app = QApplication.instance() or QApplication([])
+    state = AppState()
+    window = QMainWindow()
+    SettingsController().restore_application_settings(window, state)
+    assert state.viewport.mask_border_width == expected
+    window.deleteLater()
+
+
+def test_mask_border_width_saves_once_and_rejects_nonfinite_values(monkeypatch) -> None:
+    state = AppState()
+    saved = []
+    monkeypatch.setattr(SettingsController, "save_setting", lambda self, key, value: saved.append((key, value)))
+    controller = SettingsController()
+    controller.wire_display_settings_bindings(state)
+    controller.wire_display_settings_bindings(state)
+    state.viewport.mask_border_width = 2.5
+    state.viewport.mask_border_width = 2.5
+    with pytest.raises(ValueError):
+        state.viewport.mask_border_width = float("nan")
+    assert saved == [(settings_module.SettingKeys.mask_border_width, 2.5)]
+
+
+def test_mask_border_preference_saves_once_per_change(monkeypatch) -> None:
+    state = AppState()
+    saved = []
+    changed = []
+    state.viewport.showMaskBordersChanged.connect(changed.append)
+    monkeypatch.setattr(SettingsController, "save_setting", lambda self, key, value: saved.append((key, value)))
+    controller = SettingsController()
+    controller.wire_display_settings_bindings(state)
+    controller.wire_display_settings_bindings(state)
+    state.viewport.show_mask_borders = False
+    state.viewport.show_mask_borders = False
+    state.viewport.show_mask_borders = True
+    assert changed == [False, True]
+    assert saved == [(settings_module.SettingKeys.show_mask_borders, False), (settings_module.SettingKeys.show_mask_borders, True)]
 
 
 def test_stub_preferences_use_defaults_and_validate_saved_choices(monkeypatch) -> None:

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
+import numpy as np
 from PySide6.QtCore import QCoreApplication, QEvent, Qt
 from PySide6.QtGui import QColor, QPixmap
 from PySide6.QtWidgets import QApplication
@@ -269,6 +270,45 @@ def test_bbox_border_width_binds_restored_value_and_updates_rendered_boxes(monke
     assert services.overlay_refresh_calls == previous_refreshes + 1
     view_controller.set_bbox_overlays(overlays)
     assert renderer._bbox_overlay_items["id:1"].pen().widthF() == 0.5
+    controller.deleteLater()
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+
+
+def test_mask_border_preference_binds_restored_value_and_live_toggle(monkeypatch) -> None:
+    _ensure_qapplication()
+    state = AppState()
+    state.viewport.show_mask_borders = True
+    state.viewport.mask_border_width = 2.0
+    controller = MainWindowController(state)
+    monkeypatch.setattr(mw_module, "ImportWizard", _FakeImportWizard)
+    services = _FakeRuntimeServices()
+    controller.bind_and_wire(services)
+    view_controller = controller.annotation_view_controller
+    pixmap = QPixmap(100, 100)
+    pixmap.fill(QColor("white"))
+    view_controller.set_image(pixmap)
+    renderer = view_controller.annotation_view.overlay_renderer
+    renderer._runtime_jobs = SimpleNamespace(submit_worker=lambda **kwargs: "mask-job", cancel_job=lambda job: None)
+    mask = np.ones((7, 7), dtype=np.uint8)
+    overlays = [(mask, None, None, (0.0, 0.0), "", QColor(12, 34, 56, 120), "", False, "id:1")]
+    view_controller.set_segmentation_overlays([], overlays)
+    renderer.render_mask_overlay("id:1", mask)
+    item = renderer._mask_overlay_items["id:1"]["pixmap_item"]
+    assert item.pixmap().toImage().pixelColor(0, 0).alpha() == 255
+    assert item.pixmap().toImage().pixelColor(1, 1).alpha() == 255
+    assert item.pixmap().toImage().pixelColor(2, 2).alpha() == 80
+    previous_refreshes = services.overlay_refresh_calls
+
+    state.viewport.mask_border_width = 1.0
+    assert services.overlay_refresh_calls == previous_refreshes + 1
+    renderer.render_mask_overlay("id:1", mask)
+    assert item.pixmap().toImage().pixelColor(0, 0).alpha() == 255
+    assert item.pixmap().toImage().pixelColor(1, 1).alpha() == 80
+
+    state.viewport.show_mask_borders = False
+    assert services.overlay_refresh_calls == previous_refreshes + 2
+    renderer.render_mask_overlay("id:1", mask)
+    assert item.pixmap().toImage().pixelColor(0, 0).alpha() == 80
     controller.deleteLater()
     QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
 

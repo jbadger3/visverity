@@ -88,6 +88,19 @@
              </layout>
             </item>
             <item>
+             <layout class="QHBoxLayout" name="maskBordersLayout">
+              <item><widget class="QCheckBox" name="showMaskBordersCheckBox"><property name="text"><string>Show mask borders</string></property></widget></item>
+              <item><widget class="QToolButton" name="resetMaskBordersButton"><property name="text"><string/></property></widget></item>
+             </layout>
+            </item>
+            <item>
+             <layout class="QHBoxLayout" name="maskBorderWidthLayout">
+              <item><widget class="QLabel" name="maskBorderWidthLabel"><property name="text"><string>Mask border width</string></property><property name="buddy"><cstring>maskBorderWidthSpinBox</cstring></property></widget></item>
+              <item><widget class="QDoubleSpinBox" name="maskBorderWidthSpinBox"><property name="keyboardTracking"><bool>false</bool></property><property name="decimals"><number>1</number></property><property name="minimum"><double>1.0</double></property><property name="maximum"><double>8.0</double></property><property name="singleStep"><double>0.5</double></property><property name="suffix"><string> px</string></property></widget></item>
+              <item><widget class="QToolButton" name="resetMaskBorderWidthButton"><property name="text"><string/></property></widget></item>
+             </layout>
+            </item>
+            <item>
              <layout class="QHBoxLayout" name="paletteHeaderLayout">
               <item><widget class="QLabel" name="colorPaletteLabel"><property name="text"><string>Color Palette</string></property></widget></item>
               <item><widget class="QToolButton" name="resetPaletteButton"><property name="text"><string/></property></widget></item>
@@ -227,6 +240,10 @@
   <tabstop>resetOpacityButton</tabstop>
    <tabstop>bboxBorderWidthSpinBox</tabstop>
    <tabstop>resetBboxBorderWidthButton</tabstop>
+   <tabstop>showMaskBordersCheckBox</tabstop>
+   <tabstop>resetMaskBordersButton</tabstop>
+   <tabstop>maskBorderWidthSpinBox</tabstop>
+   <tabstop>resetMaskBorderWidthButton</tabstop>
   <tabstop>brushSizeSpinBox</tabstop>
   <tabstop>resetBrushSizeButton</tabstop>
   <tabstop>eraserSizeSpinBox</tabstop>

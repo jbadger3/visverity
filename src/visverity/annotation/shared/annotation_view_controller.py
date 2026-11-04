@@ -321,6 +321,12 @@ class AnnotationViewController(QObject):
     def set_bbox_border_width(self, width: float) -> None:
         self._bbox_border_width = float(width)
 
+    def set_show_mask_borders(self, show: bool) -> None:
+        self._annotation_view.overlay_renderer.set_show_mask_borders(show)
+
+    def set_mask_border_width(self, width: float) -> None:
+        self._annotation_view.overlay_renderer.set_mask_border_width(width)
+
     def set_bbox_overlays(
         self,
         overlays: list,

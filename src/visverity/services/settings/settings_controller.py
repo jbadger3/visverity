@@ -141,6 +141,12 @@ class SettingsController:
         app_state.viewport.bboxBorderWidthChanged.connect(
             lambda width: self.save_setting(SettingKeys.bbox_border_width, float(width))
         )
+        app_state.viewport.showMaskBordersChanged.connect(
+            lambda checked: self.save_setting(SettingKeys.show_mask_borders, bool(checked))
+        )
+        app_state.viewport.maskBorderWidthChanged.connect(
+            lambda width: self.save_setting(SettingKeys.mask_border_width, float(width))
+        )
         app_state.viewport.colorPaletteChanged.connect(
             lambda value: self.set_color_palette(value) if value != self.get_color_palette() else None
         )
@@ -262,6 +268,16 @@ class SettingsController:
         if not isfinite(border_width):
             border_width = defaults.BBOX_BORDER_WIDTH
         app_state.viewport.bbox_border_width = border_width
+        app_state.viewport.show_mask_borders = cast(bool, settings.value(
+            SettingKeys.show_mask_borders, defaults.SHOW_MASK_BORDERS, type=bool,
+        ))
+        try:
+            mask_border_width = float(settings.value(SettingKeys.mask_border_width, defaults.MASK_BORDER_WIDTH))
+        except (TypeError, ValueError):
+            mask_border_width = defaults.MASK_BORDER_WIDTH
+        if not isfinite(mask_border_width):
+            mask_border_width = defaults.MASK_BORDER_WIDTH
+        app_state.viewport.mask_border_width = mask_border_width
 
         eraser_size = cast(int, settings.value(
             SettingKeys.eraser_size,
