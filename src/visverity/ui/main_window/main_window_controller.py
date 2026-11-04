@@ -504,10 +504,10 @@ class MainWindowController(QMainWindow):
     
     def _handle_active_project_changed(self, project: Project | None) -> None:
         if project is not None:
-            self.classes_dock_controller.set_classes_in_state(project.classes)
+            self.classes_dock_controller.set_classes_in_state(project.classes, persist=False)
             self.annotations_tableview_controller.clear()
         else:
-            self.classes_dock_controller.set_classes_in_state([])
+            self.classes_dock_controller.set_classes_in_state([], persist=False)
             self.annotations_tableview_controller.clear()
             self.ui.mediaDockWidget.media_view_widget_controller.clear()
         self.ui.mediaDockWidget.media_view_widget_controller.set_project(project)

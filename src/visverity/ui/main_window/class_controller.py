@@ -89,7 +89,7 @@ class ClassController(QObject):
     def _refresh_annotation_visibility(self) -> None:
         self._require_services().annotation_sync.refresh_annotation_visibility()
 
-    def set_classes_in_state(self, classes: list[dict[str, Any]]) -> None:
+    def set_classes_in_state(self, classes: list[dict[str, Any]], *, persist: bool = True) -> None:
         existing_visibility = self._app_state.project.class_visibility or {}
         existing_colors = self._app_state.project.class_colors or {}
 
@@ -121,7 +121,7 @@ class ClassController(QObject):
         self._app_state.project.class_colors = colors
 
         project = self._app_state.project.current_project
-        if project is not None:
+        if persist and project is not None:
             project.save_classes(normalized_classes)
 
         self._class_tableview_controller.set_classes(

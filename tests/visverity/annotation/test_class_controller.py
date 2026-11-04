@@ -177,7 +177,8 @@ def _controller(
     )
 
 
-def test_set_classes_in_state_normalizes_and_syncs_project_metadata() -> None:
+@pytest.mark.parametrize("persist", [True, False])
+def test_set_classes_in_state_normalizes_and_syncs_project_metadata(persist) -> None:
     app_state.project.class_visibility = {2: False, 99: True}
     app_state.project.class_colors = {2: "#112233", 77: "#445566"}
     project = _FakeProject(classes=[])
@@ -199,7 +200,8 @@ def test_set_classes_in_state_normalizes_and_syncs_project_metadata() -> None:
             {"id": 3, "name": "Person", "color": "#abcDEF"},
             "invalid",
             {"name": "No id"},
-        ]
+        ],
+        persist=persist,
     )
 
     assert [entry["id"] for entry in app_state.project.classes] == [2, 3]
@@ -208,8 +210,8 @@ def test_set_classes_in_state_normalizes_and_syncs_project_metadata() -> None:
         2: normalize_class_color("#112233", 2),
         3: normalize_class_color("#abcDEF", 3),
     }
-    assert project.classes == [dict(class_def) for class_def in app_state.project.classes]
-    assert project.save_calls == 1
+    assert project.classes == ([dict(class_def) for class_def in app_state.project.classes] if persist else [])
+    assert project.save_calls == int(persist)
     assert len(classes_controller.set_classes_calls) == 1
     assert remove_button.enabled is False
     assert services.refresh_calls == 1

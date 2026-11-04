@@ -9,6 +9,7 @@ from shiboken6 import isValid
 from visverity.annotation.shared.class_colors import palette_colors
 from visverity.dataset.empty_workspace_dataset_provider import EmptyWorkspaceDatasetProvider
 from visverity.dataset.workspace_dataset_view import WorkspaceDatasetView
+from visverity.projects.project import Project
 from visverity.state.app_state import AppState, app_state
 import visverity.ui.main_window.main_window_controller as mw_module
 from visverity.ui.main_window.main_window_controller import MainWindowController
@@ -205,6 +206,42 @@ def test_settings_map_classes_button_updates_and_saves_current_project(monkeypat
     controller.show_settings_dialog()
     assert len(saved) == 1
     assert project.classes == state.project.classes
+    controller.deleteLater()
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+
+
+def test_project_activation_populates_classes_without_saving(monkeypatch, tmp_path) -> None:
+    _ensure_qapplication()
+    project = Project(tmp_path)
+    project.save_classes([
+        {"id": 1, "name": "Custom", "color": "#abcDEF"},
+        {"id": 2, "name": "Default"},
+    ])
+    project.load_classes()
+    saved_classes = [dict(entry) for entry in project.classes]
+
+    def fail_save(classes):
+        raise AssertionError("Project activation must not save classes")
+
+    monkeypatch.setattr(project, "save_classes", fail_save)
+    state = AppState()
+    state.project.current_project = project
+    state.project.class_visibility = {1: False}
+    state.viewport.color_palette = "glasbey-cool"
+    controller = MainWindowController(state)
+    monkeypatch.setattr(mw_module, "ImportWizard", _FakeImportWizard)
+    controller.bind_and_wire(_FakeRuntimeServices())
+
+    controller._handle_active_project_changed(project)
+
+    assert project.classes == saved_classes
+    assert state.project.class_colors == {1: "#ABCDEF", 2: palette_colors("glasbey-cool")[1]}
+    assert state.project.class_visibility == {1: False, 2: True}
+    assert [entry["name"] for entry in state.project.classes] == ["Custom", "Default"]
+
+    controller._handle_active_project_changed(None)
+    assert state.project.classes == []
+    assert project.classes == saved_classes
     controller.deleteLater()
     QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
 
