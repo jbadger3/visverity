@@ -1,11 +1,17 @@
 from __future__ import annotations
 
+from types import SimpleNamespace
 from typing import Any
 
-from PySide6.QtCore import QObject
+import numpy as np
+from pycocotools import mask as coco_mask
+from PySide6.QtCore import QObject, QPointF, Qt
+from PySide6.QtGui import QUndoStack
 
 from visverity.annotation.shared.annotation_view_controller import AnnotationViewController
+from visverity.annotation.shared.transform_utils import mask_array_to_coco_rle
 from visverity.annotation.tool_handlers import BrushModeHandler
+from visverity.services.undo.undo_commands import UpdateAnnotationMaskCommand
 
 
 class _DummyAnnotationView(QObject):
@@ -66,3 +72,140 @@ def test_is_brush_drag_active_false_without_brush_handler() -> None:
     controller._mode_handlers["brush"] = object()
 
     assert controller.is_brush_drag_active() is False
+
+
+def _brush_stroke_context():
+    mask = np.zeros((20, 20), dtype=np.uint8)
+    mask[2, 2] = 1
+    stored = {"mask": mask}
+    stack = QUndoStack()
+    commits = []
+
+    def apply(key, segmentation):
+        stored["mask"] = np.array(coco_mask.decode(segmentation), dtype=np.uint8, copy=True)
+        return True
+
+    def commit(key, before, after):
+        commits.append((key, np.array(before, copy=True), np.array(after, copy=True)))
+        stack.push(UpdateAnnotationMaskCommand(
+            key, mask_array_to_coco_rle(before), mask_array_to_coco_rle(after), apply,
+        ))
+        return key
+
+    view = SimpleNamespace(
+        _scene_mask_shape=lambda: mask.shape,
+        overlay_renderer=SimpleNamespace(
+            selected_mask_annotation_key="id:1",
+            mask_overlay_array=lambda key: stored["mask"],
+            mask_overlay_origin=lambda key: (0.0, 0.0),
+        ),
+        _mask_with_origin_to_canvas=lambda array, origin: np.array(array, copy=True),
+        _render_mask_overlay=lambda *args, **kwargs: None,
+        viewport=lambda: SimpleNamespace(update=lambda: None),
+        _tool_radius_px=lambda size: 1,
+        _brush_size_px=2,
+        mapToScene=lambda point: QPointF(point),
+    )
+    controller = AnnotationViewController(_DummyAnnotationView())
+    controller.set_mask_edit_handlers(
+        can_edit_mask=lambda: True, can_create_mask=lambda: True,
+        on_request_apply_mask_brush=commit,
+    )
+    return BrushModeHandler(controller), view, stored, stack, commits
+
+
+def _brush_event(x, y, button=Qt.MouseButton.LeftButton):
+    return SimpleNamespace(
+        button=lambda: button, position=lambda: QPointF(x, y), accept=lambda: None,
+    )
+
+
+def test_brush_release_records_each_stroke_and_undo_redo_restores_masks(qapp) -> None:
+    handler, view, stored, stack, commits = _brush_stroke_context()
+    original = np.array(stored["mask"], copy=True)
+    first = _brush_event(8, 8)
+    handler.on_mouse_press(view, first)
+    handler.on_mouse_move(view, _brush_event(9, 8))
+    assert stack.count() == 0
+    handler.on_mouse_release(view, first)
+    first_mask = np.array(stored["mask"], copy=True)
+    assert stack.count() == 1
+    assert not handler.is_drag_active()
+
+    second = _brush_event(14, 14)
+    handler.on_mouse_press(view, second)
+    handler.on_mouse_release(view, second)
+    second_mask = np.array(stored["mask"], copy=True)
+    assert stack.count() == 2
+    np.testing.assert_array_equal(commits[1][1], first_mask)
+    handler.flush_session(view)
+    assert stack.count() == 2
+
+    stack.undo()
+    np.testing.assert_array_equal(stored["mask"], first_mask)
+    stack.undo()
+    np.testing.assert_array_equal(stored["mask"], original)
+    stack.redo()
+    np.testing.assert_array_equal(stored["mask"], first_mask)
+    stack.redo()
+    np.testing.assert_array_equal(stored["mask"], second_mask)
+
+
+def test_brush_noop_and_nonleft_releases_do_not_record_commands(qapp) -> None:
+    handler, view, stored, stack, commits = _brush_stroke_context()
+    stored["mask"][:] = 1
+    event = _brush_event(8, 8)
+    handler.on_mouse_release(view, event)
+    handler.on_mouse_press(view, event)
+    assert not handler.on_mouse_release(view, _brush_event(8, 8, Qt.MouseButton.RightButton))
+    assert handler.is_drag_active()
+    handler.on_mouse_release(view, event)
+    assert stack.count() == 0
+    assert commits == []
+
+
+def test_brush_after_undo_starts_from_restored_mask(qapp) -> None:
+    handler, view, stored, stack, commits = _brush_stroke_context()
+    original = np.array(stored["mask"], copy=True)
+    first = _brush_event(8, 8)
+    handler.on_mouse_press(view, first)
+    handler.on_mouse_release(view, first)
+    stack.undo()
+
+    second = _brush_event(14, 14)
+    handler.on_mouse_press(view, second)
+    handler.on_mouse_release(view, second)
+
+    np.testing.assert_array_equal(commits[-1][1], original)
+    assert stored["mask"][8, 8] == 0
+    assert stored["mask"][14, 14] == 1
+    assert not stack.canRedo()
+
+
+def test_new_brush_mask_release_does_not_duplicate_initial_creation(qapp) -> None:
+    handler, view, stored, stack, commits = _brush_stroke_context()
+    view.overlay_renderer.selected_mask_annotation_key = None
+    requests = []
+
+    def create_or_edit(key, before, after):
+        requests.append(key)
+        stored["mask"] = np.array(after, copy=True)
+        view.overlay_renderer.selected_mask_annotation_key = "id:2"
+        return "id:2"
+
+    handler._owner.set_mask_edit_handlers(
+        can_edit_mask=lambda: True, can_create_mask=lambda: True,
+        on_request_apply_mask_brush=create_or_edit,
+    )
+    first = _brush_event(8, 8)
+    handler.on_mouse_press(view, first)
+    assert requests == [None]
+    handler.on_mouse_release(view, first)
+    assert requests == [None]
+    assert stored["mask"][8, 8] == 1
+
+    second = _brush_event(14, 14)
+    handler.on_mouse_press(view, second)
+    handler.on_mouse_release(view, second)
+    assert requests == [None, "id:2"]
+    assert stored["mask"][8, 8] == stored["mask"][14, 14] == 1

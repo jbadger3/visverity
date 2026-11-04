@@ -205,6 +205,7 @@ class BrushModeHandler(ToolModeHandler):
             return True
 
         self._drag_active = False
+        self.flush_session(view)
         event.accept()
         return True
 
