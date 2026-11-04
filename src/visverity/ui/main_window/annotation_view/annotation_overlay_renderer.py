@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from visverity.services.settings import settings_defaults as defaults
+
 from collections.abc import Callable
 from typing import Any
 
@@ -198,6 +200,7 @@ class AnnotationOverlayRenderer:
         on_bbox_geometry_changed: Callable[[str, tuple[float, float, float, float], tuple[float, float, float, float]], None]
         | None,
         id_font_size: int = 9,
+        border_width: float = defaults.BBOX_BORDER_WIDTH,
     ) -> None:
         scene_bounds = self._scene.sceneRect()
 
@@ -233,6 +236,7 @@ class AnnotationOverlayRenderer:
                 bool(is_select_mode),
                 int(id_font_size),
                 line_style_state,
+                float(border_width),
             )
             if self._bbox_overlay_state.get(key) == state:
                 continue
@@ -252,6 +256,7 @@ class AnnotationOverlayRenderer:
                 selected=is_selected,
                 interactive=is_select_mode,
                 line_style=line_style,
+                border_width=border_width,
                 scene_bounds=scene_bounds,
                 on_selected=on_overlay_selected,
                 on_changed=on_bbox_geometry_changed,

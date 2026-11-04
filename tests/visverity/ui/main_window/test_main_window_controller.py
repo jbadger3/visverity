@@ -3,6 +3,7 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 from PySide6.QtCore import QCoreApplication, QEvent, Qt
+from PySide6.QtGui import QColor, QPixmap
 from PySide6.QtWidgets import QApplication
 from shiboken6 import isValid
 
@@ -242,6 +243,32 @@ def test_project_activation_populates_classes_without_saving(monkeypatch, tmp_pa
     controller._handle_active_project_changed(None)
     assert state.project.classes == []
     assert project.classes == saved_classes
+    controller.deleteLater()
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+
+
+def test_bbox_border_width_binds_restored_value_and_updates_rendered_boxes(monkeypatch) -> None:
+    _ensure_qapplication()
+    state = AppState()
+    state.viewport.bbox_border_width = 3.5
+    controller = MainWindowController(state)
+    monkeypatch.setattr(mw_module, "ImportWizard", _FakeImportWizard)
+    services = _FakeRuntimeServices()
+    controller.bind_and_wire(services)
+    view_controller = controller.annotation_view_controller
+    pixmap = QPixmap(100, 100)
+    pixmap.fill(QColor("white"))
+    view_controller.set_image(pixmap)
+    overlays = [((10.0, 10.0, 20.0, 20.0), "", QColor("red"), "", False, "id:1")]
+    view_controller.set_bbox_overlays(overlays)
+    renderer = view_controller.annotation_view.overlay_renderer
+    assert renderer._bbox_overlay_items["id:1"].pen().widthF() == 3.5
+    previous_refreshes = services.overlay_refresh_calls
+
+    state.viewport.bbox_border_width = 0.5
+    assert services.overlay_refresh_calls == previous_refreshes + 1
+    view_controller.set_bbox_overlays(overlays)
+    assert renderer._bbox_overlay_items["id:1"].pen().widthF() == 0.5
     controller.deleteLater()
     QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
 

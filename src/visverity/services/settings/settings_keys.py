@@ -12,6 +12,7 @@ class SettingKeys:
     show_class_names = "display/show_class_names"
     show_annotation_ids = "display/show_annotation_ids"
     marker_opacity = "display/marker_opacity"
+    bbox_border_width = "display/bbox_border_width"
     window_width = "window/width"
     window_height = "window/height"
     window_state = "window/state"

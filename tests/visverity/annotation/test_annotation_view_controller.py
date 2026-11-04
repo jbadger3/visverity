@@ -10,7 +10,7 @@ from PySide6.QtGui import QUndoStack
 
 from visverity.annotation.shared.annotation_view_controller import AnnotationViewController
 from visverity.annotation.shared.transform_utils import mask_array_to_coco_rle
-from visverity.annotation.tool_handlers import BrushModeHandler
+from visverity.annotation.tool_handlers import BBoxModeHandler, BrushModeHandler
 from visverity.services.undo.undo_commands import UpdateAnnotationMaskCommand
 
 
@@ -72,6 +72,19 @@ def test_is_brush_drag_active_false_without_brush_handler() -> None:
     controller._mode_handlers["brush"] = object()
 
     assert controller.is_brush_drag_active() is False
+
+
+def test_bbox_creation_preview_uses_configured_border_width(qapp) -> None:
+    controller = AnnotationViewController(_DummyAnnotationView())
+    controller.set_bbox_border_width(0.5)
+    handler = BBoxModeHandler(controller)
+    view = SimpleNamespace(
+        set_scene_item=lambda key, item: item,
+        update_scene_item=lambda key, callback: callback(handler._preview_item),
+    )
+    handler._start_box_drag(view, QPointF(1.0, 1.0))
+    handler._update_box_drag(view, QPointF(10.0, 10.0))
+    assert handler._preview_item.pen().widthF() == 0.5
 
 
 def _brush_stroke_context():

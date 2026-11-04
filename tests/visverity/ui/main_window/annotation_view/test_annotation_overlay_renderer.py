@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import numpy as np
+import pytest
+from PySide6.QtCore import QRectF, Qt
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import QApplication, QGraphicsScene
 
@@ -8,6 +10,7 @@ from visverity.ui.main_window.annotation_view.annotation_overlay_renderer import
     AnnotationOverlayRenderer,
     MaskRasterBridge,
 )
+from visverity.ui.main_window.annotation_view.label_primitives.bbox_qgraphicitem import BBoxQGraphicItem
 
 
 class _FakeRuntimeJobs:
@@ -36,6 +39,39 @@ def _ensure_qapplication() -> QApplication:
 
 
 _APPLICATION = _ensure_qapplication()
+
+
+@pytest.mark.parametrize("width", [0.5, 1.5, 4.0])
+def test_bbox_border_width_is_fractional_and_preserves_selection_emphasis(width) -> None:
+    item = BBoxQGraphicItem(
+        annotation_key="id:1", bbox=(10.0, 10.0, 20.0, 20.0), color=QColor("red"),
+        label="", anno_id="", id_font_size=9, selected=False, interactive=True,
+        scene_bounds=QRectF(0.0, 0.0, 100.0, 100.0),
+        on_selected=None, on_changed=None,
+        line_style=Qt.PenStyle.DashLine, border_width=width,
+    )
+    assert item.pen().widthF() == width
+    item.setSelected(True)
+    assert item.pen().widthF() == width * 2.0
+    item.setSelected(False)
+    assert item.pen().widthF() == width
+    assert item.pen().style() == Qt.PenStyle.DashLine
+    assert item.current_bbox() == (10.0, 10.0, 20.0, 20.0)
+
+
+def test_bbox_width_change_invalidates_cached_overlay() -> None:
+    scene = QGraphicsScene()
+    scene.setSceneRect(0.0, 0.0, 100.0, 100.0)
+    renderer = AnnotationOverlayRenderer(scene, MaskRasterBridge(), runtime_jobs=_FakeRuntimeJobs())
+    overlays = [((10.0, 10.0, 20.0, 20.0), "", QColor("red"), "", False, "id:1")]
+    options = dict(is_select_mode=False, on_overlay_selected=None, on_bbox_geometry_changed=None)
+    renderer.set_bbox_overlays(overlays, border_width=0.5, **options)
+    assert renderer._bbox_overlay_items["id:1"].pen().widthF() == 0.5
+    renderer.set_bbox_overlays(overlays, border_width=3.5, **options)
+    assert renderer._bbox_overlay_items["id:1"].pen().widthF() == 3.5
+    item = renderer._bbox_overlay_items["id:1"]
+    renderer.set_bbox_overlays(overlays, border_width=3.5, **options)
+    assert renderer._bbox_overlay_items["id:1"] is item
 
 
 def test_set_segmentation_overlays_cancels_stale_mask_raster_job() -> None:

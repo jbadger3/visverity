@@ -81,6 +81,13 @@
              </layout>
             </item>
             <item>
+             <layout class="QHBoxLayout" name="bboxBorderWidthLayout">
+              <item><widget class="QLabel" name="bboxBorderWidthLabel"><property name="text"><string>Bounding-box border width</string></property><property name="buddy"><cstring>bboxBorderWidthSpinBox</cstring></property></widget></item>
+              <item><widget class="QDoubleSpinBox" name="bboxBorderWidthSpinBox"><property name="keyboardTracking"><bool>false</bool></property><property name="decimals"><number>1</number></property><property name="minimum"><double>0.5</double></property><property name="maximum"><double>4.0</double></property><property name="singleStep"><double>0.5</double></property><property name="suffix"><string> px</string></property></widget></item>
+              <item><widget class="QToolButton" name="resetBboxBorderWidthButton"><property name="text"><string/></property></widget></item>
+             </layout>
+            </item>
+            <item>
              <layout class="QHBoxLayout" name="paletteHeaderLayout">
               <item><widget class="QLabel" name="colorPaletteLabel"><property name="text"><string>Color Palette</string></property></widget></item>
               <item><widget class="QToolButton" name="resetPaletteButton"><property name="text"><string/></property></widget></item>
@@ -218,6 +225,8 @@
   <tabstop>markerOpacitySlider</tabstop>
   <tabstop>markerOpacitySpinBox</tabstop>
   <tabstop>resetOpacityButton</tabstop>
+   <tabstop>bboxBorderWidthSpinBox</tabstop>
+   <tabstop>resetBboxBorderWidthButton</tabstop>
   <tabstop>brushSizeSpinBox</tabstop>
   <tabstop>resetBrushSizeButton</tabstop>
   <tabstop>eraserSizeSpinBox</tabstop>

@@ -77,7 +77,7 @@ class BBoxModeHandler(ToolModeHandler):
         if self._preview_item is None:
             item = QGraphicsRectItem()
             pen = QPen(QColor(0, 255, 0, 245))
-            pen.setWidth(2)
+            pen.setWidthF(self._owner.bbox_border_width)
             item.setPen(pen)
             fill = QBrush(QColor(0, 255, 0, 40))
             item.setBrush(fill)

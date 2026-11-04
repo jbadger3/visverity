@@ -6,6 +6,7 @@ from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QBrush, QColor, QFont, QPen
 from PySide6.QtWidgets import QGraphicsItem, QGraphicsRectItem, QGraphicsSimpleTextItem
 
+from visverity.services.settings import settings_defaults as defaults
 from visverity.ui.main_window.annotation_view.label_primitives.item_utils import (
     create_label_badge,
     without_qt_selected_style,
@@ -57,6 +58,7 @@ class BBoxQGraphicItem(QGraphicsRectItem):
         ]
         | None,
         line_style: Qt.PenStyle = Qt.PenStyle.SolidLine,
+        border_width: float = defaults.BBOX_BORDER_WIDTH,
     ) -> None:
         super().__init__(0.0, 0.0, float(bbox[2]), float(bbox[3]))
         self.annotation_key = annotation_key
@@ -70,6 +72,7 @@ class BBoxQGraphicItem(QGraphicsRectItem):
         self._handle_map: dict[str, _ResizeHandle] = {}
         self._interactive = interactive
         self._line_style = line_style
+        self._border_width = float(border_width)
 
         self.setPos(float(bbox[0]), float(bbox[1]))
         self.setFlag(QGraphicsItem.GraphicsItemFlag.ItemIsMovable, interactive)
@@ -107,7 +110,7 @@ class BBoxQGraphicItem(QGraphicsRectItem):
     def _apply_pen(self, color: QColor, selected: bool) -> None:
         pen = QPen(color)
         pen.setStyle(self._line_style)
-        pen.setWidth(4 if selected else 2)
+        pen.setWidthF(self._border_width * (2.0 if selected else 1.0))
         pen.setJoinStyle(Qt.PenJoinStyle.MiterJoin)
         pen.setCapStyle(Qt.PenCapStyle.SquareCap)
         self.setPen(pen)

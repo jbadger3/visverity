@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from math import isfinite
 
 from typing import TYPE_CHECKING, Any, ClassVar, cast
 
@@ -137,6 +138,9 @@ class SettingsController:
         app_state.viewport.markerOpacityChanged.connect(
             lambda opacity: self.save_setting("display/marker_opacity", int(opacity))
         )
+        app_state.viewport.bboxBorderWidthChanged.connect(
+            lambda width: self.save_setting(SettingKeys.bbox_border_width, float(width))
+        )
         app_state.viewport.colorPaletteChanged.connect(
             lambda value: self.set_color_palette(value) if value != self.get_color_palette() else None
         )
@@ -250,6 +254,14 @@ class SettingsController:
             opacity_value = max(opacity_slider.minimum(), min(opacity_slider.maximum(), opacity_value))
             opacity_slider.setValue(opacity_value)
             app_state.viewport.marker_opacity = opacity_value
+
+        try:
+            border_width = float(settings.value(SettingKeys.bbox_border_width, defaults.BBOX_BORDER_WIDTH))
+        except (TypeError, ValueError):
+            border_width = defaults.BBOX_BORDER_WIDTH
+        if not isfinite(border_width):
+            border_width = defaults.BBOX_BORDER_WIDTH
+        app_state.viewport.bbox_border_width = border_width
 
         eraser_size = cast(int, settings.value(
             SettingKeys.eraser_size,

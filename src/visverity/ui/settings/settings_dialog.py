@@ -49,6 +49,7 @@ class SettingsDialog(QDialog):
             (self.ui.resetClassNamesButton, viewport_state, "show_class_names", defaults.SHOW_CLASS_NAMES, "class names"),
             (self.ui.resetAnnotationIdsButton, viewport_state, "show_annotation_ids", defaults.SHOW_ANNOTATION_IDS, "annotation IDs"),
             (self.ui.resetOpacityButton, viewport_state, "marker_opacity", defaults.MARKER_OPACITY, "marker opacity"),
+            (self.ui.resetBboxBorderWidthButton, viewport_state, "bbox_border_width", defaults.BBOX_BORDER_WIDTH, "bounding-box border width"),
             (self.ui.resetBrushSizeButton, tool_state, "brush_size_px", defaults.BRUSH_SIZE, "brush size"),
             (self.ui.resetEraserSizeButton, tool_state, "eraser_size_px", defaults.ERASER_SIZE, "eraser size"),
         )
@@ -119,11 +120,13 @@ class SettingsDialog(QDialog):
         self.ui.showAnnotationIdsCheckBox.toggled.connect(self._set_annotation_ids)
         self.ui.markerOpacitySlider.valueChanged.connect(self._set_opacity)
         self.ui.markerOpacitySpinBox.valueChanged.connect(self._set_opacity)
+        self.ui.bboxBorderWidthSpinBox.valueChanged.connect(self._set_bbox_border_width)
         self.ui.brushSizeSpinBox.valueChanged.connect(self._set_brush_size)
         self.ui.eraserSizeSpinBox.valueChanged.connect(self._set_eraser_size)
         viewport_state.showClassNamesChanged.connect(self._sync_display)
         viewport_state.showAnnotationIdsChanged.connect(self._sync_display)
         viewport_state.markerOpacityChanged.connect(self._sync_display)
+        viewport_state.bboxBorderWidthChanged.connect(self._sync_display)
         tool_state.brushSizeChanged.connect(self._sync_tools)
         tool_state.eraserSizeChanged.connect(self._sync_tools)
         self.ui.buttonBox.rejected.connect(self.reject)
@@ -180,6 +183,10 @@ class SettingsDialog(QDialog):
     def _set_opacity(self, value: int) -> None:
         self._viewport_state.marker_opacity = value
 
+    @Slot(float)
+    def _set_bbox_border_width(self, value: float) -> None:
+        self._viewport_state.bbox_border_width = value
+
     @Slot(int)
     def _set_brush_size(self, value: int) -> None:
         self._tool_state.brush_size_px = value
@@ -199,9 +206,12 @@ class SettingsDialog(QDialog):
             self.ui.markerOpacitySlider.setValue(state.marker_opacity)
         with QSignalBlocker(self.ui.markerOpacitySpinBox):
             self.ui.markerOpacitySpinBox.setValue(state.marker_opacity)
+        with QSignalBlocker(self.ui.bboxBorderWidthSpinBox):
+            self.ui.bboxBorderWidthSpinBox.setValue(state.bbox_border_width)
         self.ui.resetClassNamesButton.setEnabled(state.show_class_names != defaults.SHOW_CLASS_NAMES)
         self.ui.resetAnnotationIdsButton.setEnabled(state.show_annotation_ids != defaults.SHOW_ANNOTATION_IDS)
         self.ui.resetOpacityButton.setEnabled(state.marker_opacity != defaults.MARKER_OPACITY)
+        self.ui.resetBboxBorderWidthButton.setEnabled(state.bbox_border_width != defaults.BBOX_BORDER_WIDTH)
 
     @Slot()
     def _sync_tools(self) -> None:

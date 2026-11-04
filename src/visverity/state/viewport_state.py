@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+from math import isfinite
+
 from PySide6.QtCore import QObject, Signal
 
 from visverity.services.settings.settings_defaults import (
+    BBOX_BORDER_WIDTH, BBOX_BORDER_WIDTH_MIN, BBOX_BORDER_WIDTH_MAX,
     COLOR_PALETTE, COLOR_PALETTES, MARKER_OPACITY, SHOW_ANNOTATION_IDS, SHOW_CLASS_NAMES,
 )
 
@@ -16,6 +19,7 @@ class ViewportState(QObject):
     showAnnotationIdsChanged = Signal(bool)
     markerOpacityChanged = Signal(int)
     colorPaletteChanged = Signal(str)
+    bboxBorderWidthChanged = Signal(float)
     changed = Signal(str)
 
     def __init__(
@@ -30,6 +34,23 @@ class ViewportState(QObject):
         self._show_annotation_ids = bool(show_annotation_ids)
         self._marker_opacity = int(marker_opacity)
         self._color_palette = COLOR_PALETTE
+        self._bbox_border_width = BBOX_BORDER_WIDTH
+
+    @property
+    def bbox_border_width(self) -> float:
+        return self._bbox_border_width
+
+    @bbox_border_width.setter
+    def bbox_border_width(self, value: float) -> None:
+        normalized = float(value)
+        if not isfinite(normalized):
+            raise ValueError("Bounding-box border width must be finite")
+        normalized = max(BBOX_BORDER_WIDTH_MIN, min(BBOX_BORDER_WIDTH_MAX, normalized))
+        if normalized == self._bbox_border_width:
+            return
+        self._bbox_border_width = normalized
+        self.bboxBorderWidthChanged.emit(normalized)
+        self.changed.emit("bbox_border_width")
 
     @property
     def color_palette(self) -> str:

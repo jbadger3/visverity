@@ -20,6 +20,7 @@ def test_state_and_controller_defaults_share_settings_definitions() -> None:
     assert state.viewport.show_class_names == defaults.SHOW_CLASS_NAMES
     assert state.viewport.show_annotation_ids == defaults.SHOW_ANNOTATION_IDS
     assert state.viewport.marker_opacity == defaults.MARKER_OPACITY
+    assert state.viewport.bbox_border_width == defaults.BBOX_BORDER_WIDTH
     assert state.viewport.color_palette == defaults.COLOR_PALETTE
     assert state.tool.brush_size_px == defaults.BRUSH_SIZE
     assert state.tool.eraser_size_px == defaults.ERASER_SIZE
@@ -72,6 +73,44 @@ def test_missing_settings_restore_shared_defaults_not_widget_values(monkeypatch)
     assert state.sam.sam_prompt == defaults.SAM_PROMPT
     assert (window.width(), window.height()) == (900, 600)
     window.deleteLater()
+
+
+@pytest.mark.parametrize("saved_width,expected", [
+    (0.5, 0.5), (4.0, 4.0), (-10.0, 0.5), (10.0, 4.0), ("3.5", 3.5),
+    (None, 2.0), ("invalid", 2.0), (float("nan"), 2.0), (float("inf"), 2.0),
+])
+def test_bbox_border_width_restore_validates_saved_values(monkeypatch, saved_width, expected) -> None:
+    class _Settings:
+        def value(self, key, default=None, type=None):
+            return saved_width if key == settings_module.SettingKeys.bbox_border_width else default
+
+        def contains(self, key):
+            return False
+
+    monkeypatch.setattr(settings_controller_module, "QSettings", _Settings)
+    app = QApplication.instance() or QApplication([])
+    state = AppState()
+    window = QMainWindow()
+    SettingsController().restore_application_settings(window, state)
+    assert state.viewport.bbox_border_width == expected
+    window.deleteLater()
+
+
+def test_bbox_border_width_signals_and_persistence_are_idempotent(monkeypatch) -> None:
+    state = AppState()
+    saved = []
+    changed = []
+    state.viewport.bboxBorderWidthChanged.connect(changed.append)
+    monkeypatch.setattr(SettingsController, "save_setting", lambda self, key, value: saved.append((key, value)))
+    controller = SettingsController()
+    controller.wire_display_settings_bindings(state)
+    controller.wire_display_settings_bindings(state)
+    state.viewport.bbox_border_width = 1.5
+    state.viewport.bbox_border_width = 1.5
+    with pytest.raises(ValueError):
+        state.viewport.bbox_border_width = float("nan")
+    assert changed == [1.5]
+    assert saved == [(settings_module.SettingKeys.bbox_border_width, 1.5)]
 
 
 def test_stub_preferences_use_defaults_and_validate_saved_choices(monkeypatch) -> None:

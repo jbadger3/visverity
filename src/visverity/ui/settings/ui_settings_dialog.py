@@ -16,12 +16,12 @@ from PySide6.QtGui import (QBrush, QColor, QConicalGradient, QCursor,
     QImage, QKeySequence, QLinearGradient, QPainter,
     QPalette, QPixmap, QRadialGradient, QTransform)
 from PySide6.QtWidgets import (QAbstractButton, QAbstractItemView, QApplication, QCheckBox,
-    QDialog, QDialogButtonBox, QFormLayout, QFrame,
-    QGridLayout, QHBoxLayout, QHeaderView, QLabel,
-    QPushButton, QRadioButton, QScrollArea, QSizePolicy,
-    QSlider, QSpacerItem, QSpinBox, QSplitter,
-    QStackedWidget, QToolButton, QTreeWidget, QTreeWidgetItem,
-    QVBoxLayout, QWidget)
+    QDialog, QDialogButtonBox, QDoubleSpinBox, QFormLayout,
+    QFrame, QGridLayout, QHBoxLayout, QHeaderView,
+    QLabel, QPushButton, QRadioButton, QScrollArea,
+    QSizePolicy, QSlider, QSpacerItem, QSpinBox,
+    QSplitter, QStackedWidget, QToolButton, QTreeWidget,
+    QTreeWidgetItem, QVBoxLayout, QWidget)
 
 class Ui_SettingsDialog(object):
     def setupUi(self, SettingsDialog):
@@ -135,6 +135,31 @@ class Ui_SettingsDialog(object):
 
 
         self.displayLayout.addLayout(self.opacityLayout)
+
+        self.bboxBorderWidthLayout = QHBoxLayout()
+        self.bboxBorderWidthLayout.setObjectName(u"bboxBorderWidthLayout")
+        self.bboxBorderWidthLabel = QLabel(self.displayContents)
+        self.bboxBorderWidthLabel.setObjectName(u"bboxBorderWidthLabel")
+
+        self.bboxBorderWidthLayout.addWidget(self.bboxBorderWidthLabel)
+
+        self.bboxBorderWidthSpinBox = QDoubleSpinBox(self.displayContents)
+        self.bboxBorderWidthSpinBox.setObjectName(u"bboxBorderWidthSpinBox")
+        self.bboxBorderWidthSpinBox.setKeyboardTracking(False)
+        self.bboxBorderWidthSpinBox.setDecimals(1)
+        self.bboxBorderWidthSpinBox.setMinimum(0.500000000000000)
+        self.bboxBorderWidthSpinBox.setMaximum(4.000000000000000)
+        self.bboxBorderWidthSpinBox.setSingleStep(0.500000000000000)
+
+        self.bboxBorderWidthLayout.addWidget(self.bboxBorderWidthSpinBox)
+
+        self.resetBboxBorderWidthButton = QToolButton(self.displayContents)
+        self.resetBboxBorderWidthButton.setObjectName(u"resetBboxBorderWidthButton")
+
+        self.bboxBorderWidthLayout.addWidget(self.resetBboxBorderWidthButton)
+
+
+        self.displayLayout.addLayout(self.bboxBorderWidthLayout)
 
         self.paletteHeaderLayout = QHBoxLayout()
         self.paletteHeaderLayout.setObjectName(u"paletteHeaderLayout")
@@ -385,6 +410,7 @@ class Ui_SettingsDialog(object):
 
 #if QT_CONFIG(shortcut)
         self.opacityLabel.setBuddy(self.markerOpacitySpinBox)
+        self.bboxBorderWidthLabel.setBuddy(self.bboxBorderWidthSpinBox)
         self.brushSizeLabel.setBuddy(self.brushSizeSpinBox)
         self.eraserSizeLabel.setBuddy(self.eraserSizeSpinBox)
 #endif // QT_CONFIG(shortcut)
@@ -395,7 +421,9 @@ class Ui_SettingsDialog(object):
         QWidget.setTabOrder(self.resetAnnotationIdsButton, self.markerOpacitySlider)
         QWidget.setTabOrder(self.markerOpacitySlider, self.markerOpacitySpinBox)
         QWidget.setTabOrder(self.markerOpacitySpinBox, self.resetOpacityButton)
-        QWidget.setTabOrder(self.resetOpacityButton, self.brushSizeSpinBox)
+        QWidget.setTabOrder(self.resetOpacityButton, self.bboxBorderWidthSpinBox)
+        QWidget.setTabOrder(self.bboxBorderWidthSpinBox, self.resetBboxBorderWidthButton)
+        QWidget.setTabOrder(self.resetBboxBorderWidthButton, self.brushSizeSpinBox)
         QWidget.setTabOrder(self.brushSizeSpinBox, self.resetBrushSizeButton)
         QWidget.setTabOrder(self.resetBrushSizeButton, self.eraserSizeSpinBox)
         QWidget.setTabOrder(self.eraserSizeSpinBox, self.resetEraserSizeButton)
@@ -450,6 +478,9 @@ class Ui_SettingsDialog(object):
 #endif // QT_CONFIG(accessibility)
         self.markerOpacitySpinBox.setSuffix(QCoreApplication.translate("SettingsDialog", u"%", None))
         self.resetOpacityButton.setText("")
+        self.bboxBorderWidthLabel.setText(QCoreApplication.translate("SettingsDialog", u"Bounding-box border width", None))
+        self.bboxBorderWidthSpinBox.setSuffix(QCoreApplication.translate("SettingsDialog", u" px", None))
+        self.resetBboxBorderWidthButton.setText("")
         self.colorPaletteLabel.setText(QCoreApplication.translate("SettingsDialog", u"Color Palette", None))
         self.resetPaletteButton.setText("")
         self.glasbeyRadioButton.setText(QCoreApplication.translate("SettingsDialog", u"Glasbey", None))

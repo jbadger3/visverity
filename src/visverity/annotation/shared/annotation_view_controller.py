@@ -15,6 +15,7 @@ from visverity.annotation.tool_handlers import PolygonModeHandler
 from visverity.annotation.tool_handlers import SamModeHandler
 from visverity.annotation.tool_handlers import SelectModeHandler
 from visverity.app_support.debug_trace import is_enabled as is_debug_trace_enabled
+from visverity.services.settings import settings_defaults as defaults
 
 if TYPE_CHECKING:
     from visverity.ui.main_window.annotation_view.annotation_view import AnnotationView
@@ -48,6 +49,7 @@ class AnnotationViewController(QObject):
         super().__init__(annotation_view)
         self._annotation_view = annotation_view
         self._tool_mode = "pan_zoom"
+        self._bbox_border_width = defaults.BBOX_BORDER_WIDTH
         self._polygon_draw_start_guard: Callable[[], bool] | None = None
         self._can_edit_mask_handler: Callable[[], bool] | None = None
         self._can_create_mask_handler: Callable[[], bool] | None = None
@@ -312,6 +314,13 @@ class AnnotationViewController(QObject):
             return handler.is_drag_active()
         return False
 
+    @property
+    def bbox_border_width(self) -> float:
+        return self._bbox_border_width
+
+    def set_bbox_border_width(self, width: float) -> None:
+        self._bbox_border_width = float(width)
+
     def set_bbox_overlays(
         self,
         overlays: list,
@@ -326,6 +335,7 @@ class AnnotationViewController(QObject):
             on_overlay_selected=self.request_overlay_selection,
             on_bbox_geometry_changed=self.request_bbox_geometry_update,
             id_font_size=id_font_size,
+            border_width=self._bbox_border_width,
         )
 
     def set_segmentation_overlays(

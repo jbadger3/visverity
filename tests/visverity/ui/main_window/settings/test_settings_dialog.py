@@ -100,6 +100,10 @@ def test_initial_values_and_navigation_do_not_save(preferences) -> None:
     assert ui.showClassNamesCheckBox.isChecked()
     assert not ui.showAnnotationIdsCheckBox.isChecked()
     assert ui.markerOpacitySpinBox.value() == 80
+    assert ui.bboxBorderWidthSpinBox.value() == 2.0
+    assert ui.bboxBorderWidthSpinBox.minimum() == 0.5
+    assert ui.bboxBorderWidthSpinBox.maximum() == 4.0
+    assert ui.bboxBorderWidthSpinBox.singleStep() == 0.5
     assert ui.markerOpacitySlider.maximum() == 99
     assert ui.brushSizeSpinBox.value() == ui.eraserSizeSpinBox.value() == 24
     assert ui.brushSizeSpinBox.minimum() == 1
@@ -144,6 +148,8 @@ def test_map_classes_button_emits_request_only_when_clicked(preferences) -> None
     ("showAnnotationIdsCheckBox", "setChecked", True, "display/show_annotation_ids"),
     ("markerOpacitySlider", "setValue", 35, "display/marker_opacity"),
     ("markerOpacitySpinBox", "setValue", 42, "display/marker_opacity"),
+    ("bboxBorderWidthSpinBox", "setValue", 0.5, "display/bbox_border_width"),
+    ("bboxBorderWidthSpinBox", "setValue", 4.0, "display/bbox_border_width"),
     ("brushSizeSpinBox", "setValue", 120, "tools/brush_size"),
     ("eraserSizeSpinBox", "setValue", 1, "tools/eraser_size"),
 ])
@@ -155,6 +161,21 @@ def test_edits_save_once_immediately(preferences, control, method, value, key) -
         assert state.viewport.marker_opacity == value
         assert dialog.ui.markerOpacitySpinBox.value() == value
         assert dialog.ui.markerOpacitySlider.value() == value
+
+
+def test_bbox_border_width_changes_sync_reset_and_reopen(preferences) -> None:
+    state, dialog, saved = preferences
+    state.viewport.bbox_border_width = 3.5
+    assert dialog.ui.bboxBorderWidthSpinBox.value() == 3.5
+    assert dialog.ui.resetBboxBorderWidthButton.isEnabled()
+    reopened = SettingsDialog(tool_state=state.tool, viewport_state=state.viewport)
+    assert reopened.ui.bboxBorderWidthSpinBox.value() == 3.5
+    reopened.ui.resetBboxBorderWidthButton.click()
+    assert state.viewport.bbox_border_width == 2.0
+    assert dialog.ui.bboxBorderWidthSpinBox.value() == 2.0
+    assert not reopened.ui.resetBboxBorderWidthButton.isEnabled()
+    assert saved == [("display/bbox_border_width", 3.5), ("display/bbox_border_width", 2.0)]
+    reopened.deleteLater()
 
 
 def test_external_changes_sync_and_reopen_uses_live_state(preferences) -> None:
@@ -257,6 +278,7 @@ def test_preferences_restore_from_isolated_settings_file(monkeypatch, tmp_path) 
     dialog.ui.showClassNamesCheckBox.setChecked(False)
     dialog.ui.showAnnotationIdsCheckBox.setChecked(True)
     dialog.ui.markerOpacitySpinBox.setValue(45)
+    dialog.ui.bboxBorderWidthSpinBox.setValue(3.5)
     dialog.ui.brushSizeSpinBox.setValue(60)
     dialog.ui.eraserSizeSpinBox.setValue(90)
     dialog.ui.pytorchRadioButton.setChecked(True)
@@ -269,6 +291,7 @@ def test_preferences_restore_from_isolated_settings_file(monkeypatch, tmp_path) 
     assert restored_state.viewport.show_class_names is False
     assert restored_state.viewport.show_annotation_ids is True
     assert restored_state.viewport.marker_opacity == 45
+    assert restored_state.viewport.bbox_border_width == 3.5
     assert restored_state.tool.brush_size_px == 60
     assert restored_state.tool.eraser_size_px == 90
     assert SettingsController().get_backend() == "PyTorch"
@@ -290,7 +313,8 @@ def test_resized_dialog_keeps_controls_visible(preferences, size) -> None:
         QApplication.processEvents()
         assert dialog.ui.settingsPages.currentWidget().width() > 250
         controls = (
-            [dialog.ui.markerOpacitySpinBox, dialog.ui.resetOpacityButton]
+            [dialog.ui.markerOpacitySpinBox, dialog.ui.resetOpacityButton,
+             dialog.ui.bboxBorderWidthSpinBox, dialog.ui.resetBboxBorderWidthButton]
             if category == 0 else [dialog.ui.brushSizeSpinBox, dialog.ui.eraserSizeSpinBox]
         )
         for control in controls:
