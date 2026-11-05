@@ -3,9 +3,11 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 import numpy as np
+import pytest
 from PySide6.QtCore import QCoreApplication, QEvent, Qt
 from PySide6.QtGui import QColor, QPixmap
 from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QMessageBox
 from shiboken6 import isValid
 
 from visverity.annotation.shared.class_colors import palette_colors
@@ -308,6 +310,148 @@ def test_mask_border_preference_binds_restored_value_and_live_toggle(monkeypatch
     assert services.overlay_refresh_calls == previous_refreshes + 2
     renderer.render_mask_overlay("id:1", mask)
     assert item.pixmap().toImage().pixelColor(0, 0).alpha() == 80
+    controller.deleteLater()
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+
+
+@pytest.mark.parametrize("choice,allowed,retries", [
+    (QMessageBox.StandardButton.Cancel, False, 0),
+    (QMessageBox.StandardButton.Discard, True, 0),
+    (QMessageBox.StandardButton.Save, True, 1),
+])
+def test_close_prompt_save_discard_cancel(monkeypatch, choice, allowed, retries) -> None:
+    _ensure_qapplication()
+    controller = MainWindowController(AppState())
+    calls = []
+    workflow = SimpleNamespace(has_pending_annotation_saves=True)
+
+    def save():
+        calls.append("save")
+        workflow.has_pending_annotation_saves = False
+        return []
+
+    workflow.save_pending_annotation_changes = save
+    controller._annotation_workflow_controller = workflow
+    monkeypatch.setattr(controller.annotation_view_controller, "flush_brush_session", lambda: calls.append("flush"))
+    monkeypatch.setattr(mw_module.QMessageBox, "warning", lambda *args: choice)
+    assert controller._confirm_close_with_unsaved_changes() is allowed
+    assert calls.count("save") == retries
+    assert calls[0] == "flush"
+    controller.deleteLater()
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+
+
+def test_failed_save_blocks_close_and_keeps_pending_changes(monkeypatch) -> None:
+    _ensure_qapplication()
+    controller = MainWindowController(AppState())
+    controller._annotation_workflow_controller = SimpleNamespace(
+        has_pending_annotation_saves=True,
+        save_pending_annotation_changes=lambda: ["image.png: disk full"],
+    )
+    monkeypatch.setattr(controller.annotation_view_controller, "flush_brush_session", lambda: None)
+    monkeypatch.setattr(mw_module.QMessageBox, "warning", lambda *args: QMessageBox.StandardButton.Save)
+    errors = []
+    monkeypatch.setattr(mw_module.QMessageBox, "critical", lambda *args: errors.append(args[2]))
+    assert not controller._confirm_close_with_unsaved_changes()
+    assert controller._annotation_workflow_controller.has_pending_annotation_saves
+    assert "disk full" in errors[0]
+    assert controller.isEnabled()
+    controller.deleteLater()
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+
+
+@pytest.mark.parametrize("close_source", ["window", "menu", "application"])
+def test_canceling_window_close_does_not_start_shutdown(monkeypatch, close_source) -> None:
+    _ensure_qapplication()
+    controller = MainWindowController(AppState())
+    services = _FakeRuntimeServices()
+    calls = []
+    services.runtime_jobs.cancel_all = lambda: calls.append("cancel jobs")
+    services.settings_controller.save_window_settings = lambda window: calls.append("save settings")
+    controller._services = services
+    monkeypatch.setattr(controller, "_confirm_close_with_unsaved_changes", lambda: False)
+    controller._wire_application_shutdown()
+    controller.show()
+    if close_source == "window":
+        assert not controller.close()
+    elif close_source == "menu":
+        controller._wire_menu_actions()
+        controller.ui.actionQuit.trigger()
+    else:
+        QCoreApplication.sendEvent(QApplication.instance(), QEvent(QEvent.Type.Quit))
+        QApplication.processEvents()
+    assert controller.isVisible() and controller.isEnabled()
+    assert calls == []
+    controller.deleteLater()
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+
+
+def test_accepted_close_waits_for_jobs_and_worker(monkeypatch, qtbot) -> None:
+    _ensure_qapplication()
+    controller = MainWindowController(AppState())
+    services = _FakeRuntimeServices()
+    active_jobs = [object()]
+    calls = []
+    services.runtime_jobs.active_jobs = lambda: active_jobs
+    services.runtime_jobs.cancel_all = lambda: calls.append("cancel jobs")
+    services.settings_controller.save_window_settings = lambda window: calls.append("save settings")
+    services.oxen_manager.worker_running = True
+
+    def stop_worker():
+        calls.append("stop worker")
+        services.oxen_manager.worker_running = False
+
+    services.oxen_manager.stop_worker = stop_worker
+    controller._services = services
+    monkeypatch.setattr(controller, "_confirm_close_with_unsaved_changes", lambda: True)
+    controller._wire_application_shutdown()
+    controller.show()
+    assert not controller.close()
+    assert controller.isVisible() and not controller.isEnabled()
+    assert calls == ["save settings", "cancel jobs"]
+    active_jobs.clear()
+    qtbot.waitUntil(lambda: not controller.isVisible())
+    assert calls == ["save settings", "cancel jobs", "stop worker"]
+    controller.deleteLater()
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+
+
+def test_settings_save_failure_blocks_shutdown_and_can_be_retried(monkeypatch, qtbot) -> None:
+    _ensure_qapplication()
+    controller = MainWindowController(AppState())
+    services = _FakeRuntimeServices()
+    calls = []
+
+    def fail_save(window):
+        raise OSError("settings write failed")
+
+    services.settings_controller.save_window_settings = fail_save
+    services.runtime_jobs.cancel_all = lambda: calls.append("cancel jobs")
+    controller._services = services
+    monkeypatch.setattr(controller, "_confirm_close_with_unsaved_changes", lambda: True)
+    monkeypatch.setattr(mw_module.QMessageBox, "critical", lambda *args: calls.append("save error"))
+    controller._wire_application_shutdown()
+    controller.show()
+    assert not controller.close()
+    assert controller.isVisible() and controller.isEnabled()
+    assert calls == ["save error"]
+    services.settings_controller.save_window_settings = lambda window: calls.append("save settings")
+    assert not controller.close()
+    qtbot.waitUntil(lambda: not controller.isVisible())
+    assert calls == ["save error", "save settings", "cancel jobs"]
+    controller.deleteLater()
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+
+
+def test_successful_autosaves_do_not_prompt_on_close(monkeypatch) -> None:
+    _ensure_qapplication()
+    state = AppState()
+    state.project.is_dirty = True
+    controller = MainWindowController(state)
+    controller._annotation_workflow_controller = SimpleNamespace(has_pending_annotation_saves=False)
+    monkeypatch.setattr(controller.annotation_view_controller, "flush_brush_session", lambda: None)
+    monkeypatch.setattr(mw_module.QMessageBox, "warning", lambda *args: pytest.fail("Autosaved edits must not prompt"))
+    assert controller._confirm_close_with_unsaved_changes()
     controller.deleteLater()
     QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
 

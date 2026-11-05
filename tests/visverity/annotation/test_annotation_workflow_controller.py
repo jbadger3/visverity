@@ -386,6 +386,138 @@ def _build_controller(
 # or no-op class choices.
 # -----------------------------------------------------------------------------
 
+def test_failed_annotation_save_retains_snapshot_until_retry_succeeds() -> None:
+    state = AppState()
+    state.project.current_project = SimpleNamespace(path=Path("/project"))
+    state.project.selected_image_info = SimpleNamespace(id=7)
+    state.selection.selected_image_path = Path("/project/media/a.png")
+    state.project.selected_image_annotations = [{"id": 1, "bbox": [1, 2, 3, 4]}]
+    view = _FakeWorkspaceDatasetView(replace_ok=False, replace_error="disk full")
+    controller, services = _build_controller(state, workspace_dataset_view=view)
+    assert not controller._persist_annotations_replace(reason="Edit")
+    assert controller.has_pending_annotation_saves
+    state.project.selected_image_annotations[0]["bbox"][0] = 99
+
+    errors = controller.save_pending_annotation_changes()
+    assert errors and "disk full" in errors[0]
+    assert controller.has_pending_annotation_saves
+    view.replace_ok = True
+    assert controller.save_pending_annotation_changes() == []
+    assert not controller.has_pending_annotation_saves
+    assert view.replace_calls[-1][1] == [{"id": 1, "bbox": [1, 2, 3, 4]}]
+
+
+def test_pending_annotation_patch_retries_the_complete_file() -> None:
+    state = AppState()
+    state.project.current_project = SimpleNamespace(path=Path("/project"))
+    state.project.selected_image_info = SimpleNamespace(id=7)
+    state.selection.selected_image_path = Path("/project/media/a.png")
+    state.project.selected_image_annotations = [{"id": 1, "caption": "first edit"}]
+    view = _FakeWorkspaceDatasetView(update_ok=False, update_error="disk full")
+    controller, services = _build_controller(state, workspace_dataset_view=view)
+    assert not controller._persist_annotation_patch(annotation_key="id:1", patch={"caption": "first edit"})
+    state.project.selected_image_annotations.append({"id": 2, "caption": "second edit"})
+    assert controller._persist_annotation_patch(annotation_key="id:2", patch={"caption": "second edit"})
+    assert len(view.update_calls) == 1
+    assert view.replace_calls[-1][1] == state.project.selected_image_annotations
+    assert not controller.has_pending_annotation_saves
+
+
+def test_pending_annotation_saves_keep_each_image_snapshot() -> None:
+    state = AppState()
+    state.project.current_project = SimpleNamespace(path=Path("/project"))
+    view = _FakeWorkspaceDatasetView(replace_ok=False, replace_error="disk full")
+    controller, services = _build_controller(state, workspace_dataset_view=view)
+    for media_id, name in [(7, "a"), (12, "b")]:
+        state.project.selected_image_info = SimpleNamespace(id=media_id)
+        state.selection.selected_image_path = Path(f"/project/media/{name}.png")
+        state.project.selected_image_annotations = [{"id": media_id, "caption": name}]
+        assert not controller._persist_annotations_replace(reason="Edit")
+    view.replace_ok = True
+    assert controller.save_pending_annotation_changes() == []
+    assert view.replace_calls[-2][0:2] == (7, [{"id": 7, "caption": "a"}])
+    assert view.replace_calls[-1][0:2] == (12, [{"id": 12, "caption": "b"}])
+    assert not controller.has_pending_annotation_saves
+
+
+def test_reloading_an_image_preserves_its_failed_edits() -> None:
+    state = AppState()
+    image_path = Path("/project/media/a.png")
+    state.project.current_project = SimpleNamespace(path=Path("/project"))
+    state.project.selected_image_info = SimpleNamespace(id=7)
+    state.selection.selected_image_path = image_path
+    state.project.selected_image_annotations = [{"id": 1, "caption": "unsaved"}]
+    view = _FakeWorkspaceDatasetView(
+        replace_ok=False, replace_error="disk full",
+        resolved_media_by_path={image_path: SimpleNamespace(media_id=7)},
+        snapshot_by_media_id={7: SimpleNamespace(
+            annotation_path=Path("/project/annotations/a.jsonl"),
+            annotations=[{"id": 1, "caption": "saved"}], image_info=SimpleNamespace(id=7),
+        )},
+    )
+    controller, services = _build_controller(state, workspace_dataset_view=view)
+    assert not controller._persist_annotations_replace(reason="Edit")
+    state.project.selected_image_annotations = []
+    controller.load_selected_image_data(image_path)
+    assert state.project.selected_image_annotations == [{"id": 1, "caption": "unsaved"}]
+    assert controller.has_pending_annotation_saves
+
+
+def test_retry_after_project_switch_uses_original_project(monkeypatch) -> None:
+    state = AppState()
+    original_project = SimpleNamespace(path=Path("/original"))
+    state.project.current_project = original_project
+    state.project.selected_image_info = SimpleNamespace(id=7)
+    state.selection.selected_image_path = Path("/original/media/a.png")
+    state.project.selected_image_annotations = [{"id": 1, "caption": "unsaved"}]
+    view = _FakeWorkspaceDatasetView(replace_ok=False, replace_error="disk full")
+    controller, services = _build_controller(state, workspace_dataset_view=view)
+    assert not controller._persist_annotations_replace(reason="Edit")
+    state.project.current_project = SimpleNamespace(path=Path("/other"))
+    writes = []
+
+    def writer(*, project):
+        assert project is original_project
+        return SimpleNamespace(replace_annotations=lambda **kwargs: writes.append(kwargs) or SimpleNamespace(ok=True, error=None))
+
+    monkeypatch.setattr(workflow_module, "ProjectWorkspaceDatasetWriter", writer)
+    assert controller.save_pending_annotation_changes() == []
+    assert writes[0]["media_id"] == 7
+    assert writes[0]["annotations"] == [{"id": 1, "caption": "unsaved"}]
+    assert len(view.replace_calls) == 1
+
+
+def test_failed_annotation_file_is_saved_when_retry_succeeds(monkeypatch, tmp_path) -> None:
+    from visverity.dataset.project_workspace_dataset_provider import ProjectWorkspaceDatasetProvider
+    from visverity.dataset.project_workspace_dataset_writer import ProjectWorkspaceDatasetWriter
+    from visverity.dataset.workspace_dataset_view import WorkspaceDatasetView
+    from visverity.projects.project import Project, SaveResult
+
+    project = Project(tmp_path)
+    index = project.get_index()
+    media_id = index.upsert_media(rel_path="media/a.png")
+    info = index.get_media(media_id)
+    index.close()
+    writer = ProjectWorkspaceDatasetWriter(project=project)
+    assert writer.replace_annotations(media_id=media_id, annotations=[{"id": 1, "caption": "saved"}], reason="Initial").ok
+    original_save = project.save_annotations
+    monkeypatch.setattr(project, "save_annotations", lambda path, annotations: SaveResult(path, error="disk full"))
+    state = AppState()
+    state.project.current_project = project
+    state.project.selected_image_info = info
+    state.selection.selected_image_path = project.media_dir / "a.png"
+    state.project.selected_image_annotations = [{"id": 1, "caption": "unsaved"}]
+    view = WorkspaceDatasetView(provider=ProjectWorkspaceDatasetProvider(project=project), writer=writer)
+    controller, services = _build_controller(state, workspace_dataset_view=view)
+
+    assert not controller._persist_annotations_replace(reason="Edit")
+    assert project.load_annotations_for_image(state.selection.selected_image_path).annotations == [{"id": 1, "caption": "saved"}]
+    monkeypatch.setattr(project, "save_annotations", original_save)
+    assert controller.save_pending_annotation_changes() == []
+    assert project.load_annotations_for_image(state.selection.selected_image_path).annotations == [{"id": 1, "caption": "unsaved"}]
+    assert not controller.has_pending_annotation_saves
+
+
 def test_change_class_returns_when_selection_key_invalid(monkeypatch) -> None:
     app_state.selection.selected_annotation_keys = []
     controller, services = _build_controller(app_state)

@@ -635,6 +635,7 @@ def test_window_close_drains_signal_jobs_before_stopping_worker(manager_factory)
         sam_manager=SimpleNamespace(shutdown=lambda: None), shutdown_runtime_jobs=lambda: None,
     )
     window._require_services = lambda: services
+    window._confirm_close_with_unsaved_changes = lambda: True
     MainWindowController._wire_application_shutdown(window)
 
     class Job(SignalWorker):

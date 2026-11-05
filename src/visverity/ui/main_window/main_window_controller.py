@@ -370,10 +370,40 @@ class MainWindowController(QMainWindow):
         monitor.release()
         monitor.notify()
 
+    def _confirm_close_with_unsaved_changes(self) -> bool:
+        workflow = self._annotation_workflow_controller
+        if workflow is None:
+            return True
+        try:
+            self.annotation_view_controller.flush_brush_session()
+        except Exception as exc:
+            QMessageBox.critical(self, "Unable to Save", f"Unable to finish the current brush edit:\n{exc}")
+            return False
+        if not workflow.has_pending_annotation_saves:
+            return True
+        choice = QMessageBox.warning(
+            self,
+            "Unsaved Annotation Changes",
+            "Some annotation changes have not been saved. Save them before closing?",
+            QMessageBox.StandardButton.Save | QMessageBox.StandardButton.Discard | QMessageBox.StandardButton.Cancel,
+            QMessageBox.StandardButton.Cancel,
+        )
+        if choice == QMessageBox.StandardButton.Cancel:
+            return False
+        if choice == QMessageBox.StandardButton.Discard:
+            return True
+        if choice != QMessageBox.StandardButton.Save:
+            return False
+        errors = workflow.save_pending_annotation_changes()
+        if errors:
+            QMessageBox.critical(self, "Unable to Save", "The application will remain open.\n\n" + "\n".join(errors))
+            return False
+        return not workflow.has_pending_annotation_saves
+
     def _wire_application_shutdown(self) -> None:
         app = QApplication.instance()
         services = self._require_services()
-        state = {"saved": False, "closing": False, "ready": False}
+        state = {"saved": False, "closing": False, "ready": False, "checking": False}
 
         def finish_close():
             state["ready"] = True
@@ -396,7 +426,6 @@ class MainWindowController(QMainWindow):
         def _save_ui_settings() -> None:
             if state["saved"]:
                 return
-            state["saved"] = True
             services.settings_controller.save_window_settings(self)
             services.settings_controller.save_setting(
                 "tools/brush_size",
@@ -410,27 +439,39 @@ class MainWindowController(QMainWindow):
                 "tools/sam_prompt",
                 str(self._app_state.sam.sam_prompt),
             )
+            state["saved"] = True
 
         class _WindowClosePersistenceFilter(QObject):
             def eventFilter(self, watched: QObject, event: QEvent) -> bool:
                 if watched is app and event.type() == QEvent.Type.Quit and not state["ready"]:
-                    QTimer.singleShot(0, self_window.close)
+                    if not state["closing"] and not state["checking"]:
+                        QTimer.singleShot(0, self_window.close)
                     return True
                 if watched is self_window and event.type() == QEvent.Type.Close:
-                    _save_ui_settings()
                     if not state["ready"]:
                         event.ignore()
-                        if not state["closing"]:
-                            state["closing"] = True
-                            self_window.ui.mediaDockWidget.oxen_controller.prepare_shutdown()
-                            self_window.setEnabled(False)
-                            services.runtime_jobs.cancel_all()
-                            drain.start()
+                        if state["closing"] or state["checking"]:
+                            return True
+                        state["checking"] = True
+                        try:
+                            if not self_window._confirm_close_with_unsaved_changes():
+                                return True
+                            _save_ui_settings()
+                        except Exception as exc:
+                            QMessageBox.critical(self_window, "Unable to Close", f"The application will remain open.\n{exc}")
+                            return True
+                        finally:
+                            state["checking"] = False
+                        state["closing"] = True
+                        self_window.ui.mediaDockWidget.oxen_controller.prepare_shutdown()
+                        self_window.setEnabled(False)
+                        services.runtime_jobs.cancel_all()
+                        drain.start()
                         return True
                 return False
 
         self_window = self
-        close_filter = _WindowClosePersistenceFilter()
+        close_filter = _WindowClosePersistenceFilter(self)
         install_event_filter = getattr(self, "installEventFilter", None)
         if callable(install_event_filter):
             install_event_filter(close_filter)
