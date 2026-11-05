@@ -50,6 +50,21 @@ class SettingsController:
         settings.setValue(key, value)
         settings.sync()
 
+    def get_debug_logging(self) -> bool:
+        value = self.get_setting(SettingKeys.debug_logging, defaults.DEBUG_LOGGING)
+        if isinstance(value, bool):
+            return value
+        return str(value).strip().lower() in {"1", "true", "yes", "on"}
+
+    def set_debug_logging(self, enabled: bool) -> None:
+        from visverity.app_support.logging_runtime import get_logging_runtime
+        self.save_setting(SettingKeys.debug_logging, bool(enabled))
+        try:
+            runtime = get_logging_runtime()
+        except RuntimeError:
+            return
+        runtime.set_level("DEBUG" if enabled else "INFO")
+
     def get_backend(self) -> str:
         value = self.get_setting(SettingKeys.backend, self.DEFAULT_BACKEND)
         return value if value in self.BACKENDS else self.DEFAULT_BACKEND

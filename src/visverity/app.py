@@ -1,6 +1,7 @@
 from __future__ import annotations
 
-import faulthandler
+import logging
+import os
 import sys
 
 import qdarktheme
@@ -23,19 +24,16 @@ from visverity.resources import toolbar_icons as main_window_toolbar_module
 from visverity.projects.recent_projects_controller import RecentProjectsController
 import visverity.resources.resources_rc  # noqa: F401  registers bundled Qt resources
 from visverity.state.app_state import AppState, app_state
-from visverity.app_support.debug_trace import configure_from_argv, is_enabled as is_debug_trace_enabled
+from visverity.app_support.logging_runtime import (
+    LoggingConfig, configure_logging, parse_logging_arguments, shutdown_logging,
+)
+from visverity.app_support.paths import get_app_data_dir
+from visverity.app_support.crash_capture import CrashCapture
+from visverity.services.settings.settings_controller import SettingsController
 from visverity.ui.main_window.main_window_controller import MainWindowController
 
 IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".bmp", ".tif", ".tiff", ".webp"}
-_DEBUG_TRACE_COUNTER = 0
-
-
-def _debug_trace(message: str) -> None:
-    if not is_debug_trace_enabled():
-        return
-    global _DEBUG_TRACE_COUNTER
-    _DEBUG_TRACE_COUNTER += 1
-    print(f"[TRACE app {_DEBUG_TRACE_COUNTER:05d}] {message}", flush=True)
+_logger = logging.getLogger(__name__)
 
 
 def _system_theme(app: QApplication) -> str:
@@ -50,9 +48,9 @@ def _system_theme(app: QApplication) -> str:
 
 
 def setup_app() -> QCoreApplication:
-    sys.argv = configure_from_argv(sys.argv)
-
     app = QApplication(sys.argv)
+    app.setOrganizationName("DabblingBadgerLLC")
+    app.setApplicationName("VisVerity")
     theme = _system_theme(app)
     app.setStyleSheet(qdarktheme.load_stylesheet(theme))
     app.setPalette(qdarktheme.load_palette(theme))
@@ -98,16 +96,39 @@ def setup_app() -> QCoreApplication:
     # Append styling    
     app.setStyleSheet(app.styleSheet() + custom_qss)
 
-    if is_debug_trace_enabled():
-        faulthandler.enable(all_threads=True)
-        _debug_trace("faulthandler enabled")
-
-    app.setOrganizationName("DabblingBadgerLLC")
-    app.setApplicationName("VisVerity")
     return app
 
-def main(extension_host: ExtensionHost | None = None, display_name: str = "VisVerity") -> int:
-    app = setup_app()
+def main(
+    extension_host: ExtensionHost | None = None, display_name: str = "VisVerity",
+    *, logging_config: LoggingConfig | None = None,
+) -> int:
+    explicit_level = "VISVERITY_LOG_LEVEL" in os.environ or any(
+        arg == "--log-level" or arg.startswith("--log-level=") for arg in sys.argv
+    )
+    sys.argv, level, components, console = parse_logging_arguments(sys.argv)
+    QCoreApplication.setOrganizationName("DabblingBadgerLLC")
+    QCoreApplication.setApplicationName("VisVerity")
+    if not explicit_level and SettingsController().get_debug_logging():
+        level = "DEBUG"
+    runtime = configure_logging(logging_config or LoggingConfig(get_app_data_dir() / "logs", level=level, console=console))
+    capture = CrashCapture(runtime)
+    try:
+        capture.install()
+        for component, component_level in components.items():
+            runtime.set_level(component_level, component=component)
+        _logger.info("Application starting")
+        app = setup_app()
+        return _run_app(app, extension_host, display_name)
+    except Exception:
+        _logger.exception("Application failed")
+        raise
+    finally:
+        _logger.info("Application stopped")
+        capture.close()
+        shutdown_logging()
+
+
+def _run_app(app: QCoreApplication, extension_host: ExtensionHost | None, display_name: str) -> int:
 
     recent_projects = RecentProjectsController()
 
@@ -117,9 +138,6 @@ def main(extension_host: ExtensionHost | None = None, display_name: str = "VisVe
         window,
         app_state,
         recent_projects=recent_projects,
-    )
-    services.set_utility_functions(
-        debug_trace=_debug_trace,
     )
     services.sam_manager.set_model_change_loading_enabled(False)
     try:

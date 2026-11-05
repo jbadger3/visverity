@@ -1,4 +1,7 @@
 from __future__ import annotations
+import logging
+
+_logger = logging.getLogger(__name__)
 
 from enum import Enum
 from functools import partial
@@ -275,6 +278,7 @@ class BaseWorker(QObject):
     def __init__(self, *, cancelable: bool = True, task: Callable[[Callable[[int, int, str], None]], dict] | None = None) -> None:
         super().__init__()
         self._task = task
+        self.log_fields: dict[str, str] = {}
         self.cancelable = cancelable
         self._is_cancelled = False
         self._is_paused = False
@@ -345,6 +349,7 @@ class SignalWorker(BaseWorker):
         if self._local_worker is not None:
             raise RuntimeError("A local phase is already running.")
         self._local_worker = worker
+        worker.log_fields = dict(self.log_fields)
         self._local_success = on_finished
         self._local_error = on_failed
         worker.progress.connect(self.progress)
@@ -370,6 +375,7 @@ class SignalWorker(BaseWorker):
             if success is not None:
                 success(payload)
         except Exception as exc:
+            _logger.exception("Background job completion callback failed", extra={"fields": self.log_fields})
             if error is not None:
                 error(str(exc))
 
@@ -412,8 +418,10 @@ class WorkerRunnable(QRunnable):
         try:
             run_method()
         except InterruptedError as exc:
+            _logger.info("Background worker canceled", extra={"fields": self._worker.log_fields})
             self._worker.failed.emit(str(exc))
         except Exception as exc:
+            _logger.exception("Background worker failed", extra={"fields": self._worker.log_fields | {"worker": type(self._worker).__name__}})
             self._worker.failed.emit(str(exc))
 
 
@@ -435,6 +443,7 @@ class JobQueueManager(QObject):
 
     def register_job(self, *, worker: BaseWorker, category: str) -> str:
         job_id = str(uuid4())
+        worker.log_fields = {"job_id": job_id, "category": category}
         descriptor = JobDescriptor(job_id=job_id, category=category, worker=worker)
 
         progress_callback = partial(self._on_worker_progress, job_id)
@@ -544,6 +553,7 @@ class JobQueueManager(QObject):
             return
         if descriptor.state in {JobState.FINISHED, JobState.FAILED}:
             return
+        _logger.debug("%s", line.rstrip(), extra={"fields": {"job_id": job_id, "category": descriptor.category, "stream": stream}})
         self.job_output.emit(job_id, str(stream), str(line))
 
     @Slot(str, dict)
@@ -584,6 +594,7 @@ class JobQueueManager(QObject):
         if descriptor.state == state:
             return
         descriptor.state = state
+        _logger.info("Background job state changed", extra={"fields": {"job_id": job_id, "category": descriptor.category, "state": state.value}})
         self.job_state_changed.emit(job_id, state.value)
 
     def _drop_job(self, job_id: str) -> None:

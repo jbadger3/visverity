@@ -62,7 +62,6 @@ def test_branch_change_leaves_a_changed_selection_to_the_normal_signal(tmp_path:
 def test_clearing_selection_during_project_close_supersedes_pending_image_load(monkeypatch, tmp_path):
     queued, calls = [], []
     services = SimpleNamespace(
-        debug_trace=lambda message: None,
         ui_state=SimpleNamespace(image_update_generation=0),
         annotation_sync=SimpleNamespace(
             refresh_annotation_visibility=lambda: None,

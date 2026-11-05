@@ -1,20 +1,20 @@
 from __future__ import annotations
 
-from collections.abc import Callable
+import logging
 from typing import TYPE_CHECKING, Any
 
 from PySide6.QtCore import Qt
 
 from visverity.annotation.shared.tool_mode_handler import ToolModeHandler
 
+_logger = logging.getLogger(__name__)
 if TYPE_CHECKING:
     from visverity.annotation.shared.annotation_view_controller import AnnotationViewController
 
 
 class SelectModeHandler(ToolModeHandler):
-    def __init__(self, owner: AnnotationViewController, *, debug_trace: Callable[[str], None]) -> None:
+    def __init__(self, owner: AnnotationViewController) -> None:
         self._owner = owner
-        self._debug_trace = debug_trace
 
     def on_mouse_press(self, view: Any, event: Any) -> bool:
         if event.button() != Qt.MouseButton.LeftButton:
@@ -28,17 +28,17 @@ class SelectModeHandler(ToolModeHandler):
 
         clicked_item = view.itemAt(event.position().toPoint())
         clicked_key = view.annotation_key_for_item(clicked_item)
-        self._debug_trace(
+        _logger.debug(
             f"mousePressEvent(select) clicked_key={clicked_key!s} item_type={type(clicked_item).__name__ if clicked_item is not None else 'None'}"
         )
         if clicked_key is None:
-            self._debug_trace("mousePressEvent(select) -> clear selection")
+            _logger.debug("mousePressEvent(select) -> clear selection")
             self._owner.request_overlay_selection(None, modifiers)
             view._suppress_select_release_once = True
             event.accept()
             return True
         if not view._is_selectable_annotation_item(clicked_item):
-            self._debug_trace("mousePressEvent(select) non-selectable child -> select owning annotation")
+            _logger.debug("mousePressEvent(select) non-selectable child -> select owning annotation")
             self._owner.request_overlay_selection(clicked_key, modifiers)
             view._suppress_select_release_once = True
             event.accept()
@@ -53,7 +53,7 @@ class SelectModeHandler(ToolModeHandler):
         if not view._suppress_select_release_once:
             return False
 
-        self._debug_trace("mouseReleaseEvent(select) suppressed due to pre-handled click")
+        _logger.debug("mouseReleaseEvent(select) suppressed due to pre-handled click")
         view._suppress_select_release_once = False
         event.accept()
         return True

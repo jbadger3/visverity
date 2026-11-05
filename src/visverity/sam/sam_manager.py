@@ -27,13 +27,11 @@ from visverity.state.app_state import AppState
 from visverity.app_support import paths as app_paths
 from visverity.app_support.install_python_packages import (
     InstallCanceled,
-    _install_log,
-    _install_log_session_header,
     install_python_packages_to_target,
 )
 from visverity.app_support.gpu_runtime import detect_linux_cuda_major_version
 from visverity.app_support.pyenv import ensure_path_visible_to_python
-from visverity.app_support.debug_trace import is_enabled as is_debug_trace_enabled
+import logging
 from visverity.sam.model_registry import MODEL_REGISTRY
 from visverity.sam.model_spec import ArtifactSpec, ModelSpec
 from visverity.sam.sam_controller import SamController
@@ -66,11 +64,7 @@ class _SAMModelInitCanceled(InstallCanceled):
     pass
 
 
-def _debug_trace(message: str) -> None:
-    """Print debug trace message if debug tracing is enabled."""
-    if not is_debug_trace_enabled():
-        return
-    print(f"[TRACE sam_manager] {message}", flush=True)
+_logger = logging.getLogger(__name__)
 
 
 def _describe_debug_value(name: str, value: Any) -> str:
@@ -104,7 +98,7 @@ def _ensure_linux_sam_runtime_dependencies(
         should_cancel: Optional callable() that returns True if cancellation is requested.
     """
     def _status(message: str) -> None:
-        _install_log(f"[status] {message}", echo=False)
+        _logger.info("%s", message)
         if progress_callback is not None:
             try:
                 progress_callback(message)
@@ -123,7 +117,7 @@ def _ensure_linux_sam_runtime_dependencies(
         if _is_canceled():
             raise _SAMModelInitCanceled("Canceled by user")
 
-    _install_log_session_header("SAM2 Linux CUDA dependency setup")
+    _logger.info("SAM Linux CUDA dependency setup started")
     extra_packages_dir = app_paths.get_extra_packages_dir()
     ensure_path_visible_to_python(extra_packages_dir)
 
@@ -315,11 +309,13 @@ class _CheckpointDownloadWorker(BaseWorker):
             temp_path.replace(self._target_path)
             self.finished.emit({"path": str(self._target_path), "canceled": False})
         except HTTPError as exc:
+            _logger.exception("Checkpoint download failed", extra={"fields": self.log_fields})
             self.failed.emit(f"Failed to download checkpoint:\n{exc}")
         except (InterruptedError, _CheckpointDownloadCanceled):
             # Keep the partial file so a later attempt can resume.
             self.finished.emit({"path": None, "canceled": True})
         except Exception as exc:
+            _logger.exception("Checkpoint download failed", extra={"fields": self.log_fields})
             self.failed.emit(f"Failed to download checkpoint:\n{exc}")
 
 
@@ -349,6 +345,7 @@ class _SAMModelInitWorker(BaseWorker):
         except (InterruptedError, _SAMModelInitCanceled):
             self.finished.emit({"canceled": True})
         except Exception as exc:
+            _logger.exception("SAM model initialization failed", extra={"fields": self.log_fields})
             self.failed.emit(str(exc))
 
 
@@ -442,9 +439,9 @@ class SAMManager(QObject):
             return
         try:
             teardown_fn()
-            _debug_trace(f"controller teardown completed reason={reason}")
+            _logger.debug(f"controller teardown completed reason={reason}")
         except Exception as exc:
-            _debug_trace(
+            _logger.debug(
                 "controller teardown failed "
                 f"reason={reason} error={type(exc).__name__}: {exc}"
             )
@@ -678,7 +675,7 @@ class SAMManager(QObject):
             controller.set_current_image(str(selected_image_path))
             prediction = controller.perform_inference()
         except Exception as e:
-            _debug_trace(f"SAM inference exception in {error_context} {e!r}")
+            _logger.exception("SAM inference failed", extra={"fields": {"operation": error_context}})
             QMessageBox.critical(None, "SAM Inference Error", str(e))
             return
 
@@ -726,7 +723,7 @@ class SAMManager(QObject):
         masks: Any = None
         scores: Any = None
         
-        _debug_trace(_describe_debug_value("prediction", prediction))
+        _logger.debug(_describe_debug_value("prediction", prediction))
         
         if isinstance(prediction, dict):
             masks = prediction.get("masks")
@@ -741,26 +738,26 @@ class SAMManager(QObject):
             masks = prediction
         
         if masks is None:
-            _debug_trace("_extract_masks_from_prediction masks=None")
+            _logger.debug("_extract_masks_from_prediction masks=None")
             return (None, None)
         
         masks_array = np.asarray(masks)
-        _debug_trace(_describe_debug_value("masks_array", masks_array))
+        _logger.debug(_describe_debug_value("masks_array", masks_array))
         if masks_array.ndim == 4 and masks_array.shape[1] == 1:
             masks_array = masks_array[:, 0]
-            _debug_trace(_describe_debug_value("masks_array_channel_squeezed", masks_array))
+            _logger.debug(_describe_debug_value("masks_array_channel_squeezed", masks_array))
         if masks_array.ndim == 2:
             masks_array = masks_array.reshape(1, masks_array.shape[0], masks_array.shape[1])
-            _debug_trace(_describe_debug_value("masks_array_single_expanded", masks_array))
+            _logger.debug(_describe_debug_value("masks_array_single_expanded", masks_array))
         if masks_array.ndim != 3:
-            _debug_trace(f"_extract_masks_from_prediction unsupported_ndim={masks_array.ndim}")
+            _logger.debug(f"_extract_masks_from_prediction unsupported_ndim={masks_array.ndim}")
             return (None, None)
 
         masks_result = np.array(masks_array > 0, dtype=np.uint8, copy=True)
         score_array: np.ndarray | None = None
         if scores is not None:
             score_array = np.asarray(scores).reshape(-1)
-            _debug_trace(_describe_debug_value("score_array", score_array))
+            _logger.debug(_describe_debug_value("score_array", score_array))
             if score_array.size >= masks_result.shape[0]:
                 score_array = score_array[: masks_result.shape[0]]
             elif score_array.size == 0:
@@ -769,7 +766,7 @@ class SAMManager(QObject):
                 # Keep score alignment strict; partial score vectors are ignored.
                 score_array = None
 
-        _debug_trace(_describe_debug_value("masks_result", masks_result))
+        _logger.debug(_describe_debug_value("masks_result", masks_result))
         return (masks_result, score_array)
 
     def _select_no_model(self) -> bool:
@@ -982,7 +979,7 @@ class SAMManager(QObject):
 
         def _on_failed(error_msg: str) -> None:
             self._load_job_id = None
-            _debug_trace(f"model init failed error={error_msg}")
+            _logger.debug("SAM model initialization failure delivered to UI")
             self._teardown_controller(controller, reason="init_failed")
             self._current_controller = None
             self._loaded_model_id = None

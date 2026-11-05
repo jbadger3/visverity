@@ -6,6 +6,7 @@ import pytest
 
 from visverity.extensions.extension_protocols import ExtensionContext
 from visverity.extensions.host import ExtensionHost
+from visverity.extensions.api.services import ServicesExtensionFacade
 
 
 class _FakeExtension:
@@ -25,7 +26,7 @@ def test_register_preserves_order_and_initializes_in_order() -> None:
     context = ExtensionContext(
         ui=SimpleNamespace(),
         state=SimpleNamespace(),
-        services=SimpleNamespace(),
+        services=ServicesExtensionFacade(SimpleNamespace()),
     )
 
     host.register(first)
@@ -33,8 +34,10 @@ def test_register_preserves_order_and_initializes_in_order() -> None:
     host.initialize_all(context)
 
     assert host.extensions == (first, second)
-    assert first.initialize_calls == [context]
-    assert second.initialize_calls == [context]
+    assert first.initialize_calls[0].ui is context.ui
+    assert second.initialize_calls[0].state is context.state
+    assert first.initialize_calls[0].services.diagnostics.extension_id == "ext.alpha"
+    assert second.initialize_calls[0].services.diagnostics.extension_id == "ext.beta"
 
 
 def test_register_rejects_duplicate_extension_ids() -> None:
@@ -53,7 +56,7 @@ def test_initialize_all_rejects_late_registration() -> None:
         ExtensionContext(
             ui=SimpleNamespace(),
             state=SimpleNamespace(),
-            services=SimpleNamespace(),
+            services=ServicesExtensionFacade(SimpleNamespace()),
         )
     )
 

@@ -2,29 +2,20 @@ from __future__ import annotations
 
 import gc
 import sys
-import traceback
+import logging
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 
 from visverity.app_support.paths import get_extra_packages_dir
-from visverity.app_support.debug_trace import is_enabled as is_debug_trace_enabled
 from visverity.sam.sam_controller import SamController
 
 PointPrompt = tuple[float, float]
 BoxPrompt = tuple[float, float, float, float]
 PointLabel = str
 
-_DEBUG_TRACE_COUNTER = 0
-
-
-def _debug_trace(message: str) -> None:
-    if not is_debug_trace_enabled():
-        return
-    global _DEBUG_TRACE_COUNTER
-    _DEBUG_TRACE_COUNTER += 1
-    print(f"[TRACE sam2 {_DEBUG_TRACE_COUNTER:05d}] {message}", flush=True)
+_logger = logging.getLogger(__name__)
 
 
 def _describe_debug_value(name: str, value: Any) -> str:
@@ -95,7 +86,7 @@ def _preload_ort_gpu_libraries(ort: Any) -> None:
         return
 
     extra_packages_dir = get_extra_packages_dir()
-    _debug_trace(f"ORT preload using extra_packages directory: {extra_packages_dir}")
+    _logger.debug(f"ORT preload using extra_packages directory: {extra_packages_dir}")
     cuda_path = str(extra_packages_dir / "nvidia" / "cuda_runtime" / "lib")
     preload_fn(cuda=True, cudnn=False, msvc=False, directory=cuda_path)
     cudnn_path = str(extra_packages_dir / "nvidia" / "cudnn" / "lib")
@@ -161,8 +152,8 @@ class SAM2Controller(SamController):
                 _preload_ort_gpu_libraries(ort)
                 return ort.InferenceSession(str(checkpoint_path), providers=configured_providers)
             except Exception as exc:
-                _debug_trace(message=f"Failed to initialize ONNX model for {checkpoint_label} with checkpoint '{checkpoint_path}' using providers {configured_providers}: {exc}")
                 if configured_providers != ["CPUExecutionProvider"]:
+                    _logger.warning("SAM2 GPU session initialization failed; retrying on CPU", exc_info=True)
                     try:
                         return ort.InferenceSession(
                             str(checkpoint_path),
@@ -203,7 +194,7 @@ class SAM2Controller(SamController):
             try:
                 close_fn()
             except Exception as exc:
-                _debug_trace(f"teardown {label} close() failed: {type(exc).__name__}: {exc}")
+                _logger.warning("SAM2 session close failed", exc_info=True, extra={"fields": {"session": label}})
 
     def teardown(self) -> None:
         """Best-effort release of ORT sessions and cached arrays."""
@@ -279,7 +270,7 @@ class SAM2Controller(SamController):
             raise RuntimeError("No current image has been set")
 
         image_array = np.asarray(self.current_image)
-        _debug_trace(_describe_debug_value("current_image", image_array))
+        _logger.debug(_describe_debug_value("current_image", image_array))
         if image_array.ndim != 3 or image_array.shape[2] != 3:
             raise RuntimeError("Expected image input with shape [H, W, 3]")
 
@@ -299,7 +290,7 @@ class SAM2Controller(SamController):
         self._preprocess_pad_y = pad_y
         self._preprocess_resized_width = resized_w
         self._preprocess_resized_height = resized_h
-        _debug_trace(
+        _logger.debug(
             "preprocess_transform "
             f"orig=({orig_w},{orig_h}) resized=({resized_w},{resized_h}) "
             f"pad=({pad_x},{pad_y}) scale={scale:.6f}"
@@ -324,13 +315,12 @@ class SAM2Controller(SamController):
         letterboxed /= 255.0
         letterboxed = (letterboxed - self._IMAGENET_MEAN) / self._IMAGENET_STD
         encoder_input = np.expand_dims(np.transpose(letterboxed, (2, 0, 1)), axis=0)
-        _debug_trace(_describe_debug_value("encoder_input", encoder_input))
+        _logger.debug(_describe_debug_value("encoder_input", encoder_input))
 
         try:
             encoder_outputs_raw = self.encoder_model.run(None, {"image": encoder_input})
         except Exception as exc:
-            _debug_trace(f"_run_encoder ONNX Runtime exception {type(exc).__name__}: {exc}")
-            _debug_trace(traceback.format_exc().rstrip())
+            _logger.debug(f"_run_encoder ONNX Runtime exception {type(exc).__name__}: {exc}")
             raise RuntimeError(
                 "SAM2 encoder inference failed while running ONNX Runtime.\n"
                 f"checkpoint={self.encoder_checkpoint_path}\n"
@@ -342,7 +332,7 @@ class SAM2Controller(SamController):
             for index, name in enumerate(encoder_output_names)
             if index < len(encoder_outputs_raw)
         }
-        _debug_trace(
+        _logger.debug(
             "encoder_outputs "
             + ", ".join(
                 _describe_debug_value(name, value) for name, value in encoder_outputs.items()
@@ -473,7 +463,7 @@ class SAM2Controller(SamController):
             "mask_input": mask_input,
             "has_mask_input": has_mask_input,
         }
-        _debug_trace(
+        _logger.debug(
             "decoder_inputs "
             f"point_count={point_coords.shape[1]} box_count={len(self.box_prompts)} "
             + ", ".join(
@@ -494,7 +484,7 @@ class SAM2Controller(SamController):
         for name in exact_names:
             value = output_by_name.get(name)
             if value is not None and predicate(value):
-                _debug_trace(f"_select_decoder_output exact name={name!r}")
+                _logger.debug(f"_select_decoder_output exact name={name!r}")
                 return value
 
         normalized_items = [
@@ -503,21 +493,21 @@ class SAM2Controller(SamController):
         ]
         for name, normalized_name, value in normalized_items:
             if any(token in normalized_name for token in fuzzy_tokens) and predicate(value):
-                _debug_trace(f"_select_decoder_output fuzzy name={name!r}")
+                _logger.debug(f"_select_decoder_output fuzzy name={name!r}")
                 return value
 
         for name, _normalized_name, value in normalized_items:
             if predicate(value):
-                _debug_trace(f"_select_decoder_output shape fallback name={name!r}")
+                _logger.debug(f"_select_decoder_output shape fallback name={name!r}")
                 return value
 
         if fallback_index is not None and len(session_outputs) > fallback_index:
             value = session_outputs[fallback_index]
             if predicate(value):
-                _debug_trace(f"_select_decoder_output positional fallback index={fallback_index}")
+                _logger.debug(f"_select_decoder_output positional fallback index={fallback_index}")
                 return value
 
-        _debug_trace(
+        _logger.debug(
             "_select_decoder_output no match "
             f"exact_names={exact_names!r} fuzzy_tokens={fuzzy_tokens!r}"
         )
@@ -534,7 +524,7 @@ class SAM2Controller(SamController):
             raise ValueError("At least one point or box prompt is required for inference")
 
         try:
-            _debug_trace(
+            _logger.debug(
                 "perform_inference start "
                 f"points={len(self.point_prompts)} point_labels={self.point_prompt_labels!r} "
                 f"boxes={len(self.box_prompts)}"
@@ -545,16 +535,16 @@ class SAM2Controller(SamController):
                 self._encoder_outputs = encoder_outputs
             inputs = self._build_decoder_inputs(encoder_outputs)
             session_outputs = self.decoder_model.run(None, inputs)
-            _debug_trace(_describe_debug_value("session_outputs", session_outputs))
+            _logger.debug(_describe_debug_value("session_outputs", session_outputs))
             output_names = [output_meta.name for output_meta in self.decoder_model.get_outputs()]
-            _debug_trace(f"decoder_output_names={output_names!r}")
+            _logger.debug(f"decoder_output_names={output_names!r}")
 
             output_by_name = {
                 name: session_outputs[index]
                 for index, name in enumerate(output_names)
                 if index < len(session_outputs)
             }
-            _debug_trace(
+            _logger.debug(
                 "output_by_name "
                 + ", ".join(
                     _describe_debug_value(name, value) for name, value in output_by_name.items()
@@ -581,16 +571,16 @@ class SAM2Controller(SamController):
                 fallback_index=1,
             )
 
-            _debug_trace(_describe_debug_value("masks_raw", masks_raw))
-            if masks_raw is not None:
-                _debug_trace(_describe_array_min_max("masks_raw", masks_raw))
-            _debug_trace(_describe_debug_value("scores", scores))
+            _logger.debug(_describe_debug_value("masks_raw", masks_raw))
+            if masks_raw is not None and _logger.isEnabledFor(logging.DEBUG):
+                _logger.debug(_describe_array_min_max("masks_raw", masks_raw))
+            _logger.debug(_describe_debug_value("scores", scores))
 
             masks_raw = np.asarray(masks_raw) if masks_raw is not None else None
             if isinstance(masks_raw, np.ndarray) and masks_raw.ndim == 4:
                 masks_raw = self._postprocess_mask_logits(masks_raw)
 
-            _debug_trace(_describe_debug_value("masks_processed", masks_raw))
+            _logger.debug(_describe_debug_value("masks_processed", masks_raw))
             # Resize mask logits back to original image dimensions if needed.
             masks = self._resize_masks_to_original(masks_raw)
             masks_array: Any = masks
@@ -610,8 +600,6 @@ class SAM2Controller(SamController):
                 "outputs": output_by_name,
             }
         except Exception as exc:
-            _debug_trace(f"perform_inference failed {type(exc).__name__}: {exc}")
-            _debug_trace(traceback.format_exc().rstrip())
             raise
 
     def extract_masks_from_prediction(self, prediction: Any) -> tuple[np.ndarray | None, np.ndarray | None]:
@@ -619,7 +607,7 @@ class SAM2Controller(SamController):
         masks: Any = None
         scores: Any = None
 
-        _debug_trace(_describe_debug_value("prediction", prediction))
+        _logger.debug(_describe_debug_value("prediction", prediction))
 
         if isinstance(prediction, dict):
             masks = prediction.get("masks")
@@ -634,26 +622,26 @@ class SAM2Controller(SamController):
             masks = prediction
 
         if masks is None:
-            _debug_trace("extract_masks_from_prediction masks=None")
+            _logger.debug("extract_masks_from_prediction masks=None")
             return (None, None)
 
         masks_array = np.asarray(masks)
-        _debug_trace(_describe_debug_value("masks_array", masks_array))
+        _logger.debug(_describe_debug_value("masks_array", masks_array))
         if masks_array.ndim == 4 and masks_array.shape[1] == 1:
             masks_array = masks_array[:, 0]
-            _debug_trace(_describe_debug_value("masks_array_channel_squeezed", masks_array))
+            _logger.debug(_describe_debug_value("masks_array_channel_squeezed", masks_array))
         if masks_array.ndim == 2:
             masks_array = masks_array.reshape(1, masks_array.shape[0], masks_array.shape[1])
-            _debug_trace(_describe_debug_value("masks_array_single_expanded", masks_array))
+            _logger.debug(_describe_debug_value("masks_array_single_expanded", masks_array))
         if masks_array.ndim != 3:
-            _debug_trace(f"extract_masks_from_prediction unsupported_ndim={masks_array.ndim}")
+            _logger.debug(f"extract_masks_from_prediction unsupported_ndim={masks_array.ndim}")
             return (None, None)
 
         masks_result = np.array(masks_array > 0, dtype=np.uint8, copy=True)
         score_array: np.ndarray | None = None
         if scores is not None:
             score_array = np.asarray(scores).reshape(-1)
-            _debug_trace(_describe_debug_value("score_array", score_array))
+            _logger.debug(_describe_debug_value("score_array", score_array))
             if score_array.size >= masks_result.shape[0]:
                 score_array = score_array[: masks_result.shape[0]]
             elif score_array.size == 0:
@@ -662,25 +650,25 @@ class SAM2Controller(SamController):
                 # Keep score alignment strict; partial score vectors are ignored.
                 score_array = None
 
-        _debug_trace(_describe_debug_value("masks_result", masks_result))
+        _logger.debug(_describe_debug_value("masks_result", masks_result))
         return (masks_result, score_array)
 
     def _resize_masks_to_original(self, masks_raw: Any) -> Any:
         if masks_raw is None:
-            _debug_trace("_resize_masks_to_original masks_raw=None")
+            _logger.debug("_resize_masks_to_original masks_raw=None")
             return None
         if self._original_image_height == 0 or self._original_image_width == 0:
-            _debug_trace(
+            _logger.debug(
                 "_resize_masks_to_original original_size_unset "
                 f"height={self._original_image_height} width={self._original_image_width}"
             )
             return masks_raw
 
         masks_array = np.asarray(masks_raw)
-        _debug_trace(_describe_debug_value("masks_array", masks_array))
+        _logger.debug(_describe_debug_value("masks_array", masks_array))
         # Expected shape: [batch, candidates, H, W]
         if masks_array.ndim != 4:
-            _debug_trace(f"_resize_masks_to_original bypass ndim={masks_array.ndim}")
+            _logger.debug(f"_resize_masks_to_original bypass ndim={masks_array.ndim}")
             return masks_raw
 
         out_h = self._original_image_height
@@ -689,7 +677,7 @@ class SAM2Controller(SamController):
         mask_w = masks_array.shape[3]
 
         if mask_h == out_h and mask_w == out_w:
-            _debug_trace("_resize_masks_to_original bypass already_original_size")
+            _logger.debug("_resize_masks_to_original bypass already_original_size")
             return masks_array
 
         # Undo letterbox padding in mask space before resizing back to original image size.
@@ -713,7 +701,7 @@ class SAM2Controller(SamController):
         crop_right = max(crop_left + 1, min(mask_w, crop_right))
         crop_bottom = max(crop_top + 1, min(mask_h, crop_bottom))
         masks_cropped = masks_array[:, :, crop_top:crop_bottom, crop_left:crop_right]
-        _debug_trace(
+        _logger.debug(
             "_resize_masks_to_original crop "
             f"mask_shape=({mask_h},{mask_w}) crop=({crop_left},{crop_top})-({crop_right},{crop_bottom}) "
             f"cropped_shape={masks_cropped.shape}"
@@ -727,7 +715,7 @@ class SAM2Controller(SamController):
             crop_w = masks_cropped.shape[3]
             is_upscale = out_h > crop_h or out_w > crop_w
             resample_filter = _PILImage.LANCZOS if is_upscale else _PILImage.BILINEAR
-            _debug_trace(
+            _logger.debug(
                 "_resize_masks_to_original resample "
                 f"is_upscale={is_upscale} filter={'LANCZOS' if is_upscale else 'BILINEAR'} "
                 f"from=({crop_w},{crop_h}) to=({out_w},{out_h})"
@@ -776,7 +764,7 @@ class SAM2Controller(SamController):
             from PIL import Image as _PILImage  # type: ignore[import-not-found]
             from PIL import ImageFilter as _PILImageFilter  # type: ignore[import-not-found]
         except ImportError:
-            _debug_trace("_postprocess_mask_logits skipped: PIL unavailable")
+            _logger.debug("_postprocess_mask_logits skipped: PIL unavailable")
             return masks_array
 
         threshold = self._MASK_THRESHOLD
@@ -784,7 +772,7 @@ class SAM2Controller(SamController):
         kernel = self._POSTPROCESS_MORPH_KERNEL
         # Kernel must be a positive odd integer.
         if kernel < 3:
-            _debug_trace("_postprocess_mask_logits skipped: kernel < 3")
+            _logger.debug("_postprocess_mask_logits skipped: kernel < 3")
             return masks_array
         if kernel % 2 == 0:
             kernel += 1
@@ -817,7 +805,7 @@ class SAM2Controller(SamController):
                 is_sprinkle = original_fg & (~filtered_fg)
 
                 if is_hole.any() or is_sprinkle.any():
-                    _debug_trace(
+                    _logger.debug(
                         f"_postprocess_mask_logits b={b} c={c} "
                         f"holes={int(is_hole.sum())} sprinkles={int(is_sprinkle.sum())}"
                     )

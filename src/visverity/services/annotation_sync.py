@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import logging
 from typing import Any, Callable
 
 from PySide6.QtCore import QObject, QTimer, Signal
@@ -13,6 +14,7 @@ from visverity.annotation.shared.annotation_identity import annotation_visibilit
 from visverity.services.runtime_jobs import AnnotationCacheRuntime, BaseWorker, RuntimeJobsService
 from visverity.state.project_state import ProjectState
 
+_logger = logging.getLogger(__name__)
 
 @dataclass(slots=True)
 class UIRuntimeState:
@@ -48,6 +50,7 @@ class _AnnotationCacheBuildWorker(BaseWorker):
         except InterruptedError:
             self.finished.emit({"entries": [], "index_map": {}})
         except Exception as exc:
+            _logger.exception("Annotation cache build failed", extra={"fields": self.log_fields})
             self.failed.emit(str(exc))
 
 
@@ -60,7 +63,6 @@ class AnnotationSyncService:
         parent: QObject,
         project_state: ProjectState,
         runtime_cache: AnnotationCacheRuntime,
-        debug_trace: Callable[[str], None],
         runtime_jobs: RuntimeJobsService | None = None,
     ) -> None:
         self._parent = parent
@@ -68,7 +70,6 @@ class AnnotationSyncService:
         self._runtime_cache = runtime_cache
         self._runtime_jobs = runtime_jobs or RuntimeJobsService()
         self._render_annotation_visibility_callback: Callable[[], None] | None = None
-        self._debug_trace = debug_trace
         self._state = UIRuntimeState()
         self._annotation_cache = AnnotationCache()
 
@@ -196,7 +197,7 @@ class AnnotationSyncService:
 
     def refresh_annotation_visibility(self) -> None:
         if self._state.refresh_annotation_visibility_in_progress:
-            self._debug_trace(
+            _logger.debug(
                 "_refresh_annotation_visibility reentrant -> mark pending"
             )
             self._state.refresh_annotation_visibility_pending = True
@@ -204,7 +205,7 @@ class AnnotationSyncService:
 
         self._state.refresh_annotation_visibility_pending = False
         self._state.refresh_annotation_visibility_in_progress = True
-        self._debug_trace(
+        _logger.debug(
             "_refresh_annotation_visibility start "
         )
         try:
@@ -214,10 +215,10 @@ class AnnotationSyncService:
             callback()
         finally:
             self._state.refresh_annotation_visibility_in_progress = False
-            self._debug_trace("_refresh_annotation_visibility end")
+            _logger.debug("_refresh_annotation_visibility end")
 
         if self._state.refresh_annotation_visibility_pending:
-            self._debug_trace(
+            _logger.debug(
                 "_refresh_annotation_visibility scheduling pending refresh"
             )
             self._state.refresh_annotation_visibility_pending = False

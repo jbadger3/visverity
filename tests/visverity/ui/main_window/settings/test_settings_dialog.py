@@ -12,6 +12,9 @@ from visverity.services.settings.settings_controller import SettingsController
 import visverity.services.settings.settings_controller as settings_module
 from visverity.state.app_state import AppState
 from visverity.ui.settings.settings_dialog import SettingsDialog
+from visverity.app_support.logging_runtime import LoggingConfig, configure_logging, shutdown_logging
+from visverity.services.runtime_jobs import RuntimeJobsService
+import visverity.ui.settings.settings_dialog as dialog_module
 
 
 @pytest.fixture
@@ -50,6 +53,117 @@ def test_stub_defaults_and_new_category_navigation(preferences) -> None:
     assert ui.categoryTree.currentItem().text(0) == "User"
     assert ui.settingsPages.currentWidget() is ui.oxenUserPage
     assert saved == []
+
+
+def test_diagnostics_navigation_debug_persistence_and_reset(preferences):
+    _state, dialog, saved = preferences
+    dialog.ui.categoryTree.setCurrentItem(dialog.ui.categoryTree.topLevelItem(3))
+    assert dialog.ui.settingsPages.currentWidget() is dialog.ui.diagnosticsPage
+    assert not dialog.ui.debugLoggingCheckBox.isChecked()
+    dialog.ui.debugLoggingCheckBox.setChecked(True)
+    assert saved[-1] == ("diagnostics/debug_logging", True)
+    dialog.ui.resetDebugLoggingButton.click()
+    assert saved[-1] == ("diagnostics/debug_logging", False)
+    assert not dialog.ui.includeCrashTracesCheckBox.isChecked()
+
+
+def test_diagnostics_actions_cancel_and_tracked_export(preferences, tmp_path, monkeypatch):
+    state, _dialog, _saved = preferences
+    runtime = configure_logging(LoggingConfig(tmp_path / "logs"))
+    class Jobs:
+        def submit_worker(self, **kwargs):
+            self.submitted = kwargs
+    jobs = Jobs()
+    dialog = SettingsDialog(tool_state=state.tool, viewport_state=state.viewport, runtime_jobs=jobs)
+    opened = []
+    monkeypatch.setattr(dialog_module.QDesktopServices, "openUrl", lambda url: opened.append(url.toLocalFile()) or True)
+    monkeypatch.setattr(dialog_module.QFileDialog, "getSaveFileName", lambda *args: ("", ""))
+    try:
+        dialog.ui.openLogsButton.click()
+        assert opened == [str(runtime.config.log_dir)]
+        dialog.ui.exportDiagnosticsButton.click()
+        assert not hasattr(jobs, "submitted")
+        monkeypatch.setattr(dialog_module.QFileDialog, "getSaveFileName", lambda *args: (str(tmp_path / "report.zip"), ""))
+        dialog.ui.exportDiagnosticsButton.click()
+        assert dialog._exporting
+        assert not jobs.submitted["worker"].cancelable
+        dialog.show()
+        dialog.reject()
+        assert dialog.isVisible()
+        worker = jobs.submitted["worker"]
+        worker.finished.connect(jobs.submitted["on_finished"])
+        worker.run()
+        assert not dialog._exporting
+        assert (tmp_path / "report.zip").exists()
+        assert dialog.ui.diagnosticsStatusLabel.text() == "Exported report.zip"
+    finally:
+        dialog.deleteLater()
+        shutdown_logging()
+
+
+def test_diagnostics_crash_confirmation_failure_and_live_debug(preferences, tmp_path, monkeypatch):
+    state, _dialog, saved = preferences
+    runtime = configure_logging(LoggingConfig(tmp_path / "logs"))
+    class Jobs:
+        submitted = None
+        def submit_worker(self, **kwargs):
+            self.submitted = kwargs
+    jobs = Jobs()
+    dialog = SettingsDialog(tool_state=state.tool, viewport_state=state.viewport, runtime_jobs=jobs)
+    warnings = []
+    monkeypatch.setattr(dialog_module.QFileDialog, "getSaveFileName", lambda *args: (str(tmp_path / "report.zip"), ""))
+    monkeypatch.setattr(dialog_module.QMessageBox, "question", lambda *args: dialog_module.QMessageBox.StandardButton.No)
+    monkeypatch.setattr(dialog_module.QMessageBox, "warning", lambda *args: warnings.append(args))
+    try:
+        dialog.ui.debugLoggingCheckBox.setChecked(True)
+        assert runtime.level == "DEBUG"
+        assert saved[-1] == ("diagnostics/debug_logging", True)
+        dialog.ui.includeCrashTracesCheckBox.setChecked(True)
+        dialog.ui.exportDiagnosticsButton.click()
+        assert jobs.submitted is None
+        monkeypatch.setattr(dialog_module.QMessageBox, "question", lambda *args: dialog_module.QMessageBox.StandardButton.Yes)
+        dialog.ui.exportDiagnosticsButton.click()
+        jobs.submitted["on_failed"]("disk error token=secret")
+        assert not dialog._exporting
+        assert dialog.ui.exportDiagnosticsButton.isEnabled()
+        assert warnings and "secret" not in warnings[-1][-1]
+    finally:
+        dialog.deleteLater()
+        shutdown_logging()
+
+
+def test_real_diagnostics_export_uses_tracked_background_job(preferences, tmp_path, monkeypatch):
+    from PySide6.QtCore import QEventLoop, QThread, QTimer
+    state, _dialog, _saved = preferences
+    runtime = configure_logging(LoggingConfig(tmp_path / "logs"))
+    jobs = RuntimeJobsService()
+    loop = QEventLoop()
+    provider_threads = []
+    runtime.register_provider("visverity.pro", "thread", lambda: provider_threads.append(QThread.currentThread()) or {"version": "1.0"})
+    dialog = SettingsDialog(tool_state=state.tool, viewport_state=state.viewport, runtime_jobs=jobs)
+    original_finished = dialog._export_finished
+    def finished(payload):
+        original_finished(payload)
+        loop.quit()
+    dialog._export_finished = finished
+    monkeypatch.setattr(dialog_module.QFileDialog, "getSaveFileName", lambda *args: (str(tmp_path / "real.zip"), ""))
+    timeout = QTimer()
+    timeout.setSingleShot(True)
+    timeout.timeout.connect(loop.quit)
+    try:
+        dialog.ui.exportDiagnosticsButton.click()
+        assert len(jobs.active_jobs()) == 1
+        assert not jobs.active_jobs()[0].worker.cancelable
+        timeout.start(10000)
+        loop.exec()
+        assert not dialog._exporting
+        assert jobs.active_jobs() == []
+        assert (tmp_path / "real.zip").exists()
+        assert provider_threads and provider_threads[0] != QApplication.instance().thread()
+    finally:
+        timeout.stop()
+        dialog.deleteLater()
+        shutdown_logging()
 
 
 @pytest.mark.parametrize("control,value,key", [

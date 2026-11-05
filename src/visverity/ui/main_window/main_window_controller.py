@@ -1,4 +1,7 @@
 from __future__ import annotations
+import logging
+
+_logger = logging.getLogger(__name__)
 from pathlib import Path
 from time import perf_counter
 from typing import TYPE_CHECKING, Any
@@ -155,6 +158,7 @@ class MainWindowController(QMainWindow):
             tool_state=self._app_state.tool,
             viewport_state=self._app_state.viewport,
             settings_controller=self._require_services().settings_controller,
+            runtime_jobs=self._require_services().runtime_jobs,
             can_map_classes=(
                 self._app_state.project.current_project is not None
                 and bool(self._app_state.project.classes)
@@ -506,11 +510,6 @@ class MainWindowController(QMainWindow):
             raise RuntimeError("MainWindowController services are not initialized")
         return services
 
-    def _debug_trace(self, message: str) -> None:
-        services = self._services
-        if services is not None:
-            services.debug_trace(message)
-    
     def _handle_active_project_changed(self, project: Project | None) -> None:
         if project is not None:
             self.classes_dock_controller.set_classes_in_state(project.classes, persist=False)
@@ -527,23 +526,23 @@ class MainWindowController(QMainWindow):
         modifiers: Qt.KeyboardModifier,
     ) -> None:
         services = self._require_services()
-        services.debug_trace(
+        _logger.debug(
             f"_on_overlay_annotation_clicked key={annotation_key!s} modifiers={modifiers!s}"
         )
         self.annotations_tableview_controller.apply_click_selection(annotation_key, modifiers)
-        services.debug_trace("_on_overlay_annotation_clicked apply_click_selection done")
+        _logger.debug("_on_overlay_annotation_clicked apply_click_selection done")
 
     def _handle_selected_annotations_changed(self, annotation_keys: list[str]) -> None:
 
-        self._debug_trace(
+        _logger.debug(
             "_on_annotation_selected start "
             f"previous={self._app_state.selection.selected_annotation_keys!s} incoming={annotation_keys!s}"
         )
 
         previous_keys = self._app_state.selection.selected_annotation_keys
         if previous_keys == annotation_keys:
-            self._debug_trace("_handle_selected_annotations_changed no-op (selection unchanged)")
-            self._debug_trace("_handle_selected_annotations_changed end")
+            _logger.debug("_handle_selected_annotations_changed no-op (selection unchanged)")
+            _logger.debug("_handle_selected_annotations_changed end")
             return
 
         
@@ -551,15 +550,15 @@ class MainWindowController(QMainWindow):
             self._app_state.tool.current_tool_mode == "brush"
             and self.annotation_view_controller.is_brush_drag_active()
         ):
-            self._debug_trace("_on_annotation_selected skipping brush flush during active brush drag")
+            _logger.debug("_on_annotation_selected skipping brush flush during active brush drag")
         else:
-            self._debug_trace("_on_annotation_selected flushing brush session due to selection change")
+            _logger.debug("_on_annotation_selected flushing brush session due to selection change")
             self.annotation_view_controller.flush_brush_session()
 
         self._app_state.selection.selected_annotation_keys = annotation_keys
   
         self._require_services().annotation_sync.refresh_annotation_visibility()
-        self._debug_trace(
+        _logger.debug(
             "_on_annotation_selected applied state "
             f"selected_annotation={self._app_state.selection.selected_annotation_keys!s}"
         )
@@ -570,10 +569,10 @@ class MainWindowController(QMainWindow):
             and len(annotation_keys) <= 1
         ):
             annotation_key = annotation_keys[0] if annotation_keys else None
-            self._debug_trace("_on_annotation_selected preparing brush session")
+            _logger.debug("_on_annotation_selected preparing brush session")
             self.annotation_view_controller.prepare_brush_session(annotation_key)
 
-        self._debug_trace("_on_annotation_selected end")
+        _logger.debug("_on_annotation_selected end")
 
     def _handle_changes_discarded(self, media_set_changed: bool) -> None:
         # Undo commands may reference media or annotation files that were just removed or replaced.
@@ -873,13 +872,13 @@ class MainWindowController(QMainWindow):
         if image_path is not None and getattr(self, "_project_operation_active", False):
             return
         services = self._require_services()
-        services.debug_trace(
+        _logger.debug(
             f"_update_selected_image requested image_path={image_path!s} "
             f"prev_selected={self._app_state.selection.selected_image_path!s}"
         )
         generation = services.ui_state.image_update_generation + 1
         services.ui_state.image_update_generation = generation
-        services.debug_trace(f"_update_selected_image queued generation={generation}")
+        _logger.debug(f"_update_selected_image queued generation={generation}")
 
         def _apply_selected_image_update(
             expected_generation: int = generation,
@@ -887,20 +886,20 @@ class MainWindowController(QMainWindow):
         ) -> None:
             current_generation = services.ui_state.image_update_generation
             if current_generation != expected_generation:
-                services.debug_trace(
+                _logger.debug(
                     "_apply_selected_image_update skipped stale "
                     f"expected={expected_generation} current={current_generation}"
                 )
                 return
 
-            services.debug_trace(
+            _logger.debug(
                 "_apply_selected_image_update start "
                 f"generation={expected_generation} selected_path={selected_path!s}"
             )
-            services.debug_trace("_apply_selected_image_update flushing brush session")
+            _logger.debug("_apply_selected_image_update flushing brush session")
             self.annotation_view_controller.flush_brush_session()
 
-            services.debug_trace(
+            _logger.debug(
                 "_apply_selected_image_update calling workflow controller update_selected_image"
             )
             self.annotation_workflow_controller.update_selected_image(
@@ -908,13 +907,13 @@ class MainWindowController(QMainWindow):
                 refresh_annotation_visibility=services.annotation_sync.refresh_annotation_visibility,
                 queue_render_cache_rebuild=services.annotation_sync.queue_annotation_render_cache_rebuild,
             )
-            services.debug_trace(
+            _logger.debug(
                 "_apply_selected_image_update finished workflow controller update_selected_image"
             )
 
-            services.debug_trace("_apply_selected_image_update clearing SAM prompts")
+            _logger.debug("_apply_selected_image_update clearing SAM prompts")
             services.sam_manager.clear_prompts()
-            services.debug_trace("_apply_selected_image_update done")
+            _logger.debug("_apply_selected_image_update done")
 
         QTimer.singleShot(0, _apply_selected_image_update)
 

@@ -85,6 +85,8 @@ class _FakeRuntimeServices:
             commit=lambda *_args, **_kwargs: None,
         )
         self.settings_controller = SimpleNamespace(
+            get_debug_logging=lambda: False,
+            set_debug_logging=lambda _value: None,
             get_backend=lambda: "ONNX",
             get_color_palette=lambda: "glasbey",
             set_backend=lambda _value: None,
@@ -123,9 +125,6 @@ class _FakeRuntimeServices:
         )
         self.shutdown_runtime_jobs = lambda *_args, **_kwargs: None
         self.cancel_tracked_runners = lambda *_args, **_kwargs: None
-
-    def debug_trace(self, _message: str) -> None:
-        return None
 
 
 def _ensure_qapplication() -> QApplication:

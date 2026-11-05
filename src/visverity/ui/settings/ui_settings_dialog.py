@@ -45,6 +45,7 @@ class Ui_SettingsDialog(object):
         QTreeWidgetItem(self.categoryTree)
         __qtreewidgetitem1 = QTreeWidgetItem(self.categoryTree)
         QTreeWidgetItem(__qtreewidgetitem1)
+        QTreeWidgetItem(self.categoryTree)
         self.categoryTree.setObjectName(u"categoryTree")
         self.categoryTree.setMinimumSize(QSize(170, 0))
         self.categoryTree.setFrameShape(QFrame.NoFrame)
@@ -438,6 +439,61 @@ class Ui_SettingsDialog(object):
         self.oxenUserLayout.addItem(self.oxenUserSpacer)
 
         self.settingsPages.addWidget(self.oxenUserPage)
+        self.diagnosticsPage = QWidget()
+        self.diagnosticsPage.setObjectName(u"diagnosticsPage")
+        self.diagnosticsLayout = QVBoxLayout(self.diagnosticsPage)
+        self.diagnosticsLayout.setSpacing(20)
+        self.diagnosticsLayout.setObjectName(u"diagnosticsLayout")
+        self.diagnosticsLayout.setContentsMargins(24, 9, -1, -1)
+        self.diagnosticsHeading = QLabel(self.diagnosticsPage)
+        self.diagnosticsHeading.setObjectName(u"diagnosticsHeading")
+        self.diagnosticsHeading.setFont(font)
+
+        self.diagnosticsLayout.addWidget(self.diagnosticsHeading)
+
+        self.debugLoggingLayout = QHBoxLayout()
+        self.debugLoggingLayout.setObjectName(u"debugLoggingLayout")
+        self.debugLoggingCheckBox = QCheckBox(self.diagnosticsPage)
+        self.debugLoggingCheckBox.setObjectName(u"debugLoggingCheckBox")
+
+        self.debugLoggingLayout.addWidget(self.debugLoggingCheckBox)
+
+        self.resetDebugLoggingButton = QToolButton(self.diagnosticsPage)
+        self.resetDebugLoggingButton.setObjectName(u"resetDebugLoggingButton")
+
+        self.debugLoggingLayout.addWidget(self.resetDebugLoggingButton)
+
+
+        self.diagnosticsLayout.addLayout(self.debugLoggingLayout)
+
+        self.openLogsButton = QPushButton(self.diagnosticsPage)
+        self.openLogsButton.setObjectName(u"openLogsButton")
+        self.openLogsButton.setAutoDefault(False)
+
+        self.diagnosticsLayout.addWidget(self.openLogsButton)
+
+        self.includeCrashTracesCheckBox = QCheckBox(self.diagnosticsPage)
+        self.includeCrashTracesCheckBox.setObjectName(u"includeCrashTracesCheckBox")
+
+        self.diagnosticsLayout.addWidget(self.includeCrashTracesCheckBox)
+
+        self.exportDiagnosticsButton = QPushButton(self.diagnosticsPage)
+        self.exportDiagnosticsButton.setObjectName(u"exportDiagnosticsButton")
+        self.exportDiagnosticsButton.setAutoDefault(False)
+
+        self.diagnosticsLayout.addWidget(self.exportDiagnosticsButton)
+
+        self.diagnosticsStatusLabel = QLabel(self.diagnosticsPage)
+        self.diagnosticsStatusLabel.setObjectName(u"diagnosticsStatusLabel")
+        self.diagnosticsStatusLabel.setWordWrap(True)
+
+        self.diagnosticsLayout.addWidget(self.diagnosticsStatusLabel)
+
+        self.diagnosticsSpacer = QSpacerItem(20, 40, QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Expanding)
+
+        self.diagnosticsLayout.addItem(self.diagnosticsSpacer)
+
+        self.settingsPages.addWidget(self.diagnosticsPage)
         self.settingsSplitter.addWidget(self.settingsPages)
 
         self.dialogLayout.addWidget(self.settingsSplitter)
@@ -482,6 +538,11 @@ class Ui_SettingsDialog(object):
         QWidget.setTabOrder(self.resetPaletteButton, self.onnxRadioButton)
         QWidget.setTabOrder(self.onnxRadioButton, self.pytorchRadioButton)
         QWidget.setTabOrder(self.pytorchRadioButton, self.resetBackendButton)
+        QWidget.setTabOrder(self.resetBackendButton, self.debugLoggingCheckBox)
+        QWidget.setTabOrder(self.debugLoggingCheckBox, self.resetDebugLoggingButton)
+        QWidget.setTabOrder(self.resetDebugLoggingButton, self.openLogsButton)
+        QWidget.setTabOrder(self.openLogsButton, self.includeCrashTracesCheckBox)
+        QWidget.setTabOrder(self.includeCrashTracesCheckBox, self.exportDiagnosticsButton)
 
         self.retranslateUi(SettingsDialog)
 
@@ -507,6 +568,8 @@ class Ui_SettingsDialog(object):
         ___qtreewidgetitem5.setText(0, QCoreApplication.translate("SettingsDialog", u"Oxen", None))
         ___qtreewidgetitem6 = ___qtreewidgetitem5.child(0)
         ___qtreewidgetitem6.setText(0, QCoreApplication.translate("SettingsDialog", u"User", None))
+        ___qtreewidgetitem7 = self.categoryTree.topLevelItem(3)
+        ___qtreewidgetitem7.setText(0, QCoreApplication.translate("SettingsDialog", u"Diagnostics", None))
         self.categoryTree.setSortingEnabled(__sortingEnabled)
 
 #if QT_CONFIG(accessibility)
@@ -559,4 +622,11 @@ class Ui_SettingsDialog(object):
         self.onnxRadioButton.setText(QCoreApplication.translate("SettingsDialog", u"ONNX", None))
         self.pytorchRadioButton.setText(QCoreApplication.translate("SettingsDialog", u"PyTorch", None))
         self.oxenUserHeading.setText(QCoreApplication.translate("SettingsDialog", u"Oxen User", None))
+        self.diagnosticsHeading.setText(QCoreApplication.translate("SettingsDialog", u"Diagnostics", None))
+        self.debugLoggingCheckBox.setText(QCoreApplication.translate("SettingsDialog", u"Debug logging", None))
+        self.resetDebugLoggingButton.setText("")
+        self.openLogsButton.setText(QCoreApplication.translate("SettingsDialog", u"Open Logs Folder", None))
+        self.includeCrashTracesCheckBox.setText(QCoreApplication.translate("SettingsDialog", u"Include sanitized native crash traces", None))
+        self.exportDiagnosticsButton.setText(QCoreApplication.translate("SettingsDialog", u"Export Diagnostics", None))
+        self.diagnosticsStatusLabel.setText("")
     # retranslateUi

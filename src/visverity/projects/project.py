@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 import os
+import logging
 from pathlib import Path
 
 import orjson
@@ -15,6 +16,7 @@ from visverity.projects.project_index import ProjectIndex
 import sqlite3, shutil
 from visverity.projects.project_index import MediaRecord
 
+_logger = logging.getLogger(__name__)
 
 @dataclass(slots=True)
 class AnnotationLoadResult:
@@ -127,16 +129,16 @@ class Project:
         Returns True if a migration was performed.
         """
         legacy_dir = self.path / "images"
-        print("Checking for legacy images/ folder...")
+        _logger.info("Checking for legacy images/ folder...")
         if not legacy_dir.is_dir():
-            print("No legacy images/ folder found.")
+            _logger.info("No legacy images/ folder found.")
             return False
         if self.media_dir.exists():
             # Both exist; leave the legacy folder alone for manual inspection.
-            print("Both legacy images/ and media/ folders exist. Skipping migration.")
+            _logger.info("Both legacy images/ and media/ folders exist. Skipping migration.")
             return False
 
-        print("Migrating legacy images/ folder to media/...")
+        _logger.info("Migrating legacy images/ folder to media/...")
         legacy_dir.rename(self.media_dir)
         index = self.get_index()
         try:
@@ -257,6 +259,7 @@ class Project:
                     if isinstance(entry, dict):
                         annotations.append(entry)
         except Exception as exc:
+            _logger.exception("Annotation load failed")
             return AnnotationLoadResult(
                 annotation_path=annotation_path,
                 annotations=[],
@@ -274,6 +277,7 @@ class Project:
                     handle.write(orjson.dumps(annotation).decode("utf-8"))
                     handle.write("\n")
         except OSError as exc:
+            _logger.exception("Annotation save failed")
             return SaveResult(
                 annotation_path=annotation_path,
                 error=f"Unable to save annotations: {annotation_path} ({exc})",
@@ -331,24 +335,24 @@ class Project:
         if not old_index_path.exists():
             # Legacy index already consumed by a prior migration; re-running would
             # wipe classes/media since metadata.json no longer carries legacy fields.
-            print("Legacy project already migrated. Skipping migration.")
+            _logger.info("Legacy project already migrated. Skipping migration.")
             return False
 
-        print("Legacy project detected.  Starting migration.")
+        _logger.info("Legacy project detected.  Starting migration.")
         self.migrate_legacy_media_folder()
-        print("Making missing dirs")
+        _logger.info("Making missing dirs")
         # ensure media dir exists
         self.media_dir.mkdir(parents=True, exist_ok=True)
         # make fake .oxen dir
         (self.path / ".oxen").mkdir(exist_ok=True)
         self.write_oxenignore()
-        print("Loading metadata")
+        _logger.info("Loading metadata")
         with open(self.path / "metadata.json", "r") as fh:
             metadata = orjson.loads(fh.read())
 
         index = self.get_index()
 
-        print("Updating classes in index")
+        _logger.info("Updating classes in index")
         index.replace_classes(classes=metadata.get("categories", []))
         old_index: sqlite3.Connection | None = None
         try:
@@ -379,7 +383,7 @@ class Project:
             os.rename(self.path, self.path.with_suffix(""))
             self.path = self.path.with_suffix("")
 
-        print("Migration complete.")
+        _logger.info("Migration complete.")
         return True
 
     def _normalize_legacy_media_path(
@@ -461,7 +465,7 @@ class Project:
             with open(legacy_path, "r", encoding="utf-8") as fh:
                 legacy_annotations = orjson.loads(fh.read())
         except (OSError, orjson.JSONDecodeError):
-            print(f"Skipping unreadable legacy annotation file: {legacy_path}")
+            _logger.warning("Skipping unreadable legacy annotation file", exc_info=True)
             return
         if not isinstance(legacy_annotations, list):
             return

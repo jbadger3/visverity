@@ -3,7 +3,8 @@ from __future__ import annotations
 from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Callable, Protocol, Any
+import logging
+from typing import TYPE_CHECKING, Callable, Mapping, Protocol, Any
 
 from PySide6.QtWidgets import QMainWindow
 
@@ -121,10 +122,47 @@ class ExtensionAppStateAPI(Protocol):
         """Delete one or more annotations for a media item or selected item."""
         ...
 
+class ExtensionDiagnosticsAPI(Protocol):
+    """Local diagnostics access; registering a sink does not authorize remote uploads."""
+
+    @property
+    def logger(self) -> logging.LoggerAdapter:
+        """Identity-bound logger; scalar context goes in extra={\"fields\": {...}}."""
+        ...
+
+    @property
+    def log_directory(self) -> Path:
+        ...
+
+    def set_level(self, level: str, *, component: str | None = None) -> None:
+        ...
+
+    def register_sink(self, sink: Callable[[Mapping[str, Any]], None]) -> Callable[[], None]:
+        """Receive immutable sanitized events on the logging thread; return cleanup.
+
+        Sinks must return promptly, must not update Qt widgets directly, and are
+        disabled on failure. Cleanup does not interrupt an in-flight callback.
+        """
+        ...
+
+    def register_provider(self, name: str, provider: Callable[[], dict[str, Any]]) -> Callable[[], None]:
+        """Register a local, prompt scalar-only diagnostic contribution; return cleanup."""
+        ...
+
+    def export_bundle(self, destination: Path, *, include_crashes: bool = False) -> Path:
+        """Export local sanitized diagnostics after explicit user approval; never upload."""
+        ...
+
+
 class ExtensionServicesAPI(Protocol):
     """Restricted access to a small safe subset of services."""
 
-    def log_message(self, message: str, level: str = "INFO") -> None:
+    def for_extension(self, extension_id: str, *, version: str = "unknown") -> ExtensionServicesAPI:
+        """Create an identity-bound service scope for ExtensionHost."""
+        ...
+
+    @property
+    def diagnostics(self) -> ExtensionDiagnosticsAPI:
         ...
 
     def run_analysis(self, data_path: str) -> dict[str, object]:

@@ -1,4 +1,7 @@
 from __future__ import annotations
+import logging
+
+_logger = logging.getLogger(__name__)
 
 import shutil
 from pathlib import Path
@@ -259,4 +262,5 @@ class CocoExportWorker(ExportWorkerBase):
                 )
             )
         except Exception as exc:
+            _logger.exception("COCO export failed", extra={"fields": self.log_fields})
             self.failed.emit(f"COCO export failed:\n{exc}")

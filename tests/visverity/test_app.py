@@ -10,10 +10,24 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 from typing import Any
+import json
+import sys
+
+import pytest
 
 from visverity import app as app_module
 from visverity.state.app_state import AppState, app_state
 from visverity.services.settings.settings_controller import SettingsController
+from visverity.app_support.logging_runtime import LoggingConfig, shutdown_logging
+
+
+@pytest.fixture(autouse=True)
+def isolate_logging(monkeypatch, tmp_path):
+    monkeypatch.setattr(sys, "argv", ["visverity"])
+    monkeypatch.setattr(app_module, "get_app_data_dir", lambda: tmp_path)
+    shutdown_logging()
+    yield
+    shutdown_logging()
 
 
 class _FakeSignal:
@@ -314,9 +328,6 @@ class _FakeAppServices:
     def set_on_image_selection_changed(self, callback: Any) -> None:
         self.image_selection_callback = callback
 
-    def set_utility_functions(self, **kwargs: Any) -> None:
-        self.utility_functions = kwargs
-
     def update_selected_image(self, *_args: Any, **_kwargs: Any) -> None:
         return None
 
@@ -435,3 +446,51 @@ def test_wire_application_initializes_extension_host(monkeypatch) -> None:
     assert context.ui is not None
     assert context.state is not None
     assert context.services is not None
+
+
+def test_bootstrap_failure_is_logged_and_logging_is_drained(monkeypatch, tmp_path):
+    monkeypatch.setattr(app_module, "setup_app", lambda: SimpleNamespace())
+
+    def fail_bootstrap(*_args):
+        raise RuntimeError("bootstrap failed token=private")
+
+    monkeypatch.setattr(app_module, "_run_app", fail_bootstrap)
+    with pytest.raises(RuntimeError, match="bootstrap failed"):
+        app_module.main(logging_config=LoggingConfig(tmp_path))
+    records = [json.loads(line) for line in next(tmp_path.glob("*.jsonl")).read_text().splitlines()]
+    assert [record["message"] for record in records] == [
+        "Application starting", "Application failed", "Application stopped",
+    ]
+    assert "RuntimeError: bootstrap failed token=[redacted]" in records[1]["exception"]
+
+
+def test_qapplication_setup_failure_is_logged(monkeypatch, tmp_path):
+    def fail_setup():
+        raise RuntimeError("Qt setup failed")
+
+    monkeypatch.setattr(app_module, "setup_app", fail_setup)
+    with pytest.raises(RuntimeError, match="Qt setup failed"):
+        app_module.main(logging_config=LoggingConfig(tmp_path))
+    text = next(tmp_path.glob("*.jsonl")).read_text()
+    assert "Qt setup failed" in text
+    assert "Application failed" in text
+
+
+@pytest.mark.parametrize("arguments,environment,expected", [
+    ([], None, "DEBUG"),
+    (["--log-level", "WARNING"], None, "WARNING"),
+    ([], "ERROR", "ERROR"),
+])
+def test_saved_debug_preference_yields_to_explicit_logging_controls(monkeypatch, arguments, environment, expected):
+    from visverity.app_support.logging_runtime import get_logging_runtime
+    monkeypatch.setattr(SettingsController, "get_debug_logging", lambda self: True)
+    monkeypatch.setattr(sys, "argv", ["visverity", *arguments])
+    if environment is None:
+        monkeypatch.delenv("VISVERITY_LOG_LEVEL", raising=False)
+    else:
+        monkeypatch.setenv("VISVERITY_LOG_LEVEL", environment)
+    monkeypatch.setattr(app_module, "setup_app", lambda: SimpleNamespace())
+    observed = []
+    monkeypatch.setattr(app_module, "_run_app", lambda *args: observed.append(get_logging_runtime().level) or 0)
+    assert app_module.main() == 0
+    assert observed == [expected]

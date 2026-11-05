@@ -6,6 +6,7 @@ from visverity.extensions.extension_protocols import (
 	ExtensionContext,
 	ExtensionAppStateAPI,
 	ExtensionServicesAPI,
+	ExtensionDiagnosticsAPI,
 	UIExtensionAPI,
 	VisVerityExtension,
 )
@@ -17,6 +18,7 @@ __all__ = [
 	"ExtensionContext",
 	"ExtensionAppStateAPI",
 	"ExtensionServicesAPI",
+	"ExtensionDiagnosticsAPI",
 	"ExtensionHost",
 	"UIExtensionAPI",
 	"VisVerityExtension",

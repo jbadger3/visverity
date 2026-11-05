@@ -9,6 +9,7 @@ configuration remains synchronous.
 from collections import deque
 import codecs
 import json
+import logging
 from pathlib import Path
 import getpass
 import sys
@@ -21,6 +22,7 @@ from oxen.user import config_user, current_user
 from PySide6.QtCore import QObject, QProcess, QThread, QTimer, Signal
 
 from visverity.oxen.oxen_exceptions import OxenException, OxenNoUserConfiguredError
+from visverity.app_support.logging_runtime import sanitize_text
 from visverity.oxen.oxen_types import (
     PROTECTED_BRANCH as PROTECTED_BRANCH,
     BranchRecord as BranchRecord,
@@ -35,6 +37,9 @@ from visverity.oxen.oxen_types import (
     history_from_dict,
     snapshot_from_dict,
 )
+
+
+_logger = logging.getLogger(__name__)
 
 
 def _reject_json_constant(value: str) -> None:
@@ -218,6 +223,7 @@ class OxenManager(QObject):
             return
         self._active_request = self._request_queue.popleft()
         request_id, action, data = self._active_request
+        _logger.info("Oxen request started", extra={"fields": {"request_id": request_id, "action": action}})
         message = json.dumps({"id": request_id, "action": action, "data": data}, ensure_ascii=False, allow_nan=False)
         if process.write((message + "\n").encode("utf-8")) < 0:
             self._fail_worker("Could not write to the worker.")
@@ -294,6 +300,7 @@ class OxenManager(QObject):
         if response_type == "result":
             self.requestFinished.emit(request_id, action, decoded_result)
         else:
+            _logger.error("Oxen request failed: %s", frame["error"]["message"], extra={"fields": {"request_id": request_id, "action": action, "code": frame["error"]["code"]}})
             self.requestFailed.emit(request_id, action, frame["error"])
         self._update_busy()
         QTimer.singleShot(0, self._dispatch_request)
@@ -328,11 +335,20 @@ class OxenManager(QObject):
         if self._process is not None:
             text = self._stderr_decoder.decode(self._process.readAllStandardError().data())
             if text:
-                self.outputReceived.emit(text)
+                self._publish_diagnostics(text)
+
+    def _publish_diagnostics(self, text: str) -> None:
+        safe_text = sanitize_text(text)
+        fields: dict[str, object] = {"stream": "stderr"}
+        if self._active_request is not None:
+            fields.update(request_id=self._active_request[0], action=self._active_request[1])
+        _logger.info("%s", safe_text.rstrip(), extra={"fields": fields})
+        self.outputReceived.emit(safe_text)
 
     def _fail_worker(self, message: str, code: str = "worker_failed") -> None:
         if self._faulted:
             return
+        _logger.error("Oxen worker failed: %s", message, extra={"fields": {"code": code}})
         self._faulted = True
         self._repository_ready = False
         self._worker_ready = False
@@ -371,7 +387,7 @@ class OxenManager(QObject):
         self._read_worker_stderr()
         tail = self._stderr_decoder.decode(b"", final=True)
         if tail:
-            self.outputReceived.emit(tail)
+            self._publish_diagnostics(tail)
         retiring_result = self._retiring_result
         retired_request = self._active_request if retiring_result is not None else None
         if self._stdout_buffer and not self._faulted:

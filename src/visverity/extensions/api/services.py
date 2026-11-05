@@ -6,7 +6,9 @@ from typing import TYPE_CHECKING, Any, Callable
 from PySide6.QtWidgets import QMainWindow
 
 from visverity.extensions.extension_protocols import ExtensionServicesAPI
+from visverity.extensions.api.diagnostics import DiagnosticsExtensionFacade
 from visverity.services.runtime_jobs import run_tracked_worker_with_progress
+from visverity.app_support.logging_runtime import get_logging_runtime
 
 if TYPE_CHECKING:
 	from visverity.services.app_services import AppServices
@@ -17,9 +19,22 @@ if TYPE_CHECKING:
 class ServicesExtensionFacade(ExtensionServicesAPI):
 	"""Minimal service facade used by extension startup scaffolding."""
 	_app_services: AppServices
+	_extension_id: str = "core"
 
-	def log_message(self, message: str, level: str = "INFO") -> None:
-		self._app_services.debug_trace(f"[{level}] {message}")
+	def for_extension(self, extension_id: str, *, version: str = "unknown") -> ServicesExtensionFacade:
+		if not extension_id or any(character in extension_id for character in "\r\n\0"):
+			raise ValueError("Extension identity must be non-empty and contain no line breaks or nulls")
+		try:
+			runtime = get_logging_runtime()
+		except RuntimeError:
+			runtime = None
+		if runtime is not None:
+			runtime.register_extension_version(extension_id, version)
+		return ServicesExtensionFacade(self._app_services, extension_id)
+
+	@property
+	def diagnostics(self) -> DiagnosticsExtensionFacade:
+		return DiagnosticsExtensionFacade(self._extension_id)
 
 	def run_analysis(self, data_path: str) -> dict[str, object]:
 		del data_path

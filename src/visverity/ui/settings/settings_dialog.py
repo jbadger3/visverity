@@ -1,9 +1,14 @@
 from __future__ import annotations
 
-from PySide6.QtCore import QSignalBlocker, Qt, Signal, Slot
-from PySide6.QtGui import QColor, QImage, QPixmap
-from PySide6.QtWidgets import QDialog, QStyle, QToolButton, QWidget
+from pathlib import Path
+from datetime import datetime
+from PySide6.QtCore import QSignalBlocker, Qt, Signal, Slot, QUrl
+from PySide6.QtGui import QColor, QImage, QPixmap, QDesktopServices
+from PySide6.QtWidgets import QDialog, QStyle, QToolButton, QWidget, QFileDialog, QMessageBox
 
+from visverity.app_support.logging_runtime import get_logging_runtime
+from visverity.app_support.diagnostics_export import export_diagnostics, sanitize_support_text
+from visverity.services.runtime_jobs import BaseWorker, RuntimeJobsService
 from visverity.annotation.shared.class_colors import palette_colors
 from visverity.services.settings.settings_controller import SettingsController
 from visverity.services.settings import settings_defaults as defaults
@@ -22,12 +27,19 @@ class SettingsDialog(QDialog):
         viewport_state: ViewportState,
         settings_controller: SettingsController | None = None,
         can_map_classes: bool = False,
+        runtime_jobs: RuntimeJobsService | None = None,
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
         self._tool_state = tool_state
         self._viewport_state = viewport_state
         self._settings_controller = settings_controller or SettingsController()
+        self._runtime_jobs = runtime_jobs
+        self._exporting = False
+        try:
+            self._logging_runtime = get_logging_runtime()
+        except RuntimeError:
+            self._logging_runtime = None
         self.ui = Ui_SettingsDialog()
         self.ui.setupUi(self)
         self.ui.mapClassesToPaletteButton.setEnabled(can_map_classes)
@@ -41,6 +53,7 @@ class SettingsDialog(QDialog):
         root.child(1).setData(0, Qt.ItemDataRole.UserRole, "toolsPage")
         self.ui.categoryTree.topLevelItem(1).setData(0, Qt.ItemDataRole.UserRole, "backendPage")
         self.ui.categoryTree.topLevelItem(2).child(0).setData(0, Qt.ItemDataRole.UserRole, "oxenUserPage")
+        self.ui.categoryTree.topLevelItem(3).setData(0, Qt.ItemDataRole.UserRole, "diagnosticsPage")
         self.ui.categoryTree.expandAll()
         self.ui.categoryTree.currentItemChanged.connect(self._select_category)
         self.ui.categoryTree.setCurrentItem(root.child(0))
@@ -136,6 +149,98 @@ class SettingsDialog(QDialog):
         tool_state.brushSizeChanged.connect(self._sync_tools)
         tool_state.eraserSizeChanged.connect(self._sync_tools)
         self.ui.buttonBox.rejected.connect(self.reject)
+        self._configure_reset_button(self.ui.resetDebugLoggingButton, "debug logging", defaults.DEBUG_LOGGING)
+        debug_enabled = (self._logging_runtime.level == "DEBUG" if self._logging_runtime is not None
+                         else self._settings_controller.get_debug_logging())
+        self.ui.debugLoggingCheckBox.setChecked(debug_enabled)
+        self.ui.resetDebugLoggingButton.setEnabled(debug_enabled != defaults.DEBUG_LOGGING)
+        self.ui.debugLoggingCheckBox.toggled.connect(self._set_debug_logging)
+        self.ui.resetDebugLoggingButton.clicked.connect(lambda: self.ui.debugLoggingCheckBox.setChecked(defaults.DEBUG_LOGGING))
+        self.ui.includeCrashTracesCheckBox.setChecked(defaults.DIAGNOSTICS_INCLUDE_CRASHES)
+        self.ui.openLogsButton.setIcon(self.style().standardIcon(QStyle.StandardPixmap.SP_DirOpenIcon))
+        self.ui.exportDiagnosticsButton.setIcon(self.style().standardIcon(QStyle.StandardPixmap.SP_DialogSaveButton))
+        self.ui.openLogsButton.setEnabled(self._logging_runtime is not None)
+        self.ui.exportDiagnosticsButton.setEnabled(self._logging_runtime is not None and runtime_jobs is not None)
+        self.ui.includeCrashTracesCheckBox.setEnabled(self.ui.exportDiagnosticsButton.isEnabled())
+        self.ui.openLogsButton.clicked.connect(self._open_logs)
+        self.ui.exportDiagnosticsButton.clicked.connect(self._export_diagnostics)
+
+    @Slot(bool)
+    def _set_debug_logging(self, enabled: bool) -> None:
+        self._settings_controller.set_debug_logging(enabled)
+        self.ui.resetDebugLoggingButton.setEnabled(enabled != defaults.DEBUG_LOGGING)
+
+    @Slot()
+    def _open_logs(self) -> None:
+        if self._logging_runtime is None:
+            return
+        directory = self._logging_runtime.config.log_dir
+        try:
+            directory.mkdir(parents=True, exist_ok=True)
+            if not QDesktopServices.openUrl(QUrl.fromLocalFile(str(directory))):
+                raise OSError("Could not open the logs folder")
+        except OSError as exc:
+            QMessageBox.warning(self, "Unable to Open Logs", str(exc))
+
+    @Slot()
+    def _export_diagnostics(self) -> None:
+        runtime = self._logging_runtime
+        jobs = self._runtime_jobs
+        if runtime is None or jobs is None or self._exporting:
+            return
+        filename, _selected_filter = QFileDialog.getSaveFileName(
+            self, "Export Diagnostics", f"VisVerity-diagnostics-{datetime.now():%Y%m%d-%H%M%S}.zip", "ZIP archives (*.zip)",
+        )
+        if not filename:
+            return
+        include_crashes = self.ui.includeCrashTracesCheckBox.isChecked()
+        if include_crashes and QMessageBox.question(
+            self, "Include Crash Traces", "Include sanitized native stack traces? Review the archive before sharing.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, QMessageBox.StandardButton.No,
+        ) != QMessageBox.StandardButton.Yes:
+            return
+        destination = Path(filename)
+        if destination.suffix.lower() != ".zip":
+            destination = destination.with_suffix(".zip")
+            if destination.exists() and QMessageBox.question(
+                self, "Replace Diagnostics Archive", "Replace the existing diagnostics archive?",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, QMessageBox.StandardButton.No,
+            ) != QMessageBox.StandardButton.Yes:
+                return
+        worker = BaseWorker(cancelable=False, task=lambda _progress: {
+            "path": str(export_diagnostics(runtime, destination, include_crashes=include_crashes)),
+        })
+        self._set_exporting(True)
+        self.ui.diagnosticsStatusLabel.setText("Exporting...")
+        try:
+            jobs.submit_worker(worker=worker, category="diagnostics_export", on_finished=self._export_finished, on_failed=self._export_failed)
+        except Exception as exc:
+            self._export_failed(str(exc))
+
+    def _set_exporting(self, active: bool) -> None:
+        self._exporting = active
+        self.ui.exportDiagnosticsButton.setEnabled(not active)
+        self.ui.includeCrashTracesCheckBox.setEnabled(not active)
+        self.ui.buttonBox.setEnabled(not active)
+
+    def _export_finished(self, payload: dict) -> None:
+        self._set_exporting(False)
+        self.ui.diagnosticsStatusLabel.setText(f"Exported {Path(payload['path']).name}")
+
+    def _export_failed(self, message: str) -> None:
+        self._set_exporting(False)
+        self.ui.diagnosticsStatusLabel.setText("Export failed")
+        QMessageBox.warning(self, "Unable to Export Diagnostics", sanitize_support_text(message))
+
+    def reject(self) -> None:
+        if not self._exporting:
+            super().reject()
+
+    def closeEvent(self, event) -> None:
+        if self._exporting:
+            event.ignore()
+        else:
+            super().closeEvent(event)
 
     def _configure_reset_button(self, button: QToolButton, label: str, value: object) -> None:
         button.setIcon(self.style().standardIcon(QStyle.StandardPixmap.SP_DialogResetButton))

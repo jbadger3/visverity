@@ -149,11 +149,18 @@ from __future__ import annotations
 from dataclasses import asdict, is_dataclass
 from datetime import datetime
 import json
+import logging
+import faulthandler
 import os
 from pathlib import Path, PureWindowsPath
 import shutil
 import sys
 from typing import TYPE_CHECKING, Any, Callable, TextIO
+from uuid import uuid4
+
+from visverity.app_support.logging_runtime import JsonLogFormatter, _SafeStreamHandler
+
+_logger = logging.getLogger(__name__)
 
 from visverity.oxen.oxen_exceptions import (
     OxenException,
@@ -288,6 +295,7 @@ class OxenProcessWorker:
             self.send_error(request_id, code, exc.user_message, title=exc.title, details=exc.technical_details)
             return
         except Exception as exc:
+            _logger.exception("Oxen operation failed", extra={"fields": {"request_id": request_id, "action": action}})
             self.send_error(request_id, "operation_failed", str(exc), title="Oxen Operation Failed", details=type(exc).__name__)
             return
         try:
@@ -838,11 +846,24 @@ def main() -> int:
         os.dup2(sys.stderr.fileno(), sys.stdout.fileno())
         sys.stdout = sys.stderr
 
+        handler = _SafeStreamHandler(sys.stderr)
+        handler.setFormatter(JsonLogFormatter(uuid4().hex))
+        logger = logging.getLogger("visverity")
+        logger.setLevel(logging.INFO)
+        logger.propagate = False
+        logger.addHandler(handler)
+        faulthandler.enable(file=sys.stderr, all_threads=True)
         worker = OxenProcessWorker(input_stream, output_stream)
         try:
             worker.run()
         except BrokenPipeError:
             return 1
+        except Exception:
+            _logger.exception("Oxen worker terminated unexpectedly")
+            return 1
+        finally:
+            logger.removeHandler(handler)
+            handler.close()
     return 0
 
 

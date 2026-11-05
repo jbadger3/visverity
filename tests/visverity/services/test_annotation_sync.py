@@ -20,19 +20,17 @@ class _FakeWorkflowController:
 
 def _build_service(
     project_state: ProjectState,
-) -> tuple[AnnotationSyncService, _FakeWorkflowController, list[str]]:
-    traces: list[str] = []
+) -> tuple[AnnotationSyncService, _FakeWorkflowController]:
     service = AnnotationSyncService(
         parent=QObject(),
         project_state=project_state,
         runtime_cache=AnnotationCacheRuntime(),
-        debug_trace=traces.append,
     )
     workflow = _FakeWorkflowController()
     service.set_render_annotation_visibility_callback(
         workflow.render_annotation_visibility,
     )
-    return service, workflow, traces
+    return service, workflow
 
 
 def test_set_all_annotations_visibility_updates_each_annotation_and_refreshes() -> None:
@@ -43,7 +41,7 @@ def test_set_all_annotations_visibility_updates_each_annotation_and_refreshes() 
         "ignore non-dict",
     ]
     app_state.project.annotation_visibility = {"keep": True}
-    service, workflow, _traces = _build_service(app_state.project)
+    service, workflow = _build_service(app_state.project)
 
     service.set_all_annotations_visibility(False)
 

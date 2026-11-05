@@ -22,7 +22,7 @@ from PySide6.QtWidgets import (
     QGraphicsView,
     QWidget,
 )
-from visverity.app_support.debug_trace import is_enabled as is_debug_trace_enabled
+import logging
 from visverity.ui.main_window.annotation_view.annotation_overlay_renderer import (
     AnnotationOverlayRenderer,
     MaskRasterBridge,
@@ -34,15 +34,7 @@ from visverity.ui.main_window.annotation_view.label_primitives import (
     PolygonQGraphicItem,
 )
 
-_DEBUG_TRACE_COUNTER = 0
-
-
-def _debug_trace(message: str) -> None:
-    if not is_debug_trace_enabled():
-        return
-    global _DEBUG_TRACE_COUNTER
-    _DEBUG_TRACE_COUNTER += 1
-    print(f"[TRACE view {_DEBUG_TRACE_COUNTER:05d}] {message}", flush=True)
+_logger = logging.getLogger(__name__)
 
 
 class AnnotationView(QGraphicsView):
@@ -353,7 +345,7 @@ class AnnotationView(QGraphicsView):
         return canvas
 
     def clear_image(self) -> None:
-        _debug_trace("clear_image start")
+        _logger.debug("clear_image start")
         self._replace_scene()
         self._pixmap_item = None
         self.overlay_renderer.reset_state()
@@ -361,10 +353,10 @@ class AnnotationView(QGraphicsView):
         self._polygon_preview_item = None
         self._manual_zoom = False
         self.resetTransform()
-        _debug_trace("clear_image end")
+        _logger.debug("clear_image end")
 
     def set_image(self, pixmap: QPixmap) -> None:
-        _debug_trace(
+        _logger.debug(
             f"set_image start width={pixmap.width()} height={pixmap.height()}"
         )
         self._replace_scene()
@@ -376,14 +368,14 @@ class AnnotationView(QGraphicsView):
         self._manual_zoom = False
         self.resetTransform()
         self._fit_scene()
-        _debug_trace("set_image end")
+        _logger.debug("set_image end")
 
     def clear_overlays(self) -> None:
-        _debug_trace("clear_overlays start")
+        _logger.debug("clear_overlays start")
         self.overlay_renderer.clear_overlays()
         self._reset_runtime_state()
         self._clear_polygon_preview()
-        _debug_trace("clear_overlays end")
+        _logger.debug("clear_overlays end")
 
     def __del__(self) -> None:
         try:
@@ -558,7 +550,7 @@ class AnnotationView(QGraphicsView):
         if handler is not None and handler(event):
             return
         if self._current_tool_mode() == "select" and event.button() == Qt.MouseButton.LeftButton:
-            _debug_trace("mouseReleaseEvent(select) forwarding to super")
+            _logger.debug("mouseReleaseEvent(select) forwarding to super")
         super().mouseReleaseEvent(event)
 
     def set_sam_prompt_overlays(

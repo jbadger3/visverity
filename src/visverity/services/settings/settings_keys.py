@@ -7,6 +7,7 @@ TOOL_SIZE_MIN = ToolbarController.TOOL_SIZE_MIN
 TOOL_SIZE_MAX = ToolbarController.TOOL_SIZE_MAX
 
 class SettingKeys:
+    debug_logging = "diagnostics/debug_logging"
     backend = "backend/engine"
     color_palette = "display/color_palette"
     show_class_names = "display/show_class_names"

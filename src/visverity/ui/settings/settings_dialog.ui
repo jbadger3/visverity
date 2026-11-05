@@ -33,6 +33,7 @@
      <property name="text"><string>Oxen</string></property>
      <item><property name="text"><string>User</string></property></item>
     </item>
+   <item><property name="text"><string>Diagnostics</string></property></item>
      </widget>
      <widget class="QStackedWidget" name="settingsPages">
       <widget class="QWidget" name="displayPage">
@@ -223,6 +224,23 @@
                 <item><spacer name="oxenUserSpacer"><property name="orientation"><enum>Qt::Vertical</enum></property><property name="sizeHint" stdset="0"><size><width>20</width><height>40</height></size></property></spacer></item>
              </layout>
             </widget>
+            <widget class="QWidget" name="diagnosticsPage">
+             <layout class="QVBoxLayout" name="diagnosticsLayout">
+              <property name="leftMargin"><number>24</number></property>
+              <property name="topMargin"><number>9</number></property>
+              <property name="spacing"><number>20</number></property>
+              <item><widget class="QLabel" name="diagnosticsHeading"><property name="font"><font><pointsize>14</pointsize><bold>true</bold></font></property><property name="text"><string>Diagnostics</string></property></widget></item>
+              <item><layout class="QHBoxLayout" name="debugLoggingLayout">
+               <item><widget class="QCheckBox" name="debugLoggingCheckBox"><property name="text"><string>Debug logging</string></property></widget></item>
+               <item><widget class="QToolButton" name="resetDebugLoggingButton"><property name="text"><string/></property></widget></item>
+              </layout></item>
+              <item><widget class="QPushButton" name="openLogsButton"><property name="text"><string>Open Logs Folder</string></property><property name="autoDefault"><bool>false</bool></property></widget></item>
+              <item><widget class="QCheckBox" name="includeCrashTracesCheckBox"><property name="text"><string>Include sanitized native crash traces</string></property></widget></item>
+              <item><widget class="QPushButton" name="exportDiagnosticsButton"><property name="text"><string>Export Diagnostics</string></property><property name="autoDefault"><bool>false</bool></property></widget></item>
+              <item><widget class="QLabel" name="diagnosticsStatusLabel"><property name="text"><string/></property><property name="wordWrap"><bool>true</bool></property></widget></item>
+              <item><spacer name="diagnosticsSpacer"><property name="orientation"><enum>Qt::Vertical</enum></property><property name="sizeHint" stdset="0"><size><width>20</width><height>40</height></size></property></spacer></item>
+             </layout>
+            </widget>
          </widget>
         </widget>
      </item>
@@ -258,6 +276,11 @@
     <tabstop>onnxRadioButton</tabstop>
     <tabstop>pytorchRadioButton</tabstop>
     <tabstop>resetBackendButton</tabstop>
+   <tabstop>debugLoggingCheckBox</tabstop>
+   <tabstop>resetDebugLoggingButton</tabstop>
+   <tabstop>openLogsButton</tabstop>
+   <tabstop>includeCrashTracesCheckBox</tabstop>
+   <tabstop>exportDiagnosticsButton</tabstop>
  </tabstops>
  <resources/>
  <connections/>

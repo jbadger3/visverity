@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from visverity.extensions.extension_protocols import ExtensionContext, VisVerityExtension
 
@@ -33,7 +33,9 @@ class ExtensionHost:
 
         self._initialized = True
         for extension in self._extensions:
-            extension.initialize(context)
+            extension.initialize(replace(context, services=context.services.for_extension(
+                extension.extension_id, version=getattr(extension, "version", "unknown"),
+            )))
 
     @property
     def extensions(self) -> tuple[VisVerityExtension, ...]:

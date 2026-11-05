@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any, Callable, ClassVar
+from typing import TYPE_CHECKING, Any, ClassVar
 
 from PySide6.QtWidgets import QMainWindow
 
@@ -42,7 +42,6 @@ class AppServices:
     _settings_controller: SettingsController = SettingsController()
     _annotation_sync: AnnotationSyncService | None = None
     _runtime_jobs: RuntimeJobsService | None = None
-    _debug_trace_callback: Callable[[str], None] | None = None
     _project_controller: ProjectController | None = None
     _extension_signal_hub: ExtensionSignalHub | None = None  # Placeholder for the extension signal hub
 
@@ -80,7 +79,6 @@ class AppServices:
 
         self._runtime = RuntimeDependencies()
         self._settings_controller = SettingsController()
-        self._debug_trace_callback = None
         self._project_controller = None
         self._extension_signal_hub = ExtensionSignalHub()  
         self._runtime_jobs = RuntimeJobsService()
@@ -89,7 +87,6 @@ class AppServices:
             parent=self.window,
             project_state=self.app_state.project,
             runtime_cache=self._runtime.cache,
-            debug_trace=self.debug_trace,
             runtime_jobs=self.runtime_jobs,
         )
 
@@ -107,19 +104,6 @@ class AppServices:
 
         self._project_controller = ProjectController(self)
         type(self)._initialized = True
-
-    def set_utility_functions(
-        self,
-        *,
-        debug_trace: Callable[[str], None],
-    ) -> None:
-        """Register utility callbacks for diagnostics and UI wiring."""
-        self._debug_trace_callback = debug_trace
-
-    def debug_trace(self, message: str) -> None:
-        callback = self._debug_trace_callback
-        if callback is not None:
-            callback(message)
 
     @property
     def undo_manager(self) -> UndoManager:

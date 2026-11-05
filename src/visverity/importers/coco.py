@@ -1,4 +1,7 @@
 from __future__ import annotations
+import logging
+
+_logger = logging.getLogger(__name__)
 
 import shutil
 from collections import Counter, defaultdict
@@ -237,4 +240,5 @@ class CocoImportWorker(ImportWorkerBase):
                 )
             )
         except Exception as exc:
+            _logger.exception("COCO import failed", extra={"fields": self.log_fields})
             self.failed.emit(f"COCO import failed:\n{exc}")

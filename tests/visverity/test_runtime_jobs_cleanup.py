@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from threading import Event
+import logging
 from types import SimpleNamespace
 
 from PySide6.QtCore import QEventLoop, QThread, QTimer
@@ -8,6 +9,7 @@ from PySide6.QtWidgets import QApplication, QMainWindow
 
 from visverity.services.runtime_jobs import (
     BaseWorker, JobQueueManager, ProgressDialogConfig, RuntimeJobsService, SignalWorker, _RuntimeJobProgressDialog,
+    WorkerRunnable,
 )
 
 
@@ -18,6 +20,23 @@ class _DummyWorker(BaseWorker):
 class _FakeThreadPool:
     def start(self, _runnable):
         return None
+
+
+def test_worker_exception_is_logged_once_with_job_identity(caplog):
+    class Worker(BaseWorker):
+        def run(self):
+            raise ValueError("worker failure")
+
+    worker = Worker()
+    manager = JobQueueManager(thread_pool=_FakeThreadPool())
+    job_id = manager.register_job(worker=worker, category="test")
+    with caplog.at_level(logging.ERROR, logger="visverity.services.runtime_jobs"):
+        WorkerRunnable(worker=worker, on_started=lambda: None, on_implicit_failure=lambda message: None).run()
+    errors = [record for record in caplog.records if record.getMessage() == "Background worker failed"]
+    assert len(errors) == 1
+    assert errors[0].fields["job_id"] == job_id
+    assert errors[0].exc_info[0] is ValueError
+    assert manager.active_jobs() == []
 
 
 def test_signal_worker_stays_tracked_until_later_completion_on_gui_thread():

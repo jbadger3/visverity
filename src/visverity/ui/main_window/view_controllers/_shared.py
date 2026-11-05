@@ -2,22 +2,12 @@ from __future__ import annotations
 
 from PySide6.QtCore import QModelIndex, QSortFilterProxyModel, Qt
 
-from visverity.app_support.debug_trace import is_enabled as is_debug_trace_enabled
 
 IMAGE_LIST_PAGE_SIZE = 200
 IMAGE_PATH_ROLE = Qt.ItemDataRole.UserRole + 1
 CLASS_ID_ROLE = Qt.ItemDataRole.UserRole + 2
 CLASS_COLOR_ROLE = Qt.ItemDataRole.UserRole + 3
 ANNOTATION_KEY_ROLE = Qt.ItemDataRole.UserRole + 4
-_DEBUG_TRACE_COUNTER = 0
-
-
-def _debug_trace(message: str) -> None:
-    if not is_debug_trace_enabled():
-        return
-    global _DEBUG_TRACE_COUNTER
-    _DEBUG_TRACE_COUNTER += 1
-    print(f"[TRACE list {_DEBUG_TRACE_COUNTER:05d}] {message}", flush=True)
 
 
 class _ClassSortProxyModel(QSortFilterProxyModel):

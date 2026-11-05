@@ -1,4 +1,7 @@
 from __future__ import annotations
+import logging
+
+_logger = logging.getLogger(__name__)
 
 import importlib
 from pathlib import Path
@@ -12,7 +15,7 @@ from visverity.dataset.domain import DatasetQuery
 from visverity.projects.project import Project
 from visverity.state.app_state import app_state
 from visverity.state.selection_state import SelectionState
-from visverity.ui.main_window.view_controllers._shared import IMAGE_LIST_PAGE_SIZE, IMAGE_PATH_ROLE, _debug_trace
+from visverity.ui.main_window.view_controllers._shared import IMAGE_LIST_PAGE_SIZE, IMAGE_PATH_ROLE
 
 if TYPE_CHECKING:
     from visverity.projects.project_index import MediaRecord
@@ -303,7 +306,7 @@ class MediaListViewController(QListView):
 
     def _on_current_changed(self, current: QModelIndex, previous: QModelIndex) -> None:
         del previous
-        _debug_trace(
+        _logger.debug(
             f"MediaListViewController._on_current_changed valid={current.isValid() if current is not None else False} row={current.row() if current is not None and current.isValid() else -1}"
         )
 
@@ -317,7 +320,7 @@ class MediaListViewController(QListView):
             return
 
         path_value = model.data(current, IMAGE_PATH_ROLE)
-        _debug_trace(f"MediaListViewController._on_current_changed path_value={path_value!s}")
+        _logger.debug(f"MediaListViewController._on_current_changed path_value={path_value!s}")
 
         if path_value:
             selected_image_path = Path(path_value)

@@ -14,22 +14,10 @@ from visverity.annotation.tool_handlers import PanZoomModeHandler
 from visverity.annotation.tool_handlers import PolygonModeHandler
 from visverity.annotation.tool_handlers import SamModeHandler
 from visverity.annotation.tool_handlers import SelectModeHandler
-from visverity.app_support.debug_trace import is_enabled as is_debug_trace_enabled
 from visverity.services.settings import settings_defaults as defaults
 
 if TYPE_CHECKING:
     from visverity.ui.main_window.annotation_view.annotation_view import AnnotationView
-
-
-_DEBUG_TRACE_COUNTER = 0
-
-
-def _debug_trace(message: str) -> None:
-    if not is_debug_trace_enabled():
-        return
-    global _DEBUG_TRACE_COUNTER
-    _DEBUG_TRACE_COUNTER += 1
-    print(f"[TRACE coord {_DEBUG_TRACE_COUNTER:05d}] {message}", flush=True)
 
 
 class AnnotationViewController(QObject):
@@ -61,7 +49,7 @@ class AnnotationViewController(QObject):
         self._request_commit_sam_handler: Callable[[], None] | None = None
         self._mode_handlers: dict[str, ToolModeHandler] = {
             "pan_zoom": PanZoomModeHandler(),
-            "select": SelectModeHandler(self, debug_trace=_debug_trace),
+            "select": SelectModeHandler(self),
             "bbox": BBoxModeHandler(self),
             "polygon": PolygonModeHandler(self),
             "sam": SamModeHandler(self),

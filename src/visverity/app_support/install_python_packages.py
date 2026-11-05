@@ -1,43 +1,22 @@
 from __future__ import annotations
 
 import os
+import logging
 from queue import Empty, Queue
 import subprocess
 import sys
 import threading
 import time
-from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from visverity.app_support.paths import get_app_data_dir
+from visverity.app_support.logging_runtime import sanitize_text
+
+_logger = logging.getLogger(__name__)
 
 
 class InstallCanceled(Exception):
     pass
-
-
-_INSTALL_LOG_LOCK = threading.Lock()
-
-
-def _install_log_path() -> Path:
-    log_dir = get_app_data_dir() / "logs"
-    log_dir.mkdir(parents=True, exist_ok=True)
-    return log_dir / "package_install.log"
-
-
-def _install_log(message: str, *, echo: bool = True, already_newline: bool = False) -> None:
-    line = message if already_newline else f"{message}\n"
-    if echo:
-        print(message, end="" if already_newline else "\n", flush=True)
-    with _INSTALL_LOG_LOCK:
-        with _install_log_path().open("a", encoding="utf-8") as handle:
-            handle.write(line)
-
-
-def _install_log_session_header(title: str) -> None:
-    stamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    _install_log(f"\n===== {title} @ {stamp} =====", echo=False)
 
 
 def install_python_packages_to_target(
@@ -53,10 +32,7 @@ def install_python_packages_to_target(
 ) -> None:
     if not packages:
         return
-    _install_log(
-        f"Installing Python packages to {target_dir}: {packages} "
-        f"(pre={pre} index_url={index_url})"
-    )
+    _logger.info("Package installation started", extra={"fields": {"package_count": len(packages), "pre": pre}})
     command: list[str] = [
         sys.executable,
         "-m",
@@ -75,7 +51,6 @@ def install_python_packages_to_target(
     for extra_index_url in extra_index_urls or []:
         command.extend(["--extra-index-url", extra_index_url])
     command.extend(packages)
-    _install_log(f"pip command: {' '.join(command)}")
 
     def _is_canceled() -> bool:
         if should_cancel is None:
@@ -143,14 +118,13 @@ def install_python_packages_to_target(
 
                 if stream_name == "stdout":
                     stdout_chunks.append(line)
-                    _install_log(line, echo=True, already_newline=True)
                 else:
                     stderr_chunks.append(line)
-                    _install_log(line, echo=False, already_newline=True)
+                _logger.info("%s", sanitize_text(line.rstrip()), extra={"fields": {"stream": stream_name}})
 
                 if on_output_line is not None:
                     try:
-                        on_output_line(stream_name, line)
+                        on_output_line(stream_name, sanitize_text(line))
                     except Exception:
                         pass
 
@@ -161,7 +135,7 @@ def install_python_packages_to_target(
                 except subprocess.TimeoutExpired:
                     process.kill()
                     process.wait()
-                _install_log("pip install canceled by user")
+                _logger.info("Package installation canceled")
                 raise InstallCanceled("Canceled by user")
 
             return_code = process.poll()
@@ -177,14 +151,13 @@ def install_python_packages_to_target(
 
                     if stream_name == "stdout":
                         stdout_chunks.append(line)
-                        _install_log(line, echo=True, already_newline=True)
                     else:
                         stderr_chunks.append(line)
-                        _install_log(line, echo=False, already_newline=True)
+                    _logger.info("%s", sanitize_text(line.rstrip()), extra={"fields": {"stream": stream_name}})
 
                     if on_output_line is not None:
                         try:
-                            on_output_line(stream_name, line)
+                            on_output_line(stream_name, sanitize_text(line))
                         except Exception:
                             pass
 
@@ -192,12 +165,11 @@ def install_python_packages_to_target(
                 stderr = "".join(stderr_chunks)
                 if return_code != 0:
                     details = (stderr or "").strip() or (stdout or "").strip() or "Unknown pip failure"
-                    _install_log(f"pip install failed with code {return_code}")
+                    _logger.error("Package installation failed", extra={"fields": {"return_code": return_code}})
                     raise RuntimeError(
-                        "Failed to install Python dependencies: "
-                        f"{' '.join(packages)}\n{details}"
+                        "Failed to install Python dependencies:\n" + sanitize_text(details)
                     )
-                _install_log("pip install completed successfully")
+                _logger.info("Package installation completed")
                 return
 
             time.sleep(0.1)

@@ -5,6 +5,7 @@ from __future__ import annotations
 from contextlib import contextmanager
 from datetime import UTC, datetime
 import hashlib
+import logging
 from pathlib import Path
 import re
 import sqlite3
@@ -17,6 +18,7 @@ import polars as pl
 from visverity.projects.schema import FTS_REBUILD_SQL, SCHEMA, SUMMARY_TRIGGER_NAMES, VALID_MEDIA_TYPES, VALID_STATUSES, VALID_RUN_STATUSES, TABLE_NAMES
 from visverity.projects.index_models import ClassRecord, DatasetSummaryStatsRecord, MediaRecord, UserRecord
 
+_logger = logging.getLogger(__name__)
 if TYPE_CHECKING:
     from visverity.dataset.domain import DatasetQuery
 
@@ -610,7 +612,7 @@ class ProjectIndex:
         import_path = import_dir / f"{table_name}.csv"
 
         if not import_path.exists():
-            print(f"{table_name} import file does not exist. Skipping rehydration.")
+            _logger.info(f"{table_name} import file does not exist. Skipping rehydration.")
             return
 
         csv_reader = pl.scan_csv(import_path, separator="|", has_header=True, infer_schema_length=0, null_values=["", "NULL", "null", "None"])
@@ -696,9 +698,9 @@ class ProjectIndex:
                 cursor.execute(f'DROP INDEX "{name}"')
 
             cursor.execute("BEGIN TRANSACTION;")
-            print("\nBeginning bulk import...")
+            _logger.info("\nBeginning bulk import...")
             for table_name in TABLE_NAMES:
-                print(f"Rehydrating table: {table_name}")
+                _logger.info(f"Rehydrating table: {table_name}")
                 if progress is None:
                     self.rehydrate_table(table_name, metadata_dir, cursor)
                 else:
@@ -710,7 +712,7 @@ class ProjectIndex:
             cursor.execute("COMMIT;")
             if progress is not None:
                 progress(0, 0, "Building secondary indexes...")
-            print("\nRebuilding secondary indexes...")
+            _logger.info("\nRebuilding secondary indexes...")
             cursor.execute("BEGIN TRANSACTION;")
             for name, statement in indexes:
                 if progress is not None:
@@ -719,7 +721,7 @@ class ProjectIndex:
             cursor.execute("COMMIT;")
             if progress is not None:
                 progress(0, 0, "Building search index...")
-            print("\nRebuilding FTS5 search index...")
+            _logger.info("\nRebuilding FTS5 search index...")
             cursor.execute("BEGIN TRANSACTION;")
             cursor.execute(FTS_REBUILD_SQL)
             cursor.execute("COMMIT;")
@@ -733,7 +735,7 @@ class ProjectIndex:
             fk_errors = cursor.execute("PRAGMA foreign_key_check;").fetchall()
             if fk_errors:
                 raise sqlite3.IntegrityError(f"Foreign key violations detected: {fk_errors}")
-            print("Foreign key check passed successfully.")
+            _logger.info("Foreign key check passed successfully.")
             if progress is not None:
                 progress(0, 0, "Checking SQLite integrity...")
             if cursor.execute("PRAGMA quick_check").fetchall()[0][0] != "ok":
@@ -745,7 +747,7 @@ class ProjectIndex:
                 progress(0, 0, "Finalizing project index...")
             cursor.execute("PRAGMA SYNCHRONOUS = NORMAL;")
             cursor.execute("PRAGMA JOURNAL_MODE = WAL;")
-            print("Analyzing table statistics for query planner...")
+            _logger.info("Analyzing table statistics for query planner...")
             cursor.execute("ANALYZE;")
             cursor.execute("PRAGMA optimize;")
         except Exception:
