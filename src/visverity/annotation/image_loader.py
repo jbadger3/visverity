@@ -8,6 +8,13 @@ from PySide6.QtGui import QPixmap
 
 @dataclass(slots=True)
 class ImageLoadResult:
+    """The result of an image load operation.
+    
+    Attributes:
+        image_path: The path to the image that was attempted to be loaded.
+        pixmap: The loaded QPixmap if successful, otherwise None.
+        error: An error message if the load failed, otherwise None.
+    """
     image_path: Path | None
     pixmap: QPixmap | None
     error: str | None = None
@@ -18,6 +25,14 @@ class ImageLoadResult:
 
 
 def load_image(image_path: Path | None) -> ImageLoadResult:
+    """Load an image from the given path.
+
+    Args:
+        image_path: The path to the image to load.
+
+    Returns:
+        An :class:`ImageLoadResult` containing the loaded image or an error message.
+    """
     if image_path is None:
         return ImageLoadResult(image_path=None, pixmap=None)
 
