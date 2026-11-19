@@ -181,7 +181,7 @@ class InferenceProcessWorker:
 
         from visverity.inference.shared_inference_output import SharedInferenceOutput
 
-        named_outputs = self._adapter.infer(request.media, request.prompts)
+        named_outputs = self._adapter.predict(request.media, request.prompts)
         if any(not isinstance(name, str) or not name for name in named_outputs):
             raise InferenceProtocolError("Adapter output names must be non-empty text")
         outputs = []

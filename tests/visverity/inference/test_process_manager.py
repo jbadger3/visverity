@@ -173,7 +173,7 @@ def test_reuses_session_and_round_trips_shared_masks(manager_factory, session, m
     wait_until(lambda: manager.state == "ready")
     pid = manager.process_id
     select_model(manager, session)
-    request_id = manager.infer(media, {"points": [[1, 2, "pos"]]})
+    request_id = manager.predict(media, {"points": [[1, 2, "pos"]]})
     wait_until(lambda: bool(results))
     assert ready == [(session[0], session[1])]
     assert manager.process_id == pid
@@ -191,7 +191,7 @@ def test_worker_result_does_not_require_masks(manager_factory, session, media, q
     select_model(manager, session)
     wait_until(lambda: manager.state == "ready")
     with qtbot.waitSignal(manager.resultReady, timeout=1000) as delivered:
-        request_id = manager.infer(media)
+        request_id = manager.predict(media)
     assert delivered.args[0] == request_id
     assert set(delivered.args[1]) == {"labels"}
     assert np.array_equal(delivered.args[1]["labels"], [7])
@@ -236,7 +236,7 @@ def test_service_refuses_takeover_while_cancelled_inference_still_runs(qtbot, se
     try:
         first_owner.select_model(model, display_name="SAM Preview")
         qtbot.waitUntil(lambda: manager.state == "ready")
-        request_id = first_owner.infer(media)
+        request_id = first_owner.predict(media)
         first_owner.cancel(request_id)
 
         assert second_owner.select_model(model, takeover=True) == ModelSelection("busy", "SAM Preview")
@@ -257,7 +257,7 @@ def test_cancel_immediately_after_submit_keeps_worker(manager_factory, session, 
     select_model(manager, session)
     wait_until(lambda: manager.state == "ready")
     pid = manager.process_id
-    request_id = manager.infer(media, {})
+    request_id = manager.predict(media, {})
     manager.cancel(request_id)
     QApplication.processEvents()
     assert len(failed) == 1 and failed[0][0] == request_id
@@ -272,10 +272,10 @@ def test_latest_pending_snapshot_wins(manager_factory, session, media) -> None:
     manager.requestFailed.connect(lambda *args: failed.append(args))
     select_model(manager, session)
     wait_until(lambda: manager.state == "ready")
-    first = manager.infer(media, {"text": "first"})
-    second = manager.infer(media, {"text": "second"})
+    first = manager.predict(media, {"text": "first"})
+    second = manager.predict(media, {"text": "second"})
     output_directory = manager._pending_inference_request.output_directory
-    last = manager.infer(media, {"text": "last"})
+    last = manager.predict(media, {"text": "last"})
     assert isinstance(manager._pending_inference_request, InferRequest)
     assert manager._pending_inference_request.id == last
     assert not list(Path(output_directory).glob(f"output-{second}-*.bin"))
@@ -320,14 +320,14 @@ def test_switch_drains_and_discards_running_inference_before_reuse(manager_facto
     wait_until(lambda: manager.state == "ready")
     process_id = manager.process_id
     previous_inference_token = manager._inference_token
-    request_id = manager.infer(media, {})
+    request_id = manager.predict(media, {})
     wait_until(lambda: manager.state == "busy")
 
     target = alternate_model(session, "replacement")
     select_model(manager, target)
     assert manager.state == "switching"
     with pytest.raises(RuntimeError, match="Select a model"):
-        manager.infer(media, {})
+        manager.predict(media, {})
 
     release.write_text("continue", encoding="ascii")
     wait_until(lambda: ready == [(session[0], session[1]), ("replacement", session[1])])
@@ -345,7 +345,7 @@ def test_switch_force_stops_worker_when_inference_exceeds_deadline(manager_facto
     select_model(manager, session)
     wait_until(lambda: manager.state == "ready")
     old_process_id = manager.process_id
-    manager.infer(media, {})
+    manager.predict(media, {})
     wait_until(lambda: manager.state == "busy")
     select_model(manager, alternate_model(session, "replacement"))
 
@@ -441,7 +441,7 @@ def test_crash_reclaims_active_buffer(manager_factory, session, media) -> None:
     manager.sessionFailed.connect(failed.append)
     select_model(manager, session)
     wait_until(lambda: manager.state == "ready")
-    manager.infer(media, {})
+    manager.predict(media, {})
     wait_until(lambda: not manager.worker_running)
     assert failed
     assert manager._active is None
@@ -462,7 +462,7 @@ def test_hard_stop_waits_for_exit_before_buffer_cleanup(manager_factory, session
     manager = manager_factory(echo_script("sys.stdin.read()"))
     select_model(manager, session)
     wait_until(lambda: manager.state == "ready")
-    manager.infer(media, {})
+    manager.predict(media, {})
     wait_until(lambda: manager.state == "busy")
     output_directory = Path(manager._active.output_directory)
     manager.stop()
@@ -478,7 +478,7 @@ def test_running_cancellation_discards_result_without_restarting(manager_factory
     select_model(manager, session)
     wait_until(lambda: manager.state == "ready")
     pid = manager.process_id
-    request_id = manager.infer(media, {})
+    request_id = manager.predict(media, {})
     wait_until(lambda: manager.state == "busy")
     manager.cancel(request_id)
     manager._process.write(b"continue\n")
@@ -499,7 +499,7 @@ def test_invalid_worker_result_fails_session(manager_factory, session, media) ->
     manager.sessionFailed.connect(failed.append)
     select_model(manager, session)
     wait_until(lambda: manager.state == "ready")
-    manager.infer(media, {})
+    manager.predict(media, {})
     wait_until(lambda: bool(failed) and not manager.worker_running)
     assert "inference response" in failed[0]
 
@@ -516,7 +516,7 @@ def test_worker_output_outside_session_directory_fails_session(manager_factory, 
     manager.sessionFailed.connect(failed.append)
     select_model(manager, session)
     wait_until(lambda: manager.state == "ready")
-    manager.infer(media, {})
+    manager.predict(media, {})
     wait_until(lambda: bool(failed) and not manager.worker_running)
     assert "outside the active request" in failed[0]
     for output_path in outside_directory.glob("output-*.bin"):
@@ -647,7 +647,7 @@ def test_shutdown_finishes_during_each_worker_phase(manager_factory, session, me
     select_model(manager, session)
     if phase == "busy":
         wait_until(lambda: manager.state == "ready")
-        manager.infer(media, {})
+        manager.predict(media, {})
     wait_until(lambda: manager.state == phase)
     output_directory = Path(manager._active.output_directory) if phase == "busy" else None
     manager.shutdown()
@@ -667,14 +667,14 @@ def test_crash_requires_explicit_restart_without_replay(manager_factory, session
     manager.requestFailed.connect(lambda *args: failed.append(args))
     select_model(manager, session)
     wait_until(lambda: manager.state == "ready")
-    first = manager.infer(media, {})
+    first = manager.predict(media, {})
     wait_until(lambda: not manager.worker_running)
     assert [item[0] for item in failed] == [first]
     assert results == []
     assert manager.state == "failed"
     select_model(manager, session)
     wait_until(lambda: manager.state == "ready")
-    second = manager.infer(media, {})
+    second = manager.predict(media, {})
     wait_until(lambda: bool(results))
     assert [item[0] for item in results] == [second]
 
@@ -690,7 +690,7 @@ def test_parent_kill_retires_worker_and_session_files(tmp_path, qtbot, phase) ->
         "from visverity.inference import inference_process_worker as worker",
         "class Adapter:",
         f"    def initialize(self):\n        if {phase == 'loading'!r}:\n            Path(sys.argv[1]).write_text('loading')\n            threading.Event().wait()",
-        "    def infer(self, media, prompts):\n        Path(sys.argv[1]).write_text('busy')\n        threading.Event().wait()",
+        "    def predict(self, media, prompts):\n        Path(sys.argv[1]).write_text('busy')\n        threading.Event().wait()",
         "    def teardown(self): pass",
         "worker.build_adapter = lambda model_spec: Adapter()",
         "raise SystemExit(worker.main())",
@@ -710,7 +710,7 @@ def test_parent_kill_retires_worker_and_session_files(tmp_path, qtbot, phase) ->
         "        Path(sys.argv[3]).write_text(json.dumps({'pid':manager.process_id,'directory':manager._session_directory.name}))",
         "manager.stateChanged.connect(state_changed)",
         "image=Path(sys.argv[4]); image.write_bytes(b'image')",
-        "manager.sessionReady.connect(lambda *_: manager.infer(FileInput.from_path(image), {}))",
+        "manager.sessionReady.connect(lambda *_: manager.predict(FileInput.from_path(image), {}))",
         "manager.select_model(ResolvedModelSpec('test','default','sam2',ResolvedArtifactBundle('test',(ResolvedArtifact('encoder','encoder',str(image)),)),WorkerRuntimeSpec(),'onnxruntime'))",
         "raise SystemExit(app.exec())",
     ])
@@ -814,7 +814,7 @@ def test_cached_sam2_worker_smoke(tmp_path, monkeypatch) -> None:
         ))
         wait_until(lambda: bool(ready or errors), timeout=180000)
         assert not errors, errors
-        manager.infer(FileInput.from_path(path), {"points": [[32, 32, "pos"]]})
+        manager.predict(FileInput.from_path(path), {"points": [[32, 32, "pos"]]})
         wait_until(lambda: bool(results or errors), timeout=180000)
         assert not errors, errors
         masks = results[0][1]["masks"]

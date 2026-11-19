@@ -56,5 +56,5 @@ class InferenceProcessSamController(SamController):
             "text": self._text,
         }
 
-    def perform_inference(self) -> Any:
+    def predict(self) -> Any:
         raise RuntimeError("Process inference must be submitted asynchronously")

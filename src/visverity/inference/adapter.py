@@ -18,7 +18,7 @@ class InferenceAdapter(Protocol):
         """Load resources, raising if the model is not ready."""
         ...
 
-    def infer(
+    def predict(
         self, media: FileInput, prompts: Mapping[str, object] | None,
     ) -> Mapping[str, np.ndarray]:
         """Run inference and return arrays normalized for the model's task."""

@@ -66,13 +66,13 @@ class Predictor(SamController):
     def add_box_prompt(self, box, label=None):
         self.prompts.append((box, label))
 
-    def perform_inference(self):
+    def predict(self):
         return {"masks": np.ones((1, 2, 2), dtype=np.uint8), "scores": [0.8]}
 
     def extract_masks_from_prediction(self, prediction):
         return prediction["masks"], prediction["scores"]
 
-    def get_inference_outputs(self, prediction):
+    def get_prediction_outputs(self, prediction):
         return {
             "masks": np.asarray(prediction["masks"]),
             "scores": np.asarray(prediction["scores"], dtype=np.float32),
@@ -288,8 +288,8 @@ def test_worker_round_trips_non_sam_adapter_outputs(tmp_path) -> None:
     load = load_request(1, "one", "detector", {"weights": str(tmp_path / "weights")})
     boxes = np.array([[1, 2, 3, 4]], dtype=np.float32)
     class_ids = np.array([3], dtype=np.int64)
-    adapter = Mock(spec=["initialize", "infer", "teardown"])
-    adapter.infer.return_value = {"boxes": boxes, "class_ids": class_ids}
+    adapter = Mock(spec=["initialize", "predict", "teardown"])
+    adapter.predict.return_value = {"boxes": boxes, "class_ids": class_ids}
     factory = Mock(return_value=adapter)
     worker = InferenceProcessWorker(
         io.BytesIO(), io.BytesIO(), adapter_factory=factory, process_token="one",
@@ -304,7 +304,7 @@ def test_worker_round_trips_non_sam_adapter_outputs(tmp_path) -> None:
     ))
     assert isinstance(response, InferResponse)
     try:
-        adapter.infer.assert_called_once_with(media, None)
+        adapter.predict.assert_called_once_with(media, None)
         assert [output.name for output in response.outputs] == ["boxes", "class_ids"]
         for output, expected in zip(response.outputs, (boxes, class_ids), strict=True):
             actual = output.read(output.to_dict())

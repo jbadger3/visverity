@@ -119,12 +119,12 @@ def test_select_decoder_output_prefers_exact_name() -> None:
     assert selected is output_by_name["iou_predictions"]
 
 
-def test_perform_inference_requires_image_and_prompts(monkeypatch, tmp_path) -> None:
+def test_predict_requires_image_and_prompts(monkeypatch, tmp_path) -> None:
     controller = _new_controller()
     controller.decoder_model = object()
 
     with pytest.raises(RuntimeError, match="No current image"):
-        controller.perform_inference()
+        controller.predict()
 
     monkeypatch.setattr(
         controller,
@@ -135,10 +135,10 @@ def test_perform_inference_requires_image_and_prompts(monkeypatch, tmp_path) -> 
     image_path.write_bytes(b"frame")
     controller.set_current_image(str(image_path))
     with pytest.raises(ValueError, match="At least one point or box prompt"):
-        controller.perform_inference()
+        controller.predict()
 
 
-def test_perform_inference_returns_masks_scores_and_outputs(monkeypatch, tmp_path) -> None:
+def test_predict_returns_masks_scores_and_outputs(monkeypatch, tmp_path) -> None:
     controller = _new_controller()
 
     fake_decoder = _FakeDecoderSession(
@@ -171,13 +171,13 @@ def test_perform_inference_returns_masks_scores_and_outputs(monkeypatch, tmp_pat
     )
     monkeypatch.setattr(controller, "_resize_masks_to_original", lambda masks_raw: masks_raw)
 
-    result = controller.perform_inference()
+    result = controller.predict()
 
     assert set(result.keys()) == {"masks", "scores", "outputs"}
     assert isinstance(result["masks"], np.ndarray)
     assert isinstance(result["scores"], np.ndarray)
     assert "masks" in result["outputs"]
-    named_outputs = controller.get_inference_outputs(result)
+    named_outputs = controller.get_prediction_outputs(result)
     assert {"masks", "scores", "decoder:masks", "decoder:iou_predictions"} <= set(named_outputs)
     assert np.array_equal(named_outputs["masks"], controller.extract_masks_from_prediction(result)[0])
     assert fake_decoder.inputs_received is not None

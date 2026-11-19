@@ -21,7 +21,7 @@ class SamInferenceAdapter:
         if not self._controller.init_model():
             raise InferenceProtocolError("Model initialization did not produce a ready predictor")
 
-    def infer(
+    def predict(
         self, media: FileInput, prompts: Mapping[str, object] | None,
     ) -> Mapping[str, np.ndarray]:
         snapshot = SAMPromptSnapshot.from_dict(dict(prompts or {}))
@@ -33,7 +33,7 @@ class SamInferenceAdapter:
             controller.add_point_prompt((point_x, point_y), label)
         for left, top, right, bottom, label in snapshot.boxes:
             controller.add_box_prompt((left, top, right, bottom), label)
-        return controller.get_inference_outputs(controller.perform_inference())
+        return controller.get_prediction_outputs(controller.predict())
 
     def teardown(self) -> None:
         self._controller.teardown()

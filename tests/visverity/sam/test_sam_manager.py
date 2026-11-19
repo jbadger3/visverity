@@ -32,8 +32,8 @@ class _PromptAwareController:
     def set_current_image(self, image: object) -> None:
         self.calls.append(("set_current_image", image))
 
-    def perform_inference(self) -> dict[str, np.ndarray]:
-        self.calls.append(("perform_inference", None))
+    def predict(self) -> dict[str, np.ndarray]:
+        self.calls.append(("predict", None))
         return {
             "masks": np.array([[[1, 0], [0, 0]]], dtype=np.uint8),
             "scores": np.array([0.9], dtype=np.float32),
@@ -517,7 +517,7 @@ def test_on_prompt_changed_updates_controller_before_inference(monkeypatch, tmp_
     assert controller.calls[0] == ("set_text_prompt", "foreground tree")
     assert controller.calls[1] == ("set_text_prompt", "foreground tree")
     assert controller.calls[2] == ("set_current_image", str(image_path))
-    assert controller.calls[3] == ("perform_inference", None)
+    assert controller.calls[3] == ("predict", None)
     assert critical_calls == []
     assert app_state.sam.sam_current_scores == pytest.approx([0.9])
     assert np.array_equal(
@@ -549,7 +549,7 @@ def test_on_prompt_changed_runs_inference_without_geometric_prompts(monkeypatch,
     assert controller.calls[0] == ("set_text_prompt", "foreground tree")
     assert controller.calls[1] == ("set_text_prompt", "foreground tree")
     assert controller.calls[2] == ("set_current_image", str(image_path))
-    assert controller.calls[3] == ("perform_inference", None)
+    assert controller.calls[3] == ("predict", None)
     assert app_state.sam.sam_current_scores == pytest.approx([0.9])
     assert np.array_equal(
         app_state.sam.sam_current_masks,
@@ -606,7 +606,7 @@ def test_add_box_prompt_passes_current_ui_label_to_controller(monkeypatch, tmp_p
     assert controller.calls[0] == ("add_box_prompt", ((1.0, 2.0, 3.0, 4.0), "neg"))
     assert controller.calls[1] == ("set_text_prompt", "")
     assert controller.calls[2] == ("set_current_image", str(image_path))
-    assert controller.calls[3] == ("perform_inference", None)
+    assert controller.calls[3] == ("predict", None)
 
 
 def test_select_model_tears_down_previous_controller(monkeypatch) -> None:
@@ -696,7 +696,7 @@ def test_process_mode_builds_lightweight_controller_and_accepts_matching_results
     manager._on_process_model_ready(model_spec.model_id, variant_spec.variant_id)
     assert manager.is_model_ready()
     assert manager._loaded_model_id == model_spec.model_id
-    monkeypatch.setattr(manager._inference_client, "infer", lambda *args, **kwargs: 42)
+    monkeypatch.setattr(manager._inference_client, "predict", lambda *args, **kwargs: 42)
     app_state.sam.sam_prompt = ""
     manager.add_point_prompt(1.0, 2.0, "pos")
     assert manager._process_request_id == 42

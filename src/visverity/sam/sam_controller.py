@@ -38,10 +38,10 @@ class SamController(Protocol):
     def current_image_path(self) -> str | None:
         """Get the current image path used for inference, if any."""
 
-    def perform_inference(self) -> Any:
+    def predict(self) -> Any:
         """Run model inference and return controller-specific prediction data."""
 
-    def get_inference_outputs(self, prediction: Any) -> dict[str, np.ndarray]:
+    def get_prediction_outputs(self, prediction: Any) -> dict[str, np.ndarray]:
         """Return named arrays from an inference prediction."""
         ...
 

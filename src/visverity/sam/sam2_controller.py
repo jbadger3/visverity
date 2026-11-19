@@ -493,7 +493,7 @@ class SAM2Controller(SamController):
         )
         return None
 
-    def perform_inference(self) -> Any:
+    def predict(self) -> Any:
         if self.decoder_model is None:
             raise RuntimeError("Decoder ONNX model has not been initialized")
 
@@ -505,7 +505,7 @@ class SAM2Controller(SamController):
 
         try:
             _logger.debug(
-                "perform_inference start "
+                "predict start "
                 f"points={len(self.point_prompts)} point_labels={self.point_prompt_labels!r} "
                 f"boxes={len(self.box_prompts)}"
             )
@@ -582,7 +582,7 @@ class SAM2Controller(SamController):
         except Exception as exc:
             raise
 
-    def get_inference_outputs(self, prediction: Any) -> dict[str, np.ndarray]:
+    def get_prediction_outputs(self, prediction: Any) -> dict[str, np.ndarray]:
         masks, scores = self.extract_masks_from_prediction(prediction)
         outputs = {
             "masks": np.asarray(masks if masks is not None else np.empty((0, 1, 1), dtype=np.uint8)),

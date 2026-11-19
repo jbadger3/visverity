@@ -516,7 +516,7 @@ def test_accepted_close_waits_for_inference_process(monkeypatch, qtbot, tmp_path
             qtbot.waitUntil(lambda: process.state == "ready")
             image = tmp_path / "image.png"
             image.write_bytes(b"image")
-            client.infer(FileInput.from_path(image), {})
+            client.predict(FileInput.from_path(image), {})
         qtbot.waitUntil(lambda: process.state == phase)
         active = process._active
         output_directory = active.output_directory if isinstance(active, InferRequest) else None

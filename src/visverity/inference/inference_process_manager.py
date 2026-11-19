@@ -240,7 +240,7 @@ class InferenceProcessManager(QObject):
         self._set_state("stopping")
         self._process.kill()
 
-    def infer(self, media: FileInput, prompts: dict[str, Any] | None = None) -> int:
+    def predict(self, media: FileInput, prompts: dict[str, Any] | None = None) -> int:
         self._check_thread()
         if self._desired_model_spec is None or self._state in ("stopping", "failed", "idle", "switching", "unloading"):
             raise RuntimeError("Select a model before submitting inference")

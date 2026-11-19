@@ -44,7 +44,7 @@ class InferenceClient(QObject):
     already-loaded model can emit ``sessionReady`` immediately.
 
     Handle a refused selection in the feature UI. Once the model is ready,
-    call ``infer()`` and use the returned request ID to match results or cancel
+    call ``predict()`` and use the returned request ID to match results or cancel
     the request. Interpret the named outputs in the feature, and clear any
     session-specific state on ``sessionLost``. Call ``release()`` to give up the
     session while keeping the client, or ``close()`` when disposing of it.
@@ -71,9 +71,9 @@ class InferenceClient(QObject):
         self._check_open()
         return self._service._select_model(self, model_spec, display_name=display_name, takeover=takeover)
 
-    def infer(self, media: FileInput, prompts: dict[str, Any] | None = None) -> int:
+    def predict(self, media: FileInput, prompts: dict[str, Any] | None = None) -> int:
         self._check_open()
-        return self._service._infer(self, media, prompts)
+        return self._service._predict(self, media, prompts)
 
     def cancel(self, request_id: int) -> None:
         self._check_open()
@@ -205,11 +205,11 @@ class InferenceService(QObject):
             owner.sessionReady.emit(model_spec.model_id, model_spec.variant_id)
         return ModelSelection("ready" if ready else "loading", model_name)
 
-    def _infer(self, owner: InferenceClient, media: FileInput, prompts: dict[str, Any] | None) -> int:
+    def _predict(self, owner: InferenceClient, media: FileInput, prompts: dict[str, Any] | None) -> int:
         manager = self._process_manager
         if owner is not self._owner or self._requested_model is None or manager.loaded_model_spec != self._requested_model:
             raise RuntimeError("This inference client does not own a loaded model")
-        request_id = manager.infer(media, prompts)
+        request_id = manager.predict(media, prompts)
         self._requests.add(request_id)
         return request_id
 

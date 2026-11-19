@@ -280,7 +280,7 @@ def test_extract_masks_from_prediction_applies_sigmoid_and_presence_score() -> N
     assert int(masks.sum()) > 0
 
 
-def test_perform_inference_skips_runtime_when_no_box_or_text_prompts(monkeypatch) -> None:
+def test_predict_skips_runtime_when_no_box_or_text_prompts(monkeypatch) -> None:
     controller = _make_controller()
     controller.current_image = np.zeros((8, 12, 3), dtype=np.uint8)
     controller.image_encoder_model = object()
@@ -291,11 +291,11 @@ def test_perform_inference_skips_runtime_when_no_box_or_text_prompts(monkeypatch
     monkeypatch.setattr(controller, "_run_language_encoder", lambda: (_ for _ in ()).throw(RuntimeError("text encoder should not run")))
     monkeypatch.setattr(controller, "_run_decoder", lambda _img, _txt: (_ for _ in ()).throw(RuntimeError("decoder should not run")))
 
-    prediction = controller.perform_inference()
+    prediction = controller.predict()
 
     assert isinstance(prediction, dict)
     assert np.asarray(prediction["pred_masks"]).shape == (1, 0, 8, 12)
     assert np.asarray(prediction["pred_boxes"]).shape == (1, 0, 4)
     assert np.asarray(prediction["pred_logits"]).shape == (1, 0)
-    outputs = controller.get_inference_outputs(prediction)
+    outputs = controller.get_prediction_outputs(prediction)
     assert {"masks", "scores", "decoder:pred_masks", "decoder:pred_boxes"} <= set(outputs)

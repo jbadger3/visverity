@@ -801,7 +801,7 @@ class SAM3Controller(SamController):
             scores_kept,
         )
 
-    def perform_inference(self) -> Any:
+    def predict(self) -> Any:
         if self.current_image is None:
             raise RuntimeError("No current image has been set")
         if self.image_encoder_model is None or self.language_encoder_model is None or self.decoder_model is None:
@@ -810,7 +810,7 @@ class SAM3Controller(SamController):
         if not self.box_prompts and not (self.text_prompt or "").strip():
             empty_h = int(self.current_image.shape[0])
             empty_w = int(self.current_image.shape[1])
-            _logger.debug("perform_inference skipped: no box prompts and empty text prompt")
+            _logger.debug("predict skipped: no box prompts and empty text prompt")
             return {
                 "pred_masks": np.zeros((1, 0, empty_h, empty_w), dtype=np.float32),
                 "pred_boxes": np.zeros((1, 0, 4), dtype=np.float32),
@@ -837,7 +837,7 @@ class SAM3Controller(SamController):
 
         pred_masks = np.asarray(decoder_outputs.get("pred_masks"), dtype=np.float32)
         total_masks = int(pred_masks.shape[1]) if pred_masks.ndim >= 4 else 0
-        _logger.debug(f"perform_inference total_masks={total_masks}")
+        _logger.debug(f"predict total_masks={total_masks}")
 
         return {
             "pred_masks": pred_masks,
@@ -856,7 +856,7 @@ class SAM3Controller(SamController):
             else (int(self.current_image.shape[0]), int(self.current_image.shape[1])),
         }
 
-    def get_inference_outputs(self, prediction: Any) -> dict[str, np.ndarray]:
+    def get_prediction_outputs(self, prediction: Any) -> dict[str, np.ndarray]:
         masks, scores = self.extract_masks_from_prediction(prediction)
         outputs = {
             "masks": np.asarray(masks if masks is not None else np.empty((0, 1, 1), dtype=np.uint8)),

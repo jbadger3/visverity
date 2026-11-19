@@ -132,7 +132,7 @@ def client_service(monkeypatch, qtbot, tmp_path):
         "onnxruntime",
     )
     monkeypatch.setattr(manager, "select_model", Mock())
-    monkeypatch.setattr(manager, "infer", Mock(side_effect=[10, 11]))
+    monkeypatch.setattr(manager, "predict", Mock(side_effect=[10, 11]))
     monkeypatch.setattr(manager, "cancel", Mock())
     monkeypatch.setattr(manager, "stop", Mock())
     return service, model, FileInput(str(tmp_path / "image.png"))
@@ -153,9 +153,9 @@ def test_client_receives_only_its_registered_requests(client_service, qtbot) -> 
     owner_ready.assert_called_once_with(model.model_id, model.variant_id)
     observer_ready.assert_not_called()
     with pytest.raises(RuntimeError, match="does not own"):
-        observer.infer(media)
+        observer.predict(media)
 
-    request_id = owner.infer(media)
+    request_id = owner.predict(media)
     observer.cancel(request_id)
     owner.cancel(request_id + 1)
     manager.cancel.assert_not_called()
@@ -180,7 +180,7 @@ def test_takeover_drops_queued_result_and_revokes_old_client(client_service, qtb
     owner.select_model(model)
     manager._worker_model_spec = model
     manager._state = "ready"
-    old_request = owner.infer(media)
+    old_request = owner.predict(media)
     manager.resultReady.emit(old_request, {"stale": True})
 
     assert successor.select_model(model, takeover=True).status == "ready"
@@ -191,7 +191,7 @@ def test_takeover_drops_queued_result_and_revokes_old_client(client_service, qtb
     with pytest.raises(RuntimeError, match="closed"):
         owner.select_model(model)
 
-    request_id = successor.infer(media)
+    request_id = successor.predict(media)
     with qtbot.waitSignal(successor.resultReady, timeout=1000):
         manager.resultReady.emit(request_id, {})
     stale_result.assert_not_called()
@@ -209,15 +209,15 @@ def test_client_delivers_synchronous_supersession_and_worker_failure_in_order(cl
     owner.select_model(model)
     manager._worker_model_spec = model
     manager._state = "ready"
-    first_request = owner.infer(media)
+    first_request = owner.predict(media)
 
     def submit(media, prompts):
         manager.requestFailed.emit(first_request, "Superseded")
         notifications.request_failed.assert_not_called()
         return 11
 
-    manager.infer.side_effect = submit
-    next_request = owner.infer(media)
+    manager.predict.side_effect = submit
+    next_request = owner.predict(media)
     with qtbot.waitSignal(owner.sessionFailed, timeout=1000):
         manager.requestFailed.emit(next_request, "Worker exited")
         manager.sessionFailed.emit("Worker crashed")
@@ -225,4 +225,4 @@ def test_client_delivers_synchronous_supersession_and_worker_failure_in_order(cl
         (first_request, "Superseded"), (next_request, "Worker exited"), ("Worker crashed",),
     ]
     with pytest.raises(RuntimeError, match="does not own"):
-        owner.infer(media)
+        owner.predict(media)

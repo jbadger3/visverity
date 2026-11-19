@@ -415,7 +415,7 @@ class SAMManager(QObject):
         except Exception:
             return
 
-        self._run_inference_with_current_state(controller, error_context="submit_text_prompt")
+        self._run_prediction_with_current_state(controller, error_context="submit_text_prompt")
 
     def add_point_prompt(self, x: float, y: float, label: str) -> None:
         """Add a point prompt and run SAM inference, updating SAMState reactively.
@@ -448,7 +448,7 @@ class SAMManager(QObject):
         self._app_state.sam.sam_point_prompts = prompts
         
         # Prepare image and run inference
-        self._run_inference_with_current_state(controller, error_context="add_point_prompt")
+        self._run_prediction_with_current_state(controller, error_context="add_point_prompt")
 
     def add_box_prompt(self, x0: float, y0: float, x1: float, y1: float, label: str) -> None:
         """Add a box prompt and run SAM inference, updating SAMState reactively.
@@ -479,14 +479,14 @@ class SAMManager(QObject):
         self._app_state.sam.sam_box_prompt = box_prompt
         
         # Prepare image and run inference
-        self._run_inference_with_current_state(controller, error_context="add_box_prompt")
+        self._run_prediction_with_current_state(controller, error_context="add_box_prompt")
 
     # Private methods
 
 
 
     
-    def _run_inference_with_current_state(self, controller: SamController, *, error_context: str) -> None:
+    def _run_prediction_with_current_state(self, controller: SamController, *, error_context: str) -> None:
         selected_image_path = self._app_state.selection.selected_image_path
         if selected_image_path is None:
             return
@@ -495,12 +495,12 @@ class SAMManager(QObject):
             controller.set_text_prompt(self._app_state.sam.sam_prompt)
             controller.set_current_image(str(selected_image_path))
             if isinstance(controller, InferenceProcessSamController):
-                self._process_request_id = self._inference_client.infer(
+                self._process_request_id = self._inference_client.predict(
                     FileInput.from_path(selected_image_path),
                     controller.prompt_snapshot(),
                 )
                 return
-            prediction = controller.perform_inference()
+            prediction = controller.predict()
         except Exception as e:
             _logger.exception("SAM inference failed", extra={"fields": {"operation": error_context}})
             QMessageBox.critical(None, "SAM Inference Error", str(e))
