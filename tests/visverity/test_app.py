@@ -205,7 +205,6 @@ class _FakeWorkflowController:
 class _FakeSAMManager:
     def __init__(self) -> None:
         self.shutdown_called = False
-        self.model_change_loading_calls: list[bool] = []
 
     def reset_pending_preview(self) -> bool:
         return False
@@ -225,8 +224,8 @@ class _FakeSAMManager:
     def add_box_prompt(self, *_args: Any, **_kwargs: Any) -> None:
         return None
 
-    def set_model_change_loading_enabled(self, enabled: bool) -> None:
-        self.model_change_loading_calls.append(bool(enabled))
+    def get_model_spec(self, model_id: str) -> None:
+        return None
 
     def shutdown(self) -> None:
         self.shutdown_called = True
@@ -413,6 +412,7 @@ def test_wire_application_initializes_extension_host(monkeypatch) -> None:
     annotation_view = _FakeAnnotationView()
     window = _FakeWindow(annotation_view=annotation_view)
     fake_app = SimpleNamespace(exec=lambda: 0)
+    initialization_order = []
 
     monkeypatch.setattr(app_module, "setup_app", lambda: fake_app)
     monkeypatch.setattr(app_module, "MainWindowController", lambda _state: window)
@@ -421,7 +421,7 @@ def test_wire_application_initializes_extension_host(monkeypatch) -> None:
     monkeypatch.setattr(
         SettingsController,
         "restore_application_settings",
-        lambda _self, _window, _state: None,
+        lambda _self, _window, _state: initialization_order.append("restore_settings"),
     )
     monkeypatch.setattr(
         app_module.main_window_toolbar_module,
@@ -434,6 +434,9 @@ def test_wire_application_initializes_extension_host(monkeypatch) -> None:
             self.calls: list[Any] = []
 
         def initialize_all(self, context: Any) -> None:
+            assert window.injected_services is _FakeAppServices.latest
+            assert initialization_order == ["restore_settings"]
+            initialization_order.append("initialize_extensions")
             self.calls.append(context)
 
     extension_host = _FakeExtensionHost()
@@ -442,6 +445,7 @@ def test_wire_application_initializes_extension_host(monkeypatch) -> None:
 
     assert result == 0
     assert len(extension_host.calls) == 1
+    assert initialization_order == ["restore_settings", "initialize_extensions"]
     context = extension_host.calls[0]
     assert context.ui is not None
     assert context.state is not None

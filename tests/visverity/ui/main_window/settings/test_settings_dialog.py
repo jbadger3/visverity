@@ -30,7 +30,8 @@ def preferences(monkeypatch):
         SettingsController, "save_setting",
         lambda self, key, value: saved.append((key, value)),
     )
-    settings = SettingsController()
+    settings = SettingsController(pytorch_available=True)
+    monkeypatch.setattr(dialog_module, "SettingsController", lambda: settings)
     settings.wire_display_settings_bindings(state)
     dialog = SettingsDialog(tool_state=state.tool, viewport_state=state.viewport)
     yield state, dialog, saved
@@ -52,6 +53,19 @@ def test_stub_defaults_and_new_category_navigation(preferences) -> None:
     ui.categoryTree.setCurrentItem(ui.categoryTree.topLevelItem(2))
     assert ui.categoryTree.currentItem().text(0) == "User"
     assert ui.settingsPages.currentWidget() is ui.oxenUserPage
+    assert saved == []
+
+
+def test_base_pytorch_choice_shows_pro_message_without_saving(preferences, monkeypatch) -> None:
+    state, dialog, saved = preferences
+    messages = []
+    dialog._settings_controller.pytorch_available = False
+    monkeypatch.setattr(dialog_module.QMessageBox, "information", lambda *args: messages.append(args))
+    dialog.ui.pytorchRadioButton.setChecked(True)
+    assert len(messages) == 1
+    assert "VisVerity Pro" in messages[0][2]
+    assert dialog.ui.onnxRadioButton.isChecked()
+    assert not dialog.ui.pytorchRadioButton.isChecked()
     assert saved == []
 
 
@@ -167,7 +181,7 @@ def test_real_diagnostics_export_uses_tracked_background_job(preferences, tmp_pa
 
 
 @pytest.mark.parametrize("control,value,key", [
-    ("pytorchRadioButton", "PyTorch", "backend/engine"),
+    ("pytorchRadioButton", "torch", "backend/engine"),
     ("glasbeyCoolRadioButton", "glasbey-cool", "display/color_palette"),
     ("glasbeyWarmRadioButton", "glasbey-warm", "display/color_palette"),
     ("glasbeyDarkRadioButton", "glasbey-dark", "display/color_palette"),
@@ -175,12 +189,12 @@ def test_real_diagnostics_export_uses_tracked_background_job(preferences, tmp_pa
 ])
 def test_choices_save_without_unrelated_runtime_changes(preferences, control, value, key) -> None:
     state, dialog, saved = preferences
-    sam_model = state.sam.sam_model
+    sam_model_id = state.sam.sam_model_id
     getattr(dialog.ui, control).setChecked(True)
     assert saved == [(key, value)]
     if key == "display/color_palette":
         assert state.viewport.color_palette == value
-    assert state.sam.sam_model == sam_model
+    assert state.sam.sam_model_id == sam_model_id
     assert state.viewport.show_class_names is True
     assert state.viewport.marker_opacity == 80
     assert state.tool.current_tool_mode == "pan_zoom"
@@ -203,7 +217,7 @@ def test_stub_choices_restore_and_reset_independently(preferences) -> None:
     reopened.ui.resetPaletteButton.click()
     assert reopened.ui.glasbeyRadioButton.isChecked()
     assert state.viewport.color_palette == "glasbey"
-    assert saved[-2:] == [("backend/engine", "ONNX"), ("display/color_palette", "glasbey")]
+    assert saved[-2:] == [("backend/engine", "onnx"), ("display/color_palette", "glasbey")]
     reopened.deleteLater()
 
 
@@ -358,7 +372,7 @@ def test_reset_defaults_preserves_unrelated_preferences(preferences) -> None:
     state.viewport.marker_opacity = 10
     state.tool.brush_size_px = 100
     state.tool.eraser_size_px = 90
-    sam_model = state.sam.sam_model
+    sam_model_id = state.sam.sam_model_id
     saved.clear()
     buttons = (
         dialog.ui.resetClassNamesButton,
@@ -380,7 +394,7 @@ def test_reset_defaults_preserves_unrelated_preferences(preferences) -> None:
         ("tools/brush_size", 24),
         ("tools/eraser_size", 24),
     ]
-    assert state.sam.sam_model == sam_model
+    assert state.sam.sam_model_id == sam_model_id
 
 
 def test_deleting_dialog_disconnects_state_receivers(preferences) -> None:
@@ -423,9 +437,9 @@ def test_preferences_restore_from_isolated_settings_file(monkeypatch, tmp_path) 
         lambda: QSettings(settings_path, QSettings.Format.IniFormat),
     )
     state = AppState()
-    settings = SettingsController()
+    settings = SettingsController(pytorch_available=True)
     settings.wire_display_settings_bindings(state)
-    dialog = SettingsDialog(tool_state=state.tool, viewport_state=state.viewport)
+    dialog = SettingsDialog(tool_state=state.tool, viewport_state=state.viewport, settings_controller=settings)
     dialog.ui.showClassNamesCheckBox.setChecked(False)
     dialog.ui.showAnnotationIdsCheckBox.setChecked(True)
     dialog.ui.markerOpacitySpinBox.setValue(45)
@@ -449,7 +463,7 @@ def test_preferences_restore_from_isolated_settings_file(monkeypatch, tmp_path) 
     assert restored_state.viewport.mask_border_width == 2.5
     assert restored_state.tool.brush_size_px == 60
     assert restored_state.tool.eraser_size_px == 90
-    assert SettingsController().get_backend() == "PyTorch"
+    assert SettingsController(pytorch_available=True).get_backend() == "torch"
     assert SettingsController().get_color_palette() == "glasbey-light"
     assert restored_state.viewport.color_palette == "glasbey-light"
     dialog.deleteLater()

@@ -39,11 +39,11 @@ class SamController(Protocol):
         """Get the current image path used for inference, if any."""
 
     def perform_inference(self) -> Any:
-        """Run model inference and return controller-selected preview masks.
+        """Run model inference and return controller-specific prediction data."""
 
-        Contract: returns a dict containing "masks" with shape [N, H, W]
-        (or [H, W] for a single mask) and optional "scores" aligned with N.
-        """
+    def get_inference_outputs(self, prediction: Any) -> dict[str, np.ndarray]:
+        """Return named arrays from an inference prediction."""
+        ...
 
     def set_text_prompt(self, prompt: str) -> None:
         """Set a text prompt when supported by the backend."""

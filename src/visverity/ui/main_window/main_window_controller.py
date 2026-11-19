@@ -332,6 +332,10 @@ class MainWindowController(QMainWindow):
 
     def bind_and_wire(self, services: AppServices) -> None:
         self._services = services
+        from visverity.sam.sam_manager import SAMManager
+
+        if isinstance(services.sam_manager, SAMManager):
+            self.sam_dock_controller.set_model_manager(services.sam_manager)
         self.ui.mediaDockWidget.bind_and_wire(services=services, app_state=self._app_state)
         self.ui.mediaDockWidget.media_view_widget_controller.set_workspace_dataset_view(self._app_state.workspace_dataset_view)
         self.classes_dock_controller.bind_and_wire(
@@ -350,8 +354,8 @@ class MainWindowController(QMainWindow):
         self.ui.mediaDockWidget.oxen_controller.checkoutRequested.connect(self._start_checkout)
         self.ui.mediaDockWidget.oxen_controller.commitRequested.connect(self._start_commit)
         self._annotation_workflow_controller = self.create_annotation_workflow_controller(services)
-        services.settings_controller.wire_display_settings_bindings(self._app_state)
         self._wire_connections_with_runtime_dependencies()
+        services.settings_controller.wire_display_settings_bindings(self._app_state)
 
     def _wire_working_tree_monitor(self, services: AppServices) -> None:
         monitor = services.working_tree_monitor
@@ -411,7 +415,7 @@ class MainWindowController(QMainWindow):
             self.close()
 
         def drain_shutdown():
-            if services.runtime_jobs.active_jobs() or services.oxen_manager.busy:
+            if services.runtime_jobs.active_jobs() or services.oxen_manager.busy or services.inference_service.shutdown_pending:
                 return
             if not services.oxen_manager.worker_running:
                 finish_close()
@@ -465,6 +469,8 @@ class MainWindowController(QMainWindow):
                         state["closing"] = True
                         self_window.ui.mediaDockWidget.oxen_controller.prepare_shutdown()
                         self_window.setEnabled(False)
+                        services.sam_manager.begin_shutdown()
+                        services.inference_service.begin_shutdown()
                         services.runtime_jobs.cancel_all()
                         drain.start()
                         return True
@@ -489,6 +495,7 @@ class MainWindowController(QMainWindow):
             app.aboutToQuit.connect(services.annotation_sync.shutdown_annotation_cache_jobs)
             app.aboutToQuit.connect(services.shutdown_runtime_jobs)
             app.aboutToQuit.connect(services.sam_manager.shutdown)
+            app.aboutToQuit.connect(services.inference_service.shutdown)
 
 
     def create_annotation_workflow_controller(

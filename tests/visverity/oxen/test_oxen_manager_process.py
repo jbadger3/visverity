@@ -632,7 +632,9 @@ def test_window_close_drains_signal_jobs_before_stopping_worker(manager_factory)
         runtime_jobs=service, oxen_manager=manager,
         settings_controller=SimpleNamespace(save_window_settings=lambda *args: None, save_setting=lambda *args: None),
         annotation_sync=SimpleNamespace(shutdown_annotation_cache_jobs=lambda: None),
-        sam_manager=SimpleNamespace(shutdown=lambda: None), shutdown_runtime_jobs=lambda: None,
+        sam_manager=SimpleNamespace(begin_shutdown=lambda: None, shutdown=lambda: None),
+        inference_service=SimpleNamespace(shutdown_pending=False, begin_shutdown=lambda: None, shutdown=lambda: None),
+        shutdown_runtime_jobs=lambda: None,
     )
     window._require_services = lambda: services
     window._confirm_close_with_unsaved_changes = lambda: True

@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import gc
-import sys
 import logging
 from pathlib import Path
 from typing import Any
@@ -10,7 +9,7 @@ from PIL.Image import Resampling
 from PIL import Image  
 import numpy as np
 
-from visverity.app_support.paths import get_extra_packages_dir
+from visverity.app_support.runtime.onnx_runtime import preload_onnx_runtime_libraries
 from visverity.sam.text_tokenizer import SimpleTokenizer
 from visverity.sam.sam_controller import SamController
 
@@ -40,23 +39,6 @@ def _describe_debug_value(name: str, value: Any) -> str:
     return f"{name}={type(value).__name__} value={value!r}"
 
 
-def _preload_ort_gpu_libraries(ort: Any) -> None:
-    """Preload ORT GPU runtime libraries when running on Linux."""
-    preload_fn = getattr(ort, "preload_dlls", None)
-    if not callable(preload_fn):
-        raise RuntimeError("onnxruntime-gpu==1.21.0 is required (missing preload_dlls)")
-
-    if sys.platform.lower() != "linux":
-        preload_fn()
-        return
-
-    extra_packages_dir = get_extra_packages_dir()
-    cuda_path = str(extra_packages_dir / "nvidia" / "cuda_runtime" / "lib")
-    preload_fn(cuda=True, cudnn=False, msvc=False, directory=cuda_path)
-    cudnn_path = str(extra_packages_dir / "nvidia" / "cudnn" / "lib")
-    preload_fn(cuda=False, cudnn=True, msvc=False, directory=cudnn_path)
-
-
 def _format_ort_tensor_info(info: Any) -> str:
     name = getattr(info, "name", "<unknown>")
     shape = getattr(info, "shape", None)
@@ -79,6 +61,7 @@ class SAM3Controller(SamController):
         language_encoder_data_path: Path | None,
         decoder_checkpoint_path: Path,
         decoder_data_path: Path | None,
+        runtime_path: Path | None = None,
     ) -> None:
         self.image_encoder_checkpoint_path = image_encoder_checkpoint_path
         self.image_encoder_data_path = image_encoder_data_path
@@ -86,6 +69,7 @@ class SAM3Controller(SamController):
         self.language_encoder_data_path = language_encoder_data_path
         self.decoder_checkpoint_path = decoder_checkpoint_path
         self.decoder_data_path = decoder_data_path
+        self.runtime_path = runtime_path
 
         self.image_encoder_model: Any | None = None
         self.language_encoder_model: Any | None = None
@@ -153,7 +137,7 @@ class SAM3Controller(SamController):
                 return ort.InferenceSession(str(checkpoint_path), providers=providers)
 
             try:
-                _preload_ort_gpu_libraries(ort)
+                preload_onnx_runtime_libraries(ort, self.runtime_path)
                 return _create_with_providers(configured_providers)
             except Exception as exc:
                 if configured_providers != ["CPUExecutionProvider"]:
@@ -215,6 +199,7 @@ class SAM3Controller(SamController):
         self.model = None
 
         self.current_image = None
+        self._current_image_path = None
         self._image_encoder_outputs = None
         self._language_encoder_outputs = None
         self.clear_prompts()
@@ -832,6 +817,12 @@ class SAM3Controller(SamController):
                 "pred_logits": np.zeros((1, 0), dtype=np.float32),
                 "presence_logits": np.zeros((1, 1), dtype=np.float32),
                 "orig_size": (empty_h, empty_w),
+                "outputs": {
+                    "pred_masks": np.zeros((1, 0, empty_h, empty_w), dtype=np.float32),
+                    "pred_boxes": np.zeros((1, 0, 4), dtype=np.float32),
+                    "pred_logits": np.zeros((1, 0), dtype=np.float32),
+                    "presence_logits": np.zeros((1, 1), dtype=np.float32),
+                },
             }
 
         image_outputs = self._image_encoder_outputs
@@ -859,7 +850,23 @@ class SAM3Controller(SamController):
             "presence_logits": None
             if decoder_outputs.get("presence_logits") is None
             else np.asarray(decoder_outputs.get("presence_logits"), dtype=np.float32),
+            "outputs": decoder_outputs,
             "orig_size": None
             if self.current_image is None
             else (int(self.current_image.shape[0]), int(self.current_image.shape[1])),
         }
+
+    def get_inference_outputs(self, prediction: Any) -> dict[str, np.ndarray]:
+        masks, scores = self.extract_masks_from_prediction(prediction)
+        outputs = {
+            "masks": np.asarray(masks if masks is not None else np.empty((0, 1, 1), dtype=np.uint8)),
+            "scores": np.asarray(scores if scores is not None else np.empty((0,), dtype=np.float32)),
+        }
+        raw_outputs = prediction.get("outputs", {}) if isinstance(prediction, dict) else {}
+        if isinstance(raw_outputs, dict):
+            outputs.update({
+                f"decoder:{name}": np.asarray(value)
+                for name, value in raw_outputs.items()
+                if isinstance(value, np.ndarray)
+            })
+        return outputs

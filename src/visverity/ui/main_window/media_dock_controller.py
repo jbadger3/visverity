@@ -2,54 +2,21 @@ from __future__ import annotations
 
 from typing import Any
 
-from PySide6.QtCore import QRectF, QSize, Qt, QTimer
-from PySide6.QtGui import QPainter, QPalette, QPen
+from PySide6.QtCore import QSize, Qt
+from PySide6.QtGui import QPalette
 from PySide6.QtWidgets import QDockWidget, QHBoxLayout, QLabel, QTabBar, QTabWidget, QWidget
 
 from visverity.oxen.oxen_controller import OxenController
 from visverity.resources.icon_utils import load_themed_icon
 from visverity.services.app_services import AppServices
 from visverity.state.app_state import AppState
+from visverity.ui.busy_indicator import BusyIndicator as _TabSpinner
 from visverity.ui.main_window.view_controllers.media_view_widget_controller import MediaViewWidgetController
 
 FILES_TAB_INDEX = 0
 OXEN_TAB_INDEX = 1
 TAB_ICON_SIZE = 20
 TAB_FONT_POINT_SIZE = 11
-
-
-class _TabSpinner(QWidget):
-    def __init__(self, parent: QWidget) -> None:
-        super().__init__(parent)
-        self.setFixedSize(14, 14)
-        self.setAccessibleName("Updating repository")
-        self._angle = 0
-        self._timer = QTimer(self)
-        self._timer.setInterval(60)
-        self._timer.timeout.connect(self._advance)
-        policy = self.sizePolicy()
-        policy.setRetainSizeWhenHidden(True)
-        self.setSizePolicy(policy)
-        self.hide()
-
-    def set_busy(self, busy: bool) -> None:
-        self.setVisible(busy)
-        if busy:
-            self._timer.start()
-        else:
-            self._timer.stop()
-
-    def _advance(self) -> None:
-        self._angle = (self._angle + 30) % 360
-        self.update()
-
-    def paintEvent(self, event) -> None:
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        pen = QPen(self.palette().color(QPalette.ColorRole.WindowText), 2)
-        pen.setCapStyle(Qt.PenCapStyle.RoundCap)
-        painter.setPen(pen)
-        painter.drawArc(QRectF(2, 2, 10, 10), self._angle * 16, 250 * 16)
 
 
 class MediaDockController(QDockWidget):
@@ -127,6 +94,7 @@ class MediaDockController(QDockWidget):
                 layout.setSpacing(5)
                 layout.addWidget(icon_label)
                 self._oxen_spinner = _TabSpinner(container)
+                self._oxen_spinner.setAccessibleName("Updating repository")
                 layout.addWidget(self._oxen_spinner)
                 tab_bar.setTabButton(index, QTabBar.ButtonPosition.RightSide, container)
             else:

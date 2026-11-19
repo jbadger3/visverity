@@ -7,7 +7,8 @@ from visverity.state.sam_state import SAMState
 def test_sam_state_initializes_with_expected_defaults() -> None:
     state = SAMState()
 
-    assert state.sam_model == "No model selected"
+    assert state.sam_model_id == ""
+    assert state.sam_variant_id == ""
     assert state.sam_input_mode == "point"
     assert state.sam_point_label == "pos"
     assert state.sam_point_prompts == []
@@ -21,7 +22,7 @@ def test_sam_state_initializes_with_expected_defaults() -> None:
 def test_sam_model_setter_emits_signal_and_changed() -> None:
     state = SAMState()
     model_changed_emitted = False
-    test_model_name = "Test Model"
+    test_model_name = "sam2.1"
     changed_emitted = False
 
     def on_model_changed(value: str) -> None:
@@ -32,15 +33,28 @@ def test_sam_model_setter_emits_signal_and_changed() -> None:
     def on_changed(key: str) -> None:
         nonlocal changed_emitted
         changed_emitted = True
-        assert key == "sam_model"
+        assert key == "sam_model_id"
 
     state.modelChanged.connect(on_model_changed)
     state.changed.connect(on_changed)
 
-    state.sam_model = test_model_name
+    state.sam_model_id = test_model_name
 
     assert model_changed_emitted
     assert changed_emitted
+
+
+def test_sam_variant_setter_emits_signal_and_changed() -> None:
+    state = SAMState()
+    emitted: list[str] = []
+    changed: list[str] = []
+    state.variantChanged.connect(emitted.append)
+    state.changed.connect(changed.append)
+
+    state.sam_variant_id = "tiny"
+
+    assert emitted == ["tiny"]
+    assert changed == ["sam_variant_id"]
 
 def test_sam_input_mode_setter_emits_signal_and_changed() -> None:
     state = SAMState()

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
@@ -89,7 +90,7 @@ class _FakeRuntimeServices:
         self.settings_controller = SimpleNamespace(
             get_debug_logging=lambda: False,
             set_debug_logging=lambda _value: None,
-            get_backend=lambda: "ONNX",
+            get_backend=lambda: "onnx",
             get_color_palette=lambda: "glasbey",
             set_backend=lambda _value: None,
             set_color_palette=lambda _value: None,
@@ -101,6 +102,12 @@ class _FakeRuntimeServices:
         self.sam_manager = SimpleNamespace(
             clear_prompts=lambda: None,
             reset_pending_preview=lambda: False,
+            begin_shutdown=lambda: None,
+            shutdown=lambda: None,
+        )
+        self.inference_service = SimpleNamespace(
+            begin_shutdown=lambda: None,
+            shutdown_pending=False,
             shutdown=lambda: None,
         )
         self.runtime = SimpleNamespace(sam_controller=None)
@@ -141,6 +148,41 @@ def _new_controller() -> MainWindowController:
     # Other tests leave fake dataset views on the shared app_state; the media list needs a real one.
     app_state.workspace_dataset_view = WorkspaceDatasetView(provider=EmptyWorkspaceDatasetProvider())
     return MainWindowController(app_state)
+
+
+@pytest.mark.parametrize("saved_model_id,saved_variant_id,resolved_model_id,resolved_variant_id", [
+    ("sam2.1", "tiny", "sam2.1", "tiny"),
+    ("sam3.0", "default", "sam3.0", "default"),
+    ("sam2.1_hiera_tiny", "", "", ""),
+    ("unavailable-model", "", "", ""),
+    ("", "", "", ""),
+])
+def test_model_catalog_is_populated_on_show_without_changing_restored_state(monkeypatch, saved_model_id, saved_variant_id, resolved_model_id, resolved_variant_id) -> None:
+    _ensure_qapplication()
+    state = AppState()
+    state.sam.sam_model_id = saved_model_id
+    state.sam.sam_variant_id = saved_variant_id
+    controller = MainWindowController(state)
+    monkeypatch.setattr(mw_module, "ImportWizard", _FakeImportWizard)
+    services = _FakeRuntimeServices()
+    events = []
+    services.settings_controller.save_setting = lambda key, value: events.append((key, value))
+    services.settings_controller.wire_display_settings_bindings = lambda bound_state: events.append(
+        ("bindings", bound_state.sam.sam_model_id)
+    )
+    try:
+        controller.bind_and_wire(services)
+        combo = controller.sam_dock_controller.model_combo_box
+        assert combo.count() == 0
+        assert state.sam.sam_model_id == saved_model_id
+        assert events == [("bindings", saved_model_id)]
+        controller.show()
+        assert combo.currentData() == resolved_model_id
+        assert (combo.currentData(controller.sam_dock_controller.MODEL_VARIANT_ROLE) or "") == resolved_variant_id
+        assert state.sam.sam_model_id == saved_model_id
+        assert events == [("bindings", saved_model_id)]
+    finally:
+        controller.deleteLater()
 
 
 def test_file_settings_opens_modal_dialog_without_project(monkeypatch) -> None:
@@ -414,6 +456,82 @@ def test_accepted_close_waits_for_jobs_and_worker(monkeypatch, qtbot) -> None:
     assert calls == ["save settings", "cancel jobs", "stop worker"]
     controller.deleteLater()
     QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+
+
+@pytest.mark.parametrize("phase", ["loading", "busy"])
+def test_accepted_close_waits_for_inference_process(monkeypatch, qtbot, tmp_path, phase) -> None:
+    import sys
+
+    from visverity.inference.protocol import FileInput, InferRequest, LoadModelRequest, WorkerRuntimeSpec
+    from visverity.inference.inference_model_spec import (
+        ResolvedArtifact,
+        ResolvedArtifactBundle,
+        ResolvedModelSpec,
+    )
+    from visverity.inference.inference_service import InferenceService
+
+    _ensure_qapplication()
+    state = AppState()
+    controller = MainWindowController(state)
+    services = _FakeRuntimeServices()
+    inference = InferenceService()
+    services.inference_service = inference
+    client = inference.create_client()
+    process = inference.process_manager
+    script = "\n".join([
+        "import json, os, sys, threading, numpy as np",
+        "from visverity.inference.protocol import InferRequest, InferResponse, LoadModelRequest, LoadResponse, ReadyResponse, request_from_dict",
+        "from visverity.inference.shared_inference_output import SharedInferenceOutput",
+        "token=os.environ.get('VISVERITY_INFERENCE_PROCESS_TOKEN','')",
+        "print(json.dumps(ReadyResponse(process_token=token).to_dict()),flush=True)",
+        "for line in sys.stdin:",
+        "    request=request_from_dict(json.loads(line))",
+        "    if isinstance(request, LoadModelRequest):",
+        f"        if {phase == 'loading'!r}: threading.Event().wait()",
+        "        response=LoadResponse(request.id,request.process_token,request.inference_token)",
+        "    else:",
+        f"        if {phase == 'busy'!r}: threading.Event().wait()",
+        "        outputs=[SharedInferenceOutput.from_dict(SharedInferenceOutput.write(SharedInferenceOutput(directory=request.output_directory,request_id=request.id,name=name).to_dict(),array)) for name,array in (('masks',np.empty((0,1,1),dtype=np.uint8)),('scores',np.empty((0,),dtype=np.float32)))]",
+        "        response=InferResponse(request.id,request.process_token,outputs,request.inference_token)",
+        "    print(json.dumps(response.to_dict()),flush=True)",
+    ])
+    process._worker_commands["onnx"] = (sys.executable, ("-u", "-c", script))
+    process._stop_timeout_ms = 50
+    controller._services = services
+    monkeypatch.setattr(controller, "_confirm_close_with_unsaved_changes", lambda: True)
+    controller._wire_application_shutdown()
+    controller.show()
+    client.select_model(ResolvedModelSpec(
+        model_id="test",
+        variant_id="default",
+        architecture_id="sam2",
+        adapter_id="onnxruntime",
+        resolved_artifacts=ResolvedArtifactBundle("test", (
+            ResolvedArtifact("encoder", "encoder", str(tmp_path / "encoder")),
+        )),
+        runtime=WorkerRuntimeSpec(),
+    ))
+    try:
+        if phase == "busy":
+            qtbot.waitUntil(lambda: process.state == "ready")
+            image = tmp_path / "image.png"
+            image.write_bytes(b"image")
+            client.infer(FileInput.from_path(image), {})
+        qtbot.waitUntil(lambda: process.state == phase)
+        active = process._active
+        output_directory = active.output_directory if isinstance(active, InferRequest) else None
+        assert not controller.close()
+        assert controller.isVisible() and not controller.isEnabled()
+        qtbot.waitUntil(lambda: not controller.isVisible())
+        assert not process.worker_running
+        assert not inference.shutdown_pending
+        assert process._active is None
+        if output_directory is not None:
+            assert not Path(output_directory).exists()
+    finally:
+        inference.shutdown()
+        controller.deleteLater()
+        QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
 
 
 def test_settings_save_failure_blocks_shutdown_and_can_be_retried(monkeypatch, qtbot) -> None:

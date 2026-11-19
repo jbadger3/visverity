@@ -14,6 +14,7 @@ class SAMState(QObject):
     """Reactive SAM state with Qt signals for state changes."""
 
     modelChanged = Signal(str)
+    variantChanged = Signal(str)
     inputModeChanged = Signal(str)
     pointLabelChanged = Signal(str)
     pointPromptsChanged = Signal(list)
@@ -27,7 +28,7 @@ class SAMState(QObject):
 
     def __init__(
         self,
-        sam_model: str = defaults.SAM_MODEL,
+        sam_model_id: str = defaults.SAM_MODEL,
         sam_input_mode: str = defaults.SAM_INPUT_MODE,
         sam_point_label: str = defaults.SAM_POINT_LABEL,
         sam_point_prompts: list[tuple[float, float, str]] | None = None,
@@ -37,10 +38,12 @@ class SAMState(QObject):
         sam_review_selection: list[bool] | None = None,
         sam_review_active_mask_index: int | None = None,
         sam_prompt: str = defaults.SAM_PROMPT,
+        sam_variant_id: str = defaults.SAM_MODEL_VARIANT,
         parent: QObject | None = None,
     ) -> None:
         super().__init__(parent)
-        self._sam_model = str(sam_model)
+        self._sam_model_id = str(sam_model_id)
+        self._sam_variant_id = str(sam_variant_id)
         self._sam_input_mode = str(sam_input_mode)
         self._sam_point_label = str(sam_point_label)
         self._sam_point_prompts = list(sam_point_prompts or [])
@@ -56,17 +59,30 @@ class SAMState(QObject):
         self._sam_prompt = str(sam_prompt)
 
     @property
-    def sam_model(self) -> str:
-        return self._sam_model
+    def sam_model_id(self) -> str:
+        return self._sam_model_id
 
-    @sam_model.setter
-    def sam_model(self, value: str) -> None:
+    @sam_model_id.setter
+    def sam_model_id(self, value: str) -> None:
         normalized = str(value)
-        if normalized == self._sam_model:
+        if normalized == self._sam_model_id:
             return
-        self._sam_model = normalized
+        self._sam_model_id = normalized
         self.modelChanged.emit(normalized)
-        self.changed.emit("sam_model")
+        self.changed.emit("sam_model_id")
+
+    @property
+    def sam_variant_id(self) -> str:
+        return self._sam_variant_id
+
+    @sam_variant_id.setter
+    def sam_variant_id(self, value: str) -> None:
+        normalized = str(value)
+        if normalized == self._sam_variant_id:
+            return
+        self._sam_variant_id = normalized
+        self.variantChanged.emit(normalized)
+        self.changed.emit("sam_variant_id")
 
     @property
     def sam_input_mode(self) -> str:

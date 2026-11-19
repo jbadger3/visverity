@@ -1,3 +1,5 @@
+from visverity.inference.backend_ids import ONNX_BACKEND_ID, SUPPORTED_BACKEND_IDS
+
 SHOW_CLASS_NAMES = True
 SHOW_ANNOTATION_IDS = False
 SHOW_MASK_BORDERS = True
@@ -11,12 +13,13 @@ BBOX_BORDER_WIDTH_MAX = 4.0
 BRUSH_SIZE = 24
 ERASER_SIZE = 24
 
-BACKENDS = ("ONNX", "PyTorch")
-BACKEND = "ONNX"
+BACKENDS = SUPPORTED_BACKEND_IDS
+BACKEND = ONNX_BACKEND_ID
 COLOR_PALETTES = ("glasbey", "glasbey-cool", "glasbey-warm", "glasbey-dark", "glasbey-light")
 COLOR_PALETTE = "glasbey"
 
-SAM_MODEL = "No model selected"
+SAM_MODEL = ""
+SAM_MODEL_VARIANT = ""
 SAM_INPUT_MODE = "point"
 SAM_POINT_LABEL = "pos"
 SAM_PROMPT = ""

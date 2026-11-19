@@ -27,9 +27,26 @@ def install_python_packages_to_target(
     index_url: str | None = None,
     extra_index_urls: list[str] | None = None,
     verbose: bool = False,
+    only_binary: bool = False,
     should_cancel: Any = None,
     on_output_line: Any = None,
 ) -> None:
+    """Installs a list of Python packages to the specified target directory.
+
+    Args:
+        target_dir: The directory where the packages should be installed.
+        packages: A list of package names to install.
+        pre: Whether to include pre-release versions.
+        index_url: The base URL of the Python Package Index.
+        extra_index_urls: Additional package index URLs.
+        verbose: Whether to enable verbose output.
+        only_binary: Whether to only install binary packages.
+        should_cancel: A callable that returns True if the installation should be canceled.
+        on_output_line: A callable that is called with each line of output.
+
+    Raises:
+        :class:`InstallCanceled`: If the installation is canceled by the user.
+    """
     if not packages:
         return
     _logger.info("Package installation started", extra={"fields": {"package_count": len(packages), "pre": pre}})
@@ -46,6 +63,8 @@ def install_python_packages_to_target(
         command.append("-vv")
     if pre:
         command.append("--pre")
+    if only_binary:
+        command.append("--only-binary=:all:")
     if index_url:
         command.extend(["--index-url", index_url])
     for extra_index_url in extra_index_urls or []:

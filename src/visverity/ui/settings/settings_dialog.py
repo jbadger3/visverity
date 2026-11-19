@@ -6,6 +6,7 @@ from PySide6.QtCore import QSignalBlocker, Qt, Signal, Slot, QUrl
 from PySide6.QtGui import QColor, QImage, QPixmap, QDesktopServices
 from PySide6.QtWidgets import QDialog, QStyle, QToolButton, QWidget, QFileDialog, QMessageBox
 
+from visverity.inference.backend_ids import ONNX_BACKEND_ID, TORCH_BACKEND_ID
 from visverity.app_support.logging_runtime import get_logging_runtime
 from visverity.app_support.diagnostics_export import export_diagnostics, sanitize_support_text
 from visverity.services.runtime_jobs import BaseWorker, RuntimeJobsService
@@ -75,8 +76,8 @@ class SettingsDialog(QDialog):
             )
 
         self._backend_buttons = {
-            "ONNX": self.ui.onnxRadioButton,
-            "PyTorch": self.ui.pytorchRadioButton,
+            ONNX_BACKEND_ID: self.ui.onnxRadioButton,
+            TORCH_BACKEND_ID: self.ui.pytorchRadioButton,
         }
         self._palette_buttons = {
             "glasbey": self.ui.glasbeyRadioButton,
@@ -249,7 +250,10 @@ class SettingsDialog(QDialog):
         button.setAccessibleName(text)
 
     def _set_backend(self, value: str) -> None:
-        self._settings_controller.set_backend(value)
+        try:
+            self._settings_controller.set_backend(value)
+        except PermissionError as exc:
+            QMessageBox.information(self, "VisVerity Pro", str(exc))
         self._sync_backend()
 
     def _set_palette(self, value: str) -> None:

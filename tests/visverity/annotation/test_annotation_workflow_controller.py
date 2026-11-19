@@ -549,9 +549,11 @@ def test_change_class_shows_message_when_no_classes(monkeypatch) -> None:
 
 
 def test_on_request_add_sam_point_ignored_for_sam3_model() -> None:
-    sam3_model = next(model.display_name for model in MODEL_REGISTRY if model.family == "sam3")
-    app_state.sam.sam_model = sam3_model
-    controller, services = _build_controller(app_state)
+    state = AppState()
+    sam3_model = next(model for model in MODEL_REGISTRY if model.architecture_id == "sam3")
+    state.sam.sam_model_id = sam3_model.model_id
+    state.sam.sam_variant_id = sam3_model.variants[0].variant_id
+    controller, services = _build_controller(state)
 
     controller.on_request_add_sam_point(10.0, 20.0, "pos")
 

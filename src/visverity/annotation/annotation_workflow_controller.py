@@ -34,7 +34,7 @@ if TYPE_CHECKING:
 from visverity.state.app_state import AppState
 from visverity.dataset.project_workspace_dataset_writer import ProjectWorkspaceDatasetWriter
 from visverity.projects.project import Project
-from visverity.sam.sam_manager import SAM_MODELS_BY_DISPLAY_NAME
+from visverity.sam.sam_manager import SAM_MODELS_BY_SELECTION
 from visverity.sam.sam2_controller import SAM2Controller
 from visverity.services.undo.undo_commands import (
     UpdateAnnotationBBoxCommand,
@@ -836,8 +836,10 @@ class AnnotationWorkflowController:
         return new_selected_key
 
     def on_request_add_sam_point(self, x: float, y: float, label: str) -> None:
-        model_spec = SAM_MODELS_BY_DISPLAY_NAME.get(self._app_state.sam.sam_model.strip())
-        if model_spec is not None and model_spec.family == "sam3":
+        model_spec = SAM_MODELS_BY_SELECTION.get((
+            self._app_state.sam.sam_model_id, self._app_state.sam.sam_variant_id
+        ))
+        if model_spec is not None and model_spec[0].architecture_id == "sam3":
             return
         self._app_services.sam_manager.add_point_prompt(x, y, label)
 

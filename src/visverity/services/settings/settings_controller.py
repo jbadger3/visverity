@@ -3,12 +3,13 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from math import isfinite
 
-from typing import TYPE_CHECKING, Any, ClassVar, cast
+from typing import TYPE_CHECKING, Any, ClassVar, Callable, cast
 
 from PySide6.QtCore import QByteArray, QSettings, Qt
 from PySide6.QtGui import QAction
 from PySide6.QtWidgets import QCheckBox, QDockWidget, QMainWindow, QSlider, QWidget
 
+from visverity.inference.backend_ids import BackendId, TORCH_BACKEND_ID
 from visverity.services.settings import settings_defaults as defaults
 from visverity.services.settings.settings_keys import SettingKeys, WINDOW_STATE_SCHEMA, TOOL_SIZE_MIN, TOOL_SIZE_MAX
 
@@ -34,12 +35,14 @@ _DOCK_ACTION_KEYS: tuple[tuple[str, str, str], ...] = (
 class SettingsController:
     """Controller scaffold for main-window settings workflow."""
 
-    BACKENDS: ClassVar[tuple[str, ...]] = defaults.BACKENDS
-    DEFAULT_BACKEND: ClassVar[str] = defaults.BACKEND
+    BACKENDS: ClassVar[tuple[BackendId, ...]] = defaults.BACKENDS
+    DEFAULT_BACKEND: ClassVar[BackendId] = defaults.BACKEND
     COLOR_PALETTES: ClassVar[tuple[str, ...]] = defaults.COLOR_PALETTES
     DEFAULT_COLOR_PALETTE: ClassVar[str] = defaults.COLOR_PALETTE
 
     _display_settings_wired: bool = field(default=False, init=False)
+    pytorch_available: bool = False
+    on_backend_changed: Callable[[BackendId], None] | None = None
 
     def get_setting(self, key: str, default: Any | None = None) -> Any:
         settings = QSettings()
@@ -49,6 +52,14 @@ class SettingsController:
         settings = QSettings()
         settings.setValue(key, value)
         settings.sync()
+
+    def get_sam_model_id(self) -> str:
+        return cast(str, QSettings().value(SettingKeys.sam_model, defaults.SAM_MODEL, type=str))
+
+    def get_sam_model_variant_id(self) -> str:
+        return cast(str, QSettings().value(
+            SettingKeys.sam_model_variant, defaults.SAM_MODEL_VARIANT, type=str
+        ))
 
     def get_debug_logging(self) -> bool:
         value = self.get_setting(SettingKeys.debug_logging, defaults.DEBUG_LOGGING)
@@ -65,14 +76,21 @@ class SettingsController:
             return
         runtime.set_level("DEBUG" if enabled else "INFO")
 
-    def get_backend(self) -> str:
+    def get_backend(self) -> BackendId:
         value = self.get_setting(SettingKeys.backend, self.DEFAULT_BACKEND)
-        return value if value in self.BACKENDS else self.DEFAULT_BACKEND
+        if value == TORCH_BACKEND_ID and not self.pytorch_available:
+            return self.DEFAULT_BACKEND
+        return cast(BackendId, value) if value in self.BACKENDS else self.DEFAULT_BACKEND
 
-    def set_backend(self, value: str) -> None:
+    def set_backend(self, value: BackendId) -> None:
         if value not in self.BACKENDS:
             raise ValueError(f"Unsupported backend: {value}")
+        if value == TORCH_BACKEND_ID and not self.pytorch_available:
+            raise PermissionError("The PyTorch backend is available in VisVerity Pro. Check out VisVerity Pro for PyTorch support.")
+        previous = self.get_backend()
         self.save_setting(SettingKeys.backend, value)
+        if previous != value and self.on_backend_changed is not None:
+            self.on_backend_changed(value)
 
     def get_color_palette(self) -> str:
         value = self.get_setting(SettingKeys.color_palette, self.DEFAULT_COLOR_PALETTE)
@@ -136,7 +154,10 @@ class SettingsController:
             return
 
         app_state.sam.modelChanged.connect(
-            lambda model_name: self.save_setting("tools/sam_model", model_name)
+            lambda model_id: self.save_setting(SettingKeys.sam_model, model_id)
+        )
+        app_state.sam.variantChanged.connect(
+            lambda variant_id: self.save_setting(SettingKeys.sam_model_variant, variant_id)
         )
         app_state.sam.inputModeChanged.connect(
             lambda mode_name: self.save_setting("tools/sam_input_mode", mode_name)
@@ -308,12 +329,8 @@ class SettingsController:
         ))
         app_state.tool.brush_size_px = max(TOOL_SIZE_MIN, min(TOOL_SIZE_MAX, int(brush_size)))
 
-        sam_model = cast(str, settings.value(
-            SettingKeys.sam_model,
-            defaults.SAM_MODEL,
-            type=str,
-        ))
-        app_state.sam.sam_model = (sam_model or defaults.SAM_MODEL).strip() or defaults.SAM_MODEL
+        app_state.sam.sam_model_id = self.get_sam_model_id()
+        app_state.sam.sam_variant_id = self.get_sam_model_variant_id()
 
         sam_input_mode = cast(str, settings.value(
             SettingKeys.sam_input_mode,

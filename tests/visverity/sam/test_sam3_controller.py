@@ -55,6 +55,31 @@ def _make_controller() -> SAM3Controller:
     )
 
 
+def test_image_path_controls_encoder_cache(monkeypatch, tmp_path) -> None:
+    controller = _make_controller()
+    controller.image_encoder_model = object()
+    first_path = str(tmp_path / "first.png")
+    second_path = str(tmp_path / "second.png")
+    encoder_runs = []
+    monkeypatch.setattr(
+        controller,
+        "load_image_from_path",
+        lambda _path: np.zeros((2, 2, 3), dtype=np.uint8),
+    )
+    monkeypatch.setattr(
+        controller, "_run_image_encoder", lambda: encoder_runs.append(True) or {}
+    )
+
+    controller.set_current_image(first_path)
+    first_outputs = controller._image_encoder_outputs
+    controller.set_current_image(first_path)
+    assert controller._image_encoder_outputs is first_outputs
+    assert len(encoder_runs) == 1
+
+    controller.set_current_image(second_path)
+    assert len(encoder_runs) == 2
+
+
 def test_build_decoder_box_inputs_uses_no_box_token_when_no_prompts() -> None:
     controller = _make_controller()
     controller.current_image = np.zeros((64, 128, 3), dtype=np.uint8)
@@ -272,3 +297,5 @@ def test_perform_inference_skips_runtime_when_no_box_or_text_prompts(monkeypatch
     assert np.asarray(prediction["pred_masks"]).shape == (1, 0, 8, 12)
     assert np.asarray(prediction["pred_boxes"]).shape == (1, 0, 4)
     assert np.asarray(prediction["pred_logits"]).shape == (1, 0)
+    outputs = controller.get_inference_outputs(prediction)
+    assert {"masks", "scores", "decoder:pred_masks", "decoder:pred_boxes"} <= set(outputs)

@@ -2,8 +2,9 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QMainWindow
 
+from visverity.sam.model_registry import SAM2_1, SAM2_1_TINY, SAM3_0, SAM3_0_DEFAULT
 from visverity.state.app_state import AppState
 from visverity.ui.main_window.sam_dock_controller import SamDockController
 
@@ -18,37 +19,50 @@ def _new_controller() -> SamDockController:
 def test_apply_sam_model_updates_state_and_emits_when_accepted() -> None:
     controller = _new_controller()
     state = AppState()
-    state.sam.sam_model = "SAM 2"
+    state.sam.sam_model_id = SAM2_1
+    state.sam.sam_variant_id = SAM2_1_TINY
     state_emitted: list[str] = []
     state.sam.modelChanged.connect(state_emitted.append)
 
     accepted = controller.apply_sam_model(
         sam_state=state.sam,
-        model_name="SAM 3",
-        sam_model_options=("SAM 2", "SAM 3"),
+        model_id=SAM3_0,
+        variant_id=SAM3_0_DEFAULT,
     )
 
     assert accepted is True
-    assert state.sam.sam_model == "SAM 3"
-    assert state_emitted == ["SAM 3"]
+    assert state.sam.sam_model_id == SAM3_0
+    assert state.sam.sam_variant_id == SAM3_0_DEFAULT
+    assert state_emitted == [SAM3_0]
 
 
-def test_apply_sam_model_blank_selection_falls_back_to_first_option() -> None:
+def test_apply_sam_model_blank_selection_clears_model() -> None:
     controller = _new_controller()
     state = AppState()
-    state.sam.sam_model = "SAM 2"
+    state.sam.sam_model_id = SAM2_1
+    state.sam.sam_variant_id = SAM2_1_TINY
     state_emitted: list[str] = []
     state.sam.modelChanged.connect(state_emitted.append)
 
     accepted = controller.apply_sam_model(
         sam_state=state.sam,
-        model_name="",
-        sam_model_options=("SAM 2", "SAM 3"),
+        model_id="",
     )
 
     assert accepted is True
-    assert state.sam.sam_model == "SAM 2"
-    assert state_emitted == []
+    assert state.sam.sam_model_id == ""
+    assert state.sam.sam_variant_id == ""
+    assert state_emitted == [""]
+
+
+def test_apply_sam_model_rejects_display_label_as_id() -> None:
+    controller = _new_controller()
+    state = AppState()
+    state.sam.sam_model_id = SAM2_1
+    state.sam.sam_variant_id = SAM2_1_TINY
+    assert not controller.apply_sam_model(sam_state=state.sam, model_id="SAM3.0 (1.8 GB)")
+    assert state.sam.sam_model_id == SAM2_1
+    assert state.sam.sam_variant_id == SAM2_1_TINY
 
 
 def test_apply_sam_input_mode_updates_state_and_emits() -> None:
@@ -98,7 +112,7 @@ def test_apply_sam_prompt_updates_state_and_emits() -> None:
 
 def test_ensure_sam_tool_ready_uses_manager_when_available() -> None:
     controller = _new_controller()
-    host_window = object()
+    host_window = QMainWindow()
     calls: list[object] = []
     manager = SimpleNamespace(ensure_selected_model_ready=lambda window: calls.append(window) or True)
 

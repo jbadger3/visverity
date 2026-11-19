@@ -7,7 +7,7 @@ from PySide6.QtGui import QStandardItem, QStandardItemModel
 from PySide6.QtWidgets import QHeaderView, QTableView
 
 from visverity.annotation.annotation_workflow_controller import AnnotationWorkflowController
-from visverity.sam.sam_manager import SAM_MODELS_BY_DISPLAY_NAME
+from visverity.sam.sam_manager import SAM_MODELS_BY_SELECTION
 from visverity.state.sam_state import SAMState
 from visverity.ui.main_window.sam_dock_controller import SamDockController
 
@@ -71,6 +71,7 @@ class SamTableViewController(QTableView):
         sam_state.currentMasksChanged.connect(self._on_masks_changed)
         sam_state.currentScoresChanged.connect(self._on_scores_changed)
         sam_state.modelChanged.connect(self._sync_rows)
+        sam_state.variantChanged.connect(self._sync_rows)
         self._sync_rows()
         self._wired = True
 
@@ -90,12 +91,16 @@ class SamTableViewController(QTableView):
         return sam_state
 
     def _is_sam3_model_selected(self) -> bool:
-        model_spec = SAM_MODELS_BY_DISPLAY_NAME.get(self._require_sam_state().sam_model.strip())
-        return model_spec is not None and model_spec.family == "sam3"
+        sam_state = self._require_sam_state()
+        model_spec = (getattr(self._sam_dock_controller, "selected_model_spec", None)
+                      or (SAM_MODELS_BY_SELECTION.get((sam_state.sam_model_id, sam_state.sam_variant_id)) or (None, None))[0])
+        return model_spec is not None and model_spec.architecture_id == "sam3"
 
     def _is_sam2_model_selected(self) -> bool:
-        model_spec = SAM_MODELS_BY_DISPLAY_NAME.get(self._require_sam_state().sam_model.strip())
-        return model_spec is not None and model_spec.family == "sam2"
+        sam_state = self._require_sam_state()
+        model_spec = (getattr(self._sam_dock_controller, "selected_model_spec", None)
+                      or (SAM_MODELS_BY_SELECTION.get((sam_state.sam_model_id, sam_state.sam_variant_id)) or (None, None))[0])
+        return model_spec is not None and model_spec.architecture_id == "sam2"
 
     def _current_mask_indices(self) -> list[int]:
         masks = self._require_sam_state().sam_current_masks

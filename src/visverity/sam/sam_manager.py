@@ -2,67 +2,55 @@
 
 from __future__ import annotations
 
-import platform
 from pathlib import Path
 from typing import Any, Callable
-from urllib.error import HTTPError
-from urllib.parse import urlparse
-from urllib.request import Request, urlopen
 
 import numpy as np
-from PySide6.QtCore import (
-    QEventLoop,
-    QObject,
-    Signal,
-    Slot,
-)
-from PySide6.QtGui import QImage
+from PySide6.QtCore import QObject, Signal, Slot
 from PySide6.QtWidgets import (
+    QHBoxLayout,
+    QLabel,
     QMainWindow,
     QMessageBox,
-    QProgressDialog,
+    QSizePolicy,
+    QWidget,
 )
 
 from visverity.state.app_state import AppState
-from visverity.app_support import paths as app_paths
-from visverity.app_support.install_python_packages import (
-    InstallCanceled,
-    install_python_packages_to_target,
-)
-from visverity.app_support.gpu_runtime import detect_linux_cuda_major_version
-from visverity.app_support.pyenv import ensure_path_visible_to_python
 import logging
 from visverity.sam.model_registry import MODEL_REGISTRY
-from visverity.sam.model_spec import ArtifactSpec, ModelSpec
+from visverity.inference.inference_model_spec import (
+    ModelCatalogEntry,
+    ModelVariantSpec,
+    ResolvedArtifactBundle,
+    ResolvedModelSpec,
+)
+from visverity.inference.backend_ids import (
+    BackendId,
+    ONNX_BACKEND_ID,
+    SUPPORTED_BACKEND_IDS,
+    TORCH_BACKEND_ID,
+)
+from visverity.sam.backend_provider import SamBackendProvider
+from visverity.sam.model_registry import MODEL_REGISTRY, SAM_LICENSE_POLICIES
 from visverity.sam.sam_controller import SamController
-from visverity.sam.sam2_controller import SAM2Controller
-from visverity.sam.sam3_controller import SAM3Controller
-from visverity.services.runtime_jobs import BaseWorker, RuntimeJobsService
+from visverity.sam.inference_process_sam_controller import InferenceProcessSamController
+from visverity.sam.onnx_backend import create_onnx_backend
+from visverity.inference.inference_service import InferenceService
+from visverity.inference.protocol import FileInput, WorkerRuntimeSpec
+from visverity.services.runtime_jobs import RuntimeJobsService
 from visverity.services.settings import settings_defaults as defaults
 from visverity.ui.dialogs import LicenseAgreementDialog
+from visverity.ui.busy_indicator import BusyIndicator
 
 
 # Constants
-LINUX_SAM_ONNXRUNTIME_GPU_SPEC = "onnxruntime-gpu==1.21.0"
 SAM_MODEL_NO_SELECTION = defaults.SAM_MODEL
-SAM_MODEL_OPTIONS = (SAM_MODEL_NO_SELECTION, *(model.display_name for model in MODEL_REGISTRY))
-SAM_MODELS_BY_DISPLAY_NAME = {model.display_name: model for model in MODEL_REGISTRY}
-SAM_MODELS_BY_ID = {model.model_id: model for model in MODEL_REGISTRY}
-
-# Settings keys for saving state
-SETTINGS_SAM_MODEL = "tools/sam_model"
-
-
-# Exceptions
-class _CheckpointDownloadCanceled(Exception):
-    """Raised when checkpoint download is canceled by user."""
-    pass
-
-
-class _SAMModelInitCanceled(InstallCanceled):
-    """Raised when SAM model initialization is canceled by user."""
-    pass
-
+SAM_MODELS_BY_SELECTION = {
+    (model.model_id, variant.variant_id): (model, variant)
+    for model in MODEL_REGISTRY
+    for variant in model.variants
+}
 
 _logger = logging.getLogger(__name__)
 
@@ -85,283 +73,29 @@ def _describe_debug_value(name: str, value: Any) -> str:
     return f"{name}={type(value).__name__} value={value!r}"
 
 
-def _ensure_linux_sam_runtime_dependencies(
-    progress_callback: Any = None,
-    should_cancel: Any = None,
-    output_callback: Any = None,
-) -> None:
-    """Install Linux CUDA runtime dependencies for SAM into the app extra_packages dir.
-
-    Args:
-        progress_callback: Optional callable(str) invoked with human-readable status
-            messages from the background thread so the UI can relay them.
-        should_cancel: Optional callable() that returns True if cancellation is requested.
-    """
-    def _status(message: str) -> None:
-        _logger.info("%s", message)
-        if progress_callback is not None:
-            try:
-                progress_callback(message)
-            except Exception:
-                pass
-
-    def _is_canceled() -> bool:
-        if should_cancel is None:
-            return False
-        try:
-            return bool(should_cancel())
-        except Exception:
-            return False
-
-    def _raise_if_canceled() -> None:
-        if _is_canceled():
-            raise _SAMModelInitCanceled("Canceled by user")
-
-    _logger.info("SAM Linux CUDA dependency setup started")
-    extra_packages_dir = app_paths.get_extra_packages_dir()
-    ensure_path_visible_to_python(extra_packages_dir)
-
-    _status("Detecting CUDA version…")
-    _raise_if_canceled()
-    cuda_major = detect_linux_cuda_major_version()
-    if cuda_major is None or cuda_major < 12:
-        detected = "none" if cuda_major is None else str(cuda_major)
-        raise RuntimeError(
-            "Unable to prepare Linux SAM runtime dependencies because CUDA 12 or later "
-            f"could not be detected (detected: {detected})."
-        )
-
-    marker_file = extra_packages_dir / ".sam2_linux_cuda_deps_installed"
-    if marker_file.exists():
-        return
-
-    _status(f"Installing {LINUX_SAM_ONNXRUNTIME_GPU_SPEC}…")
-    _raise_if_canceled()
-    install_python_packages_to_target(
-        extra_packages_dir,
-        [LINUX_SAM_ONNXRUNTIME_GPU_SPEC],
-        should_cancel=should_cancel,
-        on_output_line=output_callback,
-    )
-    _status("Installing NVIDIA CUDA runtime libraries…")
-    _raise_if_canceled()
-    install_python_packages_to_target(
-        extra_packages_dir,
-        ["nvidia_cuda_runtime_cu12", "nvidia_cudnn_cu12"],
-        should_cancel=should_cancel,
-        on_output_line=output_callback,
-    )
-
-    marker_file.write_text("ok\n", encoding="utf-8")
-
-
-def _sam2_model_url(model_config: dict[str, Any], key: str) -> str:
-    """Get model URL from config, with backward compatibility."""
-    value = str(model_config.get(key, "")).strip()
-    if value:
-        return value
-
-    # Backward compatibility with older single-file model metadata.
-    if key == "onnx_decoder_url":
-        fallback = str(model_config.get("onnx_url", "")).strip()
-        if fallback:
-            return fallback
-
-    return ""
-
-
-def _sam2_onnx_path(model_config: dict[str, Any], url_key: str) -> Path:
-    """Compute ONNX checkpoint path from model config."""
-    onnx_url = _sam2_model_url(model_config, url_key)
-    onnx_name = Path(urlparse(onnx_url).path).name
-    if not onnx_name:
-        raise ValueError("Unable to determine ONNX file name from model URL")
-
-    checkpoints_dir = app_paths.model_checkpoints_dir("sam2")
-    return checkpoints_dir / onnx_name
-
-
-def _sam2_license_path() -> Path:
-    """Get path to SAM2 license file."""
-    return Path(__file__).resolve().parent.parent / "licensing" / "sam_2_license.txt"
-
-
-def _artifact_url(artifact: ArtifactSpec) -> str:
-    return str(artifact.url or "").strip()
-
-
-def _artifact_path(model_spec: ModelSpec, artifact: ArtifactSpec) -> Path:
-    artifact_url = _artifact_url(artifact)
-    artifact_name = Path(urlparse(artifact_url).path).name
-    if not artifact_name:
-        raise ValueError("Unable to determine artifact file name from model URL")
-    checkpoints_dir = app_paths.model_checkpoints_dir(model_spec.family)
-    return checkpoints_dir / artifact_name
-
-
-def _artifact_download_label(model_spec: ModelSpec, artifact: ArtifactSpec) -> str:
-    """Build a human-readable label for download progress messages."""
-    model_label = str(model_spec.display_name).strip()
-    if model_spec.family == "sam2":
-        model_label = model_label.replace(" Hiera", "")
-        if "(" in model_label:
-            model_label = model_label.split("(", 1)[0].strip()
-
-    artifact_label = artifact.artifact_id.replace("_", " ").strip()
-    if artifact.role == "encoder" and artifact.artifact_id == "encoder":
-        artifact_label = "Encoder"
-    elif artifact.role == "decoder" and artifact.artifact_id == "decoder":
-        artifact_label = "Decoder"
-    elif artifact.role == "config":
-        artifact_label = "Config"
-    elif artifact.role == "data":
-        artifact_label = artifact_label.title()
-    else:
-        artifact_label = artifact_label.title()
-
-    return f"{model_label} {artifact_label}".strip()
-
-
-def _model_loading_label(model_spec: ModelSpec) -> str:
+def _model_loading_label(model_spec: ModelCatalogEntry, variant_spec: ModelVariantSpec) -> str:
     """Build a compact label for the model loading dialog."""
-    label = str(model_spec.display_name).strip()
+    label = str(variant_spec.display_name or f"{model_spec.display_name} {variant_spec.variant_id}").strip()
     if "(" in label and label.endswith(")"):
         label = label.rsplit("(", 1)[0].strip()
     return label
 
 
-class _CheckpointDownloadWorker(BaseWorker):
-    """Worker thread for downloading SAM model checkpoints."""
-
-    def __init__(self, url: str, target_path: Path, display_label: str) -> None:
-        super().__init__()
-        self._url = url
-        self._target_path = target_path
-        self._display_label = display_label
-
-    @Slot()
-    def run(self) -> None:
-        temp_path = self._target_path.with_suffix(f"{self._target_path.suffix}.part")
-        downloaded = 0
-        total = 0
-
-        def _format_progress_message(prefix: str) -> str:
-            downloaded_mb = downloaded / (1024 * 1024)
-            if total > 0:
-                total_mb = total / (1024 * 1024)
-                return (
-                    f"{prefix} {self._display_label}... "
-                    f"({downloaded_mb:.1f} MB / {total_mb:.1f} MB)"
-                )
-            return f"{prefix} {self._display_label}... ({downloaded_mb:.1f} MB downloaded)"
-
-        try:
-            self._target_path.parent.mkdir(parents=True, exist_ok=True)
-            resume_from = temp_path.stat().st_size if temp_path.exists() else 0
-            request_headers = {"User-Agent": "VisVerity/0.1"}
-            if resume_from > 0:
-                request_headers["Range"] = f"bytes={resume_from}-"
-
-            request = Request(self._url, headers=request_headers)
-            response = urlopen(request, timeout=120)
-            response_status = int(getattr(response, "status", 200) or 200)
-
-            # If the server ignores Range, restart from scratch to avoid corrupt output.
-            if resume_from > 0 and response_status != 206:
-                response.close()
-                temp_path.unlink(missing_ok=True)
-                resume_from = 0
-                request = Request(self._url, headers={"User-Agent": "VisVerity/0.1"})
-                response = urlopen(request, timeout=120)
-                response_status = int(getattr(response, "status", 200) or 200)
-
-            file_mode = "ab" if resume_from > 0 and response_status == 206 else "wb"
-
-            with response, temp_path.open(file_mode) as output:
-                content_length = response.headers.get("Content-Length", "0")
-                reported_length = int(content_length) if content_length.isdigit() else 0
-                total = (resume_from + reported_length) if reported_length > 0 else 0
-                downloaded = resume_from
-                if resume_from > 0:
-                    self.progress.emit(
-                        downloaded,
-                        total,
-                        _format_progress_message("Resuming"),
-                    )
-                else:
-                    self.progress.emit(0, total, _format_progress_message("Downloading"))
-
-                while True:
-                    self.check_interruption_points()
-
-                    chunk = response.read(1024 * 256)
-                    if not chunk:
-                        break
-
-                    output.write(chunk)
-                    downloaded += len(chunk)
-                    self.progress.emit(
-                        downloaded,
-                        total,
-                        _format_progress_message("Downloading"),
-                    )
-
-            temp_path.replace(self._target_path)
-            self.finished.emit({"path": str(self._target_path), "canceled": False})
-        except HTTPError as exc:
-            _logger.exception("Checkpoint download failed", extra={"fields": self.log_fields})
-            self.failed.emit(f"Failed to download checkpoint:\n{exc}")
-        except (InterruptedError, _CheckpointDownloadCanceled):
-            # Keep the partial file so a later attempt can resume.
-            self.finished.emit({"path": None, "canceled": True})
-        except Exception as exc:
-            _logger.exception("Checkpoint download failed", extra={"fields": self.log_fields})
-            self.failed.emit(f"Failed to download checkpoint:\n{exc}")
-
-
-class _SAMModelInitWorker(BaseWorker):
-    """Worker thread for initializing a SAM model controller."""
-
-    def __init__(self, controller: SamController) -> None:
-        super().__init__()
-        self._controller = controller
-
-    @Slot()
-    def run(self) -> None:
-        try:
-            self.check_interruption_points()
-            platform_name = platform.system().lower()
-            if platform_name == "linux":
-                _ensure_linux_sam_runtime_dependencies(
-                    progress_callback=lambda message: self.progress.emit(0, 0, message),
-                    should_cancel=lambda: bool(self._is_cancelled),
-                    output_callback=lambda stream, line: self.output.emit(str(stream), str(line)),
-                )
-            self.check_interruption_points()
-            self.progress.emit(0, 0, "Loading SAM model…")
-            self._controller.init_model()
-            self.check_interruption_points()
-            self.finished.emit({"canceled": False})
-        except (InterruptedError, _SAMModelInitCanceled):
-            self.finished.emit({"canceled": True})
-        except Exception as exc:
-            _logger.exception("SAM model initialization failed", extra={"fields": self.log_fields})
-            self.failed.emit(str(exc))
-
-
 class SAMManager(QObject):
-    """Manages SAM model lifecycle: selection, licensing, downloads, async initialization."""
+    """Manages SAM model selection, licensing, preparation, and inference lifecycle."""
 
-    model_ready = Signal(str)  # model_name
-    model_loading = Signal(str)  # model_name
+    model_ready = Signal(str, str)  # model_id, variant_id
+    model_loading = Signal(str, str)  # model_id, variant_id
     model_failed = Signal(str)  # error message
     model_canceled = Signal()
+    modelsChanged = Signal()
 
     def __init__(
         self,
         app_state: AppState,
         parent: QObject | None = None,
         *,
+        inference_service: InferenceService | None = None,
         set_runtime_sam_state: Callable[[QMainWindow, SamController | None, bool], None] | None = None,
         runtime_jobs: RuntimeJobsService | None = None,
     ) -> None:
@@ -373,53 +107,45 @@ class SAMManager(QObject):
         """
         super().__init__(parent)
         self._app_state = app_state
+        onnx_provider = create_onnx_backend()
+        self._backend_providers: dict[BackendId, SamBackendProvider] = {ONNX_BACKEND_ID: onnx_provider}
+        self._backend: BackendId = ONNX_BACKEND_ID
+        self._model_specs = tuple(MODEL_REGISTRY)
         self._current_controller: SamController | None = None
         self._loaded_model_id: str | None = None
+        self._loaded_variant_id: str | None = None
         self._is_loading = False
         self._load_job_id: str | None = None
         self._set_runtime_sam_state = set_runtime_sam_state
         self._runtime_jobs = runtime_jobs or RuntimeJobsService()
-        self._syncing_model_state = False
-        self._last_selected_model = str(self._app_state.sam.sam_model)
-        self._model_change_loading_enabled = True
+        self._shutting_down = False
+        self._loading_status: QWidget | None = None
+        self._loading_spinner: BusyIndicator | None = None
+        self._loading_label: QLabel | None = None
+        self.model_ready.connect(self._hide_loading_status)
+        self.model_failed.connect(self._hide_loading_status)
+        self.model_canceled.connect(self._hide_loading_status)
+        self._inference_service = inference_service if inference_service is not None else InferenceService(self)
+        self._owns_inference_service = inference_service is None
+        self._inference_client = self._inference_service.create_client()
+        self._process_loading: tuple[
+            QMainWindow, InferenceProcessSamController, ModelCatalogEntry, ModelVariantSpec
+        ] | None = None
+        self._process_epoch = 0
+        self._process_target_model_id: str | None = None
+        self._process_target_variant_id: str | None = None
+        self._process_request_id: int | None = None
+        self._inference_client.sessionReady.connect(self._on_process_model_ready)
+        self._inference_client.sessionFailed.connect(self._on_process_failed)
+        self._inference_client.sessionLost.connect(self._on_process_lost)
+        self._inference_client.resultReady.connect(self._on_process_result)
+        self._inference_client.requestFailed.connect(self._on_process_request_failed)
+        self._app_state.selection.selectedImagePathChanged.connect(self._invalidate_process_request)
         self._wire()
 
     def _wire(self) -> None:
         # Listen for SAM prompt changes
         self._app_state.sam.promptChanged.connect(self.on_prompt_changed)
-        # Listen for selected model changes from UI state.
-        self._app_state.sam.modelChanged.connect(self._on_selected_model_changed)
-
-    @Slot(str)
-    def _on_selected_model_changed(self, model_name: str) -> None:
-        if self._syncing_model_state:
-            return
-
-        if not self._model_change_loading_enabled:
-            self._last_selected_model = str(model_name)
-            return
-
-        window = self.parent()
-        if not isinstance(window, QMainWindow):
-            self._last_selected_model = str(model_name)
-            return
-
-        previous_model = self._last_selected_model
-        accepted = self.select_model(window, model_name)
-        if accepted:
-            self._last_selected_model = str(self._app_state.sam.sam_model)
-            return
-
-        if previous_model != model_name:
-            self._syncing_model_state = True
-            try:
-                self._app_state.sam.sam_model = previous_model
-            finally:
-                self._syncing_model_state = False
-
-    def set_model_change_loading_enabled(self, enabled: bool) -> None:
-        """Enable or disable auto-loading in response to modelChanged signals."""
-        self._model_change_loading_enabled = bool(enabled)
         
     def _set_runtime_state(
         self,
@@ -458,68 +184,139 @@ class SAMManager(QObject):
         """Check if a model is currently loading."""
         return self._is_loading
 
+    @property
+    def model_specs(self) -> tuple[ModelCatalogEntry, ...]:
+        return self._model_specs
+
+    def register_backend_provider(self, backend: BackendId, provider: SamBackendProvider) -> None:
+        if self._inference_client.owns_session or self._is_loading or self._current_controller is not None:
+            raise RuntimeError("Register backend providers before loading a model")
+        if backend not in SUPPORTED_BACKEND_IDS:
+            raise ValueError(f"Unsupported backend: {backend}")
+        self._backend_providers[backend] = provider
+        if backend == self._backend:
+            self._set_active_backend(backend)
+
+    def _set_active_backend(self, backend: BackendId) -> None:
+        provider = self._backend_providers[backend]
+        self._backend = backend
+        self._model_specs = provider.models
+        self.modelsChanged.emit()
+
+    @property
+    def model_options(self) -> tuple[tuple[str, str], ...]:
+        return (
+            (SAM_MODEL_NO_SELECTION, ""),
+            *((spec.model_id, variant.variant_id) for spec in self._model_specs for variant in spec.variants),
+        )
+
+    def set_backend(self, backend: BackendId, *, preserve_selection: bool = False) -> None:
+        if backend == self._backend:
+            return
+        if backend not in self._backend_providers:
+            if backend == TORCH_BACKEND_ID:
+                raise ValueError("The PyTorch backend is available only in VisVerity Pro")
+            raise ValueError(f"The {backend} backend is not available in this application")
+        if preserve_selection:
+            self._set_active_backend(backend)
+            return
+        self.reset_pending_preview()
+        self._select_no_model()
+        self._set_active_backend(backend)
+
+    def get_model_spec(self, model_id: str, variant_id: str | None = None) -> ModelCatalogEntry | None:
+        matches = [spec for spec in self._model_specs if spec.model_id == model_id]
+        if variant_id is None:
+            return matches[0] if len(matches) == 1 else None
+        return next((
+            spec for spec in matches
+            if any(variant.variant_id == variant_id for variant in spec.variants)
+        ), None)
+
+    def get_model_selection(
+        self, model_id: str, variant_id: str
+    ) -> tuple[ModelCatalogEntry, ModelVariantSpec] | None:
+        model_spec = self.get_model_spec(model_id, variant_id)
+        if model_spec is None:
+            return None
+        variant_spec = next(
+            variant for variant in model_spec.variants if variant.variant_id == variant_id
+        )
+        return model_spec, variant_spec
+
     def get_model(self) -> SamController | None:
         """Get the current SAM controller, or None if not ready."""
         return self._current_controller if self.is_model_ready() else None
 
-    def select_model(self, window: QMainWindow, model_name: str) -> bool:
+    def select_model(
+        self, window: QMainWindow, model_id: str, variant_id: str | None = None
+    ) -> bool:
         """Select and load a SAM model.
 
-        Handles license acceptance, ONNX file download, and async initialization.
+        Handles license acceptance and provider-owned asynchronous preparation.
 
         Args:
             window: Main window for dialogs.
-            model_name: Display name of model to load.
+            model_id: Stable family ID of the model to load in the active backend.
+                variant_id: Stable size/configuration ID within the family.
 
         Returns:
             True if model is now ready or will be ready asynchronously, False if error.
         """
-        if model_name == SAM_MODEL_NO_SELECTION:
+        if self._shutting_down:
+            return False
+        if model_id == SAM_MODEL_NO_SELECTION:
+            if self._is_loading:
+                QMessageBox.information(
+                    window,
+                    "SAM Model Busy",
+                    "Wait for the current model transition to finish before changing the selection.",
+                )
+                return False
+            if not self._confirm_process_model_change(window):
+                return False
             return self._select_no_model()
 
-        model_spec = SAM_MODELS_BY_DISPLAY_NAME.get(model_name)
-        if model_spec is None:
-            QMessageBox.warning(window, "SAM", f"Unknown SAM model selection: {model_name}")
+        selection = self.get_model_selection(model_id, variant_id or "")
+        if selection is None:
+            if isinstance(window, QMainWindow):
+                QMessageBox.warning(
+                    window, "SAM", f"Unknown SAM model selection: {model_id} / {variant_id or ''}"
+                )
+            return False
+        model_spec, variant_spec = selection
+
+        selection_ids = (model_spec.model_id, variant_spec.variant_id)
+        if self._is_loading and selection_ids == (
+            self._process_target_model_id, self._process_target_variant_id
+        ):
+            return True
+
+        if self._is_loading:
+            QMessageBox.information(
+                window,
+                "SAM Model Busy",
+                "Wait for the current model transition to finish before selecting another model.",
+            )
+            return False
+
+        if self._is_model_already_loaded(model_spec, variant_spec):
+            return True
+
+        if not self._confirm_process_model_change(window):
             return False
 
         if not self._ensure_license_accepted(window, model_spec):
             return False
 
-        if self._is_model_already_loaded(model_spec):
-            return True
-
-        artifact_paths = self._ensure_model_artifacts_available(window, model_spec)
-        if artifact_paths is None:
-            return False
-
-        controller = self._build_controller(model_spec, artifact_paths)
-        if controller is None:
-            QMessageBox.warning(
-                window,
-                "SAM",
-                f"Model family '{model_spec.family}' is not wired to a runtime controller yet.",
-            )
-            return False
-
-        previous_controller = self._current_controller
-        self._teardown_controller(previous_controller, reason="select_model_switch")
-        self._current_controller = None
-        self._loaded_model_id = None
-        self._is_loading = True
-        self._syncing_model_state = True
-        try:
-            self._app_state.sam.sam_model = model_name
-        finally:
-            self._syncing_model_state = False
-        self._last_selected_model = str(model_name)
-        self.model_loading.emit(model_name)
-        self._start_init_async(window, controller, model_spec)
-        return True
+        return self._prepare_model(window, model_spec, variant_spec)
 
     def ensure_selected_model_ready(self, window: QMainWindow) -> bool:
         """Ensure the selected SAM model is ready before prompt/inference actions."""
-        model_name = (self._app_state.sam.sam_model or "").strip()
-        if model_name == SAM_MODEL_NO_SELECTION:
+        model_id = self._app_state.sam.sam_model_id
+        variant_id = self._app_state.sam.sam_variant_id
+        selection = self.get_model_selection(model_id, variant_id)
+        if model_id == SAM_MODEL_NO_SELECTION or selection is None:
             QMessageBox.information(window, "SAM", "Select a SAM model before using the SAM tool.")
             return False
 
@@ -527,10 +324,12 @@ class SAMManager(QObject):
             window.statusBar().showMessage("SAM model is still loading, please wait...", 3000)
             return False
 
-        if self.is_model_ready():
+        if self.is_model_ready() and (
+            self._loaded_model_id, self._loaded_variant_id
+        ) == (model_id, variant_id):
             return True
 
-        return self.select_model(window, model_name)
+        return self.select_model(window, model_id, variant_id)
 
     def reset_pending_preview(self) -> bool:
         """Clear pending SAM preview mask/prompts and controller prompts.
@@ -564,19 +363,41 @@ class SAMManager(QObject):
         load_job_id = self._load_job_id
         if load_job_id is not None:
             self._runtime_jobs.cancel_job(load_job_id)
+        if self._is_loading:
+            self._process_epoch += 1
+            self._process_loading = None
+            self._process_target_model_id = None
+            self._process_target_variant_id = None
+            self._inference_client.release()
+            self._is_loading = False
+            self.model_canceled.emit()
 
-    @Slot()
-    def shutdown(self) -> None:
-        """Stop background SAM loading work before application teardown."""
+    def begin_shutdown(self) -> None:
+        if self._shutting_down:
+            return
+        self._shutting_down = True
+        self._process_epoch += 1
+        self._hide_loading_status()
         self.cancel_loading()
-
+        self._inference_client.close()
         self._teardown_controller(self._current_controller, reason="shutdown")
         self._current_controller = None
         self._loaded_model_id = None
+        self._process_loading = None
+        self._process_request_id = None
+        self._is_loading = False
+
+    @Slot()
+    def shutdown(self) -> None:
+        """Tear down SAM and finish worker shutdown for standalone instances."""
+        self.begin_shutdown()
+        if self._owns_inference_service:
+            self._inference_service.shutdown()
         self._load_job_id = None
 
     def clear_prompts(self) -> None:
         """Clear SAM prompts from the current model."""
+        self._invalidate_process_request()
         if self._current_controller is not None:
             self._current_controller.clear_prompts()
 
@@ -673,6 +494,12 @@ class SAMManager(QObject):
         try:
             controller.set_text_prompt(self._app_state.sam.sam_prompt)
             controller.set_current_image(str(selected_image_path))
+            if isinstance(controller, InferenceProcessSamController):
+                self._process_request_id = self._inference_client.infer(
+                    FileInput.from_path(selected_image_path),
+                    controller.prompt_snapshot(),
+                )
+                return
             prediction = controller.perform_inference()
         except Exception as e:
             _logger.exception("SAM inference failed", extra={"fields": {"operation": error_context}})
@@ -769,54 +596,92 @@ class SAMManager(QObject):
         _logger.debug(_describe_debug_value("masks_result", masks_result))
         return (masks_result, score_array)
 
-    def _select_no_model(self) -> bool:
+    def _select_no_model(self, *, stop_process: bool = True) -> bool:
         """Deselect the current model."""
+        self._hide_loading_status()
+        self._process_epoch += 1
+        self._process_loading = None
+        self._process_target_model_id = None
+        self._invalidate_process_request()
+        if stop_process:
+            self._inference_client.release()
+        if self._load_job_id is not None:
+            self._runtime_jobs.cancel_job(self._load_job_id)
         self._teardown_controller(self._current_controller, reason="select_no_model")
         self._current_controller = None
         self._loaded_model_id = None
+        self._loaded_variant_id = None
         self._is_loading = False
-        self._syncing_model_state = True
-        try:
-            self._app_state.sam.sam_model = SAM_MODEL_NO_SELECTION
-        finally:
-            self._syncing_model_state = False
-        self._last_selected_model = SAM_MODEL_NO_SELECTION
+        self._app_state.sam.sam_model_id = SAM_MODEL_NO_SELECTION
+        self._app_state.sam.sam_variant_id = ""
+        self._process_target_variant_id = None
         return True
 
-    def _is_model_already_loaded(self, model_spec: ModelSpec) -> bool:
+    def _is_model_already_loaded(
+        self, model_spec: ModelCatalogEntry, variant_spec: ModelVariantSpec
+    ) -> bool:
         """Check if the requested model is already loaded and ready."""
         if self._current_controller is None or self._current_controller.model is None:
             return False
 
-        return self._loaded_model_id == model_spec.model_id
+        return (
+            self._loaded_model_id == model_spec.model_id
+            and self._loaded_variant_id == variant_spec.variant_id
+            and variant_spec.backend_id == self._backend
+        )
 
-    def _ensure_license_accepted(self, window: QMainWindow, model_spec: ModelSpec) -> bool:
+    def _confirm_process_model_change(self, window: QMainWindow) -> bool:
+        if not self._inference_client.can_select_model():
+            QMessageBox.information(
+                window,
+                "SAM Model Busy",
+                "Wait for the current model transition to finish before changing the selection.",
+            )
+            return False
+        if not self._inference_client.has_inference_work:
+            return True
+        answer = QMessageBox.question(
+            window,
+            "Change SAM Model",
+            "Inference is still running. Switch models and discard its result? "
+            "The worker will be given time to finish and may be restarted if it times out.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        return answer == QMessageBox.StandardButton.Yes
+
+    def _ensure_license_accepted(self, window: QMainWindow, model_spec: ModelCatalogEntry) -> bool:
         """Ensure required SAM model license has been accepted by user."""
         from PySide6.QtCore import QSettings
+        license_id = model_spec.license_info.license_id if model_spec.license_info else None
+        policy = SAM_LICENSE_POLICIES.get(license_id or "")
+        if policy is None:
+            return True
         settings = QSettings()
-        if settings.value(model_spec.license.settings_key, defaults.LICENSE_ACCEPTED, type=bool):
+        if settings.value(policy.settings_key, defaults.LICENSE_ACCEPTED, type=bool):
             return True
 
-        self._show_license_intro_dialog(window, model_spec)
+        display_name = model_spec.display_name
+        self._show_license_intro_dialog(window, display_name)
 
         accepted = self._show_license_agreement_dialog(
             window,
-            f"{model_spec.display_name} License Agreement",
-            model_spec.license.license_path,
+            f"{display_name} License Agreement",
+            policy.license_path,
         )
         if accepted:
-            settings.setValue(model_spec.license.settings_key, True)
+            settings.setValue(policy.settings_key, True)
 
         return accepted
 
     @staticmethod
-    def _show_license_intro_dialog(window: QMainWindow, model_spec: ModelSpec) -> None:
+    def _show_license_intro_dialog(window: QMainWindow, display_name: str) -> None:
         """Show introductory license dialog."""
         dialog = QMessageBox(window)
-        dialog.setWindowTitle(f"{model_spec.display_name} License")
+        dialog.setWindowTitle(f"{display_name} License")
         dialog.setIcon(QMessageBox.Icon.Information)
         dialog.setText(
-            f"To use {model_spec.display_name} you must first agree to its license."
+            f"To use {display_name} you must first agree to its license."
         )
         dialog.setStandardButtons(QMessageBox.StandardButton.NoButton)
         continue_button = dialog.addButton("Continue", QMessageBox.ButtonRole.AcceptRole)
@@ -837,167 +702,233 @@ class SAMManager(QObject):
         dialog = LicenseAgreementDialog(title, license_text, parent=window)
         return dialog.exec() == dialog.DialogCode.Accepted
 
-    def _ensure_model_artifacts_available(
-        self, window: QMainWindow, model_spec: ModelSpec
-    ) -> dict[str, Path] | None:
-        """Ensure all model artifacts are available locally."""
-        artifact_paths: dict[str, Path] = {}
-        for artifact in model_spec.artifacts:
-            artifact_path = self._ensure_artifact_available(window, model_spec, artifact)
-            if artifact_path is None:
-                return None
-            artifact_paths[artifact.artifact_id] = artifact_path
-        return artifact_paths
+    def _show_loading_status(self, window: QMainWindow, model_name: str) -> None:
+        if not isinstance(window, QMainWindow):
+            return
+        if self._loading_status is None:
+            self._loading_status = QWidget(window.statusBar())
+            self._loading_status.setObjectName("samModelLoadingStatus")
+            layout = QHBoxLayout(self._loading_status)
+            layout.setContentsMargins(2, 0, 2, 0)
+            layout.setSpacing(6)
+            self._loading_spinner = BusyIndicator(self._loading_status)
+            self._loading_spinner.setAccessibleName("Loading SAM model")
+            self._loading_label = QLabel(self._loading_status)
+            self._loading_label.setMinimumWidth(0)
+            self._loading_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+            layout.addWidget(self._loading_spinner)
+            layout.addWidget(self._loading_label, 1)
+            window.statusBar().insertPermanentWidget(0, self._loading_status, 1)
+        if self._loading_label is not None:
+            self._loading_label.setText(f"Loading SAM model: {model_name}")
+            self._loading_label.setToolTip(self._loading_label.text())
+        self._loading_status.show()
+        if self._loading_spinner is not None:
+            self._loading_spinner.set_busy(True)
 
-    def _ensure_artifact_available(
+    def _prepare_model(
         self,
         window: QMainWindow,
-        model_spec: ModelSpec,
-        artifact: ArtifactSpec,
-    ) -> Path | None:
-        """Ensure a single model artifact is available, downloading if necessary."""
-        artifact_path = _artifact_path(model_spec, artifact)
-        if artifact_path.exists():
-            return artifact_path
+        model_spec: ModelCatalogEntry,
+        variant_spec: ModelVariantSpec,
+    ) -> bool:
+        provider = self._backend_providers[self._backend]
+        self._select_no_model(stop_process=False)
+        self._process_epoch += 1
+        epoch = self._process_epoch
+        self._process_target_model_id = model_spec.model_id
+        self._process_target_variant_id = variant_spec.variant_id
+        self._is_loading = True
+        self._app_state.sam.sam_model_id = model_spec.model_id
+        self._app_state.sam.sam_variant_id = variant_spec.variant_id
+        display_name = variant_spec.display_name or model_spec.display_name
+        self._show_loading_status(window, _model_loading_label(model_spec, variant_spec))
+        self.model_loading.emit(model_spec.model_id, variant_spec.variant_id)
 
-        artifact_url = _artifact_url(artifact)
-        if not artifact_url:
-            QMessageBox.critical(
-                window,
-                "SAM",
-                f"Model artifact URL is missing: {model_spec.display_name} / {artifact.artifact_id}",
-            )
-            return None
-
-        display_label = f"{model_spec.display_name} {artifact.artifact_id}"
-
-        loop = QEventLoop(window)
-        result: dict[str, Any] = {"path": None, "error": None, "canceled": False}
-
-        worker = _CheckpointDownloadWorker(artifact_url, artifact_path, _artifact_download_label(model_spec, artifact))
-
-        def _on_finished(payload: dict[str, Any]) -> None:
-            result["path"] = payload.get("path")
-            result["canceled"] = bool(payload.get("canceled", False))
-            loop.quit()
-
-        def _on_failed(message: str) -> None:
-            result["error"] = message
-            loop.quit()
-
-        self._runtime_jobs.submit_worker_with_progress(
-            window=window,
-            worker=worker,
-            category="sam_download",
-            on_finished=_on_finished,
-            on_failed=_on_failed,
-            title="SAM Model Download",
-            preparing_message=f"Preparing {display_label} download...",
-            canceling_message=f"Canceling {display_label} download...",
-        )
-        loop.exec()
-
-        if result["error"] is not None:
-            QMessageBox.critical(window, "SAM", str(result["error"]))
-            return None
-
-        if result["canceled"]:
-            return None
-
-        downloaded = result["path"]
-        return Path(downloaded) if isinstance(downloaded, str) and downloaded else None
-
-    def _build_controller(
-        self,
-        model_spec: ModelSpec,
-        artifact_paths: dict[str, Path],
-    ) -> SamController | None:
-        """Create a runtime controller for a model spec when supported."""
-        if model_spec.family == "sam2":
-            encoder_path = artifact_paths.get("encoder")
-            decoder_path = artifact_paths.get("decoder")
-            if encoder_path is None or decoder_path is None:
-                return None
-
-            return SAM2Controller(
-                config=model_spec.model_id,
-                encoder_checkpoint_path=encoder_path,
-                decoder_checkpoint_path=decoder_path,
-            )
-
-        if model_spec.family == "sam3":
-            image_encoder_path = artifact_paths.get("image_encoder")
-            image_encoder_data_path = artifact_paths.get("image_encoder_data")
-            text_encoder_path = artifact_paths.get("text_encoder") or artifact_paths.get("language_encoder")
-            text_encoder_data_path = artifact_paths.get("text_encoder_data") or artifact_paths.get("language_encoder_data")
-            decoder_path = artifact_paths.get("decoder")
-            decoder_data_path = artifact_paths.get("decoder_data")
-
-            if (
-                image_encoder_path is None
-                or text_encoder_path is None
-                or decoder_path is None
-            ):
-                return None
-
-            return SAM3Controller(
-                image_encoder_checkpoint_path=image_encoder_path,
-                image_encoder_data_path=image_encoder_data_path,
-                language_encoder_checkpoint_path=text_encoder_path,
-                language_encoder_data_path=text_encoder_data_path,
-                decoder_checkpoint_path=decoder_path,
-                decoder_data_path=decoder_data_path,
-            )
-
-        return None
-
-    def _start_init_async(
-        self, window: QMainWindow, controller: SamController, model_spec: ModelSpec
-    ) -> None:
-        """Start async model initialization in background thread."""
-        model_name = _model_loading_label(model_spec)
-        worker = _SAMModelInitWorker(controller)
-
-        def _on_finished(payload: dict[str, Any]) -> None:
+        def finished(payload: dict[str, Any]) -> None:
+            if self._shutting_down or epoch != self._process_epoch:
+                return
             self._load_job_id = None
-            if bool(payload.get("canceled", False)):
-                self._teardown_controller(controller, reason="init_canceled")
-                self._current_controller = None
-                self._loaded_model_id = None
+            if payload.get("canceled"):
                 self._is_loading = False
+                self._process_target_model_id = None
+                self._process_target_variant_id = None
+                self._inference_client.release()
                 self._set_runtime_state(window, None, False)
-                window.statusBar().showMessage("SAM model loading canceled.", 4000)
                 self.model_canceled.emit()
                 return
+            try:
+                resolved_artifacts = payload.get("resolved_artifacts")
+                runtime_spec = payload.get("runtime_spec")
+                if not isinstance(resolved_artifacts, ResolvedArtifactBundle):
+                    raise TypeError("Preparation worker returned invalid resolved artifacts")
+                if not isinstance(runtime_spec, WorkerRuntimeSpec):
+                    raise TypeError("Preparation worker returned an invalid runtime spec")
+                controller = InferenceProcessSamController(model_spec.architecture_id)
+                self._process_loading = (window, controller, model_spec, variant_spec)
+                resolved_model = ResolvedModelSpec(
+                    model_id=model_spec.model_id,
+                    variant_id=variant_spec.variant_id,
+                    adapter_id=variant_spec.adapter_id,
+                    architecture_id=model_spec.architecture_id,
+                    resolved_artifacts=resolved_artifacts,
+                    runtime=runtime_spec,
+                )
+                self._set_runtime_state(window, None, True)
+                selection = self._inference_client.select_model(resolved_model, display_name=display_name)
+                if selection.status == "owned":
+                    answer = QMessageBox.question(
+                        window, "Change Inference Model",
+                        f"Take over the inference worker from {selection.model_name or 'the current model'}?",
+                        QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                        QMessageBox.StandardButton.No,
+                    )
+                    if self._shutting_down or epoch != self._process_epoch:
+                        return
+                    if answer == QMessageBox.StandardButton.Yes:
+                        selection = self._inference_client.select_model(
+                            resolved_model, display_name=display_name, takeover=True,
+                        )
+                if selection.status not in ("ready", "loading"):
+                    if selection.status != "owned":
+                        message = (
+                            f"Inference is running with {selection.model_name or 'the current model'}."
+                            if selection.status == "busy"
+                            else "Wait for the current model transition to finish."
+                        )
+                        QMessageBox.information(window, "Inference Worker Busy", message)
+                    if not self._shutting_down and epoch == self._process_epoch:
+                        self._select_no_model(stop_process=False)
+                        self._set_runtime_state(window, None, False)
+                        self.model_canceled.emit()
+            except Exception as exc:
+                failed(str(exc))
 
-            self._current_controller = controller
-            self._loaded_model_id = model_spec.model_id
-            self._is_loading = False
-            self._set_runtime_state(window, controller, False)
-            window.statusBar().showMessage(f"SAM model ready: {model_name}", 5000)
-            self.model_ready.emit(model_name)
-
-        def _on_failed(error_msg: str) -> None:
+        def failed(message: str) -> None:
+            if self._shutting_down or epoch != self._process_epoch:
+                return
             self._load_job_id = None
-            _logger.debug("SAM model initialization failure delivered to UI")
-            self._teardown_controller(controller, reason="init_failed")
-            self._current_controller = None
-            self._loaded_model_id = None
             self._is_loading = False
+            self._process_loading = None
+            self._process_target_model_id = None
+            self._process_target_variant_id = None
+            self._hide_loading_status()
+            self._inference_client.release()
             self._set_runtime_state(window, None, False)
-            window.statusBar().showMessage("SAM model loading failed.", 4000)
-            QMessageBox.critical(window, "SAM Model Load Error", error_msg)
-            self.model_failed.emit(error_msg)
+            self.model_failed.emit(message)
+            QMessageBox.critical(window, "SAM Model Preparation Failed", message)
 
         self._load_job_id = self._runtime_jobs.submit_worker_with_progress(
             window=window,
-            worker=worker,
+            worker=provider.prepare_worker(model_spec, variant_spec),
             category="sam_init",
-            on_finished=_on_finished,
-            on_failed=_on_failed,
-            title="Loading SAM Model",
-            preparing_message=f"Loading SAM model: {model_name}…",
-            canceling_message="Canceling SAM model load…",
-            show_output_panel=True,
-
+            on_finished=finished,
+            on_failed=failed,
+            title="Preparing SAM Model",
+            preparing_message=f"Preparing {display_name}",
+            canceling_message="Canceling model preparation...", show_output_panel=True,
         )
+        return True
+
+    def _hide_loading_status(self, *_args: Any) -> None:
+        if self._loading_spinner is not None:
+            self._loading_spinner.set_busy(False)
+        if self._loading_status is not None:
+            self._loading_status.hide()
+
+    def _invalidate_process_request(self, *_args: Any) -> None:
+        request_id, self._process_request_id = self._process_request_id, None
+        if request_id is not None:
+            self._inference_client.cancel(request_id)
+
+    def _on_process_model_ready(self, model_id: str, variant_id: str) -> None:
+        if self._shutting_down:
+            return
+        loading = self._process_loading
+        if loading is None or (loading[2].model_id, loading[3].variant_id) != (
+            model_id, variant_id
+        ):
+            return
+        window, controller, model_spec, variant_spec = loading
+        self._process_loading = None
+        controller.model = True
+        self._current_controller = controller
+        self._loaded_model_id = model_spec.model_id
+        self._loaded_variant_id = variant_spec.variant_id
+        self._is_loading = False
+        self._set_runtime_state(window, controller, False)
+        display_name = variant_spec.display_name or model_spec.display_name
+        window.statusBar().showMessage(f"SAM ready in inference process: {display_name}", 5000)
+        self._process_target_model_id = None
+        self._process_target_variant_id = None
+        self.model_ready.emit(model_spec.model_id, variant_spec.variant_id)
+
+    def _on_process_failed(self, message: str) -> None:
+        if self._shutting_down:
+            return
+        if self._process_loading is None and self._current_controller is None:
+            return
+        self._process_loading = None
+        self._process_target_model_id = None
+        self._process_target_variant_id = None
+        self._process_request_id = None
+        self._teardown_controller(self._current_controller, reason="process_failed")
+        self._current_controller = None
+        self._loaded_model_id = None
+        self._loaded_variant_id = None
+        self._is_loading = False
+        self._hide_loading_status()
+        window = self.parent()
+        if isinstance(window, QMainWindow):
+            self._set_runtime_state(window, None, False)
+            QMessageBox.critical(
+                window, "SAM Inference Process Error",
+                f"{message}\n\nUse the SAM tool to reload the selected model, or select another model. "
+                "Pending inference will not be replayed.",
+            )
+        self.model_failed.emit(message)
+
+    def _on_process_request_failed(self, request_id: int, message: str) -> None:
+        if request_id != self._process_request_id:
+            return
+        self._process_request_id = None
+        _logger.warning("SAM process inference failed: %s", message)
+        window = self.parent()
+        if isinstance(window, QMainWindow):
+            window.statusBar().showMessage(f"SAM inference: {message}", 5000)
+
+    def _on_process_lost(self) -> None:
+        if self._shutting_down:
+            return
+        window = self._process_loading[0] if self._process_loading else self.parent()
+        self._select_no_model(stop_process=False)
+        sam = self._app_state.sam
+        sam.sam_current_masks = None
+        sam.sam_current_scores = []
+        sam.sam_review_selection = []
+        sam.sam_review_active_mask_index = None
+        sam.sam_point_prompts = []
+        sam.sam_box_prompt = None
+        if isinstance(window, QMainWindow):
+            self._set_runtime_state(window, None, False)
+        self.model_canceled.emit()
+
+    def _on_process_result(self, request_id: int, result: dict[str, Any]) -> None:
+        if request_id != self._process_request_id:
+            return
+        self._process_request_id = None
+        masks = result.get("masks")
+        if not isinstance(masks, np.ndarray) or masks.ndim != 3:
+            _logger.warning("SAM inference returned invalid masks")
+            return
+        raw_scores = result.get("scores")
+        scores = []
+        if isinstance(raw_scores, np.ndarray) and raw_scores.size == len(masks):
+            scores = [
+                coerced for score in raw_scores.reshape(-1).tolist()
+                if (coerced := self._coerce_sam_score(score)) is not None
+            ]
+        self._app_state.sam.sam_review_selection = []
+        self._app_state.sam.sam_review_active_mask_index = None
+        self._app_state.sam.sam_current_masks = masks if len(masks) else None
+        self._app_state.sam.sam_current_scores = scores if len(scores) == len(masks) else []

@@ -1,21 +1,25 @@
 from __future__ import annotations
 
 from pathlib import Path
+from dataclasses import replace
 from types import SimpleNamespace
+from typing import Any, cast
+from unittest.mock import Mock
 
 import numpy as np
 import pytest
 
 from visverity.sam import sam_manager as sam_manager_module
+from visverity.sam import onnx_backend as onnx_backend_module
+from visverity.inference.protocol import WorkerRuntimeSpec
+from visverity.inference.inference_service import InferenceClient, ModelSelection
+from visverity.inference.inference_model_spec import ResolvedArtifact, ResolvedArtifactBundle
+from visverity.sam.inference_process_sam_controller import InferenceProcessSamController
 from visverity.sam.model_registry import MODEL_REGISTRY
-from visverity.sam.sam_manager import (
-    SAM_MODELS_BY_DISPLAY_NAME,
-    SAMManager,
-    SAM_MODEL_NO_SELECTION,
-    _sam2_model_url,
-    _sam2_onnx_path,
-)
-from visverity.state.app_state import app_state
+from visverity.sam.backend_provider import SamBackendProvider
+from visverity.sam.sam_manager import SAM_MODELS_BY_SELECTION, SAMManager, SAM_MODEL_NO_SELECTION
+from visverity.inference.inference_model_spec import ModelVariantSpec
+from visverity.state.app_state import AppState, app_state
 
 class _PromptAwareController:
     def __init__(self) -> None:
@@ -53,19 +57,252 @@ class _BoxAwareController(_PromptAwareController):
         self.calls.append(("add_box_prompt", (box, label)))
 
 
-def test_sam2_model_url_supports_decoder_fallback() -> None:
-    model_config = {"onnx_url": "https://example.com/decoder.onnx"}
-    assert _sam2_model_url(model_config, "onnx_decoder_url") == "https://example.com/decoder.onnx"
+def _selection(model_id: str = "sam2.1", variant_id: str = "tiny", models=MODEL_REGISTRY):
+    model = next(spec for spec in models if spec.model_id == model_id)
+    variant = next(item for item in model.variants if item.variant_id == variant_id)
+    return model, variant
 
 
-def test_sam2_onnx_path_rejects_missing_filename() -> None:
-    model_config = {"onnx_encoder_url": "https://example.com"}
-    try:
-        _sam2_onnx_path(model_config, "onnx_encoder_url")
-    except ValueError as exc:
-        assert "Unable to determine ONNX file name" in str(exc)
+def _prepared_payload(
+    variant: ModelVariantSpec,
+    artifact_paths: dict[str, str],
+    *,
+    runtime_path: str | None = None,
+    device: str | None = None,
+) -> dict[str, Any]:
+    bundle = variant.artifact_bundle
+    resolved_artifacts = ResolvedArtifactBundle(
+        bundle.bundle_id,
+        tuple(
+            ResolvedArtifact(artifact.artifact_id, artifact.role, artifact_paths[artifact.artifact_id])
+            for artifact in bundle.files if artifact.artifact_id in artifact_paths
+        ),
+    )
+    return {
+        "resolved_artifacts": resolved_artifacts,
+        "runtime_spec": WorkerRuntimeSpec(
+            backend=cast(Any, variant.backend_id),
+            runtime_path=runtime_path,
+            device=cast(Any, device),
+        ),
+        "canceled": False,
+    }
+
+
+def _register_test_provider(manager: SAMManager) -> None:
+    def prepare_worker(spec, variant):
+        return Mock()
+
+    manager.register_backend_provider("onnx", SamBackendProvider(
+        models=tuple(MODEL_REGISTRY),
+        prepare_worker=prepare_worker,
+    ))
+
+
+def _capture_runtime_jobs(manager: SAMManager) -> dict[str, Any]:
+    callbacks: dict[str, Any] = {}
+
+    def submit(**kwargs):
+        callbacks.update(kwargs)
+        return "test-load"
+
+    manager._runtime_jobs = cast(Any, SimpleNamespace(submit_worker_with_progress=submit, cancel_job=Mock()))
+    return callbacks
+
+
+@pytest.mark.parametrize("obsolete_flag", [None, "0", "1"])
+def test_process_inference_is_default_regardless_of_obsolete_flag(monkeypatch, obsolete_flag) -> None:
+
+    if obsolete_flag is None:
+        monkeypatch.delenv("VISVERITY_INFERENCE_PROCESS", raising=False)
     else:
-        raise AssertionError("Expected ValueError for URL without file name")
+        monkeypatch.setenv("VISVERITY_INFERENCE_PROCESS", obsolete_flag)
+    manager = SAMManager(app_state)
+    try:
+        assert isinstance(manager._inference_client, InferenceClient)
+        assert not manager._inference_service.shutdown_pending
+    finally:
+        manager.shutdown()
+
+
+def test_sam_uses_a_client_from_the_injected_service() -> None:
+    from visverity.inference.inference_service import InferenceService
+
+    service = InferenceService()
+    manager = SAMManager(AppState(), inference_service=service)
+    try:
+        assert manager._inference_client.parent() is service
+        assert service.process_manager.parent() is service
+    finally:
+        manager.shutdown()
+
+
+def test_builtin_onnx_specs_retain_backend_and_size_labels() -> None:
+    assert all(
+        variant.backend_id == "onnx"
+        for model in MODEL_REGISTRY for variant in model.variants
+    )
+    assert all(
+        "MB" in (variant.display_name or "") or "GB" in (variant.display_name or "")
+        for model in MODEL_REGISTRY for variant in model.variants
+    )
+
+
+def test_builtin_catalog_uses_family_and_variant_identity() -> None:
+    sam2_spec = next(spec for spec in MODEL_REGISTRY if spec.architecture_id == "sam2")
+    assert sam2_spec.model_id == "sam2.1"
+    assert {variant.variant_id for variant in sam2_spec.variants} == {
+        "tiny", "small", "base-plus", "large"
+    }
+    assert len({
+        (spec.model_id, variant.variant_id, variant.backend_id)
+        for spec in MODEL_REGISTRY for variant in spec.variants
+    }) == sum(len(spec.variants) for spec in MODEL_REGISTRY)
+
+
+def test_onnx_provider_reuses_cached_artifacts_and_builds_session(monkeypatch, tmp_path) -> None:
+    provider = onnx_backend_module.create_onnx_backend()
+    model_spec, variant_spec = _selection()
+    artifact_bundle = variant_spec.artifact_bundle
+    checkpoint_dir = tmp_path / "checkpoints"
+    checkpoint_dir.mkdir()
+    for artifact in artifact_bundle.files:
+        filename = artifact.filename
+        (checkpoint_dir / filename).write_bytes(b"cached")
+
+    runtime_path = tmp_path / "runtime"
+    runtime_path.mkdir()
+    monkeypatch.setattr(onnx_backend_module.paths, "model_checkpoints_dir", lambda _family: checkpoint_dir)
+    monkeypatch.setattr(onnx_backend_module, "prepare_onnx_runtime", lambda **_kwargs: runtime_path)
+
+    worker = provider.prepare_worker(model_spec, variant_spec)
+    results = []
+    worker.finished.connect(results.append)
+    worker.run()
+
+    assert len(results) == 1
+    payload = results[0]
+    resolved_artifacts = payload["resolved_artifacts"]
+    runtime_spec = payload["runtime_spec"]
+    assert all(Path(artifact.local_path).is_file() for artifact in resolved_artifacts.artifacts)
+    assert runtime_spec.backend == "onnx"
+    assert runtime_spec.runtime_path == str(runtime_path)
+    encoder_file = next(artifact for artifact in artifact_bundle.files if artifact.artifact_id == "encoder")
+    assert next(
+        artifact.local_path for artifact in resolved_artifacts.artifacts
+        if artifact.artifact_id == "encoder"
+    ) == str((checkpoint_dir / encoder_file.filename).resolve())
+
+
+def test_model_lookup_uses_id_even_when_display_label_changes() -> None:
+    manager = SAMManager(AppState())
+    original = MODEL_REGISTRY[0]
+    original_variant = original.variants[0]
+    renamed = replace(original, display_name="A new model label")
+    try:
+        manager._model_specs = (renamed,)
+        assert manager.get_model_spec(original.model_id, original_variant.variant_id) is renamed
+        assert manager.get_model_spec(original.display_name) is None
+        assert manager.get_model_spec(renamed.display_name) is None
+        assert manager.model_options == (
+            (SAM_MODEL_NO_SELECTION, ""),
+            *((original.model_id, variant.variant_id) for variant in renamed.variants),
+        )
+    finally:
+        manager.shutdown()
+
+
+def test_restoring_model_state_does_not_load_model(qapp, monkeypatch) -> None:
+    from PySide6.QtWidgets import QMainWindow
+
+    state = AppState()
+    window = QMainWindow()
+    manager = SAMManager(state, window)
+    monkeypatch.setattr(manager, "select_model", lambda *args: pytest.fail("State restoration must not load a model"))
+    try:
+        model, variant = _selection()
+        state.sam.sam_model_id = model.model_id
+        state.sam.sam_variant_id = variant.variant_id
+        assert not manager.is_loading()
+        assert not manager._inference_service.shutdown_pending
+    finally:
+        manager.shutdown()
+        window.deleteLater()
+
+
+def test_first_use_loads_selected_id_instead_of_reusing_a_different_model(monkeypatch) -> None:
+    state = AppState()
+    manager = SAMManager(state)
+    model, variant = next(
+        (spec, item) for spec in MODEL_REGISTRY for item in spec.variants
+        if spec.architecture_id == "sam3"
+    )
+    previous_model, previous_variant = _selection()
+    state.sam.sam_model_id = model.model_id
+    state.sam.sam_variant_id = variant.variant_id
+    manager._current_controller = SimpleNamespace(model=object(), teardown=Mock())
+    manager._loaded_model_id = previous_model.model_id
+    manager._loaded_variant_id = previous_variant.variant_id
+    selected = []
+    monkeypatch.setattr(
+        manager, "select_model",
+        lambda window, model_id, variant_id: selected.append((model_id, variant_id)) or True,
+    )
+    try:
+        assert manager.ensure_selected_model_ready(object())
+        assert selected == [(model.model_id, variant.variant_id)]
+    finally:
+        manager.shutdown()
+
+
+def test_provider_registration_keeps_restored_selection() -> None:
+    state = AppState()
+    model, variant = _selection()
+    torch_model = replace(model, variants=(replace(variant, backend_id="torch"),))
+    state.sam.sam_model_id = torch_model.model_id
+    state.sam.sam_variant_id = variant.variant_id
+    manager = SAMManager(state)
+    try:
+        manager.register_backend_provider("torch", SamBackendProvider(
+            models=(torch_model,), prepare_worker=Mock(),
+        ))
+        manager.set_backend("torch", preserve_selection=True)
+        assert state.sam.sam_model_id == torch_model.model_id
+        assert manager.get_model_spec(torch_model.model_id, variant.variant_id) is torch_model
+        assert not manager.is_loading()
+        assert not manager._inference_service.shutdown_pending
+    finally:
+        manager.shutdown()
+
+
+def test_backend_switch_drops_loaded_controller_with_same_model_id() -> None:
+    state = AppState()
+    onnx_spec, onnx_variant = _selection()
+    torch_spec = replace(
+        onnx_spec,
+        variants=(replace(onnx_variant, backend_id="torch"),),
+    )
+    manager = SAMManager(state)
+    controller = SimpleNamespace(model=object(), teardown=Mock())
+    try:
+        manager.register_backend_provider("torch", SamBackendProvider(
+            models=(torch_spec,), prepare_worker=Mock(),
+        ))
+        state.sam.sam_model_id = onnx_spec.model_id
+        state.sam.sam_variant_id = onnx_variant.variant_id
+        manager._current_controller = controller
+        manager._loaded_model_id = onnx_spec.model_id
+        manager._loaded_variant_id = onnx_variant.variant_id
+        manager.set_backend("torch")
+        assert manager.get_model_spec(onnx_spec.model_id, onnx_variant.variant_id) is torch_spec
+        assert state.sam.sam_model_id == SAM_MODEL_NO_SELECTION
+        assert manager._current_controller is None
+        assert manager._loaded_model_id is None
+        assert not manager._is_model_already_loaded(torch_spec, torch_spec.variants[0])
+        controller.teardown.assert_called_once()
+        assert not manager._inference_service.shutdown_pending
+    finally:
+        manager.shutdown()
 
 
 def test_coerce_sam_score_filters_invalid_values() -> None:
@@ -76,7 +313,9 @@ def test_coerce_sam_score_filters_invalid_values() -> None:
 
 
 def test_select_no_model_clears_runtime_selection() -> None:
-    app_state.sam.sam_model = "SAM2.1 Hiera Tiny (126 MB)"
+    model, variant = _selection()
+    app_state.sam.sam_model_id = model.model_id
+    app_state.sam.sam_variant_id = variant.variant_id
     manager = SAMManager(app_state)
     manager._current_controller = SimpleNamespace(model=object())
     manager._is_loading = True
@@ -84,25 +323,29 @@ def test_select_no_model_clears_runtime_selection() -> None:
     assert manager._select_no_model() is True
     assert manager._current_controller is None
     assert manager._is_loading is False
-    assert app_state.sam.sam_model == SAM_MODEL_NO_SELECTION
+    assert app_state.sam.sam_model_id == SAM_MODEL_NO_SELECTION
 
 
 def test_is_model_already_loaded_validates_controller_and_paths(monkeypatch) -> None:
     manager = SAMManager(app_state)
 
-    model_spec = MODEL_REGISTRY[0]
+    model_spec, variant_spec = _selection()
     manager._current_controller = SimpleNamespace(model=object())
     manager._loaded_model_id = model_spec.model_id
+    manager._loaded_variant_id = variant_spec.variant_id
 
-    assert manager._is_model_already_loaded(model_spec) is True
+    assert manager._is_model_already_loaded(model_spec, variant_spec) is True
+    assert manager._is_model_already_loaded(
+        model_spec, replace(variant_spec, backend_id="torch")
+    ) is False
 
     manager._loaded_model_id = "other-model"
-    assert manager._is_model_already_loaded(model_spec) is False
+    assert manager._is_model_already_loaded(model_spec, variant_spec) is False
 
 
 def test_ensure_selected_model_ready_warns_when_no_model_selected(monkeypatch) -> None:
     manager = SAMManager(app_state)
-    app_state.sam.sam_model = SAM_MODEL_NO_SELECTION
+    app_state.sam.sam_model_id = SAM_MODEL_NO_SELECTION
 
     calls: list[tuple[str, str]] = []
 
@@ -117,69 +360,105 @@ def test_ensure_selected_model_ready_warns_when_no_model_selected(monkeypatch) -
     assert "Select a SAM model" in calls[0][1]
 
 
-def test_select_model_hands_off_to_async_init_with_resolved_artifacts(monkeypatch) -> None:
+def test_select_model_uses_provider_for_preparation_and_session(monkeypatch) -> None:
     manager = SAMManager(app_state)
-
-    model_name = next(iter(SAM_MODELS_BY_DISPLAY_NAME.keys()))
-    model_spec = SAM_MODELS_BY_DISPLAY_NAME[model_name]
-    resolved_paths = {
-        "encoder": Path("/tmp/model.encoder.onnx"),
-        "decoder": Path("/tmp/model.decoder.onnx"),
-    }
-    lifecycle_calls: dict[str, object] = {}
-
-    class _FakeController:
-        def __init__(self, config: str, encoder_checkpoint_path: Path, decoder_checkpoint_path: Path) -> None:
-            self.config = config
-            self.encoder_checkpoint_path = encoder_checkpoint_path
-            self.decoder_checkpoint_path = decoder_checkpoint_path
-            self.model = None
-
-    def _fake_start_init_async(window: object, controller: _FakeController, selected_spec: object) -> None:
-        lifecycle_calls["window"] = window
-        lifecycle_calls["controller"] = controller
-        lifecycle_calls["selected_spec"] = selected_spec
-
+    callbacks = _capture_runtime_jobs(manager)
+    _register_test_provider(manager)
+    model_spec, variant_spec = _selection()
+    load_specs = []
     loading_events: list[str] = []
-    manager.model_loading.connect(loading_events.append)
+    manager.model_loading.connect(lambda model_id, variant_id: loading_events.append((model_id, variant_id)))
 
     monkeypatch.setattr(manager, "_ensure_license_accepted", lambda _window, _spec: True)
-    monkeypatch.setattr(manager, "_is_model_already_loaded", lambda _spec: False)
-    monkeypatch.setattr(manager, "_ensure_model_artifacts_available", lambda _window, _spec: resolved_paths)
-    monkeypatch.setattr(manager, "_build_controller", lambda _spec, _paths: _FakeController(model_spec.model_id, resolved_paths["encoder"], resolved_paths["decoder"]))
-    monkeypatch.setattr(manager, "_start_init_async", _fake_start_init_async)
+    monkeypatch.setattr(manager, "_is_model_already_loaded", lambda *_args: False)
+    monkeypatch.setattr(
+        manager._inference_client,
+        "select_model",
+        lambda *args, **kwargs: load_specs.append(args) or ModelSelection("loading"),
+    )
 
     fake_window = object()
-    assert manager.select_model(fake_window, model_name) is True
+    assert manager.select_model(fake_window, model_spec.model_id, variant_spec.variant_id) is True
 
     assert manager._is_loading is True
-    assert app_state.sam.sam_model == model_name
-    assert loading_events == [model_name]
-    assert lifecycle_calls["window"] is fake_window
-    assert lifecycle_calls["selected_spec"] is model_spec
-    controller = lifecycle_calls["controller"]
-    assert isinstance(controller, _FakeController)
-    assert controller.encoder_checkpoint_path == resolved_paths["encoder"]
-    assert controller.decoder_checkpoint_path == resolved_paths["decoder"]
+    assert app_state.sam.sam_model_id == model_spec.model_id
+    assert loading_events == [(model_spec.model_id, variant_spec.variant_id)]
+    assert callbacks["window"] is fake_window
+    assert isinstance(callbacks["worker"], Mock)
+    callbacks["on_finished"](_prepared_payload(
+        variant_spec,
+        {"encoder": "/tmp/model.encoder.onnx", "decoder": "/tmp/model.decoder.onnx"},
+        runtime_path="/tmp/onnx-runtime",
+    ))
+    assert len(load_specs) == 1
+    (resolved_model_spec,) = load_specs[0]
+    assert (
+        resolved_model_spec.model_id,
+        resolved_model_spec.variant_id,
+        resolved_model_spec.architecture_id,
+    ) == (
+        model_spec.model_id, variant_spec.variant_id, model_spec.architecture_id
+    )
+    assert next(
+        artifact.local_path for artifact in resolved_model_spec.resolved_artifacts.artifacts
+        if artifact.artifact_id == "encoder"
+    ) == "/tmp/model.encoder.onnx"
+    assert resolved_model_spec.runtime.backend == "onnx"
+    assert resolved_model_spec.runtime.runtime_path == "/tmp/onnx-runtime"
 
 
-def test_select_model_aborts_when_required_onnx_files_unavailable(monkeypatch) -> None:
+@pytest.mark.parametrize(
+    "answer, accepted",
+    [
+        (sam_manager_module.QMessageBox.StandardButton.No, False),
+        (sam_manager_module.QMessageBox.StandardButton.Yes, True),
+    ],
+)
+def test_model_change_during_inference_requires_confirmation(monkeypatch, answer, accepted) -> None:
     manager = SAMManager(app_state)
-    model_name = next(iter(SAM_MODELS_BY_DISPLAY_NAME.keys()))
+    callbacks = _capture_runtime_jobs(manager)
+    _register_test_provider(manager)
+    model_spec, variant_spec = _selection()
+    monkeypatch.setattr(InferenceClient, "has_inference_work", property(lambda client: True))
+    questions = []
+    monkeypatch.setattr(manager, "_ensure_license_accepted", lambda *_args: True)
+    monkeypatch.setattr(manager, "_is_model_already_loaded", lambda *_args: False)
+    monkeypatch.setattr(
+        sam_manager_module.QMessageBox,
+        "question",
+        lambda *args: questions.append(args) or answer,
+    )
+
+    result = manager.select_model(object(), model_spec.model_id, variant_spec.variant_id)
+
+    assert result is accepted
+    assert len(questions) == 1
+    assert bool(callbacks) is accepted
+
+
+def test_provider_preparation_failure_resets_loading_state(monkeypatch) -> None:
+    manager = SAMManager(app_state)
+    callbacks = _capture_runtime_jobs(manager)
+    _register_test_provider(manager)
+    errors = []
 
     monkeypatch.setattr(manager, "_ensure_license_accepted", lambda _window, _spec: True)
-    monkeypatch.setattr(manager, "_is_model_already_loaded", lambda _spec: False)
-    monkeypatch.setattr(manager, "_ensure_model_artifacts_available", lambda _window, _spec: None)
+    monkeypatch.setattr(manager, "_is_model_already_loaded", lambda *_args: False)
+    monkeypatch.setattr(sam_manager_module.QMessageBox, "critical", lambda *args: errors.append(args))
 
-    assert manager.select_model(object(), model_name) is False
+    model, variant = _selection()
+    assert manager.select_model(object(), model.model_id, variant.variant_id) is True
+    callbacks["on_failed"]("download failed")
     assert manager._is_loading is False
     assert manager._current_controller is None
+    assert errors and "download failed" in errors[0][-1]
 
 
-def test_build_controller_supports_sam3_without_data_companions(tmp_path) -> None:
+def test_build_controller_creates_sam3_process_proxy_without_data_companions(tmp_path) -> None:
     manager = SAMManager(app_state)
 
-    sam3_spec = next(spec for spec in MODEL_REGISTRY if spec.family == "sam3")
+    sam3_spec = next(spec for spec in MODEL_REGISTRY if spec.architecture_id == "sam3")
+    sam3_variant = sam3_spec.variants[0]
 
     config_path = tmp_path / "config.yaml"
     image_encoder_path = tmp_path / "sam3_image_encoder_mixed.onnx"
@@ -191,17 +470,20 @@ def test_build_controller_supports_sam3_without_data_companions(tmp_path) -> Non
     text_encoder_path.write_bytes(b"onnx")
     decoder_path.write_bytes(b"onnx")
 
-    controller = manager._build_controller(
-        sam3_spec,
-        {
-            "config": config_path,
-            "image_encoder": image_encoder_path,
-            "text_encoder": text_encoder_path,
-            "decoder": decoder_path,
-        },
-    )
+    prepared = _prepared_payload(sam3_variant, {
+        "config": str(config_path.resolve()),
+        "image_encoder": str(image_encoder_path.resolve()),
+        "text_encoder": str(text_encoder_path.resolve()),
+        "decoder": str(decoder_path.resolve()),
+    })
+    resolved_artifacts = prepared["resolved_artifacts"]
+    controller = InferenceProcessSamController(sam3_spec.architecture_id)
 
-    assert controller is not None
+    assert isinstance(controller, InferenceProcessSamController)
+    assert controller.architecture_id == "sam3"
+    assert {artifact.artifact_id for artifact in resolved_artifacts.artifacts} == {
+        "image_encoder", "text_encoder", "decoder"
+    }
 
 
 def test_on_prompt_changed_updates_controller_before_inference(monkeypatch, tmp_path) -> None:
@@ -336,32 +618,38 @@ def test_select_model_tears_down_previous_controller(monkeypatch) -> None:
         def teardown(self) -> None:
             self.teardown_calls += 1
 
-    class _NewController:
-        def __init__(self) -> None:
-            self.model = None
-
     manager = SAMManager(app_state)
+    callbacks = _capture_runtime_jobs(manager)
+    _register_test_provider(manager)
     old_controller = _TeardownController()
     manager._current_controller = old_controller
 
-    model_name = next(iter(SAM_MODELS_BY_DISPLAY_NAME.keys()))
-    model_spec = SAM_MODELS_BY_DISPLAY_NAME[model_name]
-    resolved_paths = {
-        "encoder": Path("/tmp/model.encoder.onnx"),
-        "decoder": Path("/tmp/model.decoder.onnx"),
-    }
+    selection = next(iter(SAM_MODELS_BY_SELECTION))
+    model_spec, variant_spec = SAM_MODELS_BY_SELECTION[selection]
+    model_id, variant_id = selection
 
     monkeypatch.setattr(manager, "_ensure_license_accepted", lambda _window, _spec: True)
-    monkeypatch.setattr(manager, "_is_model_already_loaded", lambda _spec: False)
-    monkeypatch.setattr(manager, "_ensure_model_artifacts_available", lambda _window, _spec: resolved_paths)
-    monkeypatch.setattr(manager, "_build_controller", lambda _spec, _paths: _NewController())
-    monkeypatch.setattr(manager, "_start_init_async", lambda _window, _controller, _spec: None)
+    monkeypatch.setattr(manager, "_is_model_already_loaded", lambda *_args: False)
+    selected = []
+    monkeypatch.setattr(
+        manager._inference_client, "select_model",
+        lambda *args, **kwargs: selected.append(args) or ModelSelection("loading"),
+    )
 
-    assert manager.select_model(object(), model_name) is True
+    assert manager.select_model(object(), model_id, variant_id) is True
     assert old_controller.teardown_calls == 1
     assert manager._is_loading is True
-    assert app_state.sam.sam_model == model_name
-    assert model_spec.display_name == model_name
+    assert app_state.sam.sam_model_id == model_id
+    assert app_state.sam.sam_variant_id == variant_id
+    assert model_spec.model_id == model_id
+    callbacks["on_finished"](_prepared_payload(
+        variant_spec,
+        {
+            artifact.artifact_id: f"/tmp/{artifact.filename or artifact.artifact_id}"
+            for artifact in variant_spec.artifact_bundle.files
+        },
+    ))
+    assert len(selected) == 1
 
 
 def test_shutdown_tears_down_current_controller() -> None:
@@ -383,3 +671,269 @@ def test_shutdown_tears_down_current_controller() -> None:
     assert controller.teardown_calls == 1
     assert manager._current_controller is None
     assert manager._loaded_model_id is None
+
+
+def test_process_mode_builds_lightweight_controller_and_accepts_matching_results(monkeypatch, tmp_path) -> None:
+    from PySide6.QtWidgets import QApplication, QMainWindow
+
+    application = QApplication.instance() or QApplication([])
+    window = QMainWindow()
+    manager = SAMManager(app_state, window)
+    model_spec, variant_spec = _selection()
+    image = tmp_path / "image.png"
+    image.write_bytes(b"test input")
+    app_state.selection.selected_image_path = image
+    prepared = _prepared_payload(variant_spec, {
+        "encoder": str(tmp_path / "encoder"), "decoder": str(tmp_path / "decoder"),
+    })
+    resolved_artifacts = prepared["resolved_artifacts"]
+    runtime_spec = prepared["runtime_spec"]
+    controller = InferenceProcessSamController(model_spec.architecture_id)
+    assert isinstance(controller, InferenceProcessSamController)
+    assert controller.model is None
+    manager._process_loading = (window, controller, model_spec, variant_spec)
+    manager._is_loading = True
+    manager._on_process_model_ready(model_spec.model_id, variant_spec.variant_id)
+    assert manager.is_model_ready()
+    assert manager._loaded_model_id == model_spec.model_id
+    monkeypatch.setattr(manager._inference_client, "infer", lambda *args, **kwargs: 42)
+    app_state.sam.sam_prompt = ""
+    manager.add_point_prompt(1.0, 2.0, "pos")
+    assert manager._process_request_id == 42
+    assert controller.prompt_snapshot()["points"] == [[1.0, 2.0, "pos"]]
+    result = {
+        "masks": np.ones((1, 2, 2), dtype=np.uint8), "scores": np.array([0.8]),
+    }
+    manager._on_process_result(42, result)
+    assert np.array_equal(app_state.sam.sam_current_masks, result["masks"])
+    assert app_state.sam.sam_current_scores == [0.8]
+    manager.shutdown()
+    window.deleteLater()
+    application.processEvents()
+
+
+def test_process_mode_drops_result_after_image_selection_changes(monkeypatch, tmp_path) -> None:
+    from PySide6.QtWidgets import QApplication
+
+    application = QApplication.instance() or QApplication([])
+    manager = SAMManager(app_state)
+    first = tmp_path / "first.png"
+    second = tmp_path / "second.png"
+    first.write_bytes(b"first")
+    second.write_bytes(b"second")
+    app_state.selection.selected_image_path = first
+    manager._process_request_id = 42
+    app_state.selection.selected_image_path = second
+    app_state.sam.sam_current_masks = None
+    manager._on_process_result(42, {
+        "masks": np.ones((1, 2, 2), dtype=np.uint8), "scores": np.array([0.8]),
+    })
+    assert app_state.sam.sam_current_masks is None
+    manager.shutdown()
+    application.processEvents()
+
+
+@pytest.mark.parametrize("terminal_signal", ["model_ready", "model_failed", "model_canceled"])
+def test_loading_status_persists_until_terminal_signal(terminal_signal) -> None:
+    from PySide6.QtWidgets import QApplication, QMainWindow
+
+    application = QApplication.instance() or QApplication([])
+    window = QMainWindow()
+    manager = SAMManager(app_state, window)
+    window.resize(640, 320)
+    window.show()
+    manager._show_loading_status(window, "SAM2.1 Hiera Small")
+    window.statusBar().showMessage("Preparing inference process")
+    application.processEvents()
+    assert manager._loading_status.isVisible()
+    assert manager._loading_spinner._timer.isActive()
+    assert "SAM2.1 Hiera Small" in manager._loading_label.text()
+    assert manager._loading_spinner.width() == 14
+    previous_angle = manager._loading_spinner._angle
+    manager._loading_spinner._advance()
+    assert manager._loading_spinner._angle != previous_angle
+    signal = getattr(manager, terminal_signal)
+    if terminal_signal == "model_canceled":
+        signal.emit()
+    elif terminal_signal == "model_ready":
+        signal.emit("test", "tiny")
+    else:
+        signal.emit("test")
+    assert manager._loading_status.isHidden()
+    assert not manager._loading_spinner._timer.isActive()
+    manager.shutdown()
+    window.close()
+    window.deleteLater()
+
+
+def test_loading_status_reuses_widget_and_stops_on_deselect() -> None:
+    from PySide6.QtWidgets import QApplication, QMainWindow
+
+    application = QApplication.instance() or QApplication([])
+    window = QMainWindow()
+    manager = SAMManager(app_state, window)
+    manager._show_loading_status(window, "First model")
+    status = manager._loading_status
+    manager._show_loading_status(window, "Second model")
+    assert manager._loading_status is status
+    assert "Second model" in manager._loading_label.text()
+    manager._select_no_model()
+    assert status.isHidden()
+    assert not manager._loading_spinner._timer.isActive()
+    manager.shutdown()
+    window.deleteLater()
+    application.processEvents()
+
+
+@pytest.mark.parametrize("busy", [False, True])
+def test_process_loading_status_survives_preparation_handoff(monkeypatch, busy) -> None:
+    from PySide6.QtWidgets import QApplication, QMainWindow
+
+    application = QApplication.instance() or QApplication([])
+    callbacks = {}
+
+    def submit(**kwargs):
+        callbacks.update(kwargs)
+        return "model-load"
+
+    window = QMainWindow()
+    runtime_jobs = SimpleNamespace(submit_worker_with_progress=submit, cancel_job=lambda job_id: None)
+    manager = SAMManager(app_state, window, runtime_jobs=runtime_jobs)
+    model_spec, variant_spec = _selection()
+    _register_test_provider(manager)
+    monkeypatch.setattr(manager, "_ensure_license_accepted", lambda *args: True)
+    selected = []
+    notice = Mock()
+    monkeypatch.setattr(sam_manager_module.QMessageBox, "information", notice)
+    monkeypatch.setattr(
+        manager._inference_client, "select_model",
+        lambda *args, **kwargs: selected.append(args) or (
+            ModelSelection("busy", "Other Model") if busy else ModelSelection("loading")
+        ),
+    )
+    try:
+        assert manager.select_model(window, model_spec.model_id, variant_spec.variant_id)
+        assert not manager._loading_status.isHidden()
+        callbacks["on_finished"](_prepared_payload(
+            variant_spec,
+            {
+                artifact.artifact_id: f"/tmp/{artifact.filename or artifact.artifact_id}"
+                for artifact in variant_spec.artifact_bundle.files
+            },
+        ))
+        assert selected
+        if busy:
+            notice.assert_called_once_with(window, "Inference Worker Busy", "Inference is running with Other Model.")
+            assert not manager.is_loading()
+            assert manager._process_loading is None
+            assert manager._loading_status.isHidden()
+            return
+        assert manager._is_loading
+        assert not manager._loading_status.isHidden()
+        assert manager._loading_spinner._timer.isActive()
+        assert window.statusBar().currentMessage() == ""
+        manager._inference_client.sessionReady.emit(model_spec.model_id, variant_spec.variant_id)
+        assert manager.is_model_ready()
+        assert manager._loading_status.isHidden()
+        assert not manager._loading_spinner._timer.isActive()
+        manager._process_request_id = 42
+        app_state.sam.sam_current_masks = np.ones((1, 2, 2), dtype=np.uint8)
+        manager._inference_client.sessionLost.emit()
+        assert not manager.is_model_ready()
+        assert manager._process_request_id is None
+        assert app_state.sam.sam_current_masks is None
+    finally:
+        manager.shutdown()
+        window.deleteLater()
+        application.processEvents()
+
+
+def test_process_switch_rejects_selection_during_preparation(monkeypatch, tmp_path) -> None:
+    from PySide6.QtWidgets import QApplication, QMainWindow
+
+    application = QApplication.instance() or QApplication([])
+    jobs, cancelled = [], []
+
+    def submit(**kwargs):
+        jobs.append(kwargs)
+        return f"load-{len(jobs)}"
+
+    window = QMainWindow()
+    manager = SAMManager(app_state, window, runtime_jobs=SimpleNamespace(
+        submit_worker_with_progress=submit, cancel_job=cancelled.append,
+    ))
+    _register_test_provider(manager)
+    first = next(spec for spec in MODEL_REGISTRY if spec.architecture_id == "sam2")
+    first_variant, second_variant = first.variants[:2]
+    monkeypatch.setattr(manager, "_ensure_license_accepted", lambda *args: True)
+    selected, errors, messages = [], [], []
+    monkeypatch.setattr(
+        manager._inference_client, "select_model",
+        lambda *args, **kwargs: selected.append(args) or ModelSelection("loading"),
+    )
+    monkeypatch.setattr(sam_manager_module.QMessageBox, "critical", lambda *args: errors.append(args))
+    monkeypatch.setattr(sam_manager_module.QMessageBox, "information", lambda *args: messages.append(args))
+    try:
+        assert manager.select_model(window, first.model_id, first_variant.variant_id)
+        assert manager.select_model(window, first.model_id, first_variant.variant_id)
+        assert len(jobs) == 1
+        assert not manager.select_model(window, first.model_id, second_variant.variant_id)
+        assert messages
+        assert cancelled == []
+        jobs[0]["on_finished"](_prepared_payload(
+            first_variant,
+            {
+                artifact.artifact_id: f"/tmp/{artifact.filename or artifact.artifact_id}"
+                for artifact in first_variant.artifact_bundle.files
+            },
+        ))
+        assert len(selected) == 1 and errors == []
+        assert manager.is_loading()
+        assert manager._process_target_model_id == first.model_id
+        assert [selection[0].model_id for selection in selected] == [first.model_id]
+        manager._on_process_model_ready(first.model_id, first_variant.variant_id)
+        assert manager._loaded_model_id == first.model_id
+        assert manager._loaded_variant_id == first_variant.variant_id
+    finally:
+        manager.shutdown()
+        window.deleteLater()
+        application.processEvents()
+
+
+@pytest.mark.parametrize("callback", ["on_finished", "on_failed"])
+def test_shutdown_ignores_late_preparation_completion(monkeypatch, tmp_path, callback) -> None:
+    from PySide6.QtWidgets import QApplication, QMainWindow
+
+    application = QApplication.instance() or QApplication([])
+    callbacks = {}
+
+    def submit(**kwargs):
+        callbacks.update(kwargs)
+        return "load"
+
+    window = QMainWindow()
+    manager = SAMManager(app_state, window, runtime_jobs=SimpleNamespace(
+        submit_worker_with_progress=submit, cancel_job=lambda job_id: None,
+    ))
+    _register_test_provider(manager)
+    spec, variant_spec = _selection()
+    monkeypatch.setattr(manager, "_ensure_license_accepted", lambda *args: True)
+    selected, errors = [], []
+    monkeypatch.setattr(
+        manager._inference_client, "select_model",
+        lambda *args, **kwargs: selected.append(args) or ModelSelection("loading"),
+    )
+    monkeypatch.setattr(sam_manager_module.QMessageBox, "critical", lambda *args: errors.append(args))
+    try:
+        assert manager.select_model(window, spec.model_id, variant_spec.variant_id)
+        manager.begin_shutdown()
+        callbacks[callback]({"canceled": False} if callback == "on_finished" else "late error")
+        assert selected == [] and errors == []
+        assert not manager.is_loading()
+        assert not manager.is_model_ready()
+        assert not manager.select_model(window, spec.model_id, variant_spec.variant_id)
+        assert manager._loading_status.isHidden()
+    finally:
+        manager.shutdown()
+        window.deleteLater()
+        application.processEvents()

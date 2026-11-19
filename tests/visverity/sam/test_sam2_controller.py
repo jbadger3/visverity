@@ -75,7 +75,9 @@ def test_build_decoder_inputs_includes_points_and_latest_box(monkeypatch, tmp_pa
         "load_image_from_path",
         lambda _image_path: np.zeros((16, 32, 3), dtype=np.uint8),
     )
-    controller.set_current_image(str(tmp_path / "frame.png"))
+    image_path = tmp_path / "frame.png"
+    image_path.write_bytes(b"frame")
+    controller.set_current_image(str(image_path))
     controller._preprocess_scale = 2.0
     controller._preprocess_pad_x = 3
     controller._preprocess_pad_y = 5
@@ -129,7 +131,9 @@ def test_perform_inference_requires_image_and_prompts(monkeypatch, tmp_path) -> 
         "load_image_from_path",
         lambda _image_path: np.zeros((10, 10, 3), dtype=np.uint8),
     )
-    controller.set_current_image(str(tmp_path / "frame.png"))
+    image_path = tmp_path / "frame.png"
+    image_path.write_bytes(b"frame")
+    controller.set_current_image(str(image_path))
     with pytest.raises(ValueError, match="At least one point or box prompt"):
         controller.perform_inference()
 
@@ -151,7 +155,9 @@ def test_perform_inference_returns_masks_scores_and_outputs(monkeypatch, tmp_pat
         "load_image_from_path",
         lambda _image_path: np.zeros((10, 10, 3), dtype=np.uint8),
     )
-    controller.set_current_image(str(tmp_path / "frame.png"))
+    image_path = tmp_path / "frame.png"
+    image_path.write_bytes(b"frame")
+    controller.set_current_image(str(image_path))
     controller.add_point_prompt((1.0, 2.0), "pos")
 
     monkeypatch.setattr(
@@ -171,8 +177,34 @@ def test_perform_inference_returns_masks_scores_and_outputs(monkeypatch, tmp_pat
     assert isinstance(result["masks"], np.ndarray)
     assert isinstance(result["scores"], np.ndarray)
     assert "masks" in result["outputs"]
+    named_outputs = controller.get_inference_outputs(result)
+    assert {"masks", "scores", "decoder:masks", "decoder:iou_predictions"} <= set(named_outputs)
+    assert np.array_equal(named_outputs["masks"], controller.extract_masks_from_prediction(result)[0])
     assert fake_decoder.inputs_received is not None
     assert "point_coords" in fake_decoder.inputs_received
+
+
+def test_image_path_controls_encoder_cache(monkeypatch, tmp_path) -> None:
+    controller = _new_controller()
+    controller.encoder_model = object()
+    first_path = str(tmp_path / "first.png")
+    second_path = str(tmp_path / "second.png")
+    encoder_runs = []
+    monkeypatch.setattr(
+        controller,
+        "load_image_from_path",
+        lambda _path: np.zeros((2, 2, 3), dtype=np.uint8),
+    )
+    monkeypatch.setattr(controller, "_run_encoder", lambda: encoder_runs.append(True) or {})
+
+    controller.set_current_image(first_path)
+    first_outputs = controller._encoder_outputs
+    controller.set_current_image(first_path)
+    assert controller._encoder_outputs is first_outputs
+    assert len(encoder_runs) == 1
+
+    controller.set_current_image(second_path)
+    assert len(encoder_runs) == 2
 
 
 def test_extract_masks_from_prediction_normalizes_dict_payload() -> None:

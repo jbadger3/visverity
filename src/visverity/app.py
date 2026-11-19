@@ -19,7 +19,6 @@ from visverity.extensions import (
 )
 from visverity.extensions.api.ui import QtUIExtensionAPI
 
-from visverity.services.settings import settings_keys as settings_module
 from visverity.resources import toolbar_icons as main_window_toolbar_module
 from visverity.projects.recent_projects_controller import RecentProjectsController
 import visverity.resources.resources_rc  # noqa: F401  registers bundled Qt resources
@@ -134,17 +133,8 @@ def _run_app(app: QCoreApplication, extension_host: ExtensionHost | None, displa
 
     app_state.display_name = display_name
     window = MainWindowController(app_state)
-    services = AppServices(
-        window,
-        app_state,
-        recent_projects=recent_projects,
-    )
-    services.sam_manager.set_model_change_loading_enabled(False)
-    try:
-        services.settings_controller.restore_application_settings(window, app_state)
-    finally:
-        services.sam_manager.set_model_change_loading_enabled(True)
-    
+    services = AppServices(window, app_state, recent_projects=recent_projects)
+    services.settings_controller.restore_application_settings(window, app_state)
     main_window_toolbar_module.apply_toolbar_icons(window)
     window.bind_and_wire(services)
 

@@ -6,7 +6,7 @@ import numpy as np
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QApplication, QSlider
 
-from visverity.sam.sam_manager import SAM_MODELS_BY_DISPLAY_NAME
+from visverity.sam.sam_manager import SAM_MODELS_BY_SELECTION
 from visverity.state.sam_state import SAMState
 from visverity.ui.main_window.sam_tableview_controller import SamTableViewController
 
@@ -17,10 +17,10 @@ def _ensure_app() -> None:
         QApplication([])
 
 
-def _model_name_for_family(family: str) -> str:
-    for display_name, model_spec in SAM_MODELS_BY_DISPLAY_NAME.items():
-        if model_spec.family == family:
-            return display_name
+def _model_selection_for_family(family: str) -> tuple[str, str]:
+    for selection, (model_spec, _variant_spec) in SAM_MODELS_BY_SELECTION.items():
+        if model_spec.architecture_id == family:
+            return selection
     raise AssertionError(f"No SAM model found for family {family!r}")
 
 
@@ -58,7 +58,7 @@ def test_sync_rows_unchecks_scores_below_threshold() -> None:
 
     controller = SamTableViewController()
     sam_state = SAMState()
-    sam_state.sam_model = _model_name_for_family("sam3")
+    sam_state.sam_model_id, sam_state.sam_variant_id = _model_selection_for_family("sam3")
     dock = _FakeSamDockController()
     workflow = SimpleNamespace(commit_sam_preview_annotations=lambda: None)
     controller.wire_review_table(
@@ -85,7 +85,7 @@ def test_sam2_default_selection_checks_only_top_score_above_threshold() -> None:
 
     controller = SamTableViewController()
     sam_state = SAMState()
-    sam_state.sam_model = _model_name_for_family("sam2")
+    sam_state.sam_model_id, sam_state.sam_variant_id = _model_selection_for_family("sam2")
     dock = _FakeSamDockController()
     workflow = SimpleNamespace(commit_sam_preview_annotations=lambda: None)
     controller.wire_review_table(
@@ -112,7 +112,7 @@ def test_sam2_sync_ignores_prefilled_all_true_prior_selection() -> None:
 
     controller = SamTableViewController()
     sam_state = SAMState()
-    sam_state.sam_model = _model_name_for_family("sam2")
+    sam_state.sam_model_id, sam_state.sam_variant_id = _model_selection_for_family("sam2")
     dock = _FakeSamDockController()
     workflow = SimpleNamespace(commit_sam_preview_annotations=lambda: None)
     controller.wire_review_table(
@@ -171,7 +171,7 @@ def test_sam2_slider_keeps_only_top_above_threshold_checked() -> None:
 
     controller = SamTableViewController()
     sam_state = SAMState()
-    sam_state.sam_model = _model_name_for_family("sam2")
+    sam_state.sam_model_id, sam_state.sam_variant_id = _model_selection_for_family("sam2")
     dock = _FakeSamDockController()
     workflow = SimpleNamespace(commit_sam_preview_annotations=lambda: None)
     controller.wire_review_table(

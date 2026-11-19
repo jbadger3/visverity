@@ -1,14 +1,13 @@
 from __future__ import annotations
 
 import gc
-import sys
 import logging
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 
-from visverity.app_support.paths import get_extra_packages_dir
+from visverity.app_support.runtime.onnx_runtime import preload_onnx_runtime_libraries
 from visverity.sam.sam_controller import SamController
 
 PointPrompt = tuple[float, float]
@@ -69,38 +68,18 @@ def _looks_like_score_tensor(value: Any) -> bool:
 
 
 
-def _preload_ort_gpu_libraries(ort: Any) -> None:
-    """
-    Preloads dlls for the Onnx runtime.
-
-    * GPU support for Linux requires preloading CUDA and cuDNN libraries from the extra_packages directory
-        since they are not included in the app site-packages directory.
-        see https://onnxruntime.ai/docs/execution-providers/CUDA-ExecutionProvider.html#preload-dlls
-    """
-    preload_fn = getattr(ort, "preload_dlls", None)
-    if not callable(preload_fn):
-        raise RuntimeError("onnxruntime-gpu==1.21.0 is required (missing preload_dlls)")
-
-    if sys.platform.lower() != "linux":
-        preload_fn()
-        return
-
-    extra_packages_dir = get_extra_packages_dir()
-    _logger.debug(f"ORT preload using extra_packages directory: {extra_packages_dir}")
-    cuda_path = str(extra_packages_dir / "nvidia" / "cuda_runtime" / "lib")
-    preload_fn(cuda=True, cudnn=False, msvc=False, directory=cuda_path)
-    cudnn_path = str(extra_packages_dir / "nvidia" / "cudnn" / "lib")
-    preload_fn(cuda=False, cudnn=True, msvc=False, directory=cudnn_path)
-
-
 class SAM2Controller(SamController):
     _IMAGENET_MEAN = np.array([0.485, 0.456, 0.406], dtype=np.float32)
     _IMAGENET_STD = np.array([0.229, 0.224, 0.225], dtype=np.float32)
 
-    def __init__(self, config: str, encoder_checkpoint_path: Path, decoder_checkpoint_path: Path) -> None:
+    def __init__(
+        self, config: str, encoder_checkpoint_path: Path, decoder_checkpoint_path: Path,
+        *, runtime_path: Path | None = None,
+    ) -> None:
         self.config = config
         self.encoder_checkpoint_path = encoder_checkpoint_path
         self.decoder_checkpoint_path = decoder_checkpoint_path
+        self.runtime_path = runtime_path
         self.encoder_model: Any | None = None
         self.decoder_model: Any | None = None
         # Backward-compatible alias used by app-level readiness checks.
@@ -149,7 +128,7 @@ class SAM2Controller(SamController):
         def _create_session(checkpoint_path: Path, checkpoint_label: str) -> Any:
             try:
                 # Preload GPU support libraries before provider initialization.
-                _preload_ort_gpu_libraries(ort)
+                preload_onnx_runtime_libraries(ort, self.runtime_path)
                 return ort.InferenceSession(str(checkpoint_path), providers=configured_providers)
             except Exception as exc:
                 if configured_providers != ["CPUExecutionProvider"]:
@@ -206,6 +185,7 @@ class SAM2Controller(SamController):
         self.model = None
 
         self.current_image = None
+        self._current_image_path = None
         self._encoder_outputs = None
         self.clear_prompts()
 
@@ -601,6 +581,21 @@ class SAM2Controller(SamController):
             }
         except Exception as exc:
             raise
+
+    def get_inference_outputs(self, prediction: Any) -> dict[str, np.ndarray]:
+        masks, scores = self.extract_masks_from_prediction(prediction)
+        outputs = {
+            "masks": np.asarray(masks if masks is not None else np.empty((0, 1, 1), dtype=np.uint8)),
+            "scores": np.asarray(scores if scores is not None else np.empty((0,), dtype=np.float32)),
+        }
+        raw_outputs = prediction.get("outputs", {}) if isinstance(prediction, dict) else {}
+        if isinstance(raw_outputs, dict):
+            outputs.update({
+                f"decoder:{name}": np.asarray(value)
+                for name, value in raw_outputs.items()
+                if isinstance(value, np.ndarray)
+            })
+        return outputs
 
     def extract_masks_from_prediction(self, prediction: Any) -> tuple[np.ndarray | None, np.ndarray | None]:
         """Extract preview masks and optional scores from a SAM2 prediction payload."""

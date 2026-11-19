@@ -30,6 +30,7 @@ class SettingKeys:
     brush_size = "tools/brush_size"
     eraser_size = "tools/eraser_size"
     sam_model = "tools/sam_model"
+    sam_model_variant = "tools/sam_model_variant"
     sam_input_mode = "tools/sam_input_mode"
     sam_point_label = "tools/sam_point_label"
     sam_prompt = "tools/sam_prompt"

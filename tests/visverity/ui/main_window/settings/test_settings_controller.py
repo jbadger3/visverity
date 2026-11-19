@@ -26,7 +26,7 @@ def test_state_and_controller_defaults_share_settings_definitions() -> None:
     assert state.viewport.color_palette == defaults.COLOR_PALETTE
     assert state.tool.brush_size_px == defaults.BRUSH_SIZE
     assert state.tool.eraser_size_px == defaults.ERASER_SIZE
-    assert state.sam.sam_model == defaults.SAM_MODEL
+    assert state.sam.sam_model_id == defaults.SAM_MODEL
     assert state.sam.sam_input_mode == defaults.SAM_INPUT_MODE
     assert state.sam.sam_point_label == defaults.SAM_POINT_LABEL
     assert state.sam.sam_prompt == defaults.SAM_PROMPT
@@ -178,13 +178,13 @@ def test_stub_preferences_use_defaults_and_validate_saved_choices(monkeypatch) -
         SettingsController, "save_setting",
         lambda self, key, value: values.update({key: value}),
     )
-    controller = SettingsController()
-    assert controller.get_backend() == "ONNX"
+    controller = SettingsController(pytorch_available=True)
+    assert controller.get_backend() == "onnx"
     assert controller.get_color_palette() == "glasbey"
     assert values == {}
-    controller.set_backend("PyTorch")
+    controller.set_backend("torch")
     controller.set_color_palette("glasbey-cool")
-    assert controller.get_backend() == "PyTorch"
+    assert controller.get_backend() == "torch"
     assert controller.get_color_palette() == "glasbey-cool"
     with pytest.raises(ValueError):
         controller.set_backend("unknown")
@@ -192,7 +192,7 @@ def test_stub_preferences_use_defaults_and_validate_saved_choices(monkeypatch) -
         controller.set_color_palette("unknown")
     values[settings_module.SettingKeys.backend] = "obsolete"
     values[settings_module.SettingKeys.color_palette] = "obsolete"
-    assert controller.get_backend() == "ONNX"
+    assert controller.get_backend() == "onnx"
     assert controller.get_color_palette() == "glasbey"
 
 
@@ -455,13 +455,13 @@ def test_wire_display_settings_bindings_persists_sam_selection_signals(monkeypat
 
     settings_controller.wire_display_settings_bindings(isolated_state)
 
-    isolated_state.sam.sam_model = "SAM 3"
+    isolated_state.sam.sam_model_id = "sam3.0"
     isolated_state.sam.sam_input_mode = "box"
     isolated_state.sam.sam_point_label = "neg"
     isolated_state.sam.sam_prompt = "find lung nodules"
 
     assert saved == [
-        (settings_module.SettingKeys.sam_model, "SAM 3"),
+        (settings_module.SettingKeys.sam_model, "sam3.0"),
         (settings_module.SettingKeys.sam_input_mode, "box"),
         (settings_module.SettingKeys.sam_point_label, "neg"),
     ]
@@ -481,10 +481,53 @@ def test_wire_display_settings_bindings_is_idempotent(monkeypatch) -> None:
     settings_controller.wire_display_settings_bindings(isolated_state)
     settings_controller.wire_display_settings_bindings(isolated_state)
 
-    new_model = "SAM 3" if isolated_state.sam.sam_model != "SAM 3" else "SAM 3 alt"
-    isolated_state.sam.sam_model = new_model
+    new_model = "sam3.0"
+    isolated_state.sam.sam_model_id = new_model
 
     assert saved.count((settings_module.SettingKeys.sam_model, new_model)) == 1
+
+
+@pytest.mark.parametrize("model_id", ["sam2.1_hiera_tiny", "sam3.0", "", "unavailable-model"])
+def test_sam_model_id_persistence_round_trip_without_catalog(monkeypatch, qapp, model_id) -> None:
+    values = {}
+
+    class MemorySettings:
+        def value(self, key, default=None, type=None):
+            return values.get(key, default)
+
+        def setValue(self, key, value):
+            values[key] = value
+
+        def sync(self):
+            pass
+
+        def contains(self, key):
+            return key in values
+
+    monkeypatch.setattr(settings_controller_module, "QSettings", MemorySettings)
+    state = AppState()
+    state.sam.sam_model_id = "previous-model"
+    state.sam.sam_variant_id = "previous-variant"
+    controller = SettingsController()
+    controller.wire_display_settings_bindings(state)
+    state.sam.sam_model_id = model_id
+    state.sam.sam_variant_id = "tiny"
+    assert values[settings_module.SettingKeys.sam_model] == model_id
+    assert values[settings_module.SettingKeys.sam_model_variant] == "tiny"
+    restored_state = AppState()
+    window = QMainWindow()
+    try:
+        controller.restore_application_settings(window, restored_state)
+        assert restored_state.sam.sam_model_id == model_id
+        assert restored_state.sam.sam_variant_id == "tiny"
+        assert controller.get_sam_model_id() == model_id
+        assert controller.get_sam_model_variant_id() == "tiny"
+        assert values[settings_module.SettingKeys.sam_model] == model_id
+        assert not hasattr(controller, "model_id_for_name")
+        assert not hasattr(controller, "model_name_for_id")
+    finally:
+        window.deleteLater()
+
 
 class _FakeOxenView:
     def __init__(self) -> None:

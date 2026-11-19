@@ -4,6 +4,7 @@ from typing import TYPE_CHECKING, Any, ClassVar
 
 from PySide6.QtWidgets import QMainWindow
 
+from visverity.inference.inference_service import InferenceService
 from visverity.oxen.oxen_manager import OxenManager
 from visverity.services.extension_signal_hub import ExtensionSignalHub
 from visverity.state.app_state import AppState
@@ -91,12 +92,16 @@ class AppServices:
         )
 
         self._undo_manager = undo_manager or UndoManager()
+        self._inference_service = InferenceService()
         self._sam_manager = sam_manager or SAMManager(
             self.app_state,
             parent=self.window,
+            inference_service=self.inference_service,
             set_runtime_sam_state=self._set_runtime_sam_state,
             runtime_jobs=self.runtime_jobs,
         )
+        self._settings_controller.on_backend_changed = self.sam_manager.set_backend
+        self.sam_manager.set_backend(self._settings_controller.get_backend())
         self._oxen_manager = oxen_manager or OxenManager()
         self._working_tree_monitor = WorkingTreeMonitor()
 
@@ -110,6 +115,10 @@ class AppServices:
         if self._undo_manager is None:
             raise RuntimeError("Undo manager is not initialized")
         return self._undo_manager
+
+    @property
+    def inference_service(self) -> InferenceService:
+        return self._inference_service
 
     @property
     def sam_manager(self) -> SAMManager:

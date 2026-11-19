@@ -36,6 +36,9 @@ class _FakeSAMManager:
         self.app_state = app_state
         self.parent = parent
 
+    def set_backend(self, _backend: str) -> None:
+        pass
+
 
 @pytest.fixture(autouse=True)
 def _reset_appservices_singleton() -> Iterator[None]:
