@@ -1,13 +1,20 @@
 from __future__ import annotations
 
-from typing import Any
+from visverity.annotation.types import (
+    Annotation,
+    BBoxAnnotation,
+    CaptionAnnotation,
+    KeypointsAnnotation,
+    MaskAnnotation,
+    PolygonAnnotation,
+)
 
 
-def get_annotation_modalities(annotation: dict[str, Any]) -> list[str]:
-    """Return a single primary modality for a COCO annotation.
+def get_annotation_modalities(annotation: Annotation) -> list[str]:
+    """Return the primary modality for a typed annotation.
 
-    Annotation payloads can contain both segmentation/keypoints and a bbox fallback.
-    To keep UI logic simple and stable, we expose exactly one modality per annotation.
+    Segmentation and keypoint annotations may also carry an enclosing bbox. Their
+    concrete annotation type remains the primary modality.
     """
     modality = annotation_primary_modality(annotation)
     if modality is None:
@@ -15,33 +22,22 @@ def get_annotation_modalities(annotation: dict[str, Any]) -> list[str]:
     return [modality]
 
 
-def annotation_primary_modality(annotation: dict[str, Any]) -> str | None:
-    segmentation = annotation.get("segmentation")
-    if isinstance(segmentation, dict) and segmentation.get("counts") is not None:
+def annotation_primary_modality(annotation: Annotation) -> str | None:
+    if isinstance(annotation, MaskAnnotation):
         return "Segmentation (mask)"
-    if isinstance(segmentation, list) and segmentation:
+    if isinstance(annotation, PolygonAnnotation):
         return "Segmentation (polygon)"
-
-    keypoints = annotation.get("keypoints")
-    if isinstance(keypoints, list) and keypoints:
+    if isinstance(annotation, KeypointsAnnotation):
         return "Keypoints"
-
-    bbox = annotation.get("bbox")
-    if isinstance(bbox, list) and len(bbox) == 4:
+    if isinstance(annotation, BBoxAnnotation):
         return "Bounding Box"
-
-    caption = annotation.get("caption")
-    if isinstance(caption, str) and caption.strip():
+    if isinstance(annotation, CaptionAnnotation) and annotation.caption.strip():
         return "Caption"
-
-    if annotation.get("iscrowd"):
-        return "Crowd Mask"
-
     return None
 
 
-def _annotation_type(payload: dict[str, Any]) -> str:
-    modality = annotation_primary_modality(payload)
+def _annotation_type(annotation: Annotation) -> str:
+    modality = annotation_primary_modality(annotation)
     if modality == "Segmentation (mask)":
         return "segmentation (mask)"
     if modality == "Segmentation (polygon)":
@@ -57,15 +53,15 @@ def _annotation_type(payload: dict[str, Any]) -> str:
     return "unknown"
 
 
-def _annotation_display_modality(payload: dict[str, Any]) -> str | None:
-    return annotation_primary_modality(payload)
+def _annotation_display_modality(annotation: Annotation) -> str | None:
+    return annotation_primary_modality(annotation)
 
 
 def _annotation_is_visible_by_modalities(
-    payload: dict[str, Any],
+    annotation: Annotation,
     modality_visibility: dict[str, bool],
 ) -> bool:
-    modality = annotation_primary_modality(payload)
+    modality = annotation_primary_modality(annotation)
     if modality is None:
         return True
     return modality_visibility.get(modality, True)

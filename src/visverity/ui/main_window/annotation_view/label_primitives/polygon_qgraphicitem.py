@@ -6,6 +6,7 @@ from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QBrush, QColor, QPen, QPolygonF
 from PySide6.QtWidgets import QGraphicsItem, QGraphicsPolygonItem, QGraphicsRectItem
 
+from visverity.annotation.types import PolygonAnnotation
 from visverity.ui.main_window.annotation_view.label_primitives.item_utils import without_qt_selected_style
 
 
@@ -36,6 +37,7 @@ class PolygonQGraphicItem(QGraphicsPolygonItem):
 
     def __init__(
         self,
+        annotation: PolygonAnnotation | None,
         annotation_key: str,
         interactive: bool,
         on_selected: Callable[[str | None, Qt.KeyboardModifier], None] | None,
@@ -44,6 +46,7 @@ class PolygonQGraphicItem(QGraphicsPolygonItem):
         parent: QGraphicsItem | None = None,
     ) -> None:
         super().__init__(parent)
+        self.annotation = annotation
         self.annotation_key = annotation_key
         self._interactive = interactive
         self._on_selected = on_selected

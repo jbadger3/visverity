@@ -9,6 +9,7 @@ from PySide6.QtCore import QObject, QTimer, Signal
 from visverity.annotation.annotation_cache import (
     AnnotationCache,
 )
+from visverity.annotation.types import Annotation
 from visverity.annotation.shared.transform_utils import build_annotation_render_cache_from_annotations
 from visverity.annotation.shared.annotation_identity import annotation_visibility_key
 from visverity.services.runtime_jobs import AnnotationCacheRuntime, BaseWorker, RuntimeJobsService
@@ -32,9 +33,9 @@ class _AnnotationCacheBridge(QObject):
 
 
 class _AnnotationCacheBuildWorker(BaseWorker):
-    def __init__(self, annotations: list[dict[str, Any]]) -> None:
+    def __init__(self, annotations: list[Annotation]) -> None:
         super().__init__()
-        self._annotations = [dict(annotation) for annotation in annotations]
+        self._annotations = list(annotations)
 
     def run(self) -> None:
         try:
@@ -118,11 +119,7 @@ class AnnotationSyncService:
         runtime_cache.request_id += 1
         current_request_id = runtime_cache.request_id
 
-        annotations = [
-            annotation
-            for annotation in (self._project_state.selected_image_annotations or [])
-            if isinstance(annotation, dict)
-        ]
+        annotations = list(self._project_state.selected_image_annotations or [])
         if not annotations:
             self._annotation_cache.set([], {})
             self.refresh_annotation_visibility()
@@ -183,11 +180,7 @@ class AnnotationSyncService:
         self.refresh_annotation_visibility()
 
     def set_all_annotations_visibility(self, visible: bool) -> None:
-        annotations = [
-            annotation
-            for annotation in (self._project_state.selected_image_annotations or [])
-            if isinstance(annotation, dict)
-        ]
+        annotations = list(self._project_state.selected_image_annotations or [])
         annotation_visibility = self._project_state.annotation_visibility or {}
         for index, annotation in enumerate(annotations, start=1):
             annotation_key = annotation_visibility_key(annotation, index)

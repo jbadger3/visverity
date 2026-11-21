@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 
+from visverity.annotation.types import BBoxAnnotation
 from visverity.dataset.domain import (
     DatasetAnnotationsSnapshot,
     DatasetMediaItem,
@@ -50,7 +51,8 @@ def test_dataset_media_item_value_equality() -> None:
 
 def test_annotations_snapshot_copies_mutable_inputs() -> None:
     image_info = MediaRecord(id=99, rel_path=None, width=1280, height=None, media_type="image")
-    annotations = [{"id": 1, "category_id": 2}]
+    annotation = BBoxAnnotation(id=1, class_id=2, bbox=(0.0, 0.0, 1.0, 1.0))
+    annotations = [annotation]
 
     snapshot = DatasetAnnotationsSnapshot(
         media_id=99,
@@ -61,10 +63,10 @@ def test_annotations_snapshot_copies_mutable_inputs() -> None:
         source_revision="rev-1",
     )
 
-    annotations[0]["category_id"] = -1
+    annotations.clear()
 
     assert snapshot.image_info == MediaRecord(id=99, rel_path=None, width=1280, height=None, media_type="image")
-    assert snapshot.annotations == ({"id": 1, "category_id": 2},)
+    assert snapshot.annotations == (annotation,)
 
 
 def test_annotations_snapshot_is_frozen() -> None:

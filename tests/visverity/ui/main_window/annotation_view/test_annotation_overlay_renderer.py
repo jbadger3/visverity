@@ -11,7 +11,9 @@ from visverity.ui.main_window.annotation_view.annotation_overlay_renderer import
     MaskRasterBridge,
     build_mask_rgba,
 )
+from visverity.annotation.types import BBoxAnnotation, MaskAnnotation, RLEMask
 from visverity.ui.main_window.annotation_view.label_primitives.bbox_qgraphicitem import BBoxQGraphicItem
+from visverity.ui.main_window.annotation_view.annotation_item_presentation import AnnotationItemPresentation
 
 
 class _FakeRuntimeJobs:
@@ -117,7 +119,8 @@ def test_disabled_mask_border_preserves_original_fill() -> None:
 @pytest.mark.parametrize("width", [0.5, 1.5, 4.0])
 def test_bbox_border_width_is_fractional_and_preserves_selection_emphasis(width) -> None:
     item = BBoxQGraphicItem(
-        annotation_key="id:1", bbox=(10.0, 10.0, 20.0, 20.0), color=QColor("red"),
+        annotation=BBoxAnnotation(id=1, class_id=1, bbox=(10.0, 10.0, 20.0, 20.0)),
+        annotation_key="id:1", color=QColor("red"),
         label="", anno_id="", id_font_size=9, selected=False, interactive=True,
         scene_bounds=QRectF(0.0, 0.0, 100.0, 100.0),
         on_selected=None, on_changed=None,
@@ -136,7 +139,11 @@ def test_bbox_width_change_invalidates_cached_overlay() -> None:
     scene = QGraphicsScene()
     scene.setSceneRect(0.0, 0.0, 100.0, 100.0)
     renderer = AnnotationOverlayRenderer(scene, MaskRasterBridge(), runtime_jobs=_FakeRuntimeJobs())
-    overlays = [((10.0, 10.0, 20.0, 20.0), "", QColor("red"), "", False, "id:1")]
+    overlays = [(
+        BBoxAnnotation(id=1, class_id=1, bbox=(10.0, 10.0, 20.0, 20.0)),
+        (10.0, 10.0, 20.0, 20.0),
+        AnnotationItemPresentation(annotation_key="id:1", color=QColor("red")),
+    )]
     options = dict(is_select_mode=False, on_overlay_selected=None, on_bbox_geometry_changed=None)
     renderer.set_bbox_overlays(overlays, border_width=0.5, **options)
     assert renderer._bbox_overlay_items["id:1"].pen().widthF() == 0.5
@@ -156,7 +163,8 @@ def test_mask_border_option_rebuilds_raster_and_updates_editing_preview() -> Non
     renderer.set_mask_border_width(1.0)
     bridge.raster_ready.connect(renderer.on_mask_raster_ready)
     mask = np.ones((5, 5), dtype=np.uint8)
-    overlays = [(mask, None, None, (3.0, 4.0), "", QColor(12, 34, 56, 120), "", False, "id:1")]
+    presentation = AnnotationItemPresentation(annotation_key="id:1", color=QColor(12, 34, 56, 120))
+    overlays = [(MaskAnnotation(id=1, class_id=1, segmentation=RLEMask(size=(5, 5), counts="")), mask, None, None, (3.0, 4.0), presentation)]
     options = dict(is_select_mode=False, on_overlay_selected=None, on_polygon_geometry_changed=None)
     renderer.set_segmentation_overlays([], overlays, **options)
     renderer.set_show_mask_borders(True)
@@ -191,7 +199,8 @@ def test_mask_border_width_rebuilds_worker_raster_and_live_preview() -> None:
     renderer.set_show_mask_borders(True)
     renderer.set_mask_border_width(1.5)
     mask = np.ones((7, 7), dtype=np.uint8)
-    overlays = [(mask, None, None, (0.0, 0.0), "", QColor(12, 34, 56, 120), "", False, "id:1")]
+    presentation = AnnotationItemPresentation(annotation_key="id:1", color=QColor(12, 34, 56, 120))
+    overlays = [(MaskAnnotation(id=1, class_id=1, segmentation=RLEMask(size=(7, 7), counts="")), mask, None, None, (0.0, 0.0), presentation)]
     options = dict(is_select_mode=False, on_overlay_selected=None, on_polygon_geometry_changed=None)
     renderer.set_segmentation_overlays([], overlays, **options)
     jobs.workers[0].finished.connect(jobs.finished_callbacks[0])
@@ -226,19 +235,7 @@ def test_set_segmentation_overlays_cancels_stale_mask_raster_job() -> None:
 
     renderer.set_segmentation_overlays(
         [],
-        [
-            (
-                mask_a,
-                (0.0, 0.0),
-                (0.0, 0.0),
-                (0.0, 0.0),
-                "mask",
-                QColor(0, 255, 0, 160),
-                "m1",
-                False,
-                "mask:1",
-            )
-        ],
+        [(MaskAnnotation(id=1, class_id=1, segmentation=RLEMask(size=(4, 4), counts="")), mask_a, (0.0, 0.0), (0.0, 0.0), (0.0, 0.0), AnnotationItemPresentation(annotation_key="mask:1", label="mask", color=QColor(0, 255, 0, 160), anno_id="m1"))],
         is_select_mode=False,
         on_overlay_selected=None,
         on_polygon_geometry_changed=None,
@@ -249,19 +246,7 @@ def test_set_segmentation_overlays_cancels_stale_mask_raster_job() -> None:
 
     renderer.set_segmentation_overlays(
         [],
-        [
-            (
-                mask_b,
-                (0.0, 0.0),
-                (0.0, 0.0),
-                (0.0, 0.0),
-                "mask",
-                QColor(0, 255, 0, 160),
-                "m1",
-                False,
-                "mask:1",
-            )
-        ],
+        [(MaskAnnotation(id=1, class_id=1, segmentation=RLEMask(size=(4, 4), counts="")), mask_b, (0.0, 0.0), (0.0, 0.0), (0.0, 0.0), AnnotationItemPresentation(annotation_key="mask:1", label="mask", color=QColor(0, 255, 0, 160), anno_id="m1"))],
         is_select_mode=False,
         on_overlay_selected=None,
         on_polygon_geometry_changed=None,

@@ -5,6 +5,18 @@ from typing import Any
 import numpy as np
 from pycocotools import mask as coco_mask
 
+from visverity.annotation.types import (
+    Annotation,
+    BBox,
+    BBoxAnnotation,
+    KeypointsAnnotation,
+    KeypointVisibility,
+    MaskAnnotation,
+    Point,
+    Polygon,
+    PolygonAnnotation,
+    RLEMask,
+)
 from visverity.annotation.shared.annotation_identity import (
     _annotation_id_value,
     annotation_visibility_key,
@@ -17,72 +29,42 @@ from visverity.annotation.shared.annotation_modalities import (
 
 # Annotation transform code
 
-def annotation_class_id(payload: dict[str, Any]) -> int | None:
-    raw_value = payload.get("category_id")
-    if isinstance(raw_value, bool):
-        return None
-    if isinstance(raw_value, int):
-        return raw_value
-    if isinstance(raw_value, float):
-        return int(raw_value)
-    if isinstance(raw_value, str):
-        stripped = raw_value.strip()
-        if stripped.isdigit():
-            return int(stripped)
+def annotation_class_id(annotation: Annotation) -> int | None:
+    class_id = getattr(annotation, "class_id", None)
+    return class_id if isinstance(class_id, int) and not isinstance(class_id, bool) else None
+
+
+def annotation_bbox(annotation: Annotation) -> BBox | None:
+    if isinstance(annotation, (BBoxAnnotation, MaskAnnotation, PolygonAnnotation, KeypointsAnnotation)):
+        return annotation.bbox
     return None
 
 
-def annotation_bbox(payload: dict[str, Any]) -> tuple[float, float, float, float] | None:
-    bbox = payload.get("bbox")
-    if not isinstance(bbox, list) or len(bbox) != 4:
-        return None
-    if not all(isinstance(value, (int, float)) and not isinstance(value, bool) for value in bbox):
-        return None
-    x, y, w, h = (float(value) for value in bbox)
-    return (x, y, w, h)
-
-
-def annotation_segmentation_center(payload: dict[str, Any]) -> tuple[float, float] | None:
+def annotation_segmentation_center(annotation: Annotation) -> Point | None:
     """Return the centroid of the first segmentation polygon."""
-    seg = payload.get("segmentation")
-    if not isinstance(seg, list) or not seg:
+    if not isinstance(annotation, PolygonAnnotation) or not annotation.segmentation:
         return None
-    poly = seg[0]
-    if not isinstance(poly, list) or len(poly) < 2:
+    polygon = annotation.segmentation[0]
+    if not polygon:
         return None
-    xs = [float(poly[i]) for i in range(0, len(poly) - 1, 2) if isinstance(poly[i], (int, float))]
-    ys = [float(poly[i]) for i in range(1, len(poly), 2) if isinstance(poly[i], (int, float))]
-    if not xs or not ys:
-        return None
-    return (sum(xs) / len(xs), sum(ys) / len(ys))
+    return (sum(point[0] for point in polygon) / len(polygon), sum(point[1] for point in polygon) / len(polygon))
 
 
-def annotation_segmentation_polygons(payload: dict[str, Any]) -> list[list[tuple[float, float]]]:
-    seg = payload.get("segmentation")
-    if not isinstance(seg, list) or not seg:
+def annotation_segmentation_polygons(annotation: Annotation) -> list[list[Point]]:
+    if not isinstance(annotation, PolygonAnnotation):
         return []
-
-    polygons: list[list[tuple[float, float]]] = []
-    for polygon in seg:
-        if not isinstance(polygon, list) or len(polygon) < 6:
-            continue
-        points: list[tuple[float, float]] = []
-        for index in range(0, len(polygon) - 1, 2):
-            x = polygon[index]
-            y = polygon[index + 1]
-            if isinstance(x, (int, float)) and isinstance(y, (int, float)):
-                points.append((float(x), float(y)))
-        if len(points) >= 3:
-            polygons.append(points)
-    return polygons
+    return [list(polygon) for polygon in annotation.segmentation]
 
 
-def annotation_segmentation_mask_anchor(payload: dict[str, Any]) -> tuple[float, float] | None:
-    seg = payload.get("segmentation")
-    if not isinstance(seg, dict):
+def _rle_mask_payload(segmentation: RLEMask) -> dict[str, Any]:
+    return {"size": list(segmentation.size), "counts": segmentation.counts}
+
+
+def annotation_segmentation_mask_anchor(annotation: Annotation) -> Point | None:
+    if not isinstance(annotation, MaskAnnotation):
         return None
     try:
-        bbox = coco_mask.toBbox(seg) # type: ignore
+        bbox = coco_mask.toBbox(_rle_mask_payload(annotation.segmentation))  # type: ignore
     except Exception:
         return None
     if bbox is None or len(bbox) != 4:
@@ -90,12 +72,11 @@ def annotation_segmentation_mask_anchor(payload: dict[str, Any]) -> tuple[float,
     return (float(bbox[0]) + float(bbox[2]) / 2.0, float(bbox[1]) + float(bbox[3]) / 2.0)
 
 
-def annotation_segmentation_mask_array(payload: dict[str, Any]) -> np.ndarray | None:
-    seg = payload.get("segmentation")
-    if not isinstance(seg, dict):
+def annotation_segmentation_mask_array(annotation: Annotation) -> np.ndarray | None:
+    if not isinstance(annotation, MaskAnnotation):
         return None
     try:
-        mask_array = coco_mask.decode(seg) # type: ignore
+        mask_array = coco_mask.decode(_rle_mask_payload(annotation.segmentation))  # type: ignore
     except Exception:
         return None
 
@@ -109,9 +90,9 @@ def annotation_segmentation_mask_array(payload: dict[str, Any]) -> np.ndarray | 
 
 
 def annotation_segmentation_cropped_mask(
-    payload: dict[str, Any],
+    annotation: Annotation,
 ) -> tuple[np.ndarray, tuple[float, float]] | None:
-    full_mask = annotation_segmentation_mask_array(payload)
+    full_mask = annotation_segmentation_mask_array(annotation)
     if full_mask is None:
         return None
 
@@ -127,16 +108,14 @@ def annotation_segmentation_cropped_mask(
     return (cropped, (float(min_x), float(min_y)))
 
 
-def mask_array_to_coco_rle(mask_array: np.ndarray) -> dict[str, Any]:
+def mask_array_to_coco_rle(mask_array: np.ndarray) -> RLEMask:
     mask_uint8 = np.array(mask_array > 0, dtype=np.uint8, order="F", copy=True)
     encoded = coco_mask.encode(mask_uint8)
     counts = encoded.get("counts")
     if isinstance(counts, bytes):
         encoded["counts"] = counts.decode("utf-8")
-    return {
-        "size": list(encoded.get("size", [int(mask_uint8.shape[0]), int(mask_uint8.shape[1])])),
-        "counts": encoded.get("counts"),
-    }
+    size = encoded.get("size", [int(mask_uint8.shape[0]), int(mask_uint8.shape[1])])
+    return RLEMask(size=(int(size[0]), int(size[1])), counts=str(encoded.get("counts", "")))
 
 
 def annotation_mask_pixel_anchor(mask_array: np.ndarray | None) -> tuple[float, float] | None:
@@ -155,26 +134,26 @@ def annotation_mask_pixel_anchor(mask_array: np.ndarray | None) -> tuple[float, 
     return (float(xs[nearest_index]), float(ys[nearest_index]))
 
 
-def annotation_keypoints_anchor(payload: dict[str, Any]) -> tuple[float, float] | None:
+def annotation_keypoints_anchor(annotation: Annotation) -> Point | None:
     """Return the position of the first visible keypoint."""
-    kps = payload.get("keypoints")
-    if not isinstance(kps, list) or len(kps) < 3:
+    if not isinstance(annotation, KeypointsAnnotation):
         return None
-    for i in range(0, len(kps) - 2, 3):
-        x, y, v = kps[i], kps[i + 1], kps[i + 2]
-        if isinstance(v, (int, float)) and int(v) > 0:
-            if isinstance(x, (int, float)) and isinstance(y, (int, float)):
-                return (float(x), float(y))
+    for keypoint in annotation.keypoints:
+        if (
+            keypoint.point is not None
+            and keypoint.visibility in (KeypointVisibility.LABELED_NOT_VISIBLE, KeypointVisibility.VISIBLE)
+        ):
+            return keypoint.point
     return None
 
 
 # Annotation projection
 
 def build_annotation_render_entry(
-    annotation: dict[str, Any],
+    annotation: Annotation,
     index: int,
 ) -> dict[str, Any]:
-    segmentation = annotation.get("segmentation") if isinstance(annotation.get("segmentation"), dict) else None
+    segmentation = _rle_mask_payload(annotation.segmentation) if isinstance(annotation, MaskAnnotation) else None
     cropped_mask = annotation_segmentation_cropped_mask(annotation)
     mask_array = cropped_mask[0] if isinstance(cropped_mask, tuple) else None
     mask_origin = cropped_mask[1] if isinstance(cropped_mask, tuple) else None
@@ -194,7 +173,7 @@ def build_annotation_render_entry(
         "annotation": annotation,
         "annotation_key": annotation_key,
         "annotation_id": _annotation_id_value(annotation, index),
-        "category_id": annotation_class_id(annotation),
+        "class_id": annotation_class_id(annotation),
         "annotation_type": _annotation_type(annotation),
         "primary_modality": _annotation_display_modality(annotation),
         "bbox": annotation_bbox(annotation),
@@ -210,13 +189,11 @@ def build_annotation_render_entry(
 
 
 def build_annotation_render_cache_from_annotations(
-    annotations: list[dict[str, Any]],
+    annotations: list[Annotation],
 ) -> tuple[list[dict[str, Any]], dict[str, int]]:
     entries: list[dict[str, Any]] = []
     entry_by_key: dict[str, int] = {}
     for index, annotation in enumerate(annotations, start=1):
-        if not isinstance(annotation, dict):
-            continue
         entry = build_annotation_render_entry(annotation, index)
         entries.append(entry)
         entry_by_key[entry["annotation_key"]] = len(entries) - 1

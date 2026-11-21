@@ -4,6 +4,14 @@ import numpy as np
 from pycocotools import mask as coco_mask
 
 from visverity.annotation.shared import transform_utils
+from visverity.annotation.types import (
+    BBoxAnnotation,
+    Keypoint,
+    KeypointVisibility,
+    KeypointsAnnotation,
+    MaskAnnotation,
+    PolygonAnnotation,
+)
 
 
 def _sample_mask() -> np.ndarray:
@@ -12,25 +20,24 @@ def _sample_mask() -> np.ndarray:
     return mask
 
 
-def test_annotation_class_id_handles_common_types() -> None:
-    assert transform_utils.annotation_class_id({"category_id": 7}) == 7
-    assert transform_utils.annotation_class_id({"category_id": 7.9}) == 7
-    assert transform_utils.annotation_class_id({"category_id": " 12 "}) == 12
-    assert transform_utils.annotation_class_id({"category_id": True}) is None
-    assert transform_utils.annotation_class_id({"category_id": "abc"}) is None
+def test_annotation_class_id_from_typed_annotation() -> None:
+    assert transform_utils.annotation_class_id(BBoxAnnotation(id=1, class_id=7, bbox=(0, 0, 1, 1))) == 7
 
 
-def test_annotation_bbox_validates_payload() -> None:
-    assert transform_utils.annotation_bbox({"bbox": [1, 2, 3, 4]}) == (1.0, 2.0, 3.0, 4.0)
-    assert transform_utils.annotation_bbox({"bbox": [1, 2, 3]}) is None
-    assert transform_utils.annotation_bbox({"bbox": [1, 2, True, 4]}) is None
+def test_annotation_bbox_from_typed_annotation() -> None:
+    annotation = BBoxAnnotation(id=1, class_id=7, bbox=(1, 2, 3, 4))
+    assert transform_utils.annotation_bbox(annotation) == (1.0, 2.0, 3.0, 4.0)
 
 
 def test_polygon_segmentation_helpers() -> None:
-    payload = {"segmentation": [[0, 0, 10, 0, 10, 10, 0, 10]]}
+    annotation = PolygonAnnotation(
+        id=1,
+        class_id=1,
+        segmentation=(((0.0, 0.0), (10.0, 0.0), (10.0, 10.0), (0.0, 10.0)),),
+    )
 
-    polygons = transform_utils.annotation_segmentation_polygons(payload)
-    center = transform_utils.annotation_segmentation_center(payload)
+    polygons = transform_utils.annotation_segmentation_polygons(annotation)
+    center = transform_utils.annotation_segmentation_center(annotation)
 
     assert polygons == [[(0.0, 0.0), (10.0, 0.0), (10.0, 10.0), (0.0, 10.0)]]
     assert center == (5.0, 5.0)
@@ -40,10 +47,10 @@ def test_mask_array_to_coco_rle_round_trip() -> None:
     mask = _sample_mask()
     rle = transform_utils.mask_array_to_coco_rle(mask)
 
-    assert rle["size"] == [8, 10]
-    assert isinstance(rle["counts"], str)
+    assert rle.size == (8, 10)
+    assert isinstance(rle.counts, str)
 
-    decoded = coco_mask.decode(rle)
+    decoded = coco_mask.decode({"size": list(rle.size), "counts": rle.counts})
     if decoded.ndim == 3:
         decoded = decoded[:, :, 0]
     assert np.array_equal(decoded.astype(np.uint8), mask)
@@ -51,11 +58,12 @@ def test_mask_array_to_coco_rle_round_trip() -> None:
 
 def test_mask_projection_helpers_for_rle_payload() -> None:
     mask = _sample_mask()
-    payload = {"segmentation": transform_utils.mask_array_to_coco_rle(mask)}
+    rle = transform_utils.mask_array_to_coco_rle(mask)
+    annotation = MaskAnnotation(id=1, class_id=1, segmentation=rle)
 
-    mask_array = transform_utils.annotation_segmentation_mask_array(payload)
-    cropped = transform_utils.annotation_segmentation_cropped_mask(payload)
-    anchor = transform_utils.annotation_segmentation_mask_anchor(payload)
+    mask_array = transform_utils.annotation_segmentation_mask_array(annotation)
+    cropped = transform_utils.annotation_segmentation_cropped_mask(annotation)
+    anchor = transform_utils.annotation_segmentation_mask_anchor(annotation)
 
     assert isinstance(mask_array, np.ndarray)
     assert mask_array is not None
@@ -77,8 +85,16 @@ def test_annotation_mask_pixel_anchor_returns_foreground_point() -> None:
 
 
 def test_annotation_keypoints_anchor_uses_first_visible_keypoint() -> None:
-    payload = {"keypoints": [1, 2, 0, 3, 4, 2, 9, 9, 2]}
-    assert transform_utils.annotation_keypoints_anchor(payload) == (3.0, 4.0)
+    annotation = KeypointsAnnotation(
+        id=1,
+        class_id=1,
+        keypoints=(
+            Keypoint(point=(1.0, 2.0), visibility=KeypointVisibility.NOT_LABELED),
+            Keypoint(point=(3.0, 4.0), visibility=KeypointVisibility.VISIBLE),
+            Keypoint(point=(9.0, 9.0), visibility=KeypointVisibility.VISIBLE),
+        ),
+    )
+    assert transform_utils.annotation_keypoints_anchor(annotation) == (3.0, 4.0)
 
 
 def test_geometry_polygon_area_and_bbox() -> None:
@@ -89,25 +105,24 @@ def test_geometry_polygon_area_and_bbox() -> None:
 
 
 def test_build_annotation_render_entry_for_bbox_annotation() -> None:
-    annotation = {"id": 12, "category_id": 4, "bbox": [1, 2, 3, 4], "iscrowd": 0}
+    annotation = BBoxAnnotation(id=12, class_id=4, bbox=(1.0, 2.0, 3.0, 4.0))
     entry = transform_utils.build_annotation_render_entry(annotation, 1)
 
     assert entry["annotation"] is annotation
     assert entry["annotation_key"] == "id:12"
     assert entry["annotation_id"] == "12"
-    assert entry["category_id"] == 4
+    assert entry["class_id"] == 4
     assert entry["primary_modality"] == "Bounding Box"
     assert entry["bbox"] == (1.0, 2.0, 3.0, 4.0)
 
 
-def test_build_annotation_render_cache_from_annotations_skips_non_dict() -> None:
+def test_build_annotation_render_cache_from_annotations() -> None:
     annotations = [
-        {"id": 1, "bbox": [0, 0, 1, 1]},
-        "skip",
-        {"id": 2, "segmentation": [[0, 0, 2, 0, 2, 2]]},
+        BBoxAnnotation(id=1, class_id=1, bbox=(0.0, 0.0, 1.0, 1.0)),
+        PolygonAnnotation(id=2, class_id=1, segmentation=(((0.0, 0.0), (2.0, 0.0), (2.0, 2.0)),)),
     ]
 
-    entries, index_map = transform_utils.build_annotation_render_cache_from_annotations(annotations)  # type: ignore[arg-type]
+    entries, index_map = transform_utils.build_annotation_render_cache_from_annotations(annotations)
 
     assert len(entries) == 2
     assert index_map == {"id:1": 0, "id:2": 1}

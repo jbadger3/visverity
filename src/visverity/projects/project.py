@@ -10,6 +10,8 @@ from pathlib import Path
 
 import orjson
 from typing import Any, Callable
+from visverity.annotation.codecs import annotation_from_json, annotation_to_json
+from visverity.annotation.types import Annotation
 from visverity.projects.project_index import ProjectIndex
 
 #MIGRATE
@@ -21,7 +23,7 @@ _logger = logging.getLogger(__name__)
 @dataclass(slots=True)
 class AnnotationLoadResult:
     annotation_path: Path
-    annotations: list[dict[str, Any]] = field(default_factory=list)
+    annotations: list[Annotation] = field(default_factory=list)
     error: str | None = None
 
     @property
@@ -249,15 +251,13 @@ class Project:
             return AnnotationLoadResult(annotation_path=annotation_path, annotations=[])
 
         try:
-            annotations: list[dict[str, Any]] = []
+            annotations: list[Annotation] = []
             with open(annotation_path, "r", encoding="utf-8") as handle:
                 for line in handle:
                     stripped = line.strip()
                     if not stripped:
                         continue
-                    entry = orjson.loads(stripped)
-                    if isinstance(entry, dict):
-                        annotations.append(entry)
+                    annotations.append(annotation_from_json(orjson.loads(stripped)))
         except Exception as exc:
             _logger.exception("Annotation load failed")
             return AnnotationLoadResult(
@@ -268,15 +268,15 @@ class Project:
 
         return AnnotationLoadResult(annotation_path=annotation_path, annotations=annotations)
 
-    def save_annotations(self, annotation_path: Path, annotations: list[dict[str, Any]]) -> SaveResult:
+    def save_annotations(self, annotation_path: Path, annotations: list[Annotation]) -> SaveResult:
         """Write the JSONL annotation payload for a given annotation path."""
         try:
             annotation_path.parent.mkdir(parents=True, exist_ok=True)
             with open(annotation_path, "w", encoding="utf-8") as handle:
                 for annotation in annotations:
-                    handle.write(orjson.dumps(annotation).decode("utf-8"))
+                    handle.write(orjson.dumps(annotation_to_json(annotation)).decode("utf-8"))
                     handle.write("\n")
-        except OSError as exc:
+        except (OSError, ValueError, TypeError) as exc:
             _logger.exception("Annotation save failed")
             return SaveResult(
                 annotation_path=annotation_path,

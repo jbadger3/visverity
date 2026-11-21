@@ -1,14 +1,15 @@
 from __future__ import annotations
 
 from visverity.annotation.annotation_cache import AnnotationCache
+from visverity.annotation.types import BBoxAnnotation
 
 
-def _annotation(annotation_id: int, x: float = 0.0, y: float = 0.0) -> dict[str, object]:
-    return {
-        "id": annotation_id,
-        "category_id": 1,
-        "bbox": [x, y, 10.0, 5.0],
-    }
+def _annotation(annotation_id: int, x: float = 0.0, y: float = 0.0) -> BBoxAnnotation:
+    return BBoxAnnotation(
+        id=annotation_id,
+        class_id=1,
+        bbox=(x, y, 10.0, 5.0),
+    )
 
 
 def test_rebuild_annotation_render_cache_populates_state() -> None:

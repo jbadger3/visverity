@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Any, Callable, Literal
 from PySide6.QtGui import QUndoCommand
 
 if TYPE_CHECKING:
+    from visverity.annotation.types import Annotation, RLEMask
     from visverity.state.app_state import AppState
     from visverity.projects.project import Project
     from visverity.projects.project_index import MediaRecord
@@ -188,14 +189,14 @@ class UpdateAnnotationMaskCommand(AnnotationCommand):
     def __init__(
         self,
         annotation_key: str,
-        old_segmentation: dict[str, Any],
-        new_segmentation: dict[str, Any],
-        on_apply: Callable[[str, dict[str, Any]], bool],
+        old_segmentation: RLEMask,
+        new_segmentation: RLEMask,
+        on_apply: Callable[[str, RLEMask], bool],
     ):
         super().__init__(f"Edit Mask '{annotation_key}'")
         self.annotation_key = annotation_key
-        self.old_segmentation = dict(old_segmentation)
-        self.new_segmentation = dict(new_segmentation)
+        self.old_segmentation = old_segmentation
+        self.new_segmentation = new_segmentation
         self.on_apply = on_apply
 
     def redo(self) -> None:
@@ -351,12 +352,12 @@ class ReplaceImageAnnotationsCommand(AnnotationCommand):
 
     def __init__(
         self,
-        old_annotations: list[dict[str, Any]],
-        new_annotations: list[dict[str, Any]],
+        old_annotations: list[Annotation],
+        new_annotations: list[Annotation],
         old_selected_keys: list[str],
         new_selected_keys: list[str],
         on_apply: Callable[
-            [list[dict[str, Any]], list[str]],
+            [list[Annotation], list[str]],
             bool,
         ],
         description: str = "Update Annotations",
@@ -386,11 +387,11 @@ class DeleteImageAnnotationsCommand(AnnotationCommand):
 
     def __init__(
         self,
-        removed_entries: list[tuple[int, dict[str, Any]]],
+        removed_entries: list[tuple[int, Annotation]],
         old_selected_keys: list[str],
         new_selected_keys: list[str],
         on_apply: Callable[
-            [list[tuple[int, dict[str, Any]]], list[str], bool],
+            [list[tuple[int, Annotation]], list[str], bool],
             bool,
         ],
         description: str = "Delete Annotation",

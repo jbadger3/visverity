@@ -4,6 +4,7 @@ from pathlib import Path
 from typing import Any
 
 from visverity.annotation.image_loader import ImageLoadResult
+from visverity.annotation.types import Annotation, ImageClassAnnotation
 from visverity.dataset.domain import (
     DatasetAnnotationsSnapshot,
     DatasetMediaItem,
@@ -52,7 +53,7 @@ class _ProviderStub:
         return DatasetAnnotationsSnapshot(
             media_id=media_id,
             media_path=Path("/tmp/image_0001.png"),
-            annotations=({"id": 1},),
+            annotations=(ImageClassAnnotation(id=1, class_id=1),),
         )
 
     def load_media(
@@ -74,7 +75,7 @@ class _CommandGatewayStub:
         self,
         *,
         media_id: int,
-        annotations: list[dict[str, Any]],
+        annotations: list[Annotation],
         reason: str,
     ) -> WorkspaceDatasetWriteResult:
         del media_id, annotations, reason
@@ -85,9 +86,9 @@ class _CommandGatewayStub:
         *,
         media_id: int,
         annotation_key: str,
-        patch: dict[str, Any],
+        annotation: Annotation,
     ) -> WorkspaceDatasetWriteResult:
-        del media_id, annotation_key, patch
+        del media_id, annotation_key, annotation
         return WorkspaceDatasetWriteResult(ok=True)
 
     def delete_annotations(
@@ -112,12 +113,12 @@ def test_provider_stub_matches_protocol_contract() -> None:
 
     snapshot = provider.load_annotations_snapshot(media_id=1)
     assert snapshot.media_id == 1
-    assert snapshot.annotations == ({"id": 1},)
+    assert snapshot.annotations == (ImageClassAnnotation(id=1, class_id=1),)
 
 
 def test_data_writer_stub_matches_protocol_contract() -> None:
     gateway: WorkspaceDatasetWriter = _CommandGatewayStub()
 
-    assert gateway.replace_annotations(media_id=1, annotations=[{"id": 1}], reason="test").ok is True
-    assert gateway.update_annotation(media_id=1, annotation_key="annotation:1", patch={"x": 1}).ok is True
+    assert gateway.replace_annotations(media_id=1, annotations=[ImageClassAnnotation(id=1, class_id=1)], reason="test").ok is True
+    assert gateway.update_annotation(media_id=1, annotation_key="annotation:1", annotation=ImageClassAnnotation(id=1, class_id=1)).ok is True
     assert gateway.delete_annotations(media_id=1, annotation_keys=["id:1"], reason="test").ok is True

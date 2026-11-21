@@ -12,12 +12,14 @@ from PySide6.QtWidgets import QMessageBox
 from shiboken6 import isValid
 
 from visverity.annotation.shared.class_colors import palette_colors
+from visverity.annotation.types import BBoxAnnotation, MaskAnnotation, RLEMask
 from visverity.dataset.empty_workspace_dataset_provider import EmptyWorkspaceDatasetProvider
 from visverity.dataset.workspace_dataset_view import WorkspaceDatasetView
 from visverity.projects.project import Project
 from visverity.state.app_state import AppState, app_state
 import visverity.ui.main_window.main_window_controller as mw_module
 from visverity.ui.main_window.main_window_controller import MainWindowController
+from visverity.ui.main_window.annotation_view.annotation_item_presentation import AnnotationItemPresentation
 
 
 class _FakeSignal:
@@ -303,7 +305,11 @@ def test_bbox_border_width_binds_restored_value_and_updates_rendered_boxes(monke
     pixmap = QPixmap(100, 100)
     pixmap.fill(QColor("white"))
     view_controller.set_image(pixmap)
-    overlays = [((10.0, 10.0, 20.0, 20.0), "", QColor("red"), "", False, "id:1")]
+    overlays = [(
+        BBoxAnnotation(id=1, class_id=1, bbox=(10.0, 10.0, 20.0, 20.0)),
+        (10.0, 10.0, 20.0, 20.0),
+        AnnotationItemPresentation(annotation_key="id:1", color=QColor("red")),
+    )]
     view_controller.set_bbox_overlays(overlays)
     renderer = view_controller.annotation_view.overlay_renderer
     assert renderer._bbox_overlay_items["id:1"].pen().widthF() == 3.5
@@ -333,7 +339,8 @@ def test_mask_border_preference_binds_restored_value_and_live_toggle(monkeypatch
     renderer = view_controller.annotation_view.overlay_renderer
     renderer._runtime_jobs = SimpleNamespace(submit_worker=lambda **kwargs: "mask-job", cancel_job=lambda job: None)
     mask = np.ones((7, 7), dtype=np.uint8)
-    overlays = [(mask, None, None, (0.0, 0.0), "", QColor(12, 34, 56, 120), "", False, "id:1")]
+    presentation = AnnotationItemPresentation(annotation_key="id:1", color=QColor(12, 34, 56, 120))
+    overlays = [(MaskAnnotation(id=1, class_id=1, segmentation=RLEMask(size=(7, 7), counts="")), mask, None, None, (0.0, 0.0), presentation)]
     view_controller.set_segmentation_overlays([], overlays)
     renderer.render_mask_overlay("id:1", mask)
     item = renderer._mask_overlay_items["id:1"]["pixmap_item"]

@@ -95,7 +95,11 @@ def _brush_stroke_context():
     commits = []
 
     def apply(key, segmentation):
-        stored["mask"] = np.array(coco_mask.decode(segmentation), dtype=np.uint8, copy=True)
+        rle_payload = {
+            "size": list(segmentation.size),
+            "counts": segmentation.counts,
+        }
+        stored["mask"] = np.array(coco_mask.decode(rle_payload), dtype=np.uint8, copy=True)
         return True
 
     def commit(key, before, after):

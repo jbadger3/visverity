@@ -5,6 +5,7 @@ from enum import Enum
 from pathlib import Path
 from typing import Any, Iterable
 
+from visverity.annotation.types import Annotation
 from visverity.projects.index_models import MediaRecord
 
 
@@ -93,7 +94,7 @@ class DatasetAnnotationsSnapshot:
     media_path: Path
     annotation_path: Path | None = None
     image_info: MediaRecord | None = None
-    annotations: tuple[dict[str, Any], ...] = field(default_factory=tuple)
+    annotations: tuple[Annotation, ...] = field(default_factory=tuple)
     source_revision: str | None = None
 
     def __post_init__(self) -> None:
@@ -106,5 +107,5 @@ class DatasetAnnotationsSnapshot:
         object.__setattr__(
             self,
             "annotations",
-            tuple(dict(annotation) for annotation in self.annotations),
+            tuple(self.annotations),
         )

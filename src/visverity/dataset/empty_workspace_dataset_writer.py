@@ -1,7 +1,6 @@
 from __future__ import annotations
 
-from typing import Any
-
+from visverity.annotation.types import Annotation
 from visverity.dataset.workspace_dataset_protocols import WorkspaceDatasetWriteResult
 
 
@@ -12,7 +11,7 @@ class EmptyWorkspaceDatasetWriter:
         self,
         *,
         media_id: int,
-        annotations: list[dict[str, Any]],
+        annotations: list[Annotation],
         reason: str,
     ) -> WorkspaceDatasetWriteResult:
         del media_id, annotations, reason
@@ -23,9 +22,9 @@ class EmptyWorkspaceDatasetWriter:
         *,
         media_id: int,
         annotation_key: str,
-        patch: dict[str, Any],
+        annotation: Annotation,
     ) -> WorkspaceDatasetWriteResult:
-        del media_id, annotation_key, patch
+        del media_id, annotation_key, annotation
         return WorkspaceDatasetWriteResult(ok=False, error="No active project")
 
     def delete_annotations(

@@ -13,6 +13,8 @@ from tempfile import TemporaryDirectory
 from typing import TYPE_CHECKING, Any, Callable, Iterator, Sequence
 
 import orjson
+from visverity.annotation.codecs import annotation_from_json
+from visverity.annotation.types import Annotation
 import polars as pl
 
 from visverity.projects.schema import FTS_REBUILD_SQL, SCHEMA, SUMMARY_TRIGGER_NAMES, VALID_MEDIA_TYPES, VALID_STATUSES, VALID_RUN_STATUSES, TABLE_NAMES
@@ -452,18 +454,15 @@ class ProjectIndex:
                 media = self.find_media_by_rel_path(rel_path)
                 if media is None:
                     continue
-                annotations: list[dict[str, Any]] = []
+                annotations: list[Annotation] = []
                 with path.open("r", encoding="utf-8") as handle:
                     for line in handle:
                         if line.strip():
-                            value = orjson.loads(line)
-                            if isinstance(value, dict):
-                                annotations.append(value)
+                            annotations.append(annotation_from_json(orjson.loads(line)))
                 counts: dict[int, int] = {}
                 for annotation in annotations:
-                    class_value = annotation.get("class_id", annotation.get("category_id"))
-                    if class_value is not None:
-                        class_id = int(class_value)
+                    class_id = getattr(annotation, "class_id", None)
+                    if class_id is not None:
                         counts[class_id] = counts.get(class_id, 0) + 1
                 conn = self._get_connection()
                 conn.execute("DELETE FROM media_class_counts WHERE media_id = ?", (media.id,))

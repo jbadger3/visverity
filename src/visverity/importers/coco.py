@@ -11,7 +11,9 @@ from typing import Any
 import orjson
 from PySide6.QtCore import Slot
 
+from visverity.annotation.codecs import annotation_to_json
 from visverity.importers.base import IMAGE_EXTENSIONS, ImportWorkerBase, parallel_import_map
+from visverity.importers.coco_annotations import annotation_from_coco
 from visverity.projects.project import Project
 
 
@@ -50,7 +52,8 @@ def _write_coco_annotations(job) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("wb") as handle:
         for new_id, annotation in enumerate(annotations, start=1):
-            handle.write(orjson.dumps({**annotation, "id": new_id}) + b"\n")
+            typed_annotation = annotation_from_coco({**annotation, "id": new_id})
+            handle.write(orjson.dumps(annotation_to_json(typed_annotation)) + b"\n")
 
 
 class CocoImportWorker(ImportWorkerBase):

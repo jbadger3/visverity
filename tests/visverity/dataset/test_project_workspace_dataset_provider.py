@@ -3,6 +3,8 @@ from __future__ import annotations
 from pathlib import Path
 
 import orjson
+from visverity.annotation.codecs import annotation_to_json
+from visverity.annotation.types import Annotation, ImageClassAnnotation
 from visverity.dataset.domain import DatasetQuery
 from visverity.dataset.project_workspace_dataset_provider import ProjectWorkspaceDatasetProvider
 from visverity.dataset.workspace_dataset_protocols import WorkspaceDatasetProvider
@@ -25,7 +27,7 @@ def _seed_media(
     width: int,
     height: int,
     status: str,
-    annotations: list[dict[str, object]],
+    annotations: list[Annotation],
 ) -> int:
     source_path.parent.mkdir(parents=True, exist_ok=True)
     source_path.write_bytes(b"img")
@@ -49,7 +51,7 @@ def _seed_media(
     annotation_path = project.annotations_dir / f"{source_path.name}.jsonl"
     with open(annotation_path, "w", encoding="utf-8") as handle:
         for annotation in annotations:
-            handle.write(orjson.dumps(annotation).decode("utf-8"))
+            handle.write(orjson.dumps(annotation_to_json(annotation)).decode("utf-8"))
             handle.write("\n")
 
     return media_id
@@ -81,7 +83,7 @@ def test_get_media_page_and_count_media_use_project_index(tmp_path: Path) -> Non
         width=1280,
         height=720,
         status="done",
-        annotations=[{"id": 2}],
+        annotations=[ImageClassAnnotation(id=2, class_id=1)],
     )
 
     provider = ProjectWorkspaceDatasetProvider(project=project)
@@ -141,7 +143,7 @@ def test_status_query_filters_rows(tmp_path: Path) -> None:
         width=10,
         height=10,
         status="done",
-        annotations=[{"id": 3}],
+        annotations=[ImageClassAnnotation(id=3, class_id=1)],
     )
 
     provider = ProjectWorkspaceDatasetProvider(project=project)
@@ -186,7 +188,7 @@ def test_load_annotations_snapshot_returns_expected_payload(tmp_path: Path) -> N
         width=320,
         height=240,
         status="done",
-        annotations=[{"id": 7, "category_id": 9}],
+        annotations=[ImageClassAnnotation(id=7, class_id=9)],
     )
 
     provider = ProjectWorkspaceDatasetProvider(project=project)
@@ -196,7 +198,7 @@ def test_load_annotations_snapshot_returns_expected_payload(tmp_path: Path) -> N
     assert snapshot.media_id == media_id
     assert snapshot.media_path == source_path
     assert snapshot.annotation_path == project.annotations_dir / "annotated.png.jsonl"
-    assert snapshot.annotations == ({"id": 7, "category_id": 9},)
+    assert snapshot.annotations == (ImageClassAnnotation(id=7, class_id=9),)
     assert snapshot.image_info is not None
     assert snapshot.image_info.id == media_id
     assert snapshot.image_info.annotation_status == "done"

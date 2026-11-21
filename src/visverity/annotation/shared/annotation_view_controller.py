@@ -14,7 +14,9 @@ from visverity.annotation.tool_handlers import PanZoomModeHandler
 from visverity.annotation.tool_handlers import PolygonModeHandler
 from visverity.annotation.tool_handlers import SamModeHandler
 from visverity.annotation.tool_handlers import SelectModeHandler
+from visverity.annotation.types import BBox, BBoxAnnotation, KeypointsAnnotation, MaskAnnotation, Point, Polygon, PolygonAnnotation
 from visverity.services.settings import settings_defaults as defaults
+from visverity.ui.main_window.annotation_view.annotation_item_presentation import AnnotationItemPresentation
 
 if TYPE_CHECKING:
     from visverity.ui.main_window.annotation_view.annotation_view import AnnotationView
@@ -317,7 +319,7 @@ class AnnotationViewController(QObject):
 
     def set_bbox_overlays(
         self,
-        overlays: list,
+        overlays: list[tuple[BBoxAnnotation | None, BBox | None, AnnotationItemPresentation]],
         id_font_size: int = 9,
     ) -> None:
         view = self._annotation_view
@@ -334,8 +336,8 @@ class AnnotationViewController(QObject):
 
     def set_segmentation_overlays(
         self,
-        polygon_overlays: list,
-        mask_overlays: list,
+        polygon_overlays: list[tuple[PolygonAnnotation | None, tuple[Polygon, ...] | None, AnnotationItemPresentation]],
+        mask_overlays: list[tuple[MaskAnnotation | None, np.ndarray, Point | None, Point | None, Point, AnnotationItemPresentation]],
         id_font_size: int = 9,
     ) -> None:
         view = self._annotation_view
@@ -352,7 +354,7 @@ class AnnotationViewController(QObject):
 
     def set_point_overlays(
         self,
-        points: list,
+        points: list[tuple[KeypointsAnnotation | None, Point, AnnotationItemPresentation]],
         id_font_size: int = 9,
     ) -> None:
         view = self._annotation_view

@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Callable, Mapping, Protocol, Any
 
 from PySide6.QtWidgets import QMainWindow
 
+from visverity.annotation.types import Annotation
 from visverity.dataset.domain import DatasetAnnotationsSnapshot
 
 if TYPE_CHECKING:
@@ -95,7 +96,7 @@ class ExtensionAppStateAPI(Protocol):
     def replace_annotations(
         self,
         *,
-        annotations: list[dict[str, Any]],
+        annotations: list[Annotation],
         reason: str,
         media_id: int | None = None,
     ) -> WorkspaceDatasetWriteResult:
@@ -106,7 +107,7 @@ class ExtensionAppStateAPI(Protocol):
         self,
         *,
         annotation_key: str,
-        patch: dict[str, Any],
+        annotation: Annotation,
         media_id: int | None = None,
     ) -> WorkspaceDatasetWriteResult:
         """Apply a partial annotation update for a media item or selected item."""
@@ -172,7 +173,7 @@ class ExtensionServicesAPI(Protocol):
         """Return the main window controller."""
         ...
     
-    def replace_image_annotations(self, new_annotations: list[dict[str, Any]]) -> None:
+    def replace_image_annotations(self, new_annotations: list[Annotation]) -> None:
         """Replace the current image annotations with the provided list of annotations. Undoable operation under the hood."""
         ...
 

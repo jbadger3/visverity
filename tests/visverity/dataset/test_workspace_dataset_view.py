@@ -6,6 +6,7 @@ from typing import Any
 import pytest
 
 from visverity.annotation.image_loader import ImageLoadResult
+from visverity.annotation.types import Annotation, BBoxAnnotation, ImageClassAnnotation
 from visverity.dataset.domain import DatasetAnnotationsSnapshot, DatasetMediaItem, DatasetQuery
 from visverity.dataset.workspace_dataset_protocols import WorkspaceDatasetWriteResult
 from visverity.dataset.workspace_dataset_view import WorkspaceDatasetView
@@ -60,7 +61,7 @@ class _RecordingProvider:
         return DatasetAnnotationsSnapshot(
             media_id=media_id,
             media_path=Path(f"/tmp/item_{media_id:04d}.png"),
-            annotations=({"id": media_id},),
+            annotations=(ImageClassAnnotation(id=media_id, class_id=1),),
         )
 
     def load_media(
@@ -85,15 +86,15 @@ class _RecordingProvider:
 
 class _RecordingWriter:
     def __init__(self) -> None:
-        self.replace_calls: list[tuple[int, list[dict[str, Any]], str]] = []
-        self.update_calls: list[tuple[int, str, dict[str, Any]]] = []
+        self.replace_calls: list[tuple[int, list[Annotation], str]] = []
+        self.update_calls: list[tuple[int, str, Annotation]] = []
         self.delete_calls: list[tuple[int, list[str], str]] = []
 
     def replace_annotations(
         self,
         *,
         media_id: int,
-        annotations: list[dict[str, Any]],
+        annotations: list[Annotation],
         reason: str,
     ) -> WorkspaceDatasetWriteResult:
         self.replace_calls.append((media_id, annotations, reason))
@@ -104,9 +105,9 @@ class _RecordingWriter:
         *,
         media_id: int,
         annotation_key: str,
-        patch: dict[str, Any],
+        annotation: Annotation,
     ) -> WorkspaceDatasetWriteResult:
-        self.update_calls.append((media_id, annotation_key, patch))
+        self.update_calls.append((media_id, annotation_key, annotation))
         return WorkspaceDatasetWriteResult(ok=True)
 
     def delete_annotations(
@@ -139,7 +140,8 @@ def test_suspended_workspace_does_not_read_or_write_project_data() -> None:
     assert view.resolve_media(media_id=11) is None
     assert view.select_media(11) is None
     assert not view.replace_annotations(media_id=11, annotations=[], reason="test").ok
-    assert not view.update_annotation(media_id=11, annotation_key="1", patch={}).ok
+    replacement = BBoxAnnotation(id=1, class_id=1, bbox=(0.0, 0.0, 1.0, 1.0))
+    assert not view.update_annotation(media_id=11, annotation_key="1", annotation=replacement).ok
     assert not view.delete_annotations(media_id=11, annotation_keys=["1"], reason="test").ok
     with pytest.raises(RuntimeError, match="unavailable"):
         view.load_media(media_id=11)
@@ -262,12 +264,12 @@ def test_workspace_dataset_view_replace_annotations_uses_selected_media_by_defau
     view.select_media(7)
 
     result = view.replace_annotations(
-        annotations=[{"id": 1}],
+        annotations=[BBoxAnnotation(id=1, class_id=1, bbox=(0.0, 0.0, 1.0, 1.0))],
         reason="test replace",
     )
 
     assert result.ok is True
-    assert writer.replace_calls == [(7, [{"id": 1}], "test replace")]
+    assert writer.replace_calls == [(7, [BBoxAnnotation(id=1, class_id=1, bbox=(0.0, 0.0, 1.0, 1.0))], "test replace")]
 
 
 def test_workspace_dataset_view_update_annotation_uses_explicit_media_id_override() -> None:
@@ -278,11 +280,11 @@ def test_workspace_dataset_view_update_annotation_uses_explicit_media_id_overrid
     result = view.update_annotation(
         media_id=12,
         annotation_key="id:4",
-        patch={"category_id": 9},
+        annotation=BBoxAnnotation(id=4, class_id=9, bbox=(0.0, 0.0, 1.0, 1.0)),
     )
 
     assert result.ok is True
-    assert writer.update_calls == [(12, "id:4", {"category_id": 9})]
+    assert writer.update_calls == [(12, "id:4", BBoxAnnotation(id=4, class_id=9, bbox=(0.0, 0.0, 1.0, 1.0)))]
 
 
 def test_workspace_dataset_view_delete_annotations_validates_preconditions() -> None:
@@ -321,7 +323,10 @@ def test_workspace_dataset_view_override_applies_temporary_provider_writer_and_s
         assert view.annotations_snapshot is None
         assert temp_provider.page_calls == [(9, 0, temp_query)]
 
-        replace_result = view.replace_annotations(annotations=[{"id": 99}], reason="temp")
+        replace_result = view.replace_annotations(
+            annotations=[BBoxAnnotation(id=99, class_id=1, bbox=(0.0, 0.0, 1.0, 1.0))],
+            reason="temp",
+        )
         assert replace_result.ok is False
         assert replace_result.error == "No media selected"
         assert temp_writer.replace_calls == []
@@ -418,11 +423,17 @@ def test_workspace_dataset_view_emits_write_completed_only_for_successful_writes
     view.writeCompleted.connect(lambda: writes.append(1))
     view.select_media(7)
 
-    view.replace_annotations(annotations=[{"id": 1}], reason="ok")
+    view.replace_annotations(
+        annotations=[BBoxAnnotation(id=1, class_id=1, bbox=(0.0, 0.0, 1.0, 1.0))],
+        reason="ok",
+    )
     assert writes == [1]
 
     failing = WorkspaceDatasetView(provider=_RecordingProvider(), writer=_FailingWriter())
     failing.writeCompleted.connect(lambda: writes.append(1))
     failing.select_media(7)
-    failing.replace_annotations(annotations=[{"id": 1}], reason="bad")
+    failing.replace_annotations(
+        annotations=[BBoxAnnotation(id=1, class_id=1, bbox=(0.0, 0.0, 1.0, 1.0))],
+        reason="bad",
+    )
     assert writes == [1]

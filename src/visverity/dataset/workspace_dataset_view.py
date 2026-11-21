@@ -6,6 +6,7 @@ from typing import Any, Generator
 
 from PySide6.QtCore import QObject, Signal
 
+from visverity.annotation.types import Annotation
 from visverity.annotation.image_loader import ImageLoadResult
 from visverity.dataset.domain import DatasetAnnotationsSnapshot, DatasetMediaItem, DatasetQuery
 from visverity.dataset.empty_workspace_dataset_writer import EmptyWorkspaceDatasetWriter
@@ -230,7 +231,7 @@ class WorkspaceDatasetView(QObject):
     def replace_annotations(
         self,
         *,
-        annotations: list[dict[str, Any]],
+        annotations: list[Annotation],
         reason: str,
         media_id: int | None = None,
     ) -> WorkspaceDatasetWriteResult:
@@ -251,7 +252,7 @@ class WorkspaceDatasetView(QObject):
         self,
         *,
         annotation_key: str,
-        patch: dict[str, Any],
+        annotation: Annotation,
         media_id: int | None = None,
     ) -> WorkspaceDatasetWriteResult:
         target_media_id = self._resolve_target_media_id(media_id)
@@ -260,7 +261,7 @@ class WorkspaceDatasetView(QObject):
         result = self._writer.update_annotation(
             media_id=target_media_id,
             annotation_key=annotation_key,
-            patch=patch,
+            annotation=annotation,
         )
         if result.ok:
             self.writeCompleted.emit()

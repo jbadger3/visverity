@@ -7,42 +7,53 @@ from visverity.annotation.shared import annotation_identity
 from visverity.annotation.shared import annotation_modalities
 from visverity.annotation.shared import class_colors
 from visverity.annotation.shared import class_helpers
+from visverity.annotation.types import (
+    Annotation,
+    BBoxAnnotation,
+    CaptionAnnotation,
+    Keypoint,
+    KeypointVisibility,
+    KeypointsAnnotation,
+    MaskAnnotation,
+    PolygonAnnotation,
+    RLEMask,
+)
 from visverity.state.app_state import app_state
 
 def test_identity_helpers_match_facade_behavior() -> None:
-    payload_numeric = {"id": 42}
-    payload_string = {"id": "  xyz  "}
-    payload_bool = {"id": True}
+    numeric = BBoxAnnotation(id=42, class_id=1, bbox=(0.0, 0.0, 1.0, 1.0))
+    string_id = CaptionAnnotation(id="xyz", caption="caption")
 
-    assert annotation_identity.annotation_visibility_key(payload_numeric, 7) == "id:42"
-    assert annotation_identity.annotation_visibility_key(payload_string, 7) == "id:xyz"
-    assert annotation_identity.annotation_visibility_key(payload_bool, 7) == "row:7"
+    assert annotation_identity.annotation_visibility_key(numeric, 7) == "id:42"
+    assert annotation_identity.annotation_visibility_key(string_id, 7) == "id:xyz"
+    assert annotation_identity._annotation_id_value(numeric, 7) == "42"
+    assert annotation_identity._annotation_id_value(string_id, 7) == "xyz"
 
-    assert annotation_identity._annotation_id_value(payload_numeric, 7) == "42"
-    assert annotation_identity._annotation_id_value(payload_string, 7) == "xyz"
-    assert annotation_identity._annotation_id_value(payload_bool, 7) == "7"
-
-    annotations = [{"id": "3"}, {"id": 9}, {"id": True}, {"id": "bad"}, "ignore"]
+    annotations = [
+        BBoxAnnotation(id="3", class_id=1, bbox=(0.0, 0.0, 1.0, 1.0)),
+        CaptionAnnotation(id=9, caption="caption"),
+        BBoxAnnotation(id="bad", class_id=1, bbox=(0.0, 0.0, 1.0, 1.0)),
+    ]
     assert annotation_identity.next_annotation_id(annotations) == 10
 
 
 def test_modality_helpers_match_facade_behavior() -> None:
-    mask_annotation = {"segmentation": {"size": [10, 10], "counts": "abc"}}
-    poly_annotation = {"segmentation": [[0, 0, 10, 0, 10, 10]]}
-    keypoints_annotation = {"keypoints": [1, 2, 2]}
-    bbox_annotation = {"bbox": [0, 0, 10, 10]}
-    caption_annotation = {"caption": "hello"}
-    crowd_annotation = {"iscrowd": 1}
+    mask_annotation = MaskAnnotation(id=1, class_id=1, segmentation=RLEMask(size=(10, 10), counts="abc"))
+    poly_annotation = PolygonAnnotation(id=2, class_id=1, segmentation=(((0.0, 0.0), (10.0, 0.0), (10.0, 10.0)),))
+    keypoints_annotation = KeypointsAnnotation(id=3, class_id=1, keypoints=(Keypoint((1.0, 2.0), KeypointVisibility.VISIBLE),))
+    bbox_annotation = BBoxAnnotation(id=4, class_id=1, bbox=(0.0, 0.0, 10.0, 10.0))
+    caption_annotation = CaptionAnnotation(id=5, caption="hello")
+    crowd_annotation = BBoxAnnotation(id=6, class_id=1, bbox=(0.0, 0.0, 10.0, 10.0), iscrowd=True)
 
     assert annotation_modalities.annotation_primary_modality(mask_annotation) == "Segmentation (mask)"
     assert annotation_modalities.annotation_primary_modality(poly_annotation) == "Segmentation (polygon)"
     assert annotation_modalities.annotation_primary_modality(keypoints_annotation) == "Keypoints"
     assert annotation_modalities.annotation_primary_modality(bbox_annotation) == "Bounding Box"
     assert annotation_modalities.annotation_primary_modality(caption_annotation) == "Caption"
-    assert annotation_modalities.annotation_primary_modality(crowd_annotation) == "Crowd Mask"
+    assert annotation_modalities.annotation_primary_modality(crowd_annotation) == "Bounding Box"
 
     assert annotation_modalities.get_annotation_modalities(mask_annotation) == ["Segmentation (mask)"]
-    assert annotation_modalities.get_annotation_modalities({}) == []
+    assert annotation_modalities.get_annotation_modalities(Annotation(id=7)) == []
 
     assert annotation_modalities._annotation_type(poly_annotation) == "segmentation (poly)"
     assert annotation_modalities._annotation_display_modality(bbox_annotation) == "Bounding Box"

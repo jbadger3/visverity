@@ -18,6 +18,8 @@ from visverity.ui.main_window.annotation_view.label_primitives import (
 )
 from visverity.ui.main_window.annotation_view.label_primitives.item_utils import create_label_badge
 from visverity.services.runtime_jobs import BaseWorker, RuntimeJobsService
+from visverity.annotation.types import BBox, BBoxAnnotation, KeypointsAnnotation, MaskAnnotation, Point, Polygon, PolygonAnnotation
+from visverity.ui.main_window.annotation_view.annotation_item_presentation import AnnotationItemPresentation
 
 
 class MaskRasterBridge(QObject):
@@ -232,10 +234,7 @@ class AnnotationOverlayRenderer:
 
     def set_bbox_overlays(
         self,
-        overlays: list[
-            tuple[tuple[float, float, float, float], str, QColor, str, bool, str]
-            | tuple[tuple[float, float, float, float], str, QColor, str, bool, str, str | Qt.PenStyle]
-        ],
+        overlays: list[tuple[BBoxAnnotation | None, BBox | None, AnnotationItemPresentation]],
         *,
         is_select_mode: bool,
         on_overlay_selected: Callable[[str | None, Qt.KeyboardModifier], None] | None,
@@ -247,23 +246,23 @@ class AnnotationOverlayRenderer:
         scene_bounds = self._scene.sceneRect()
 
         seen_keys: set[str] = set()
-        for index, overlay in enumerate(overlays):
-            line_style = Qt.PenStyle.SolidLine
-            if len(overlay) == 7:
-                (x, y, w, h), label, color, anno_id, is_selected, annotation_key, raw_line_style = overlay
-                if isinstance(raw_line_style, Qt.PenStyle):
-                    line_style = raw_line_style
-                elif isinstance(raw_line_style, str):
-                    if raw_line_style.strip().lower() in {"dash", "dashed", "dashline"}:
-                        line_style = Qt.PenStyle.DashLine
-            elif len(overlay) == 6:
-                (x, y, w, h), label, color, anno_id, is_selected, annotation_key = overlay
-            else:
+        for index, (annotation, bbox, presentation) in enumerate(overlays):
+            if bbox is None and annotation is not None:
+                bbox = annotation.bbox
+            if bbox is None:
                 continue
+            x, y, w, h = bbox
+            label = presentation.label
+            color = presentation.color
+            if color is None:
+                continue
+            anno_id = presentation.anno_id
+            is_selected = presentation.selected
+            line_style = presentation.line_style
             if w <= 0 or h <= 0:
                 continue
 
-            key = annotation_key if isinstance(annotation_key, str) and annotation_key else f"bbox:{index}"
+            key = presentation.annotation_key or f"bbox:{index}"
             seen_keys.add(key)
             line_style_state = line_style.value if isinstance(line_style, Qt.PenStyle) else str(line_style)
             state = (
@@ -289,8 +288,9 @@ class AnnotationOverlayRenderer:
                 self._untrack_overlay_item(previous)
 
             rect_item = BBoxQGraphicItem(
+                annotation=annotation,
                 annotation_key=key,
-                bbox=(float(x), float(y), float(w), float(h)),
+                bbox=bbox,
                 color=color,
                 label=label,
                 anno_id=anno_id,
@@ -318,22 +318,8 @@ class AnnotationOverlayRenderer:
 
     def set_segmentation_overlays(
         self,
-        polygon_overlays: list[
-            tuple[list[list[tuple[float, float]]], tuple[float, float] | None, str, QColor, str, bool, str]
-        ],
-        mask_overlays: list[
-            tuple[
-                np.ndarray,
-                tuple[float, float] | None,
-                tuple[float, float] | None,
-                tuple[float, float] | None,
-                str,
-                QColor,
-                str,
-                bool,
-                str,
-            ]
-        ],
+        polygon_overlays: list[tuple[PolygonAnnotation | None, tuple[Polygon, ...] | None, AnnotationItemPresentation]],
+        mask_overlays: list[tuple[MaskAnnotation | None, np.ndarray, Point | None, Point | None, Point, AnnotationItemPresentation]],
         *,
         is_select_mode: bool,
         on_overlay_selected: Callable[[str | None, Qt.KeyboardModifier], None] | None,
@@ -346,14 +332,20 @@ class AnnotationOverlayRenderer:
         self._selected_mask_annotation_key = None
 
         seen_polygon_keys: set[str] = set()
-        for index, overlay in enumerate(polygon_overlays):
-            if len(overlay) == 7:
-                polygons, anchor, label, color, anno_id, is_selected, annotation_key = overlay
-            else:
-                polygons, anchor, label, color, anno_id, is_selected = overlay
-                annotation_key = f"polygon:{index}"
-
-            key = annotation_key if isinstance(annotation_key, str) and annotation_key else f"polygon:{index}"
+        for index, (annotation, geometry, presentation) in enumerate(polygon_overlays):
+            polygons = (
+                [list(polygon) for polygon in annotation.segmentation]
+                if annotation is not None
+                else [list(polygon) for polygon in geometry or ()]
+            )
+            anchor = None
+            label = presentation.label
+            color = presentation.color
+            if color is None:
+                continue
+            anno_id = presentation.anno_id
+            is_selected = presentation.selected
+            key = presentation.annotation_key or f"polygon:{index}"
             seen_polygon_keys.add(key)
             state = (
                 tuple(tuple(tuple(point) for point in polygon) for polygon in polygons),
@@ -408,6 +400,7 @@ class AnnotationOverlayRenderer:
                     on_polygon_geometry_changed(annotation_key, before_all, after_all)
 
                 polygon_item = PolygonQGraphicItem(
+                    annotation=annotation,
                     annotation_key=key,
                     interactive=is_select_mode,
                     on_selected=on_overlay_selected,
@@ -449,21 +442,14 @@ class AnnotationOverlayRenderer:
             self._polygon_overlay_state.pop(key, None)
 
         seen_mask_keys: set[str] = set()
-        for index, overlay in enumerate(mask_overlays):
-            if len(overlay) == 9:
-                mask_array, anchor, id_anchor, mask_origin, label, color, anno_id, is_selected, annotation_key = overlay
-            elif len(overlay) == 8:
-                mask_array, anchor, mask_origin, label, color, anno_id, is_selected, annotation_key = overlay
-                id_anchor = anchor
-            elif len(overlay) == 7:
-                mask_array, anchor, label, color, anno_id, is_selected, annotation_key = overlay
-                id_anchor = anchor
-                mask_origin = (0.0, 0.0)
-            else:
-                mask_array, anchor, label, color, anno_id, is_selected = overlay
-                annotation_key = f"mask:{index}"
-                id_anchor = anchor
-                mask_origin = (0.0, 0.0)
+        for index, (annotation, mask_array, anchor, id_anchor, mask_origin, presentation) in enumerate(mask_overlays):
+            label = presentation.label
+            color = presentation.color
+            if color is None:
+                continue
+            anno_id = presentation.anno_id
+            is_selected = presentation.selected
+            annotation_key = presentation.annotation_key
 
             if mask_array.ndim == 3:
                 mask_array = mask_array[:, :, 0]
@@ -505,6 +491,7 @@ class AnnotationOverlayRenderer:
             mask_entry = self._mask_overlay_items.get(key)
             if mask_entry is None:
                 pixmap_item = MaskQGraphicItem(
+                    annotation=annotation,
                     annotation_key=key,
                     interactive=is_select_mode,
                     on_selected=on_overlay_selected,
@@ -622,18 +609,17 @@ class AnnotationOverlayRenderer:
 
     def set_point_overlays(
         self,
-        points: list[tuple[float, float, QColor, str, str]],
+        points: list[tuple[KeypointsAnnotation | None, Point, AnnotationItemPresentation]],
         id_font_size: int = 9,
     ) -> None:
         seen_point_keys: set[str] = set()
-        for index, point in enumerate(points):
-            if len(point) == 5:
-                x, y, color, anno_id, annotation_key = point
-            else:
-                x, y, color, anno_id = point
-                annotation_key = f"point:{index}"
-
-            key = annotation_key if isinstance(annotation_key, str) and annotation_key else f"point:{index}"
+        for index, (_annotation, point, presentation) in enumerate(points):
+            x, y = point
+            color = presentation.color
+            if color is None:
+                continue
+            anno_id = presentation.anno_id
+            key = presentation.annotation_key or f"point:{index}"
             seen_point_keys.add(key)
             state = (
                 float(x),

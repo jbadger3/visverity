@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable
 
+from visverity.annotation.types import Annotation
 from visverity.dataset.domain import DatasetAnnotationsSnapshot, DatasetMediaItem, DatasetQuery
 from visverity.dataset.workspace_dataset_protocols import (
     WorkspaceDatasetProvider,
@@ -68,7 +69,7 @@ class AppStateExtensionFacade(ExtensionAppStateAPI):
     def replace_annotations(
         self,
         *,
-        annotations: list[dict[str, Any]],
+        annotations: list[Annotation],
         reason: str,
         media_id: int | None = None,
     ) -> WorkspaceDatasetWriteResult:
@@ -82,12 +83,12 @@ class AppStateExtensionFacade(ExtensionAppStateAPI):
         self,
         *,
         annotation_key: str,
-        patch: dict[str, Any],
+        annotation: Annotation,
         media_id: int | None = None,
     ) -> WorkspaceDatasetWriteResult:
         return self._app_state.workspace_dataset_view.update_annotation(
             annotation_key=annotation_key,
-            patch=patch,
+            annotation=annotation,
             media_id=media_id,
         )
 

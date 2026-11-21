@@ -5,18 +5,21 @@ from collections.abc import Callable
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QGraphicsItem, QGraphicsPixmapItem
 
+from visverity.annotation.types import MaskAnnotation
 from visverity.ui.main_window.annotation_view.label_primitives.item_utils import without_qt_selected_style
 
 
 class MaskQGraphicItem(QGraphicsPixmapItem):
     def __init__(
         self,
+        annotation: MaskAnnotation | None,
         annotation_key: str,
         interactive: bool,
         on_selected: Callable[[str | None, Qt.KeyboardModifier], None] | None,
         parent: QGraphicsItem | None = None,
     ) -> None:
         super().__init__(parent)
+        self.annotation = annotation
         self.annotation_key = annotation_key
         self._interactive = interactive
         self._on_selected = on_selected

@@ -6,6 +6,7 @@ from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QBrush, QColor, QFont, QPen
 from PySide6.QtWidgets import QGraphicsItem, QGraphicsRectItem, QGraphicsSimpleTextItem
 
+from visverity.annotation.types import BBoxAnnotation
 from visverity.services.settings import settings_defaults as defaults
 from visverity.ui.main_window.annotation_view.label_primitives.item_utils import (
     create_label_badge,
@@ -43,8 +44,8 @@ class BBoxQGraphicItem(QGraphicsRectItem):
 
     def __init__(
         self,
+        annotation: BBoxAnnotation | None,
         annotation_key: str,
-        bbox: tuple[float, float, float, float],
         color: QColor,
         label: str,
         anno_id: str,
@@ -59,8 +60,13 @@ class BBoxQGraphicItem(QGraphicsRectItem):
         | None,
         line_style: Qt.PenStyle = Qt.PenStyle.SolidLine,
         border_width: float = defaults.BBOX_BORDER_WIDTH,
+        bbox: tuple[float, float, float, float] | None = None,
     ) -> None:
+        bbox = annotation.bbox if annotation is not None else bbox
+        if bbox is None:
+            bbox = (0.0, 0.0, 0.0, 0.0)
         super().__init__(0.0, 0.0, float(bbox[2]), float(bbox[3]))
+        self.annotation = annotation
         self.annotation_key = annotation_key
         self._scene_bounds = scene_bounds
         self._on_selected = on_selected

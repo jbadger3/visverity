@@ -7,6 +7,7 @@ from typing import Any
 
 from PySide6.QtCore import QObject, Signal
 
+from visverity.annotation.types import Annotation
 from visverity.projects.index_models import MediaRecord
 from visverity.projects.project import Project
 
@@ -21,7 +22,7 @@ class ProjectState(QObject):
         current_project: Project | None = None,
         selected_annotation_path: Path | None = None,
         selected_image_info: MediaRecord | None = None,
-        selected_image_annotations: list[dict[str, Any]] | None = None,
+        selected_image_annotations: list[Annotation] | None = None,
         annotation_visibility: dict[str, bool] | None = None,
         classes: list[dict[str, Any]] | None = None,
         class_visibility: dict[int, bool] | None = None,

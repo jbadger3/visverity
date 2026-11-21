@@ -5,6 +5,7 @@ from typing import TYPE_CHECKING, Any, Callable
 
 from PySide6.QtWidgets import QMainWindow
 
+from visverity.annotation.types import Annotation
 from visverity.extensions.extension_protocols import ExtensionServicesAPI
 from visverity.extensions.api.diagnostics import DiagnosticsExtensionFacade
 from visverity.services.runtime_jobs import run_tracked_worker_with_progress
@@ -43,7 +44,7 @@ class ServicesExtensionFacade(ExtensionServicesAPI):
 	def main_window(self) -> QMainWindow:
 		return self._app_services.window
 	
-	def replace_image_annotations(self, new_annotations: list[dict[str, Any]]) -> None:
+	def replace_image_annotations(self, new_annotations: list[Annotation]) -> None:
 		"""Replace the current image annotations with the provided list of annotations. Undoable operation under the hood."""
 		self._app_services.extension_signal_hub.requestReplaceImageAnnotations.emit(new_annotations)
 

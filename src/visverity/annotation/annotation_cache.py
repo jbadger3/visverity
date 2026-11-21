@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from visverity.annotation.types import Annotation
 from visverity.annotation.shared.transform_utils import (
     build_annotation_render_cache_from_annotations,
     build_annotation_render_entry,
@@ -26,12 +27,12 @@ class AnnotationCache:
     def snapshot(self) -> tuple[list[dict[str, Any]] | None, dict[str, int] | None]:
         return self.entries, self.index_by_key
 
-    def rebuild(self, annotations: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    def rebuild(self, annotations: list[Annotation]) -> list[dict[str, Any]]:
         entries, entry_by_key = build_annotation_render_cache_from_annotations(annotations)
         self.set(entries, entry_by_key)
         return entries
 
-    def ensure(self, annotations: list[dict[str, Any]], allow_rebuild: bool = True) -> list[dict[str, Any]]:
+    def ensure(self, annotations: list[Annotation], allow_rebuild: bool = True) -> list[dict[str, Any]]:
         if self.entries is None or self.index_by_key is None:
             if not allow_rebuild:
                 return []
@@ -42,9 +43,9 @@ class AnnotationCache:
         self,
         *,
         annotation_key: str,
-        annotation: dict[str, Any],
+        annotation: Annotation,
         index_1based: int,
-        annotations: list[dict[str, Any]],
+        annotations: list[Annotation],
     ) -> None:
         entries = self.ensure(annotations, allow_rebuild=True)
         index_map = self.index_by_key or {}

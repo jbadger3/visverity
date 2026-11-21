@@ -10,8 +10,10 @@ from typing import Any
 import orjson
 from PySide6.QtCore import Slot
 
-from visverity.dataset.domain import DatasetQuery
+from visverity.annotation.codecs import annotation_from_json
 from visverity.exporters.base import ExportWorkerBase
+from visverity.exporters.coco_annotations import annotation_to_coco
+from visverity.dataset.domain import DatasetQuery
 from visverity.projects.project import Project
 
 
@@ -224,11 +226,10 @@ class CocoExportWorker(ExportWorkerBase):
                         for annotation in annotation_payload:
                             if not isinstance(annotation, dict):
                                 continue
-                            exported_annotation = dict(annotation)
-                            exported_annotation["id"] = next_annotation_id
-                            exported_annotation["image_id"] = image_id
+                            typed_annotation = annotation_from_json(annotation)
+                            typed_annotation = replace(typed_annotation, id=next_annotation_id, image_id=image_id)
+                            annotations.append(annotation_to_coco(typed_annotation))
                             next_annotation_id += 1
-                            annotations.append(exported_annotation)
 
                     if canceled:
                         break

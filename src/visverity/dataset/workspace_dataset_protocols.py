@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
 
+from visverity.annotation.types import Annotation
 from visverity.annotation.image_loader import ImageLoadResult
 from visverity.dataset.domain import (
     DatasetAnnotationsSnapshot,
@@ -67,7 +68,7 @@ class WorkspaceDatasetWriter(Protocol):
         self,
         *,
         media_id: int,
-        annotations: list[dict[str, Any]],
+        annotations: list[Annotation],
         reason: str,
     ) -> WorkspaceDatasetWriteResult:
         """Replace all annotations for a media item in one validated command."""
@@ -78,7 +79,7 @@ class WorkspaceDatasetWriter(Protocol):
         *,
         media_id: int,
         annotation_key: str,
-        patch: dict[str, Any],
+        annotation: Annotation,
     ) -> WorkspaceDatasetWriteResult:
         """Apply a validated partial update to a single annotation."""
         ...

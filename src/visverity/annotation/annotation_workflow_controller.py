@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from copy import deepcopy
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Callable, TYPE_CHECKING
 
@@ -25,6 +25,19 @@ from visverity.annotation.shared.transform_utils import (
     polygon_area,
     polygon_bbox,
 )
+from visverity.annotation.types import (
+    AnnotationOrigin,
+    Annotation,
+    BBoxAnnotation,
+    MaskAnnotation,
+    Polygon,
+    PolygonAnnotation,
+    RLEMask,
+    KeypointsAnnotation,
+    BBox,
+    Point,
+    Polygon,
+)
 from visverity.annotation.shared.class_helpers import class_id_value, class_label
 from visverity.annotation.shared.annotation_view_controller import AnnotationViewController
 if TYPE_CHECKING:
@@ -44,6 +57,7 @@ from visverity.services.undo.undo_commands import (
     ReplaceImageAnnotationsCommand,
 )
 from visverity.ui.main_window.view_controllers.annotation_tableview_controller import AnnotationTableViewController
+from visverity.ui.main_window.annotation_view.annotation_item_presentation import AnnotationItemPresentation
 
 _WRITE_FAILURE_MESSAGE = "Unable to save annotation changes."
 _STATUS_MESSAGE_TIMEOUT_MS = 5000
@@ -54,7 +68,7 @@ class _PendingAnnotationSave:
     project: Project | None
     media_id: int | None
     image_path: Path | None
-    annotations: list[dict[str, Any]]
+    annotations: list[Annotation]
     error: str
 
 
@@ -157,33 +171,29 @@ class AnnotationWorkflowController:
             return None
         return score
 
-    def _annotation_dicts(self) -> list[dict[str, Any]]:
-        return [
-            annotation
-            for annotation in (self._app_state.project.selected_image_annotations or [])
-            if isinstance(annotation, dict)
-        ]
+    def _annotations(self) -> list[Annotation]:
+        return list(self._app_state.project.selected_image_annotations or [])
 
     def _rebuild_annotation_cache(self) -> list[dict[str, Any]]:
-        return self._app_services.annotation_sync.annotation_cache.rebuild(self._annotation_dicts())
+        return self._app_services.annotation_sync.annotation_cache.rebuild(self._annotations())
 
     def _ensure_annotation_cache(self, *, allow_rebuild: bool = True) -> list[dict[str, Any]]:
         return self._app_services.annotation_sync.annotation_cache.ensure(
-            self._annotation_dicts(),
+            self._annotations(),
             allow_rebuild=allow_rebuild,
         )
 
     def _update_cached_annotation_entry(
         self,
         annotation_key: str,
-        annotation: dict[str, Any],
+        annotation: Annotation,
         index_1based: int,
     ) -> None:
         self._app_services.annotation_sync.annotation_cache.update_entry(
             annotation_key=annotation_key,
             annotation=annotation,
             index_1based=index_1based,
-            annotations=self._annotation_dicts(),
+            annotations=self._annotations(),
         )
 
     def _undo_merge_context(self, annotation_key: str) -> tuple[str | None, str | None, str]:
@@ -235,27 +245,19 @@ class AnnotationWorkflowController:
         if width < 1.0 or height < 1.0:
             return
 
-        annotations = [
-            annotation
-            for annotation in (self._app_state.project.selected_image_annotations or [])
-            if isinstance(annotation, dict)
-        ]
+        annotations = self._annotations()
         new_id = next_annotation_id(annotations)
-
-        bbox_annotation: dict[str, Any] = {
-            "id": new_id,
-            "category_id": int(selected_class_id),
-            "bbox": [float(x0), float(y0), float(width), float(height)],
-            "area": float(width * height),
-            "iscrowd": 0,
-        }
-
         selected_image_info = self._app_state.project.selected_image_info
         image_id = selected_image_info.id if selected_image_info is not None else None
-        if isinstance(image_id, int):
-            bbox_annotation["image_id"] = image_id
+        bbox_annotation = BBoxAnnotation(
+            id=new_id,
+            image_id=image_id if isinstance(image_id, int) else None,
+            class_id=int(selected_class_id),
+            bbox=(float(x0), float(y0), float(width), float(height)),
+            area=float(width * height),
+        )
 
-        old_annotations = [dict(annotation) for annotation in annotations]
+        old_annotations = list(annotations)
         old_selected_keys = list(self._app_state.selection.selected_annotation_keys)
         new_annotations = old_annotations + [bbox_annotation]
         new_selected_key = annotation_visibility_key(bbox_annotation, len(new_annotations))
@@ -300,30 +302,20 @@ class AnnotationWorkflowController:
         if bbox is None:
             return
 
-        annotations = [
-            annotation
-            for annotation in (self._app_state.project.selected_image_annotations or [])
-            if isinstance(annotation, dict)
-        ]
+        annotations = self._annotations()
         new_id = next_annotation_id(annotations)
-
-        segmentation = [[coord for point in points for coord in (float(point[0]), float(point[1]))]]
-
-        polygon_annotation: dict[str, Any] = {
-            "id": new_id,
-            "category_id": int(selected_class_id),
-            "segmentation": segmentation,
-            "bbox": [bbox[0], bbox[1], bbox[2], bbox[3]],
-            "area": float(polygon_area(points)),
-            "iscrowd": 0,
-        }
-
         selected_image_info = self._app_state.project.selected_image_info
         image_id = selected_image_info.id if selected_image_info is not None else None
-        if isinstance(image_id, int):
-            polygon_annotation["image_id"] = image_id
+        polygon_annotation = PolygonAnnotation(
+            id=new_id,
+            image_id=image_id if isinstance(image_id, int) else None,
+            class_id=int(selected_class_id),
+            segmentation=(tuple((float(x), float(y)) for x, y in points),),
+            bbox=(float(bbox[0]), float(bbox[1]), float(bbox[2]), float(bbox[3])),
+            area=float(polygon_area(points)),
+        )
 
-        old_annotations = [dict(annotation) for annotation in annotations]
+        old_annotations = list(annotations)
         old_selected_keys = list(self._app_state.selection.selected_annotation_keys)
         new_annotations = old_annotations + [polygon_annotation]
         new_selected_key = annotation_visibility_key(polygon_annotation, len(new_annotations))
@@ -436,7 +428,7 @@ class AnnotationWorkflowController:
         self,
         *,
         annotation_key: str,
-        patch: dict[str, Any],
+        annotation: Annotation,
     ) -> bool:
         if self._annotation_save_key() in self._pending_annotation_saves:
             return self._persist_annotations_replace(reason="Save pending annotation changes")
@@ -444,7 +436,7 @@ class AnnotationWorkflowController:
             result = self._app_state.workspace_dataset_view.update_annotation(
                 media_id=self._selected_media_id_for_writes(),
                 annotation_key=annotation_key,
-                patch=patch,
+                annotation=annotation,
             )
         except Exception as exc:
             return self._record_annotation_save_result(False, str(exc))
@@ -452,12 +444,10 @@ class AnnotationWorkflowController:
 
     def _apply_annotations_snapshot(
         self,
-        annotations: list[dict[str, Any]],
+        annotations: list[Annotation],
         selected_annotation_keys: list[str],
     ) -> bool:
-        self._app_state.project.selected_image_annotations = [
-            annotation for annotation in annotations if isinstance(annotation, dict)
-        ]
+        self._app_state.project.selected_image_annotations = list(annotations)
         self._app_state.selection.selected_annotation_keys = list(selected_annotation_keys)
         self._rebuild_annotation_cache()
         self._app_state.project.is_dirty = True
@@ -468,20 +458,16 @@ class AnnotationWorkflowController:
 
     def _apply_deleted_annotations(
         self,
-        removed_entries: list[tuple[int, dict[str, Any]]],
+        removed_entries: list[tuple[int, Annotation]],
         selected_annotation_keys: list[str],
         restore: bool,
     ) -> bool:
-        annotations = [
-            annotation
-            for annotation in (self._app_state.project.selected_image_annotations or [])
-            if isinstance(annotation, dict)
-        ]
+        annotations = self._annotations()
 
         if restore:
             for index, annotation in sorted(removed_entries, key=lambda item: item[0]):
                 insert_index = max(0, min(int(index), len(annotations)))
-                annotations.insert(insert_index, dict(annotation))
+                annotations.insert(insert_index, annotation)
         else:
             for index, _annotation in sorted(removed_entries, key=lambda item: item[0], reverse=True):
                 remove_index = int(index)
@@ -500,8 +486,6 @@ class AnnotationWorkflowController:
     def _find_selected_annotation_index(self, annotation_key: str) -> int | None:
         annotations = self._app_state.project.selected_image_annotations or []
         for index, annotation in enumerate(annotations, start=1):
-            if not isinstance(annotation, dict):
-                continue
             if annotation_visibility_key(annotation, index) == annotation_key:
                 return index - 1
         return None
@@ -520,17 +504,18 @@ class AnnotationWorkflowController:
             return False
 
         target = annotations[annotation_index]
-        if not isinstance(target, dict):
+        if not isinstance(target, BBoxAnnotation):
             return False
 
         x, y, w, h = (float(value) for value in bbox)
-        target["bbox"] = [x, y, w, h]
-        self._update_cached_annotation_entry(annotation_key, target, annotation_index + 1)
+        updated = replace(target, bbox=(x, y, w, h))
+        annotations[annotation_index] = updated
+        self._update_cached_annotation_entry(annotation_key, updated, annotation_index + 1)
         self._app_state.project.is_dirty = True
 
         saved = self._persist_annotation_patch(
             annotation_key=annotation_key,
-            patch={"bbox": [x, y, w, h]},
+            annotation=updated,
         )
         self.render_annotation_visibility()
         return saved
@@ -538,7 +523,7 @@ class AnnotationWorkflowController:
     def apply_annotation_mask_change(
         self,
         annotation_key: str,
-        segmentation_rle: dict[str, Any],
+        segmentation_rle: RLEMask,
     ) -> bool:
         annotation_index = self._find_selected_annotation_index(annotation_key)
         if annotation_index is None:
@@ -549,44 +534,40 @@ class AnnotationWorkflowController:
             return False
 
         target = annotations[annotation_index]
-        if not isinstance(target, dict):
-            return False
-        if annotation_primary_modality(target) != "Segmentation (mask)":
+        if not isinstance(target, MaskAnnotation):
             return False
 
-        target["segmentation"] = dict(segmentation_rle)
+        updated_bbox = target.bbox
+        updated_area = target.area
+        segmentation_payload = {"size": list(segmentation_rle.size), "counts": segmentation_rle.counts}
         try:
-            new_bbox = coco_mask.toBbox(target["segmentation"]) # type: ignore
+            new_bbox = coco_mask.toBbox(segmentation_payload)  # type: ignore
             if new_bbox is not None and len(new_bbox) == 4:
-                target["bbox"] = [
+                updated_bbox = (
                     float(new_bbox[0]),
                     float(new_bbox[1]),
                     float(new_bbox[2]),
                     float(new_bbox[3]),
-                ]
+                )
         except Exception:
             pass
 
         try:
-            new_area = coco_mask.area(target["segmentation"]) # type: ignore
+            new_area = coco_mask.area(segmentation_payload)  # type: ignore
             if isinstance(new_area, np.ndarray):
                 new_area = float(new_area.item()) if new_area.size else 0.0
-            target["area"] = float(new_area)
+            updated_area = float(new_area)
         except Exception:
             pass
 
-        self._update_cached_annotation_entry(annotation_key, target, annotation_index + 1)
+        updated = replace(target, segmentation=segmentation_rle, bbox=updated_bbox, area=updated_area)
+        annotations[annotation_index] = updated
+        self._update_cached_annotation_entry(annotation_key, updated, annotation_index + 1)
         self._app_state.project.is_dirty = True
 
-        patch: dict[str, Any] = {
-            "segmentation": dict(target["segmentation"]),
-            "area": target.get("area"),
-        }
-        if isinstance(target.get("bbox"), list):
-            patch["bbox"] = list(target["bbox"])
         saved = self._persist_annotation_patch(
             annotation_key=annotation_key,
-            patch=patch,
+            annotation=updated,
         )
         self.render_annotation_visibility()
         return saved
@@ -605,60 +586,43 @@ class AnnotationWorkflowController:
             return False
 
         target = annotations[annotation_index]
-        if not isinstance(target, dict):
-            return False
-        if annotation_primary_modality(target) != "Segmentation (polygon)":
+        if not isinstance(target, PolygonAnnotation):
             return False
 
-        normalized_polygons: list[list[float]] = []
+        normalized_polygons: list[Polygon] = []
         for polygon in polygons:
             if not isinstance(polygon, list) or len(polygon) < 3:
                 continue
-            flattened: list[float] = []
+            points: list[tuple[float, float]] = []
             for point in polygon:
                 if not isinstance(point, tuple) or len(point) != 2:
                     continue
                 x, y = point
-                flattened.extend((float(x), float(y)))
-            if len(flattened) >= 6:
-                normalized_polygons.append(flattened)
+                points.append((float(x), float(y)))
+            if len(points) >= 3:
+                normalized_polygons.append(tuple(points))
 
         if not normalized_polygons:
             return False
 
-        target["segmentation"] = normalized_polygons
-
-        bbox = polygon_bbox([
-            [
-                (float(polygon[i]), float(polygon[i + 1]))
-                for i in range(0, len(polygon) - 1, 2)
-            ]
-            for polygon in normalized_polygons
-        ])
-        if bbox is not None:
-            target["bbox"] = [bbox[0], bbox[1], bbox[2], bbox[3]]
-
-        area = 0.0
-        for polygon in normalized_polygons:
-            points = [
-                (float(polygon[i]), float(polygon[i + 1]))
-                for i in range(0, len(polygon) - 1, 2)
-            ]
-            area += polygon_area(points)
-        target["area"] = float(area)
-
-        self._update_cached_annotation_entry(annotation_key, target, annotation_index + 1)
+        polygon_lists = [list(polygon) for polygon in normalized_polygons]
+        bbox = polygon_bbox(polygon_lists)
+        if bbox is None:
+            return False
+        area = sum(polygon_area(polygon) for polygon in polygon_lists)
+        updated = replace(
+            target,
+            segmentation=tuple(normalized_polygons),
+            bbox=(bbox[0], bbox[1], bbox[2], bbox[3]),
+            area=float(area),
+        )
+        annotations[annotation_index] = updated
+        self._update_cached_annotation_entry(annotation_key, updated, annotation_index + 1)
         self._app_state.project.is_dirty = True
 
-        patch = {
-            "segmentation": list(normalized_polygons),
-            "area": target.get("area"),
-        }
-        if isinstance(target.get("bbox"), list):
-            patch["bbox"] = list(target["bbox"])
         saved = self._persist_annotation_patch(
             annotation_key=annotation_key,
-            patch=patch,
+            annotation=updated,
         )
         self.render_annotation_visibility()
         return saved
@@ -675,22 +639,18 @@ class AnnotationWorkflowController:
         if annotations is None:
             return
         target = annotations[annotation_index]
-        if not isinstance(target, dict):
-            return
-        if annotation_primary_modality(target) != "Segmentation (mask)":
+        if not isinstance(target, MaskAnnotation):
             return
 
-        old_segmentation = target.get("segmentation")
-        if not isinstance(old_segmentation, dict):
-            return
+        old_segmentation = target.segmentation
 
         new_segmentation = mask_array_to_coco_rle(after_mask)
-        if dict(old_segmentation) == dict(new_segmentation):
+        if old_segmentation == new_segmentation:
             return
 
         command = UpdateAnnotationMaskCommand(
             annotation_key,
-            dict(old_segmentation),
+            old_segmentation,
             new_segmentation,
             self.apply_annotation_mask_change,
         )
@@ -778,19 +738,16 @@ class AnnotationWorkflowController:
         if selected_class_id is None:
             return None
 
-        annotations = [
-            annotation
-            for annotation in (self._app_state.project.selected_image_annotations or [])
-            if isinstance(annotation, dict)
-        ]
+        annotations = self._annotations()
 
         segmentation = mask_array_to_coco_rle(after_mask)
+        segmentation_payload = {"size": list(segmentation.size), "counts": segmentation.counts}
         try:
-            bbox = coco_mask.toBbox(segmentation) # type: ignore
+            bbox = coco_mask.toBbox(segmentation_payload)  # type: ignore
         except Exception:
             bbox = None
         try:
-            area = coco_mask.area(segmentation) # type: ignore
+            area = coco_mask.area(segmentation_payload)  # type: ignore
         except Exception:
             area = 0.0
 
@@ -798,28 +755,28 @@ class AnnotationWorkflowController:
             area = float(area.item()) if area.size else 0.0
 
         new_id = next_annotation_id(annotations)
-        new_annotation: dict[str, Any] = {
-            "id": new_id,
-            "category_id": int(selected_class_id),
-            "segmentation": segmentation,
-            "iscrowd": 1,
-            "area": float(area),
-        }
-
+        bbox_value = None
         if bbox is not None and len(bbox) == 4:
-            new_annotation["bbox"] = [
+            bbox_value = (
                 float(bbox[0]),
                 float(bbox[1]),
                 float(bbox[2]),
                 float(bbox[3]),
-            ]
+            )
 
         selected_image_info = self._app_state.project.selected_image_info
         image_id = selected_image_info.id if selected_image_info is not None else None
-        if isinstance(image_id, int):
-            new_annotation["image_id"] = image_id
+        new_annotation = MaskAnnotation(
+            id=new_id,
+            image_id=image_id if isinstance(image_id, int) else None,
+            class_id=int(selected_class_id),
+            segmentation=segmentation,
+            bbox=bbox_value,
+            area=float(area),
+            iscrowd=True,
+        )
 
-        old_annotations = [dict(annotation) for annotation in annotations]
+        old_annotations = list(annotations)
         old_selected_keys = list(self._app_state.selection.selected_annotation_keys)
         new_annotations = old_annotations + [new_annotation]
         new_selected_key = annotation_visibility_key(new_annotation, len(new_annotations))
@@ -865,16 +822,16 @@ class AnnotationWorkflowController:
             return "SAM"
         return f"SAM {score:.3f}"
 
-    def _visible_annotations_for_selected_image(self) -> list[tuple[str, dict[str, Any]]]:
+    def _visible_annotations_for_selected_image(self) -> list[tuple[str, Annotation]]:
         if self._app_state.selection.selected_image_path is None:
             return []
 
         entries = self._ensure_annotation_cache(allow_rebuild=False)
         class_visibility = self._app_state.project.class_visibility or {}
         annotation_visibility = self._app_state.project.annotation_visibility or {}
-        visible_annotations: list[tuple[str, dict[str, Any]]] = []
+        visible_annotations: list[tuple[str, Annotation]] = []
         for entry in entries:
-            class_id = entry.get("category_id")
+            class_id = entry.get("class_id")
             if class_id is not None and not class_visibility.get(class_id, True):
                 continue
             annotation_key = entry.get("annotation_key")
@@ -883,7 +840,7 @@ class AnnotationWorkflowController:
             annotation_visibility.setdefault(annotation_key, True)
             if annotation_visibility.get(annotation_key, True):
                 annotation = entry.get("annotation")
-                if not isinstance(annotation, dict):
+                if not isinstance(annotation, Annotation):
                     continue
                 visible_annotations.append((annotation_key, annotation))
 
@@ -917,7 +874,7 @@ class AnnotationWorkflowController:
             if not isinstance(annotation_key, str):
                 continue
             entry_by_key[annotation_key] = entry
-            class_id = entry.get("category_id")
+            class_id = entry.get("class_id")
             class_name = class_names.get(class_id, "?!")
             annotation_visible = annotation_visibility.setdefault(annotation_key, True)
             annotation_id = entry.get("annotation_id")
@@ -927,11 +884,7 @@ class AnnotationWorkflowController:
             if not isinstance(annotation_type, str):
                 annotation_type = "unknown"
             annotation_payload = entry.get("annotation")
-            annotation_score = (
-                self._coerce_sam_score(annotation_payload.get("score"))
-                if isinstance(annotation_payload, dict)
-                else None
-            )
+            annotation_score = annotation_payload.score if isinstance(annotation_payload, Annotation) else None
             score_text = f"{annotation_score:.4f}" if annotation_score is not None else ""
             rows.append(
                 (
@@ -949,37 +902,21 @@ class AnnotationWorkflowController:
             selected_annotation_keys = list(self._app_state.selection.selected_annotation_keys)
         selected_annotation_key_set = set(selected_annotation_keys)
 
-        overlays: list[tuple[tuple[float, float, float, float], str, QColor, str, bool, str]] = []
-        polygon_overlays: list[
-            tuple[list[list[tuple[float, float]]], tuple[float, float] | None, str, QColor, str, bool, str]
-        ] = []
-        mask_overlays: list[
-            tuple[
-                np.ndarray,
-                tuple[float, float] | None,
-                tuple[float, float] | None,
-                tuple[float, float] | None,
-                str,
-                QColor,
-                str,
-                bool,
-                str,
-            ]
-        ] = []
-        point_overlays: list[tuple[float, float, QColor, str, str]] = []
+        overlays: list[tuple[BBoxAnnotation | None, BBox | None, AnnotationItemPresentation]] = []
+        polygon_overlays: list[tuple[PolygonAnnotation | None, tuple[Polygon, ...] | None, AnnotationItemPresentation]] = []
+        mask_overlays: list[tuple[MaskAnnotation | None, np.ndarray, Point | None, Point | None, Point, AnnotationItemPresentation]] = []
+        point_overlays: list[tuple[KeypointsAnnotation | None, Point, AnnotationItemPresentation]] = []
         for annotation_key, _ in visible_annotations:
             entry = entry_by_key.get(annotation_key)
             if entry is None:
                 continue
-            class_id = entry.get("category_id")
+            class_id = entry.get("class_id")
             class_name = class_names.get(class_id, "?!") if show_class_names else ""
             color = class_color_from_state(self._app_state, class_id)
             color.setAlpha(marker_alpha)
             anno_id = entry.get("annotation_id")
             anno_id_label = anno_id if show_anno_ids and isinstance(anno_id, str) else ""
             annotation_payload = entry.get("annotation")
-            source_type = annotation_payload.get("source_type") if isinstance(annotation_payload, dict) else None
-            _ = source_type == "sam_annotation"
             label_text = class_name if show_class_names else ""
             is_selected = annotation_key in selected_annotation_key_set
             overlay_color = QColor(color)
@@ -999,38 +936,34 @@ class AnnotationWorkflowController:
             mask_pixel_anchor = entry.get("mask_pixel_anchor")
             keypoint_anchor = entry.get("keypoint_anchor")
 
-            if modality == "Bounding Box" and bbox is not None:
-                overlays.append(
-                    (
-                        bbox,
-                        label_text,
-                        overlay_color,
-                        anno_id_label,
-                        is_selected,
-                        annotation_key,
-                    )
+            if modality == "Bounding Box" and isinstance(annotation_payload, BBoxAnnotation):
+                presentation = AnnotationItemPresentation(
+                    annotation_key=annotation_key,
+                    label=label_text,
+                    anno_id=anno_id_label,
+                    color=overlay_color,
+                    selected=is_selected,
+                    interactive=True,
                 )
+                overlays.append((annotation_payload, annotation_payload.bbox, presentation))
 
             if (
                 modality == "Segmentation (polygon)"
-                and isinstance(polygons, list)
-                and polygons
+                and isinstance(annotation_payload, PolygonAnnotation)
             ):
-                polygon_overlays.append(
-                    (
-                        polygons,
-                        polygon_anchor if isinstance(polygon_anchor, tuple) else None,
-                        label_text,
-                        overlay_color,
-                        anno_id_label,
-                        is_selected,
-                        annotation_key,
-                    )
+                presentation = AnnotationItemPresentation(
+                    annotation_key=annotation_key,
+                    label=label_text,
+                    anno_id=anno_id_label,
+                    color=overlay_color,
+                    selected=is_selected,
+                    interactive=True,
                 )
+                polygon_overlays.append((annotation_payload, annotation_payload.segmentation, presentation))
 
             if (
                 modality == "Segmentation (mask)"
-                and isinstance(segmentation, dict)
+                and isinstance(annotation_payload, MaskAnnotation)
                 and isinstance(mask_array, np.ndarray)
             ):
                 label_anchor = None
@@ -1052,25 +985,35 @@ class AnnotationWorkflowController:
                     id_anchor = (bbox[0] + bbox[2] / 2.0, bbox[1] + bbox[3] / 2.0)
                 if label_anchor is None:
                     label_anchor = id_anchor
-                mask_overlays.append(
-                    (
-                        mask_array,
-                        label_anchor,
-                        id_anchor,
-                        mask_origin if isinstance(mask_origin, tuple) else (0.0, 0.0),
-                        label_text,
-                        overlay_color,
-                        anno_id_label,
-                        is_selected,
-                        annotation_key,
-                    )
+                presentation = AnnotationItemPresentation(
+                    annotation_key=annotation_key,
+                    label=label_text,
+                    anno_id=anno_id_label,
+                    color=overlay_color,
+                    selected=is_selected,
+                    interactive=True,
                 )
+                mask_overlays.append((
+                    annotation_payload,
+                    mask_array,
+                    label_anchor,
+                    id_anchor,
+                    mask_origin if isinstance(mask_origin, tuple) else (0.0, 0.0),
+                    presentation,
+                ))
 
             if (
                 modality == "Keypoints"
+                and isinstance(annotation_payload, KeypointsAnnotation)
                 and isinstance(keypoint_anchor, tuple)
             ):
-                point_overlays.append((keypoint_anchor[0], keypoint_anchor[1], overlay_color, anno_id_label, annotation_key))
+                presentation = AnnotationItemPresentation(
+                    annotation_key=annotation_key,
+                    anno_id=anno_id_label,
+                    color=overlay_color,
+                    interactive=True,
+                )
+                point_overlays.append((annotation_payload, keypoint_anchor, presentation))
 
         self._app_state.project.annotation_visibility = annotation_visibility
 
@@ -1084,16 +1027,13 @@ class AnnotationWorkflowController:
             if width > 0.0 and height > 0.0:
                 prompt_color = QColor("#00FF00")
                 prompt_color.setAlpha(min(255, int(marker_alpha * 1.15)))
-                overlays.append(
-                    (
-                        (float(x0), float(y0), float(width), float(height)),
-                        "SAM",
-                        prompt_color,
-                        "",
-                        False,
-                        "sam_box_prompt",
-                    )
+                presentation = AnnotationItemPresentation(
+                    annotation_key="sam_box_prompt",
+                    label="SAM",
+                    color=prompt_color,
+                    interactive=True,
                 )
+                overlays.append((None, (float(x0), float(y0), float(width), float(height)), presentation))
 
         sam_preview_masks = self._app_state.sam.sam_current_masks
         preview_scores = self._app_state.sam.sam_current_scores
@@ -1126,19 +1066,21 @@ class AnnotationWorkflowController:
                     if mask_index == 0
                     else "SAM"
                 )
-                mask_overlays.append(
-                    (
-                        np.array(sam_preview_mask, dtype=np.uint8, copy=True),
-                        anchor,
-                        anchor,
-                        (0.0, 0.0),
-                        preview_label,
-                        preview_color,
-                        "",
-                        bool(active_mask_index == mask_index),
-                        f"sam_preview:{mask_index}",
-                    )
+                presentation = AnnotationItemPresentation(
+                    annotation_key=f"sam_preview:{mask_index}",
+                    label=preview_label,
+                    color=preview_color,
+                    selected=bool(active_mask_index == mask_index),
+                    interactive=True,
                 )
+                mask_overlays.append((
+                    None,
+                    np.array(sam_preview_mask, dtype=np.uint8, copy=True),
+                    anchor,
+                    anchor,
+                    (0.0, 0.0),
+                    presentation,
+                ))
 
         self._annotation_view_controller.set_bbox_overlays(overlays)
         self._annotation_view_controller.set_segmentation_overlays(polygon_overlays, mask_overlays)
@@ -1203,7 +1145,7 @@ class AnnotationWorkflowController:
         pending = self._pending_annotation_saves.get(self._annotation_save_key())
         self._app_state.project.selected_image_annotations = (
             deepcopy(pending.annotations) if pending is not None
-            else [dict(annotation) for annotation in snapshot.annotations]
+            else list(snapshot.annotations)
         )
         self._app_state.project.selected_image_info = snapshot.image_info
 
@@ -1238,16 +1180,14 @@ class AnnotationWorkflowController:
         if annotation_index is None:
             return
 
-        annotations = [
-            annotation
-            for annotation in (self._app_state.project.selected_image_annotations or [])
-            if isinstance(annotation, dict)
-        ]
+        annotations = self._annotations()
         if annotation_index < 0 or annotation_index >= len(annotations):
             return
 
         selected_annotation = annotations[annotation_index]
-        current_class_id = class_id_value(selected_annotation)
+        current_class_id = getattr(selected_annotation, "class_id", None)
+        if current_class_id is None:
+            return
 
         labels = [option[0] for option in class_options]
         selected_index = 0
@@ -1275,10 +1215,9 @@ class AnnotationWorkflowController:
         if selected_class_id is None or selected_class_id == current_class_id:
             return
 
-        old_annotations = [dict(annotation) for annotation in annotations]
-        new_annotations = [dict(annotation) for annotation in annotations]
-        updated_annotation = dict(new_annotations[annotation_index])
-        updated_annotation["category_id"] = int(selected_class_id)
+        old_annotations = list(annotations)
+        new_annotations = list(annotations)
+        updated_annotation = replace(selected_annotation, class_id=int(selected_class_id))
         new_annotations[annotation_index] = updated_annotation
         selected_annotation_keys = list(self._app_state.selection.selected_annotation_keys)
 
@@ -1339,58 +1278,62 @@ class AnnotationWorkflowController:
             )
             return
 
-        annotations = [
-            annotation
-            for annotation in (self._app_state.project.selected_image_annotations or [])
-            if isinstance(annotation, dict)
-        ]
-        old_annotations = [dict(annotation) for annotation in annotations]
+        annotations = self._annotations()
+        old_annotations = list(annotations)
         old_selected_keys = list(self._app_state.selection.selected_annotation_keys)
         new_annotations = list(old_annotations)
 
         selected_image_info = self._app_state.project.selected_image_info
         image_id = selected_image_info.id if selected_image_info is not None else None
 
-        last_added_annotation: dict[str, Any] | None = None
+        last_added_annotation: Annotation | None = None
         next_id = next_annotation_id(annotations)
         for preview_mask, preview_score in selected_preview_masks:
             segmentation = mask_array_to_coco_rle(preview_mask)
+            segmentation_payload = {"size": list(segmentation.size), "counts": segmentation.counts}
             try:
-                bbox = coco_mask.toBbox(segmentation) # type: ignore
+                bbox = coco_mask.toBbox(segmentation_payload)  # type: ignore
             except Exception:
                 bbox = None
             try:
-                area = coco_mask.area(segmentation) # type: ignore
+                area = coco_mask.area(segmentation_payload)  # type: ignore
             except Exception:
                 area = 0.0
             if isinstance(area, np.ndarray):
                 area = float(area.item()) if area.size else 0.0
 
-            sam_annotation: dict[str, Any] = {
-                "id": int(next_id),
-                "category_id": int(selected_class_id),
-                "segmentation": segmentation,
-                "iscrowd": 1,
-                "area": float(area),
-                "score": preview_score,
-                "source_type": "sam_annotation",
-            }
+            bbox_value = None
             if bbox is not None and len(bbox) == 4:
-                sam_annotation["bbox"] = [
+                bbox_value = (
                     float(bbox[0]),
                     float(bbox[1]),
                     float(bbox[2]),
                     float(bbox[3]),
-                ]
-            if isinstance(image_id, int):
-                sam_annotation["image_id"] = image_id
+                )
+            sam_origin = AnnotationOrigin(
+                kind="model",
+                id=str(self._app_state.sam.sam_model_id),
+                version=str(self._app_state.sam.sam_variant_id),
+            )
+            sam_annotation = MaskAnnotation(
+                id=int(next_id),
+                image_id=image_id if isinstance(image_id, int) else None,
+                class_id=int(selected_class_id),
+                segmentation=segmentation,
+                bbox=bbox_value,
+                area=float(area),
+                iscrowd=True,
+                score=preview_score,
+                source_type="sam_annotation",
+                origin=sam_origin,
+            )
 
             new_annotations.append(sam_annotation)
             last_added_annotation = sam_annotation
             next_id += 1
 
         new_selected_keys = list(old_selected_keys)
-        if isinstance(last_added_annotation, dict):
+        if last_added_annotation is not None:
             new_selected_keys = [annotation_visibility_key(last_added_annotation, len(new_annotations))]
 
         #controller = self._sam2_controller_getter()
@@ -1417,12 +1360,8 @@ class AnnotationWorkflowController:
         )
         self._app_services.undo_manager.push_command(command)
 
-    def replace_annotations(self, new_annotations: list[dict[str, Any]]) -> None:
-        old_annotations = [
-            dict(annotation)
-            for annotation in (self._app_state.project.selected_image_annotations or [])
-            if isinstance(annotation, dict)
-        ]
+    def replace_annotations(self, new_annotations: list[Annotation]) -> None:
+        old_annotations = self._annotations()
         old_selected_keys = list(self._app_state.selection.selected_annotation_keys)
         new_selected_keys: list[str] = []
         if new_annotations:
@@ -1449,23 +1388,19 @@ class AnnotationWorkflowController:
             return
 
         selected_key_set = set(selected_keys)
-        annotations = [
-            annotation
-            for annotation in (self._app_state.project.selected_image_annotations or [])
-            if isinstance(annotation, dict)
-        ]
+        annotations = self._annotations()
         if not annotations:
             return
 
         old_selected_keys = list(self._app_state.selection.selected_annotation_keys)
 
-        removed_entries: list[tuple[int, dict[str, Any]]] = []
+        removed_entries: list[tuple[int, Annotation]] = []
         removed_count = 0
         for index, annotation in enumerate(annotations, start=1):
             annotation_key = annotation_visibility_key(annotation, index)
             if annotation_key in selected_key_set:
                 removed_count += 1
-                removed_entries.append((index - 1, dict(annotation)))
+                removed_entries.append((index - 1, annotation))
 
         if removed_count <= 0:
             return
