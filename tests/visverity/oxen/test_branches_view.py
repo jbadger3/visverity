@@ -47,23 +47,28 @@ def _dispose_controllers_before_garbage_collection(monkeypatch):
     QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
 
 
-def test_large_status_list_creates_actions_only_for_selected_rows() -> None:
+@pytest.mark.parametrize("row_count", [
+    10,
+    501,
+    pytest.param(25000, marks=pytest.mark.large_data),
+])
+def test_status_list_creates_actions_only_for_selected_rows(row_count: int) -> None:
     from visverity.oxen.oxen_manager import OxenStatusSnapshot
 
     controller, calls, button_class = _status_controller()
     controller._on_snapshot_changed(
-        OxenStatusSnapshot(staged=tuple((f"media/item-{number:05d}.png", "M") for number in range(25000)))
+        OxenStatusSnapshot(staged=tuple((f"media/item-{number:05d}.png", "M") for number in range(row_count)))
     )
-    assert controller.refresh_busy
+    assert controller.refresh_busy is (row_count > 500)
     while controller._status_render_active:
         QApplication.processEvents()
     tree = controller.ui.statusTreeView
     model = tree.model()
     section = model.index(0, 0)
     group = model.index(0, 0, section)
-    assert model.rowCount(group) == 25000
+    assert model.rowCount(group) == row_count
     assert len(controller.findChildren(button_class)) < 20
-    assert controller._discard_buttons == []
+    assert len(controller._discard_buttons) == (0 if row_count > 500 else row_count)
 
     selected = model.index(0, 0, group)
     flags = tree.selectionModel().SelectionFlag
@@ -73,7 +78,7 @@ def test_large_status_list_creates_actions_only_for_selected_rows() -> None:
     actions["Unstage Changes"].click()
     QApplication.processEvents()
     assert calls == [("unstage", ["media/item-00000.png"])]
-    assert len(controller._discard_buttons) == 1
+    assert len(controller._discard_buttons) == (1 if row_count > 500 else row_count)
 
 
 def _refresh_controller():

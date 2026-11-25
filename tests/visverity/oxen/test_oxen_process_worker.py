@@ -37,8 +37,8 @@ def _worker_request(worker, output, action, data=None):
     return json.loads(output.getvalue())
 
 
-@pytest.fixture
-def worker_session():
+@pytest.fixture(scope="module")
+def shared_worker_session():
     import select
     from tempfile import TemporaryFile
 
@@ -72,6 +72,17 @@ def worker_session():
                 process.kill()
                 process.communicate()
                 raise
+
+
+@pytest.fixture
+def worker_session(shared_worker_session):
+    worker = shared_worker_session
+    assert worker("read_oxen_snapshot")["snapshot"]["branch_name"] == "No repo set"
+    assert worker("detached_origin")["origin"] is None
+    try:
+        yield worker
+    finally:
+        assert worker("close") == {}
 
 
 def _commit_file(worker, root, filename, content, message):
@@ -379,35 +390,27 @@ def test_discard_and_remove_require_repository(action, data):
     assert _worker_request(worker, output, action, data)["error"]["code"] == "repository_not_open"
 
 
-def test_subprocess_discard_restores_tracked_files_and_deletes_added_files(tmp_path):
+def test_subprocess_discard_restores_tracked_files_and_deletes_added_files(worker_session, tmp_path):
     tracked = tmp_path / "tracked.txt"
     deleted = tmp_path / "deleted.txt"
     tracked.write_text("original")
     deleted.write_text("restore me")
-    setup, diagnostics = _run_worker([
-        json.dumps({"id": 1, "action": "init", "data": {"path": str(tmp_path)}}),
-        json.dumps({"id": 2, "action": "stage_all", "data": {}}),
-        json.dumps({"id": 3, "action": "commit", "data": {"message": "base"}}),
-    ])
-    assert all(response["type"] == "result" for response in setup[1:]), setup
+    worker_session("init", {"path": str(tmp_path)})
+    worker_session("stage_all")
+    worker_session("commit", {"message": "base"})
+    worker_session("close")
     tracked.write_text("modified")
     deleted.unlink()
     (tmp_path / "added.txt").write_text("added")
     (tmp_path / "untracked.txt").write_text("untracked")
-    actions = [
-        ("open", {"path": str(tmp_path)}), ("stage", {"paths": ["added.txt"]}),
-        ("modified_paths", {}),
-        ("discard_many", {"items": [["tracked.txt", "M"], ["deleted.txt", "D"], ["added.txt", "A"], ["untracked.txt", "U"]]}),
-        ("read_oxen_snapshot", {}),
-    ]
-    responses, diagnostics = _run_worker([
-        json.dumps({"id": number, "action": action, "data": data})
-        for number, (action, data) in enumerate(actions, 1)
-    ])
-    assert all(response["type"] == "result" for response in responses[1:]), responses
-    assert responses[3]["result"]["paths"] == ["tracked.txt"]
-    assert len(responses[4]["result"]["items"]) == 4
-    assert responses[5]["result"]["snapshot"]["is_repo_clean"]
+    worker_session("open", {"path": str(tmp_path)})
+    worker_session("stage", {"paths": ["added.txt"]})
+    assert worker_session("modified_paths")["paths"] == ["tracked.txt"]
+    result = worker_session("discard_many", {"items": [
+        ["tracked.txt", "M"], ["deleted.txt", "D"], ["added.txt", "A"], ["untracked.txt", "U"],
+    ]})
+    assert len(result["items"]) == 4
+    assert worker_session("read_oxen_snapshot")["snapshot"]["is_repo_clean"]
     assert tracked.read_text() == "original"
     assert deleted.read_text() == "restore me"
     assert not (tmp_path / "added.txt").exists()
@@ -483,7 +486,7 @@ def test_staging_validates_all_symlink_targets_before_mutating(tmp_path):
     assert calls == []
 
 
-def test_subprocess_stage_and_unstage_round_trip(tmp_path):
+def test_subprocess_stage_and_unstage_round_trip(worker_session, tmp_path):
     target = tmp_path / "file.txt"
     target.write_text("changes")
     actions = [
@@ -492,16 +495,12 @@ def test_subprocess_stage_and_unstage_round_trip(tmp_path):
         ("read_oxen_snapshot", {}), ("stage_all", {}), ("read_oxen_snapshot", {}),
         ("unstage_all", {}), ("read_oxen_snapshot", {}),
     ]
-    responses, diagnostics = _run_worker([
-        json.dumps({"id": number, "action": action, "data": data})
-        for number, (action, data) in enumerate(actions, 1)
-    ])
-    assert all(response["type"] == "result" for response in responses[1:]), responses
+    results = [worker_session(action, data) for action, data in actions]
     for number in (3, 7):
-        assert responses[number]["result"]["snapshot"]["staged"] == [["file.txt", "A"]]
+        assert results[number - 1]["snapshot"]["staged"] == [["file.txt", "A"]]
     for number in (5, 9):
-        assert responses[number]["result"]["snapshot"]["staged"] == []
-        assert responses[number]["result"]["snapshot"]["untracked"] == ["file.txt"]
+        assert results[number - 1]["snapshot"]["staged"] == []
+        assert results[number - 1]["snapshot"]["untracked"] == ["file.txt"]
     assert target.read_text() == "changes"
 
 
@@ -786,17 +785,15 @@ def _run_worker(lines: list[str]) -> tuple[list[dict], str]:
     return [json.loads(line) for line in result.stdout.splitlines()], result.stderr
 
 
-def test_snapshot_without_repository_and_optional_history():
-    responses, diagnostics = _run_worker([
-        json.dumps({"id": 1, "action": "read_oxen_snapshot", "data": {}}),
-        json.dumps({"id": 2, "action": "refresh", "data": {"include_history": False}}),
-        json.dumps({"id": 3, "action": "refresh", "data": {"include_history": True}}),
-    ])
-    assert responses[1]["result"]["snapshot"]["branch_name"] == "No repo set"
-    assert set(responses[2]["result"]) == {"snapshot"}
-    assert responses[3]["result"]["history"] == {"commits": [], "head_id": None, "is_detached": False}
-    assert responses[3]["result"]["branches"] == []
-    assert responses[3]["result"]["detached_origin"] is None
+def test_snapshot_without_repository_and_optional_history(worker_session):
+    snapshot = worker_session("read_oxen_snapshot")
+    without_history = worker_session("refresh", {"include_history": False})
+    with_history = worker_session("refresh", {"include_history": True})
+    assert snapshot["snapshot"]["branch_name"] == "No repo set"
+    assert set(without_history) == {"snapshot"}
+    assert with_history["history"] == {"commits": [], "head_id": None, "is_detached": False}
+    assert with_history["branches"] == []
+    assert with_history["detached_origin"] is None
 
 
 @pytest.mark.parametrize("action", ["log", "list_branches", "history"])
@@ -921,7 +918,7 @@ def test_subprocess_reads_empty_repository_and_nested_untracked_files(tmp_path):
     assert "Would remove" in diagnostics
 
 
-def test_subprocess_reads_committed_history_with_iso_timestamps(tmp_path):
+def test_subprocess_reads_committed_history_with_iso_timestamps(worker_session, tmp_path):
     from datetime import datetime
 
     first = tmp_path / "first.txt"
@@ -940,10 +937,8 @@ def test_subprocess_reads_committed_history_with_iso_timestamps(tmp_path):
         {"id": 9, "action": "list_branches", "data": {}},
         {"id": 10, "action": "history", "data": {}},
     ]
-    responses, diagnostics = _run_worker([json.dumps(payload) for payload in requests])
-    assert len(responses) == len(requests) + 1
-    assert all(response["type"] == "result" for response in responses[1:]), responses
-    result = responses[6]["result"]
+    results = [worker_session(request["action"], request["data"]) for request in requests]
+    result = results[5]
     history = result["history"]
     assert [commit["message"] for commit in history["commits"]] == ["second", "first\nmessage"]
     assert history["commits"][0]["parent_ids"] == [history["commits"][1]["id"]]
@@ -954,23 +949,21 @@ def test_subprocess_reads_committed_history_with_iso_timestamps(tmp_path):
     assert result["snapshot"]["current_user"] is None
     assert result["branches"] == [{"name": "main", "commit_id": history["head_id"], "is_current": True}]
     assert result["detached_origin"] is None
-    assert responses[7]["result"] == {"snapshot": result["snapshot"]}
-    assert responses[8]["result"] == {"commits": history["commits"]}
-    assert responses[9]["result"] == {"branches": result["branches"]}
-    assert responses[10]["result"] == {"history": history}
+    assert results[6] == {"snapshot": result["snapshot"]}
+    assert results[7] == {"commits": history["commits"]}
+    assert results[8] == {"branches": result["branches"]}
+    assert results[9] == {"history": history}
 
 
-def test_subprocess_reads_dirty_working_tree_without_implicit_staging(tmp_path):
+def test_subprocess_reads_dirty_working_tree_without_implicit_staging(worker_session, tmp_path):
     modified = tmp_path / "modified.txt"
     removed = tmp_path / "removed.txt"
     modified.write_text("original")
     removed.write_text("original")
-    setup, diagnostics = _run_worker([
-        json.dumps({"id": 1, "action": "init", "data": {"path": str(tmp_path)}}),
-        json.dumps({"id": 2, "action": "add", "data": {"path": str(tmp_path)}}),
-        json.dumps({"id": 3, "action": "commit", "data": {"message": "base"}}),
-    ])
-    assert all(response["type"] == "result" for response in setup[1:]), setup
+    worker_session("init", {"path": str(tmp_path)})
+    worker_session("add", {"path": str(tmp_path)})
+    worker_session("commit", {"message": "base"})
+    worker_session("close")
     modified.write_text("updated content")
     removed.unlink()
     added = tmp_path / "added.txt"
@@ -978,13 +971,9 @@ def test_subprocess_reads_dirty_working_tree_without_implicit_staging(tmp_path):
     nested = tmp_path / "new" / "nested"
     nested.mkdir(parents=True)
     (nested / "untracked.txt").write_text("untracked")
-    responses, diagnostics = _run_worker([
-        json.dumps({"id": 1, "action": "open", "data": {"path": str(tmp_path)}}),
-        json.dumps({"id": 2, "action": "add", "data": {"path": str(added)}}),
-        json.dumps({"id": 3, "action": "refresh", "data": {"include_history": False}}),
-        json.dumps({"id": 4, "action": "read_oxen_snapshot", "data": {}}),
-    ])
-    result = responses[3]["result"]
+    worker_session("open", {"path": str(tmp_path)})
+    worker_session("add", {"path": str(added)})
+    result = worker_session("refresh", {"include_history": False})
     assert set(result) == {"snapshot"}
     snapshot = result["snapshot"]
     assert snapshot["staged"] == [["added.txt", "A"]]
@@ -994,13 +983,17 @@ def test_subprocess_reads_dirty_working_tree_without_implicit_staging(tmp_path):
     assert snapshot["modified"] == ["modified.txt"]
     assert snapshot["removed"] == ["removed.txt"]
     assert not snapshot["is_repo_clean"]
-    assert responses[4]["result"] == result
+    assert worker_session("read_oxen_snapshot") == result
 
 
-def test_subprocess_large_status_is_one_complete_json_frame(tmp_path):
+@pytest.mark.parametrize("row_count", [
+    10,
+    pytest.param(1000, marks=pytest.mark.large_data),
+])
+def test_subprocess_status_is_one_complete_json_frame(tmp_path, row_count):
     nested = tmp_path / "media" / "new"
     nested.mkdir(parents=True)
-    for number in range(1000):
+    for number in range(row_count):
         (nested / f"untracked-with-a-long-filename-{number:05d}.txt").write_text("untracked")
     responses, diagnostics = _run_worker([
         json.dumps({"id": 1, "action": "init", "data": {"path": str(tmp_path)}}),
@@ -1010,8 +1003,9 @@ def test_subprocess_large_status_is_one_complete_json_frame(tmp_path):
     assert len(responses) == 4
     assert responses[2]["id"] == 2
     assert responses[2]["type"] == "result"
-    assert len(json.dumps(responses[2])) > 65536
-    assert len(responses[2]["result"]["snapshot"]["untracked"]) == 1000
+    if row_count == 1000:
+        assert len(json.dumps(responses[2])) > 65536
+    assert len(responses[2]["result"]["snapshot"]["untracked"]) == row_count
     assert responses[3] == {"id": 3, "type": "result", "result": {}}
 
 
@@ -1028,10 +1022,11 @@ def test_subprocess_recovers_from_bad_requests_and_closes_cleanly():
     assert responses[3]["result"] == {}
 
 
-def test_subprocess_opens_and_closes_repository(tmp_path):
+def test_subprocess_opens_and_closes_repository(worker_session, tmp_path):
     root = tmp_path / "repo-\u00e9"
     root.mkdir()
-    _initialize_repository(root)
+    worker_session("init", {"path": str(root)})
+    worker_session("close")
 
     responses, diagnostics = _run_worker([
         json.dumps({"id": 1, "action": "open", "data": {"path": str(root)}}),
@@ -1092,28 +1087,11 @@ def test_subprocess_initializes_adds_and_commits_without_parent_repo_handle(tmp_
     assert json.loads(verification.stdout) == {"messages": [message], "staged": []}
 
 
-def test_subprocess_failed_open_returns_error_and_accepts_next_request(tmp_path):
-    responses, diagnostics = _run_worker([
-        json.dumps({"id": 1, "action": "open", "data": {"path": str(tmp_path / "missing")}}),
-        json.dumps({"id": 2, "action": "close", "data": {}}),
-    ])
-    assert responses[1]["id"] == 1
-    assert responses[1]["error"]["code"] == "repository_initialization_failed"
-    assert responses[1]["error"]["details"]
-    assert responses[2]["id"] == 2
-    assert responses[2]["result"] == {}
-
-
-def _initialize_repository(root):
-    setup = subprocess.run(
-        [sys.executable, "-c", "\n".join([
-            "import sys",
-            "from oxen import Repo",
-            "Repo(sys.argv[1]).init()",
-        ]), str(root)],
-        capture_output=True, text=True, timeout=30,
-    )
-    assert setup.returncode == 0, setup.stderr
+def test_subprocess_failed_open_returns_error_and_accepts_next_request(worker_session, tmp_path):
+    error = worker_session("open", {"path": str(tmp_path / "missing")}, expect_error=True)
+    assert error["code"] == "repository_initialization_failed"
+    assert error["details"]
+    assert worker_session("close") == {}
 
 
 def test_startup_isolates_output_and_forbids_manager_and_qt_imports():
@@ -1148,12 +1126,13 @@ def test_startup_isolates_output_and_forbids_manager_and_qt_imports():
     assert "native startup stderr" in result.stderr
 
 
-def test_subprocess_flushes_ready_and_buffers_split_utf8_frames(tmp_path):
+def test_subprocess_flushes_ready_and_buffers_split_utf8_frames(worker_session, tmp_path):
     import select
 
     root = tmp_path / "repo-\u00e9"
     root.mkdir()
-    _initialize_repository(root)
+    worker_session("init", {"path": str(root)})
+    worker_session("close")
     with subprocess.Popen(
         [sys.executable, "-u", "-m", "visverity.oxen.oxen_process_worker"],
         stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=0,

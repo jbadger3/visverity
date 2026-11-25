@@ -486,9 +486,8 @@ def test_accepted_close_waits_for_inference_process(monkeypatch, qtbot, tmp_path
     client = inference.create_client()
     process = inference.process_manager
     script = "\n".join([
-        "import json, os, sys, threading, numpy as np",
+        "import json, os, sys, threading",
         "from visverity.inference.protocol import InferRequest, InferResponse, LoadModelRequest, LoadResponse, ReadyResponse, request_from_dict",
-        "from visverity.inference.shared_inference_output import SharedInferenceOutput",
         "token=os.environ.get('VISVERITY_INFERENCE_PROCESS_TOKEN','')",
         "print(json.dumps(ReadyResponse(process_token=token).to_dict()),flush=True)",
         "for line in sys.stdin:",
@@ -498,6 +497,8 @@ def test_accepted_close_waits_for_inference_process(monkeypatch, qtbot, tmp_path
         "        response=LoadResponse(request.id,request.process_token,request.inference_token)",
         "    else:",
         f"        if {phase == 'busy'!r}: threading.Event().wait()",
+        "        import numpy as np",
+        "        from visverity.inference.shared_inference_output import SharedInferenceOutput",
         "        outputs=[SharedInferenceOutput.from_dict(SharedInferenceOutput.write(SharedInferenceOutput(directory=request.output_directory,request_id=request.id,name=name).to_dict(),array)) for name,array in (('masks',np.empty((0,1,1),dtype=np.uint8)),('scores',np.empty((0,),dtype=np.float32)))]",
         "        response=InferResponse(request.id,request.process_token,outputs,request.inference_token)",
         "    print(json.dumps(response.to_dict()),flush=True)",
