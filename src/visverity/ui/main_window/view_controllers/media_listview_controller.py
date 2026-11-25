@@ -1,24 +1,25 @@
 from __future__ import annotations
 import logging
 
-_logger = logging.getLogger(__name__)
-
 import importlib
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from PySide6.QtCore import QModelIndex, Qt, Signal
-from PySide6.QtGui import QStandardItem, QStandardItemModel, QPalette
+from PySide6.QtGui import QStandardItem, QStandardItemModel
 from PySide6.QtWidgets import QListView, QWidget
 
 from visverity.dataset.domain import DatasetQuery
 from visverity.projects.project import Project
-from visverity.state.app_state import app_state
-from visverity.state.selection_state import SelectionState
-from visverity.ui.main_window.view_controllers._shared import IMAGE_LIST_PAGE_SIZE, IMAGE_PATH_ROLE
+from visverity.ui.main_window.view_controllers._shared import (
+    IMAGE_LIST_PAGE_SIZE,
+    IMAGE_PATH_ROLE,
+)
 
 if TYPE_CHECKING:
     from visverity.projects.project_index import MediaRecord
+
+_logger = logging.getLogger(__name__)
 
 
 MEDIA_ID_ROLE = Qt.ItemDataRole.UserRole + 110
@@ -26,8 +27,9 @@ MEDIA_ID_ROLE = Qt.ItemDataRole.UserRole + 110
 
 class MediaListViewController(QListView):
     """Provides paginated media loading into the media list view."""
+
     deleteSelectedImage = Signal(str)
-    selectedImageChanged = Signal(object) # Path | None
+    selectedImageChanged = Signal(object)  # Path | None
 
     def __init__(
         self,
@@ -36,11 +38,13 @@ class MediaListViewController(QListView):
         workspace_dataset_view: Any | None = None,
     ) -> None:
         super().__init__(parent)
-    
+
         self._page_size = page_size
         self._model = QStandardItemModel(self)
         self._project: Project | None = None
-        self._workspace_dataset_view = workspace_dataset_view or self._create_workspace_dataset_view()
+        self._workspace_dataset_view = (
+            workspace_dataset_view or self._create_workspace_dataset_view()
+        )
         self._connect_query_signal(self._workspace_dataset_view)
         self._offset = 0
         self._is_loading = False
@@ -50,14 +54,13 @@ class MediaListViewController(QListView):
         scrollbar = self.verticalScrollBar()
         scrollbar.valueChanged.connect(self._on_scroll)
 
-
-
-
     def setModel(self, model) -> None:
         previous_selection_model = self.selectionModel()
         if previous_selection_model is not None:
             try:
-                previous_selection_model.currentChanged.disconnect(self._on_current_changed)
+                previous_selection_model.currentChanged.disconnect(
+                    self._on_current_changed
+                )
             except (TypeError, RuntimeError):
                 pass
 
@@ -66,7 +69,6 @@ class MediaListViewController(QListView):
         current_selection_model = self.selectionModel()
         if current_selection_model is not None:
             current_selection_model.currentChanged.connect(self._on_current_changed)
-
 
     def clear(self) -> None:
         self._project = None
@@ -275,7 +277,9 @@ class MediaListViewController(QListView):
 
     @staticmethod
     def _new_empty_provider() -> Any:
-        module = importlib.import_module("visverity.dataset.empty_workspace_dataset_provider")
+        module = importlib.import_module(
+            "visverity.dataset.empty_workspace_dataset_provider"
+        )
         provider_cls = getattr(module, "EmptyWorkspaceDatasetProvider")
         return provider_cls()
 
@@ -320,7 +324,9 @@ class MediaListViewController(QListView):
             return
 
         path_value = model.data(current, IMAGE_PATH_ROLE)
-        _logger.debug(f"MediaListViewController._on_current_changed path_value={path_value!s}")
+        _logger.debug(
+            f"MediaListViewController._on_current_changed path_value={path_value!s}"
+        )
 
         if path_value:
             selected_image_path = Path(path_value)

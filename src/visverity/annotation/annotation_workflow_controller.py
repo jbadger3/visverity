@@ -8,14 +8,11 @@ from typing import Any, Callable, TYPE_CHECKING
 import numpy as np
 from pycocotools import mask as coco_mask
 from PySide6.QtGui import QColor
-from PySide6.QtWidgets import QInputDialog, QMainWindow, QMessageBox
+from PySide6.QtWidgets import QInputDialog, QMessageBox
 
 from visverity.annotation.shared.annotation_identity import (
     annotation_visibility_key,
     next_annotation_id,
-)
-from visverity.annotation.shared.annotation_modalities import (
-    annotation_primary_modality,
 )
 from visverity.annotation.shared.class_colors import (
     class_color_from_state,
@@ -30,7 +27,6 @@ from visverity.annotation.types import (
     Annotation,
     BBoxAnnotation,
     MaskAnnotation,
-    Polygon,
     PolygonAnnotation,
     RLEMask,
     KeypointsAnnotation,
@@ -39,16 +35,21 @@ from visverity.annotation.types import (
     Polygon,
 )
 from visverity.annotation.shared.class_helpers import class_id_value, class_label
-from visverity.annotation.shared.annotation_view_controller import AnnotationViewController
+from visverity.annotation.shared.annotation_view_controller import (
+    AnnotationViewController,
+)
+
 if TYPE_CHECKING:
     from visverity.services.app_services import AppServices
     from visverity.ui.main_window.main_window_controller import MainWindowController
 
 from visverity.state.app_state import AppState
-from visverity.dataset.project_workspace_dataset_writer import ProjectWorkspaceDatasetWriter
+from visverity.dataset.project_workspace_dataset_writer import (
+    ProjectWorkspaceDatasetWriter,
+)
 from visverity.projects.project import Project
 from visverity.sam.sam_manager import SAM_MODELS_BY_SELECTION
-from visverity.sam.sam2_controller import SAM2Controller
+from visverity.sam.sam2_controller import SAM2Controller as SAM2Controller
 from visverity.services.undo.undo_commands import (
     UpdateAnnotationBBoxCommand,
     UpdateAnnotationMaskCommand,
@@ -56,8 +57,12 @@ from visverity.services.undo.undo_commands import (
     DeleteImageAnnotationsCommand,
     ReplaceImageAnnotationsCommand,
 )
-from visverity.ui.main_window.view_controllers.annotation_tableview_controller import AnnotationTableViewController
-from visverity.ui.main_window.annotation_view.annotation_item_presentation import AnnotationItemPresentation
+from visverity.ui.main_window.view_controllers.annotation_tableview_controller import (
+    AnnotationTableViewController,
+)
+from visverity.ui.main_window.annotation_view.annotation_item_presentation import (
+    AnnotationItemPresentation,
+)
 
 _WRITE_FAILURE_MESSAGE = "Unable to save annotation changes."
 _STATUS_MESSAGE_TIMEOUT_MS = 5000
@@ -97,11 +102,12 @@ class AnnotationWorkflowController:
         self._selected_class_id = selected_class_id
         self._annotations_tableview_controller = annotations_tableview_controller
         self._annotation_view_controller = annotation_view_controller
-        self._pending_annotation_saves: dict[tuple[Path | None, Path | None], _PendingAnnotationSave] = {}
-       
+        self._pending_annotation_saves: dict[
+            tuple[Path | None, Path | None], _PendingAnnotationSave
+        ] = {}
+
         self._wire()
         self.on_toolModeChanged(app_state.tool.current_tool_mode)
-
 
     def _wire(self) -> None:
         self._app_state.tool.toolModeChanged.connect(self.on_toolModeChanged)
@@ -109,8 +115,12 @@ class AnnotationWorkflowController:
         self._app_services.annotation_sync.set_render_annotation_visibility_callback(
             self.render_annotation_visibility
         )
-        self._annotation_view_controller.request_add_bbox.connect(self.on_request_add_bbox)
-        self._annotation_view_controller.request_add_polygon.connect(self.on_request_add_polygon)
+        self._annotation_view_controller.request_add_bbox.connect(
+            self.on_request_add_bbox
+        )
+        self._annotation_view_controller.request_add_polygon.connect(
+            self.on_request_add_polygon
+        )
         self._annotation_view_controller.request_overlay_selected.connect(
             self._window.on_overlay_annotation_clicked
         )
@@ -120,8 +130,12 @@ class AnnotationWorkflowController:
         self._annotation_view_controller.request_update_polygon_geometry.connect(
             self.on_request_update_polygon_geometry
         )
-        self._annotation_view_controller.request_add_sam_point.connect(self.on_request_add_sam_point)
-        self._annotation_view_controller.request_add_sam_box.connect(self.on_request_add_sam_box)
+        self._annotation_view_controller.request_add_sam_point.connect(
+            self.on_request_add_sam_point
+        )
+        self._annotation_view_controller.request_add_sam_box.connect(
+            self.on_request_add_sam_box
+        )
         self._annotation_view_controller.request_reset_sam_preview.connect(
             self.on_request_reset_sam_preview
         )
@@ -148,7 +162,9 @@ class AnnotationWorkflowController:
             return bool(on_key_press(self._annotation_view, event))
 
     def get_active_tool(self) -> Any | None:
-        mode_handler_getter = getattr(self._annotation_view_controller, "_mode_handler", None)
+        mode_handler_getter = getattr(
+            self._annotation_view_controller, "_mode_handler", None
+        )
         if not callable(mode_handler_getter):
             return None
         handler = mode_handler_getter()
@@ -175,9 +191,13 @@ class AnnotationWorkflowController:
         return list(self._app_state.project.selected_image_annotations or [])
 
     def _rebuild_annotation_cache(self) -> list[dict[str, Any]]:
-        return self._app_services.annotation_sync.annotation_cache.rebuild(self._annotations())
+        return self._app_services.annotation_sync.annotation_cache.rebuild(
+            self._annotations()
+        )
 
-    def _ensure_annotation_cache(self, *, allow_rebuild: bool = True) -> list[dict[str, Any]]:
+    def _ensure_annotation_cache(
+        self, *, allow_rebuild: bool = True
+    ) -> list[dict[str, Any]]:
         return self._app_services.annotation_sync.annotation_cache.ensure(
             self._annotations(),
             allow_rebuild=allow_rebuild,
@@ -196,7 +216,9 @@ class AnnotationWorkflowController:
             annotations=self._annotations(),
         )
 
-    def _undo_merge_context(self, annotation_key: str) -> tuple[str | None, str | None, str]:
+    def _undo_merge_context(
+        self, annotation_key: str
+    ) -> tuple[str | None, str | None, str]:
         project = self._app_state.project.current_project
         project_path = str(project.path) if project is not None else None
         image_path = self._app_state.selection.selected_image_path
@@ -225,7 +247,6 @@ class AnnotationWorkflowController:
             self._app_services.sam_manager.reset_pending_preview()
 
         self._app_services.annotation_sync.refresh_annotation_visibility()
-    
 
     def on_request_add_bbox(self, x0: float, y0: float, x1: float, y1: float) -> None:
         if self._app_state.selection.selected_image_path is None:
@@ -260,7 +281,9 @@ class AnnotationWorkflowController:
         old_annotations = list(annotations)
         old_selected_keys = list(self._app_state.selection.selected_annotation_keys)
         new_annotations = old_annotations + [bbox_annotation]
-        new_selected_key = annotation_visibility_key(bbox_annotation, len(new_annotations))
+        new_selected_key = annotation_visibility_key(
+            bbox_annotation, len(new_annotations)
+        )
 
         command = ReplaceImageAnnotationsCommand(
             old_annotations,
@@ -318,7 +341,9 @@ class AnnotationWorkflowController:
         old_annotations = list(annotations)
         old_selected_keys = list(self._app_state.selection.selected_annotation_keys)
         new_annotations = old_annotations + [polygon_annotation]
-        new_selected_key = annotation_visibility_key(polygon_annotation, len(new_annotations))
+        new_selected_key = annotation_visibility_key(
+            polygon_annotation, len(new_annotations)
+        )
 
         command = ReplaceImageAnnotationsCommand(
             old_annotations,
@@ -361,7 +386,10 @@ class AnnotationWorkflowController:
 
     def _annotation_save_key(self) -> tuple[Path | None, Path | None]:
         project = self._app_state.project.current_project
-        return (Path(project.path) if project is not None else None, self._app_state.selection.selected_image_path)
+        return (
+            Path(project.path) if project is not None else None,
+            self._app_state.selection.selected_image_path,
+        )
 
     @property
     def has_pending_annotation_saves(self) -> bool:
@@ -377,7 +405,9 @@ class AnnotationWorkflowController:
             project=self._app_state.project.current_project,
             media_id=self._selected_media_id_for_writes(),
             image_path=self._app_state.selection.selected_image_path,
-            annotations=deepcopy(self._app_state.project.selected_image_annotations or []),
+            annotations=deepcopy(
+                self._app_state.project.selected_image_annotations or []
+            ),
             error=message,
         )
         self._window.statusBar().showMessage(message, _STATUS_MESSAGE_TIMEOUT_MS)
@@ -388,22 +418,32 @@ class AnnotationWorkflowController:
         for key, pending in list(self._pending_annotation_saves.items()):
             try:
                 if pending.project is None or pending.media_id is None:
-                    raise ValueError("Unable to identify the project or image for unsaved annotations")
+                    raise ValueError(
+                        "Unable to identify the project or image for unsaved annotations"
+                    )
                 if pending.project is self._app_state.project.current_project:
                     result = self._app_state.workspace_dataset_view.replace_annotations(
-                        media_id=pending.media_id, annotations=deepcopy(pending.annotations),
+                        media_id=pending.media_id,
+                        annotations=deepcopy(pending.annotations),
                         reason="Save pending annotations before closing",
                     )
                 else:
-                    result = ProjectWorkspaceDatasetWriter(project=pending.project).replace_annotations(
-                        media_id=pending.media_id, annotations=deepcopy(pending.annotations),
+                    result = ProjectWorkspaceDatasetWriter(
+                        project=pending.project
+                    ).replace_annotations(
+                        media_id=pending.media_id,
+                        annotations=deepcopy(pending.annotations),
                         reason="Save pending annotations before closing",
                     )
                 if not result.ok:
                     raise OSError(result.error or _WRITE_FAILURE_MESSAGE)
             except Exception as exc:
                 pending.error = str(exc)
-                label = str(pending.image_path) if pending.image_path is not None else "Unknown image"
+                label = (
+                    str(pending.image_path)
+                    if pending.image_path is not None
+                    else "Unknown image"
+                )
                 errors.append(f"{label}: {exc}")
             else:
                 self._pending_annotation_saves.pop(key, None)
@@ -431,7 +471,9 @@ class AnnotationWorkflowController:
         annotation: Annotation,
     ) -> bool:
         if self._annotation_save_key() in self._pending_annotation_saves:
-            return self._persist_annotations_replace(reason="Save pending annotation changes")
+            return self._persist_annotations_replace(
+                reason="Save pending annotation changes"
+            )
         try:
             result = self._app_state.workspace_dataset_view.update_annotation(
                 media_id=self._selected_media_id_for_writes(),
@@ -448,7 +490,9 @@ class AnnotationWorkflowController:
         selected_annotation_keys: list[str],
     ) -> bool:
         self._app_state.project.selected_image_annotations = list(annotations)
-        self._app_state.selection.selected_annotation_keys = list(selected_annotation_keys)
+        self._app_state.selection.selected_annotation_keys = list(
+            selected_annotation_keys
+        )
         self._rebuild_annotation_cache()
         self._app_state.project.is_dirty = True
 
@@ -469,13 +513,17 @@ class AnnotationWorkflowController:
                 insert_index = max(0, min(int(index), len(annotations)))
                 annotations.insert(insert_index, annotation)
         else:
-            for index, _annotation in sorted(removed_entries, key=lambda item: item[0], reverse=True):
+            for index, _annotation in sorted(
+                removed_entries, key=lambda item: item[0], reverse=True
+            ):
                 remove_index = int(index)
                 if 0 <= remove_index < len(annotations):
                     del annotations[remove_index]
 
         self._app_state.project.selected_image_annotations = annotations
-        self._app_state.selection.selected_annotation_keys = list(selected_annotation_keys)
+        self._app_state.selection.selected_annotation_keys = list(
+            selected_annotation_keys
+        )
         self._rebuild_annotation_cache()
         self._app_state.project.is_dirty = True
 
@@ -510,7 +558,9 @@ class AnnotationWorkflowController:
         x, y, w, h = (float(value) for value in bbox)
         updated = replace(target, bbox=(x, y, w, h))
         annotations[annotation_index] = updated
-        self._update_cached_annotation_entry(annotation_key, updated, annotation_index + 1)
+        self._update_cached_annotation_entry(
+            annotation_key, updated, annotation_index + 1
+        )
         self._app_state.project.is_dirty = True
 
         saved = self._persist_annotation_patch(
@@ -539,7 +589,10 @@ class AnnotationWorkflowController:
 
         updated_bbox = target.bbox
         updated_area = target.area
-        segmentation_payload = {"size": list(segmentation_rle.size), "counts": segmentation_rle.counts}
+        segmentation_payload = {
+            "size": list(segmentation_rle.size),
+            "counts": segmentation_rle.counts,
+        }
         try:
             new_bbox = coco_mask.toBbox(segmentation_payload)  # type: ignore
             if new_bbox is not None and len(new_bbox) == 4:
@@ -560,9 +613,13 @@ class AnnotationWorkflowController:
         except Exception:
             pass
 
-        updated = replace(target, segmentation=segmentation_rle, bbox=updated_bbox, area=updated_area)
+        updated = replace(
+            target, segmentation=segmentation_rle, bbox=updated_bbox, area=updated_area
+        )
         annotations[annotation_index] = updated
-        self._update_cached_annotation_entry(annotation_key, updated, annotation_index + 1)
+        self._update_cached_annotation_entry(
+            annotation_key, updated, annotation_index + 1
+        )
         self._app_state.project.is_dirty = True
 
         saved = self._persist_annotation_patch(
@@ -617,7 +674,9 @@ class AnnotationWorkflowController:
             area=float(area),
         )
         annotations[annotation_index] = updated
-        self._update_cached_annotation_entry(annotation_key, updated, annotation_index + 1)
+        self._update_cached_annotation_entry(
+            annotation_key, updated, annotation_index + 1
+        )
         self._app_state.project.is_dirty = True
 
         saved = self._persist_annotation_patch(
@@ -720,7 +779,9 @@ class AnnotationWorkflowController:
             return None
 
         if isinstance(annotation_key, str):
-            if isinstance(before_mask, np.ndarray) and np.array_equal(before_mask, after_mask):
+            if isinstance(before_mask, np.ndarray) and np.array_equal(
+                before_mask, after_mask
+            ):
                 return annotation_key
             self.commit_mask_edit(annotation_key, after_mask)
             return annotation_key
@@ -741,7 +802,10 @@ class AnnotationWorkflowController:
         annotations = self._annotations()
 
         segmentation = mask_array_to_coco_rle(after_mask)
-        segmentation_payload = {"size": list(segmentation.size), "counts": segmentation.counts}
+        segmentation_payload = {
+            "size": list(segmentation.size),
+            "counts": segmentation.counts,
+        }
         try:
             bbox = coco_mask.toBbox(segmentation_payload)  # type: ignore
         except Exception:
@@ -779,7 +843,9 @@ class AnnotationWorkflowController:
         old_annotations = list(annotations)
         old_selected_keys = list(self._app_state.selection.selected_annotation_keys)
         new_annotations = old_annotations + [new_annotation]
-        new_selected_key = annotation_visibility_key(new_annotation, len(new_annotations))
+        new_selected_key = annotation_visibility_key(
+            new_annotation, len(new_annotations)
+        )
 
         command = ReplaceImageAnnotationsCommand(
             old_annotations,
@@ -793,22 +859,26 @@ class AnnotationWorkflowController:
         return new_selected_key
 
     def on_request_add_sam_point(self, x: float, y: float, label: str) -> None:
-        model_spec = SAM_MODELS_BY_SELECTION.get((
-            self._app_state.sam.sam_model_id, self._app_state.sam.sam_variant_id
-        ))
+        model_spec = SAM_MODELS_BY_SELECTION.get(
+            (self._app_state.sam.sam_model_id, self._app_state.sam.sam_variant_id)
+        )
         if model_spec is not None and model_spec[0].architecture_id == "sam3":
             return
         self._app_services.sam_manager.add_point_prompt(x, y, label)
 
-    def on_request_add_sam_box(self, x0: float, y0: float, x1: float, y1: float, label: str) -> None:
+    def on_request_add_sam_box(
+        self, x0: float, y0: float, x1: float, y1: float, label: str
+    ) -> None:
         self._app_services.sam_manager.add_box_prompt(x0, y0, x1, y1, label)
-    
+
     def on_request_reset_sam_preview(self) -> None:
         if self._app_services.sam_manager.reset_pending_preview():
             self._app_services.annotation_sync.refresh_annotation_visibility()
-    
+
     def render_selected_image(self, image_path: Path | None) -> None:
-        result = self._app_state.workspace_dataset_view.load_media(media_path=image_path)
+        result = self._app_state.workspace_dataset_view.load_media(
+            media_path=image_path
+        )
         if result.pixmap is None:
             self._annotation_view_controller.clear_image()
         else:
@@ -856,7 +926,9 @@ class AnnotationWorkflowController:
             return
 
         class_names = {
-            class_id_value(class_def): class_label(class_def, class_id_value(class_def) or 0)
+            class_id_value(class_def): class_label(
+                class_def, class_id_value(class_def) or 0
+            )
             for class_def in (self._app_state.project.classes or [])
             if class_id_value(class_def) is not None
         }
@@ -884,8 +956,14 @@ class AnnotationWorkflowController:
             if not isinstance(annotation_type, str):
                 annotation_type = "unknown"
             annotation_payload = entry.get("annotation")
-            annotation_score = annotation_payload.score if isinstance(annotation_payload, Annotation) else None
-            score_text = f"{annotation_score:.4f}" if annotation_score is not None else ""
+            annotation_score = (
+                annotation_payload.score
+                if isinstance(annotation_payload, Annotation)
+                else None
+            )
+            score_text = (
+                f"{annotation_score:.4f}" if annotation_score is not None else ""
+            )
             rows.append(
                 (
                     annotation_key,
@@ -899,13 +977,34 @@ class AnnotationWorkflowController:
 
         selected_annotation_keys = annotations_controller.selected_annotation_keys()
         if not selected_annotation_keys:
-            selected_annotation_keys = list(self._app_state.selection.selected_annotation_keys)
+            selected_annotation_keys = list(
+                self._app_state.selection.selected_annotation_keys
+            )
         selected_annotation_key_set = set(selected_annotation_keys)
 
-        overlays: list[tuple[BBoxAnnotation | None, BBox | None, AnnotationItemPresentation]] = []
-        polygon_overlays: list[tuple[PolygonAnnotation | None, tuple[Polygon, ...] | None, AnnotationItemPresentation]] = []
-        mask_overlays: list[tuple[MaskAnnotation | None, np.ndarray, Point | None, Point | None, Point, AnnotationItemPresentation]] = []
-        point_overlays: list[tuple[KeypointsAnnotation | None, Point, AnnotationItemPresentation]] = []
+        overlays: list[
+            tuple[BBoxAnnotation | None, BBox | None, AnnotationItemPresentation]
+        ] = []
+        polygon_overlays: list[
+            tuple[
+                PolygonAnnotation | None,
+                tuple[Polygon, ...] | None,
+                AnnotationItemPresentation,
+            ]
+        ] = []
+        mask_overlays: list[
+            tuple[
+                MaskAnnotation | None,
+                np.ndarray,
+                Point | None,
+                Point | None,
+                Point,
+                AnnotationItemPresentation,
+            ]
+        ] = []
+        point_overlays: list[
+            tuple[KeypointsAnnotation | None, Point, AnnotationItemPresentation]
+        ] = []
         for annotation_key, _ in visible_annotations:
             entry = entry_by_key.get(annotation_key)
             if entry is None:
@@ -915,7 +1014,9 @@ class AnnotationWorkflowController:
             color = class_color_from_state(self._app_state, class_id)
             color.setAlpha(marker_alpha)
             anno_id = entry.get("annotation_id")
-            anno_id_label = anno_id if show_anno_ids and isinstance(anno_id, str) else ""
+            anno_id_label = (
+                anno_id if show_anno_ids and isinstance(anno_id, str) else ""
+            )
             annotation_payload = entry.get("annotation")
             label_text = class_name if show_class_names else ""
             is_selected = annotation_key in selected_annotation_key_set
@@ -927,29 +1028,17 @@ class AnnotationWorkflowController:
             modality = entry.get("primary_modality")
 
             bbox = entry.get("bbox")
-            polygons = entry.get("polygons")
-            polygon_anchor = entry.get("polygon_anchor")
-            segmentation = entry.get("segmentation")
+            _polygons = entry.get("polygons")
+            _polygon_anchor = entry.get("polygon_anchor")
+            _segmentation = entry.get("segmentation")
             mask_array = entry.get("mask_array")
             mask_origin = entry.get("mask_origin")
             mask_anchor = entry.get("mask_anchor")
             mask_pixel_anchor = entry.get("mask_pixel_anchor")
             keypoint_anchor = entry.get("keypoint_anchor")
 
-            if modality == "Bounding Box" and isinstance(annotation_payload, BBoxAnnotation):
-                presentation = AnnotationItemPresentation(
-                    annotation_key=annotation_key,
-                    label=label_text,
-                    anno_id=anno_id_label,
-                    color=overlay_color,
-                    selected=is_selected,
-                    interactive=True,
-                )
-                overlays.append((annotation_payload, annotation_payload.bbox, presentation))
-
-            if (
-                modality == "Segmentation (polygon)"
-                and isinstance(annotation_payload, PolygonAnnotation)
+            if modality == "Bounding Box" and isinstance(
+                annotation_payload, BBoxAnnotation
             ):
                 presentation = AnnotationItemPresentation(
                     annotation_key=annotation_key,
@@ -959,7 +1048,24 @@ class AnnotationWorkflowController:
                     selected=is_selected,
                     interactive=True,
                 )
-                polygon_overlays.append((annotation_payload, annotation_payload.segmentation, presentation))
+                overlays.append(
+                    (annotation_payload, annotation_payload.bbox, presentation)
+                )
+
+            if modality == "Segmentation (polygon)" and isinstance(
+                annotation_payload, PolygonAnnotation
+            ):
+                presentation = AnnotationItemPresentation(
+                    annotation_key=annotation_key,
+                    label=label_text,
+                    anno_id=anno_id_label,
+                    color=overlay_color,
+                    selected=is_selected,
+                    interactive=True,
+                )
+                polygon_overlays.append(
+                    (annotation_payload, annotation_payload.segmentation, presentation)
+                )
 
             if (
                 modality == "Segmentation (mask)"
@@ -978,7 +1084,9 @@ class AnnotationWorkflowController:
                         float(mask_origin[0]) + (float(mask_array.shape[1]) / 2.0),
                         float(mask_origin[1]),
                     )
-                id_anchor = mask_pixel_anchor if isinstance(mask_pixel_anchor, tuple) else None
+                id_anchor = (
+                    mask_pixel_anchor if isinstance(mask_pixel_anchor, tuple) else None
+                )
                 if id_anchor is None:
                     id_anchor = mask_anchor if isinstance(mask_anchor, tuple) else None
                 if id_anchor is None and bbox is not None:
@@ -993,14 +1101,16 @@ class AnnotationWorkflowController:
                     selected=is_selected,
                     interactive=True,
                 )
-                mask_overlays.append((
-                    annotation_payload,
-                    mask_array,
-                    label_anchor,
-                    id_anchor,
-                    mask_origin if isinstance(mask_origin, tuple) else (0.0, 0.0),
-                    presentation,
-                ))
+                mask_overlays.append(
+                    (
+                        annotation_payload,
+                        mask_array,
+                        label_anchor,
+                        id_anchor,
+                        mask_origin if isinstance(mask_origin, tuple) else (0.0, 0.0),
+                        presentation,
+                    )
+                )
 
             if (
                 modality == "Keypoints"
@@ -1013,7 +1123,9 @@ class AnnotationWorkflowController:
                     color=overlay_color,
                     interactive=True,
                 )
-                point_overlays.append((annotation_payload, keypoint_anchor, presentation))
+                point_overlays.append(
+                    (annotation_payload, keypoint_anchor, presentation)
+                )
 
         self._app_state.project.annotation_visibility = annotation_visibility
 
@@ -1033,7 +1145,13 @@ class AnnotationWorkflowController:
                     color=prompt_color,
                     interactive=True,
                 )
-                overlays.append((None, (float(x0), float(y0), float(width), float(height)), presentation))
+                overlays.append(
+                    (
+                        None,
+                        (float(x0), float(y0), float(width), float(height)),
+                        presentation,
+                    )
+                )
 
         sam_preview_masks = self._app_state.sam.sam_current_masks
         preview_scores = self._app_state.sam.sam_current_scores
@@ -1044,7 +1162,10 @@ class AnnotationWorkflowController:
             preview_color = QColor("#00FF00")
             preview_color.setAlpha(min(255, int(marker_alpha * 1.15)))
             for mask_index, sam_preview_mask in enumerate(sam_preview_masks):
-                if not isinstance(sam_preview_mask, np.ndarray) or sam_preview_mask.ndim != 2:
+                if (
+                    not isinstance(sam_preview_mask, np.ndarray)
+                    or sam_preview_mask.ndim != 2
+                ):
                     continue
                 if not np.any(sam_preview_mask > 0):
                     continue
@@ -1073,24 +1194,30 @@ class AnnotationWorkflowController:
                     selected=bool(active_mask_index == mask_index),
                     interactive=True,
                 )
-                mask_overlays.append((
-                    None,
-                    np.array(sam_preview_mask, dtype=np.uint8, copy=True),
-                    anchor,
-                    anchor,
-                    (0.0, 0.0),
-                    presentation,
-                ))
+                mask_overlays.append(
+                    (
+                        None,
+                        np.array(sam_preview_mask, dtype=np.uint8, copy=True),
+                        anchor,
+                        anchor,
+                        (0.0, 0.0),
+                        presentation,
+                    )
+                )
 
         self._annotation_view_controller.set_bbox_overlays(overlays)
-        self._annotation_view_controller.set_segmentation_overlays(polygon_overlays, mask_overlays)
+        self._annotation_view_controller.set_segmentation_overlays(
+            polygon_overlays, mask_overlays
+        )
         self._annotation_view_controller.set_point_overlays(point_overlays)
         sam_prompts = [
             prompt
             for prompt in (self._app_state.sam.sam_point_prompts or [])
             if isinstance(prompt, tuple) and len(prompt) == 3
         ]
-        self._annotation_view_controller.annotation_view.set_sam_prompt_overlays(sam_prompts)
+        self._annotation_view_controller.annotation_view.set_sam_prompt_overlays(
+            sam_prompts
+        )
 
     def update_selected_image(
         self,
@@ -1133,7 +1260,9 @@ class AnnotationWorkflowController:
             return
 
         try:
-            snapshot = workspace_dataset_view.select_media(media_item.media_id, reload=True)
+            snapshot = workspace_dataset_view.select_media(
+                media_item.media_id, reload=True
+            )
         except ValueError as exc:
             self._window.statusBar().showMessage(str(exc), 5000)
             return
@@ -1144,13 +1273,16 @@ class AnnotationWorkflowController:
         self._app_state.project.selected_annotation_path = snapshot.annotation_path
         pending = self._pending_annotation_saves.get(self._annotation_save_key())
         self._app_state.project.selected_image_annotations = (
-            deepcopy(pending.annotations) if pending is not None
+            deepcopy(pending.annotations)
+            if pending is not None
             else list(snapshot.annotations)
         )
         self._app_state.project.selected_image_info = snapshot.image_info
 
     def change_selected_annotation_class(self) -> None:
-        selected_keys = self._annotations_tableview_controller.selected_annotation_keys()
+        selected_keys = (
+            self._annotations_tableview_controller.selected_annotation_keys()
+        )
         if len(selected_keys) != 1:
             return
         selected_key = selected_keys[0]
@@ -1217,9 +1349,13 @@ class AnnotationWorkflowController:
 
         old_annotations = list(annotations)
         new_annotations = list(annotations)
-        updated_annotation = replace(selected_annotation, class_id=int(selected_class_id))
+        updated_annotation = replace(
+            selected_annotation, class_id=int(selected_class_id)
+        )
         new_annotations[annotation_index] = updated_annotation
-        selected_annotation_keys = list(self._app_state.selection.selected_annotation_keys)
+        selected_annotation_keys = list(
+            self._app_state.selection.selected_annotation_keys
+        )
 
         command = ReplaceImageAnnotationsCommand(
             old_annotations,
@@ -1237,7 +1373,10 @@ class AnnotationWorkflowController:
         preview_scores = self._app_state.sam.sam_current_scores
         if isinstance(preview_masks, np.ndarray) and preview_masks.ndim == 3:
             for mask_index, mask_candidate in enumerate(preview_masks):
-                if not isinstance(mask_candidate, np.ndarray) or mask_candidate.ndim != 2:
+                if (
+                    not isinstance(mask_candidate, np.ndarray)
+                    or mask_candidate.ndim != 2
+                ):
                     continue
                 if not np.any(mask_candidate > 0):
                     continue
@@ -1290,7 +1429,10 @@ class AnnotationWorkflowController:
         next_id = next_annotation_id(annotations)
         for preview_mask, preview_score in selected_preview_masks:
             segmentation = mask_array_to_coco_rle(preview_mask)
-            segmentation_payload = {"size": list(segmentation.size), "counts": segmentation.counts}
+            segmentation_payload = {
+                "size": list(segmentation.size),
+                "counts": segmentation.counts,
+            }
             try:
                 bbox = coco_mask.toBbox(segmentation_payload)  # type: ignore
             except Exception:
@@ -1334,14 +1476,15 @@ class AnnotationWorkflowController:
 
         new_selected_keys = list(old_selected_keys)
         if last_added_annotation is not None:
-            new_selected_keys = [annotation_visibility_key(last_added_annotation, len(new_annotations))]
+            new_selected_keys = [
+                annotation_visibility_key(last_added_annotation, len(new_annotations))
+            ]
 
-        #controller = self._sam2_controller_getter()
+        # controller = self._sam2_controller_getter()
         sam_manager = self._app_services.sam_manager
         sam_manager.clear_prompts()
-        
 
-        #if isinstance(controller, SAM2Controller):
+        # if isinstance(controller, SAM2Controller):
         #    controller.clear_prompts()
         self._app_state.sam.sam_point_prompts = []
         self._app_state.sam.sam_box_prompt = None
@@ -1365,7 +1508,9 @@ class AnnotationWorkflowController:
         old_selected_keys = list(self._app_state.selection.selected_annotation_keys)
         new_selected_keys: list[str] = []
         if new_annotations:
-            new_selected_keys = [annotation_visibility_key(new_annotations[-1], len(new_annotations))]
+            new_selected_keys = [
+                annotation_visibility_key(new_annotations[-1], len(new_annotations))
+            ]
 
         command = ReplaceImageAnnotationsCommand(
             old_annotations,
@@ -1380,9 +1525,7 @@ class AnnotationWorkflowController:
     def delete_selected_annotations(self) -> None:
         controller = self._annotations_tableview_controller
         selected_keys = [
-            key
-            for key in controller.selected_annotation_keys()
-            if isinstance(key, str)
+            key for key in controller.selected_annotation_keys() if isinstance(key, str)
         ]
         if not selected_keys:
             return
@@ -1405,7 +1548,9 @@ class AnnotationWorkflowController:
         if removed_count <= 0:
             return
 
-        new_selected_keys = [key for key in old_selected_keys if key not in selected_key_set]
+        new_selected_keys = [
+            key for key in old_selected_keys if key not in selected_key_set
+        ]
 
         description = (
             "Delete Annotation"

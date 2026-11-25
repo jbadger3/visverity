@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor
 
+
 @dataclass(frozen=True, slots=True)
 class AnnotationItemPresentation:
     """View-only identity and styling for an annotation graphics item."""

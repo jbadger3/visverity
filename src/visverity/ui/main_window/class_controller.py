@@ -9,10 +9,13 @@ from visverity.annotation.shared.class_colors import normalize_class_color
 from visverity.annotation.shared.class_helpers import class_id_value
 from visverity.state.app_state import AppState
 from visverity.services.undo.undo_commands import AddClassCommand, RemoveClassCommand
-from visverity.ui.main_window.view_controllers.classes_tableview_controller import ClassesTableViewController
+from visverity.ui.main_window.view_controllers.classes_tableview_controller import (
+    ClassesTableViewController,
+)
 
 if TYPE_CHECKING:
     from visverity.services.app_services import AppServices
+
 
 class ClassController(QObject):
     """Owns class state/view interactions for the classes panel."""
@@ -37,45 +40,50 @@ class ClassController(QObject):
 
         self._wire()
 
-    
     def _wire(self) -> None:
         self._wire_class_buttons()
-        self._class_tableview_controller.classNameChanged.connect(self.on_class_name_changed)
-        self._class_tableview_controller.classColorChanged.connect(self.on_class_color_changed)
-        self._class_tableview_controller.classVisibilityChanged.connect(self.on_class_visibility_changed)
-        self._class_tableview_controller.set_color_palette(self._app_state.viewport.color_palette)
+        self._class_tableview_controller.classNameChanged.connect(
+            self.on_class_name_changed
+        )
+        self._class_tableview_controller.classColorChanged.connect(
+            self.on_class_color_changed
+        )
+        self._class_tableview_controller.classVisibilityChanged.connect(
+            self.on_class_visibility_changed
+        )
+        self._class_tableview_controller.set_color_palette(
+            self._app_state.viewport.color_palette
+        )
         self._app_state.viewport.colorPaletteChanged.connect(
             self._class_tableview_controller.set_color_palette
         )
 
-
     def _wire_class_buttons(self) -> None:
-            add_class_button = self._window.findChild(QPushButton, "addClassButton")
-            if add_class_button is None:
-                raise RuntimeError("addClassButton not found in main window UI")
-            self._add_class_button = add_class_button
-            remove_class_button = self._window.findChild(QPushButton, "removeClassButton")
-            if remove_class_button is None:
-                raise RuntimeError("removeClassButton not found in main window UI")
-            self._remove_class_button = remove_class_button
-            def _on_class_selection_changed(_selected: Any, _deselected: Any) -> None:
-                self.update_remove_class_button_state()
+        add_class_button = self._window.findChild(QPushButton, "addClassButton")
+        if add_class_button is None:
+            raise RuntimeError("addClassButton not found in main window UI")
+        self._add_class_button = add_class_button
+        remove_class_button = self._window.findChild(QPushButton, "removeClassButton")
+        if remove_class_button is None:
+            raise RuntimeError("removeClassButton not found in main window UI")
+        self._remove_class_button = remove_class_button
 
-            
-            self._add_class_button.clicked.connect(self.add_class)
-
-        
-            self._remove_class_button.clicked.connect(self.remove_selected_class)
-
-            classes_table = self._class_tableview_controller
-            classes_table.selectionModel().selectionChanged.connect(_on_class_selection_changed)
-
+        def _on_class_selection_changed(_selected: Any, _deselected: Any) -> None:
             self.update_remove_class_button_state()
+
+        self._add_class_button.clicked.connect(self.add_class)
+
+        self._remove_class_button.clicked.connect(self.remove_selected_class)
+
+        classes_table = self._class_tableview_controller
+        classes_table.selectionModel().selectionChanged.connect(
+            _on_class_selection_changed
+        )
+
+        self.update_remove_class_button_state()
 
     def set_services(self, app_services: AppServices) -> None:
         self._app_services = app_services
-    
-
 
     def _require_services(self) -> AppServices:
         app_services = self._app_services
@@ -89,7 +97,9 @@ class ClassController(QObject):
     def _refresh_annotation_visibility(self) -> None:
         self._require_services().annotation_sync.refresh_annotation_visibility()
 
-    def set_classes_in_state(self, classes: list[dict[str, Any]], *, persist: bool = True) -> None:
+    def set_classes_in_state(
+        self, classes: list[dict[str, Any]], *, persist: bool = True
+    ) -> None:
         existing_visibility = self._app_state.project.class_visibility or {}
         existing_colors = self._app_state.project.class_colors or {}
 
@@ -152,7 +162,10 @@ class ClassController(QObject):
             colors[class_id] = remapped["color"]
             remapped_classes.append(remapped)
 
-        if remapped_classes == classes and colors == self._app_state.project.class_colors:
+        if (
+            remapped_classes == classes
+            and colors == self._app_state.project.class_colors
+        ):
             return
 
         project.save_class_colors(colors)
@@ -180,7 +193,10 @@ class ClassController(QObject):
         project = self._app_state.project.current_project
         if project is not None:
             for class_def in project.classes:
-                if isinstance(class_def, dict) and class_id_value(class_def) == class_id:
+                if (
+                    isinstance(class_def, dict)
+                    and class_id_value(class_def) == class_id
+                ):
                     class_def["id"] = class_id
                     class_def["color"] = color_hex
             project.save_classes(project.classes)
@@ -195,7 +211,10 @@ class ClassController(QObject):
         project = self._app_state.project.current_project
         if project is not None:
             for class_def in project.classes:
-                if isinstance(class_def, dict) and class_id_value(class_def) == class_id:
+                if (
+                    isinstance(class_def, dict)
+                    and class_id_value(class_def) == class_id
+                ):
                     class_def["id"] = class_id
                     class_def["name"] = name
             project.save_classes(project.classes)
@@ -204,7 +223,9 @@ class ClassController(QObject):
     def add_class(self) -> None:
         project = self._app_state.project.current_project
         if project is None:
-            QMessageBox.information(self._window, "Classes", "Open or create a project first.")
+            QMessageBox.information(
+                self._window, "Classes", "Open or create a project first."
+            )
             return
 
         name, ok = QInputDialog.getText(self._window, "Add Class", "Class name:")
@@ -221,7 +242,9 @@ class ClassController(QObject):
         new_class = {
             "id": new_id,
             "name": clean_name if clean_name else f"Class {new_id}",
-            "color": normalize_class_color(None, new_id, self._app_state.viewport.color_palette),
+            "color": normalize_class_color(
+                None, new_id, self._app_state.viewport.color_palette
+            ),
         }
 
         command = AddClassCommand(
@@ -234,12 +257,16 @@ class ClassController(QObject):
     def remove_selected_class(self) -> None:
         project = self._app_state.project.current_project
         if project is None:
-            QMessageBox.information(self._window, "Classes", "Open or create a project first.")
+            QMessageBox.information(
+                self._window, "Classes", "Open or create a project first."
+            )
             return
 
         selected_id = self._class_tableview_controller.selected_class_id()
         if selected_id is None:
-            QMessageBox.information(self._window, "Classes", "Select a class to remove.")
+            QMessageBox.information(
+                self._window, "Classes", "Select a class to remove."
+            )
             return
 
         command = RemoveClassCommand(
@@ -255,6 +282,7 @@ class ClassController(QObject):
 
         selected_id = self._class_tableview_controller.selected_class_id()
         self._remove_class_button.setEnabled(selected_id is not None)
+
 
 def _next_class_id(classes: list[dict[str, Any]]) -> int:
     max_id = 0

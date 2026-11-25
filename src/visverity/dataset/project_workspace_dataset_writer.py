@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any
 
 from visverity.annotation.types import Annotation
 from visverity.projects.project import Project
@@ -28,13 +27,22 @@ class ProjectWorkspaceDatasetWriter:
         del reason
         media_path = self._resolve_media_path(media_id)
         if media_path is None:
-            return WorkspaceDatasetWriteResult(ok=False, error=f"Unknown media_id: {media_id}")
+            return WorkspaceDatasetWriteResult(
+                ok=False, error=f"Unknown media_id: {media_id}"
+            )
 
         annotation_path = self._project.annotation_path_for_image(media_path)
         normalized_annotations = list(annotations)
-        if any(not isinstance(annotation, Annotation) for annotation in normalized_annotations):
-            return WorkspaceDatasetWriteResult(ok=False, error="Annotations must use the typed annotation model")
-        save_result = self._project.save_annotations(annotation_path, normalized_annotations)
+        if any(
+            not isinstance(annotation, Annotation)
+            for annotation in normalized_annotations
+        ):
+            return WorkspaceDatasetWriteResult(
+                ok=False, error="Annotations must use the typed annotation model"
+            )
+        save_result = self._project.save_annotations(
+            annotation_path, normalized_annotations
+        )
         if save_result.ok:
             self._sync_index_counts(media_id, normalized_annotations)
         return WorkspaceDatasetWriteResult(ok=save_result.ok, error=save_result.error)
@@ -47,20 +55,34 @@ class ProjectWorkspaceDatasetWriter:
         annotation: Annotation,
     ) -> WorkspaceDatasetWriteResult:
         media_path = self._resolve_media_path(media_id)
-        if media_path is None or not isinstance(annotation_key, str) or not annotation_key:
-            return WorkspaceDatasetWriteResult(ok=False, error=f"Unknown media_id: {media_id}")
+        if (
+            media_path is None
+            or not isinstance(annotation_key, str)
+            or not annotation_key
+        ):
+            return WorkspaceDatasetWriteResult(
+                ok=False, error=f"Unknown media_id: {media_id}"
+            )
         if not isinstance(annotation, Annotation):
-            return WorkspaceDatasetWriteResult(ok=False, error="Replacement must use the typed annotation model")
+            return WorkspaceDatasetWriteResult(
+                ok=False, error="Replacement must use the typed annotation model"
+            )
 
         annotation_result = self._project.load_annotations_for_image(media_path)
         annotations = list(annotation_result.annotations)
         target_index = self._resolve_annotation_index(annotations, annotation_key)
         if target_index is None:
-            return WorkspaceDatasetWriteResult(ok=False, error=f"Unknown annotation key: {annotation_key}")
+            return WorkspaceDatasetWriteResult(
+                ok=False, error=f"Unknown annotation key: {annotation_key}"
+            )
         if annotations[target_index].id != annotation.id:
-            return WorkspaceDatasetWriteResult(ok=False, error="Replacement annotation must preserve its ID")
+            return WorkspaceDatasetWriteResult(
+                ok=False, error="Replacement annotation must preserve its ID"
+            )
         annotations[target_index] = annotation
-        save_result = self._project.save_annotations(annotation_result.annotation_path, annotations)
+        save_result = self._project.save_annotations(
+            annotation_result.annotation_path, annotations
+        )
         if save_result.ok:
             self._sync_index_counts(media_id, annotations)
         return WorkspaceDatasetWriteResult(ok=save_result.ok, error=save_result.error)
@@ -75,9 +97,13 @@ class ProjectWorkspaceDatasetWriter:
         del reason
         media_path = self._resolve_media_path(media_id)
         if media_path is None:
-            return WorkspaceDatasetWriteResult(ok=False, error=f"Unknown media_id: {media_id}")
+            return WorkspaceDatasetWriteResult(
+                ok=False, error=f"Unknown media_id: {media_id}"
+            )
         if not annotation_keys:
-            return WorkspaceDatasetWriteResult(ok=False, error="No annotation keys provided")
+            return WorkspaceDatasetWriteResult(
+                ok=False, error="No annotation keys provided"
+            )
 
         annotation_result = self._project.load_annotations_for_image(media_path)
         annotations = list(annotation_result.annotations)
@@ -89,7 +115,9 @@ class ProjectWorkspaceDatasetWriter:
                 indices_to_remove.add(index)
 
         if not indices_to_remove:
-            return WorkspaceDatasetWriteResult(ok=False, error="No matching annotations found")
+            return WorkspaceDatasetWriteResult(
+                ok=False, error="No matching annotations found"
+            )
 
         remaining_annotations = [
             annotation
@@ -114,7 +142,9 @@ class ProjectWorkspaceDatasetWriter:
 
         index = self._project.get_index()
         try:
-            index.replace_media_class_counts(int(media_id), class_counts, object_count=len(annotations))
+            index.replace_media_class_counts(
+                int(media_id), class_counts, object_count=len(annotations)
+            )
         finally:
             index.close()
 

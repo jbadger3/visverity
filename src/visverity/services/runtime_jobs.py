@@ -1,8 +1,6 @@
 from __future__ import annotations
 import logging
 
-_logger = logging.getLogger(__name__)
-
 from enum import Enum
 from functools import partial
 from math import ceil
@@ -11,15 +9,27 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Callable
 from uuid import uuid4
 
-from PySide6.QtCore import QElapsedTimer, QEvent, QMutex, QMutexLocker, QObject, QRunnable, QThreadPool, Qt, QTimer, QWaitCondition, Signal, Slot
+from PySide6.QtCore import (
+    QElapsedTimer,
+    QEvent,
+    QMutex,
+    QMutexLocker,
+    QObject,
+    QRunnable,
+    QThreadPool,
+    Qt,
+    QTimer,
+    QWaitCondition,
+    Signal,
+    Slot,
+)
 from PySide6.QtGui import QPalette, QTextOption
-from PySide6.QtWidgets import QMainWindow, QProgressDialog
+from PySide6.QtWidgets import QMainWindow
 from PySide6.QtWidgets import (
     QDialog,
     QFrame,
     QHBoxLayout,
     QLabel,
-    QMainWindow,
     QPlainTextEdit,
     QProgressBar,
     QPushButton,
@@ -31,6 +41,8 @@ from PySide6.QtWidgets import (
 
 if TYPE_CHECKING:
     from visverity.sam.sam_controller import SamController
+
+_logger = logging.getLogger(__name__)
 
 
 @dataclass(slots=True)
@@ -95,7 +107,9 @@ class _RuntimeJobProgressDialog(QDialog):
         self._label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
         self._label.document().setDocumentMargin(0)
         palette = self._label.palette()
-        palette.setColor(QPalette.ColorRole.Base, palette.color(QPalette.ColorRole.Window))
+        palette.setColor(
+            QPalette.ColorRole.Base, palette.color(QPalette.ColorRole.Window)
+        )
         self._label.setPalette(palette)
         self._label.setPlainText(config.preparing_message)
         root_layout.addWidget(self._label)
@@ -107,7 +121,9 @@ class _RuntimeJobProgressDialog(QDialog):
 
         footer_layout = QHBoxLayout()
         self._elapsed_label = QLabel("Elapsed: 00:00", self)
-        self._elapsed_label.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
+        self._elapsed_label.setSizePolicy(
+            QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed
+        )
         footer_layout.addWidget(self._elapsed_label)
         footer_layout.addStretch(1)
         root_layout.addLayout(footer_layout)
@@ -154,7 +170,12 @@ class _RuntimeJobProgressDialog(QDialog):
         super().closeEvent(event)
 
     def eventFilter(self, watched: QObject, event: QEvent) -> bool:
-        if watched is self.parent() and event.type() == QEvent.Type.Close and self._active and not self._cancelable:
+        if (
+            watched is self.parent()
+            and event.type() == QEvent.Type.Close
+            and self._active
+            and not self._cancelable
+        ):
             self._close_requested = True
             event.ignore()
             return True
@@ -176,7 +197,9 @@ class _RuntimeJobProgressDialog(QDialog):
         if output_panel is None or toggle_button is None:
             return
         output_panel.setVisible(checked)
-        toggle_button.setText(self._output_hide_text if checked else self._output_toggle_text)
+        toggle_button.setText(
+            self._output_hide_text if checked else self._output_toggle_text
+        )
         self.adjustSize()
 
     def setRange(self, minimum: int, maximum: int) -> None:
@@ -211,10 +234,14 @@ class _RuntimeJobProgressDialog(QDialog):
         margins = layout.contentsMargins()
         horizontal_padding = self._label.width() - self._label.viewport().width()
         vertical_padding = self._label.height() - self._label.viewport().height()
-        width = max(1, self.width() - margins.left() - margins.right() - horizontal_padding)
+        width = max(
+            1, self.width() - margins.left() - margins.right() - horizontal_padding
+        )
         document = self._label.document()
         document.setTextWidth(width)
-        text_height = max(ceil(document.size().height()), 3 * self._label.fontMetrics().lineSpacing())
+        text_height = max(
+            ceil(document.size().height()), 3 * self._label.fontMetrics().lineSpacing()
+        )
         self._label.setFixedHeight(text_height + vertical_padding)
 
     def resizeEvent(self, event) -> None:
@@ -233,7 +260,9 @@ class _RuntimeJobProgressDialog(QDialog):
         cleaned_line = str(line).rstrip("\n")
         if not cleaned_line:
             return
-        stream_prefix = "stderr" if str(stream).strip().lower() == "stderr" else "stdout"
+        stream_prefix = (
+            "stderr" if str(stream).strip().lower() == "stderr" else "stdout"
+        )
         output_panel.appendPlainText(f"[{stream_prefix}] {cleaned_line}")
 
 
@@ -275,7 +304,12 @@ class BaseWorker(QObject):
     finished = Signal(dict)
     failed = Signal(str)
 
-    def __init__(self, *, cancelable: bool = True, task: Callable[[Callable[[int, int, str], None]], dict] | None = None) -> None:
+    def __init__(
+        self,
+        *,
+        cancelable: bool = True,
+        task: Callable[[Callable[[int, int, str], None]], dict] | None = None,
+    ) -> None:
         super().__init__()
         self._task = task
         self.log_fields: dict[str, str] = {}
@@ -343,7 +377,11 @@ class SignalWorker(BaseWorker):
         self._local_error: Callable[[str], None] | None = None
 
     def run_local(
-        self, worker: BaseWorker, *, on_finished: Callable[[dict], None], on_failed: Callable[[str], None],
+        self,
+        worker: BaseWorker,
+        *,
+        on_finished: Callable[[dict], None],
+        on_failed: Callable[[str], None],
     ) -> None:
         """Run one local phase in the pool while this logical job stays active."""
         if self._local_worker is not None:
@@ -356,9 +394,13 @@ class SignalWorker(BaseWorker):
         worker.output.connect(self.output)
         worker.finished.connect(self._local_finished)
         worker.failed.connect(self._local_failed)
-        QThreadPool.globalInstance().start(WorkerRunnable(
-            worker=worker, on_started=lambda: None, on_implicit_failure=self._local_failed,
-        ))
+        QThreadPool.globalInstance().start(
+            WorkerRunnable(
+                worker=worker,
+                on_started=lambda: None,
+                on_implicit_failure=self._local_failed,
+            )
+        )
 
     def _release_local(self) -> None:
         if self._local_worker is not None:
@@ -375,7 +417,10 @@ class SignalWorker(BaseWorker):
             if success is not None:
                 success(payload)
         except Exception as exc:
-            _logger.exception("Background job completion callback failed", extra={"fields": self.log_fields})
+            _logger.exception(
+                "Background job completion callback failed",
+                extra={"fields": self.log_fields},
+            )
             if error is not None:
                 error(str(exc))
 
@@ -418,10 +463,18 @@ class WorkerRunnable(QRunnable):
         try:
             run_method()
         except InterruptedError as exc:
-            _logger.info("Background worker canceled", extra={"fields": self._worker.log_fields})
+            _logger.info(
+                "Background worker canceled", extra={"fields": self._worker.log_fields}
+            )
             self._worker.failed.emit(str(exc))
         except Exception as exc:
-            _logger.exception("Background worker failed", extra={"fields": self._worker.log_fields | {"worker": type(self._worker).__name__}})
+            _logger.exception(
+                "Background worker failed",
+                extra={
+                    "fields": self._worker.log_fields
+                    | {"worker": type(self._worker).__name__}
+                },
+            )
             self._worker.failed.emit(str(exc))
 
 
@@ -490,7 +543,8 @@ class JobQueueManager(QObject):
             return [
                 descriptor
                 for descriptor in self._jobs.values()
-                if descriptor.state in {
+                if descriptor.state
+                in {
                     JobState.PENDING,
                     JobState.RUNNING,
                     JobState.PAUSED,
@@ -537,7 +591,9 @@ class JobQueueManager(QObject):
             self._thread_pool.waitForDone()
 
     @Slot(str, int, int, str)
-    def _on_worker_progress(self, job_id: str, value: int, total: int, message: str) -> None:
+    def _on_worker_progress(
+        self, job_id: str, value: int, total: int, message: str
+    ) -> None:
         descriptor = self.job_descriptor(job_id)
         if descriptor is None:
             return
@@ -553,7 +609,17 @@ class JobQueueManager(QObject):
             return
         if descriptor.state in {JobState.FINISHED, JobState.FAILED}:
             return
-        _logger.debug("%s", line.rstrip(), extra={"fields": {"job_id": job_id, "category": descriptor.category, "stream": stream}})
+        _logger.debug(
+            "%s",
+            line.rstrip(),
+            extra={
+                "fields": {
+                    "job_id": job_id,
+                    "category": descriptor.category,
+                    "stream": stream,
+                }
+            },
+        )
         self.job_output.emit(job_id, str(stream), str(line))
 
     @Slot(str, dict)
@@ -594,7 +660,16 @@ class JobQueueManager(QObject):
         if descriptor.state == state:
             return
         descriptor.state = state
-        _logger.info("Background job state changed", extra={"fields": {"job_id": job_id, "category": descriptor.category, "state": state.value}})
+        _logger.info(
+            "Background job state changed",
+            extra={
+                "fields": {
+                    "job_id": job_id,
+                    "category": descriptor.category,
+                    "state": state.value,
+                }
+            },
+        )
         self.job_state_changed.emit(job_id, state.value)
 
     def _drop_job(self, job_id: str) -> None:
@@ -639,7 +714,9 @@ class JobProgressUiManager(QObject):
         self._canceling_messages[job_id] = config.canceling_message
 
     @Slot(str, int, int, str)
-    def _on_job_progress(self, job_id: str, value: int, total: int, message: str) -> None:
+    def _on_job_progress(
+        self, job_id: str, value: int, total: int, message: str
+    ) -> None:
         progress_dialog = self._dialogs.get(job_id)
         if progress_dialog is None:
             return
@@ -664,7 +741,9 @@ class JobProgressUiManager(QObject):
         if progress_dialog is None:
             return
         if state_value == JobState.CANCELLING.value:
-            progress_dialog.setLabelText(self._canceling_messages.get(job_id, "Canceling..."))
+            progress_dialog.setLabelText(
+                self._canceling_messages.get(job_id, "Canceling...")
+            )
             progress_dialog.setCancelButtonText("Canceling...")
 
     @Slot(str)
@@ -724,20 +803,32 @@ class RuntimeJobsService:
         return self._queue_manager.job_descriptor(job_id)
 
     def begin_operation(
-        self, *, window: QMainWindow, category: str, title: str,
-        on_finished: Callable[[dict[str, Any]], None], on_failed: Callable[[str], None],
+        self,
+        *,
+        window: QMainWindow,
+        category: str,
+        title: str,
+        on_finished: Callable[[dict[str, Any]], None],
+        on_failed: Callable[[str], None],
     ) -> SignalWorker:
         """Track callback-driven work without dispatching a workflow worker."""
         operation = SignalWorker(cancelable=False)
         job_id = self._queue_manager.register_job(worker=operation, category=category)
         try:
             self._ensure_progress_ui_manager().bind_progress_dialog(
-                job_id, ProgressDialogConfig(
-                    window=window, title=title, preparing_message="Preparing...", canceling_message="",
-                    cancelable=False, show_output_panel=True,
+                job_id,
+                ProgressDialogConfig(
+                    window=window,
+                    title=title,
+                    preparing_message="Preparing...",
+                    canceling_message="",
+                    cancelable=False,
+                    show_output_panel=True,
                 ),
             )
-            self._connect_job_callbacks(job_id=job_id, on_finished=on_finished, on_failed=on_failed)
+            self._connect_job_callbacks(
+                job_id=job_id, on_finished=on_finished, on_failed=on_failed
+            )
             self._queue_manager._set_state(job_id, JobState.RUNNING)
         except Exception:
             self._queue_manager._drop_job(job_id)

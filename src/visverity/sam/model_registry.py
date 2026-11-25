@@ -61,6 +61,7 @@ def _https_bundle(
         files=files,
     )
 
+
 MODEL_REGISTRY: tuple[ModelCatalogEntry, ...] = (
     ModelCatalogEntry(
         model_id=SAM2_1,
@@ -75,21 +76,21 @@ MODEL_REGISTRY: tuple[ModelCatalogEntry, ...] = (
                 estimated_download_bytes=126_000_000,
                 adapter_id=ONNXRUNTIME_ADAPTER_ID,
                 artifact_bundle=_https_bundle(
-            f"{SAM2_1}-{SAM2_1_TINY}-onnx",
-            "sam2",
-            (
-            ArtifactFileSpec(
-                artifact_id="encoder",
-                role="encoder",
-                filename="sam2.1_hiera_tiny.encoder.onnx",
-            ),
-            ArtifactFileSpec(
-                artifact_id="decoder",
-                role="decoder",
-                filename="sam2.1_hiera_tiny.decoder.onnx",
-            ),
-            ),
-        ),
+                    f"{SAM2_1}-{SAM2_1_TINY}-onnx",
+                    "sam2",
+                    (
+                        ArtifactFileSpec(
+                            artifact_id="encoder",
+                            role="encoder",
+                            filename="sam2.1_hiera_tiny.encoder.onnx",
+                        ),
+                        ArtifactFileSpec(
+                            artifact_id="decoder",
+                            role="decoder",
+                            filename="sam2.1_hiera_tiny.decoder.onnx",
+                        ),
+                    ),
+                ),
             ),
             ModelVariantSpec(
                 variant_id=SAM2_1_SMALL,
@@ -98,21 +99,21 @@ MODEL_REGISTRY: tuple[ModelCatalogEntry, ...] = (
                 estimated_download_bytes=155_000_000,
                 adapter_id=ONNXRUNTIME_ADAPTER_ID,
                 artifact_bundle=_https_bundle(
-            f"{SAM2_1}-{SAM2_1_SMALL}-onnx",
-            "sam2",
-            (
-            ArtifactFileSpec(
-                artifact_id="encoder",
-                role="encoder",
-                filename="sam2.1_hiera_small.encoder.onnx",
-            ),
-            ArtifactFileSpec(
-                artifact_id="decoder",
-                role="decoder",
-                filename="sam2.1_hiera_small.decoder.onnx",
-            ),
-            ),
-        ),
+                    f"{SAM2_1}-{SAM2_1_SMALL}-onnx",
+                    "sam2",
+                    (
+                        ArtifactFileSpec(
+                            artifact_id="encoder",
+                            role="encoder",
+                            filename="sam2.1_hiera_small.encoder.onnx",
+                        ),
+                        ArtifactFileSpec(
+                            artifact_id="decoder",
+                            role="decoder",
+                            filename="sam2.1_hiera_small.decoder.onnx",
+                        ),
+                    ),
+                ),
             ),
             ModelVariantSpec(
                 variant_id=SAM2_1_BASE_PLUS,
@@ -121,21 +122,21 @@ MODEL_REGISTRY: tuple[ModelCatalogEntry, ...] = (
                 estimated_download_bytes=294_000_000,
                 adapter_id=ONNXRUNTIME_ADAPTER_ID,
                 artifact_bundle=_https_bundle(
-            f"{SAM2_1}-{SAM2_1_BASE_PLUS}-onnx",
-            "sam2",
-            (
-            ArtifactFileSpec(
-                artifact_id="encoder",
-                role="encoder",
-                filename="sam2.1_hiera_base_plus.encoder.onnx",
-            ),
-            ArtifactFileSpec(
-                artifact_id="decoder",
-                role="decoder",
-                filename="sam2.1_hiera_base_plus.decoder.onnx",
-            ),
-            ),
-        ),
+                    f"{SAM2_1}-{SAM2_1_BASE_PLUS}-onnx",
+                    "sam2",
+                    (
+                        ArtifactFileSpec(
+                            artifact_id="encoder",
+                            role="encoder",
+                            filename="sam2.1_hiera_base_plus.encoder.onnx",
+                        ),
+                        ArtifactFileSpec(
+                            artifact_id="decoder",
+                            role="decoder",
+                            filename="sam2.1_hiera_base_plus.decoder.onnx",
+                        ),
+                    ),
+                ),
             ),
             ModelVariantSpec(
                 variant_id=SAM2_1_LARGE,
@@ -144,21 +145,21 @@ MODEL_REGISTRY: tuple[ModelCatalogEntry, ...] = (
                 estimated_download_bytes=869_000_000,
                 adapter_id=ONNXRUNTIME_ADAPTER_ID,
                 artifact_bundle=_https_bundle(
-            f"{SAM2_1}-{SAM2_1_LARGE}-onnx",
-            "sam2",
-            (
-            ArtifactFileSpec(
-                artifact_id="encoder",
-                role="encoder",
-                filename="sam2.1_hiera_large.encoder.onnx",
-            ),
-            ArtifactFileSpec(
-                artifact_id="decoder",
-                role="decoder",
-                filename="sam2.1_hiera_large.decoder.onnx",
-            ),
-            ),
-        ),
+                    f"{SAM2_1}-{SAM2_1_LARGE}-onnx",
+                    "sam2",
+                    (
+                        ArtifactFileSpec(
+                            artifact_id="encoder",
+                            role="encoder",
+                            filename="sam2.1_hiera_large.encoder.onnx",
+                        ),
+                        ArtifactFileSpec(
+                            artifact_id="decoder",
+                            role="decoder",
+                            filename="sam2.1_hiera_large.decoder.onnx",
+                        ),
+                    ),
+                ),
             ),
         ),
         license_info=LicenseInfo(license_id="sam2"),
@@ -176,50 +177,49 @@ MODEL_REGISTRY: tuple[ModelCatalogEntry, ...] = (
                 estimated_download_bytes=1_800_000_000,
                 adapter_id=ONNXRUNTIME_ADAPTER_ID,
                 artifact_bundle=_https_bundle(
-            f"{SAM3_0}-{SAM3_0_DEFAULT}-onnx",
-            "sam3",
-            (
-            ArtifactFileSpec(
-                artifact_id="image_encoder",
-                role="encoder",
-                filename="sam3_image_encoder_mixed.onnx",
-            ),
-            ArtifactFileSpec(
-                artifact_id="image_encoder_data",
-                role="data",
-                filename="sam3_image_encoder_mixed.onnx.data",
-                required=False,
-                companion_for="image_encoder",
-            ),
-            ArtifactFileSpec(
-                artifact_id="text_encoder",
-                role="encoder",
-                filename="sam3_text_encoder_mixed.onnx",
-            ),
-            ArtifactFileSpec(
-                artifact_id="text_encoder_data",
-                role="data",
-                filename="sam3_text_encoder_mixed.onnx.data",
-                required=False,
-                companion_for="text_encoder",
-            ),
-            ArtifactFileSpec(
-                artifact_id="decoder",
-                role="decoder",
-                filename="sam3_decoder_mixed.onnx",
-            ),
-            ArtifactFileSpec(
-                artifact_id="decoder_data",
-                role="data",
-                filename="sam3_decoder_mixed.onnx.data",
-                required=False,
-                companion_for="decoder",
-            ),
-            ),
-        ),
+                    f"{SAM3_0}-{SAM3_0_DEFAULT}-onnx",
+                    "sam3",
+                    (
+                        ArtifactFileSpec(
+                            artifact_id="image_encoder",
+                            role="encoder",
+                            filename="sam3_image_encoder_mixed.onnx",
+                        ),
+                        ArtifactFileSpec(
+                            artifact_id="image_encoder_data",
+                            role="data",
+                            filename="sam3_image_encoder_mixed.onnx.data",
+                            required=False,
+                            companion_for="image_encoder",
+                        ),
+                        ArtifactFileSpec(
+                            artifact_id="text_encoder",
+                            role="encoder",
+                            filename="sam3_text_encoder_mixed.onnx",
+                        ),
+                        ArtifactFileSpec(
+                            artifact_id="text_encoder_data",
+                            role="data",
+                            filename="sam3_text_encoder_mixed.onnx.data",
+                            required=False,
+                            companion_for="text_encoder",
+                        ),
+                        ArtifactFileSpec(
+                            artifact_id="decoder",
+                            role="decoder",
+                            filename="sam3_decoder_mixed.onnx",
+                        ),
+                        ArtifactFileSpec(
+                            artifact_id="decoder_data",
+                            role="data",
+                            filename="sam3_decoder_mixed.onnx.data",
+                            required=False,
+                            companion_for="decoder",
+                        ),
+                    ),
+                ),
             ),
         ),
         license_info=LicenseInfo(license_id="sam3"),
     ),
 )
-

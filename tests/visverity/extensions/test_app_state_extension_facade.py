@@ -27,13 +27,17 @@ class _FakeSelectionState:
 
 class _FakeWorkspaceDatasetView:
     def __init__(self) -> None:
-        self.override_calls: list[tuple[object | None, object | None, DatasetQuery | None]] = []
+        self.override_calls: list[
+            tuple[object | None, object | None, DatasetQuery | None]
+        ] = []
         self.get_annotations_snapshot_calls: list[int] = []
         self.get_annotations_snapshot_value: object = object()
         self.count_media_value = 0
         self.get_media_page_calls: list[tuple[int, int]] = []
         self.get_media_page_value: list[object] = []
-        self.replace_annotations_calls: list[tuple[list[dict[str, Any]], str, int | None]] = []
+        self.replace_annotations_calls: list[
+            tuple[list[dict[str, Any]], str, int | None]
+        ] = []
         self.replace_annotations_value = WorkspaceDatasetWriteResult(ok=True)
         self.update_annotation_calls: list[tuple[str, Annotation, int | None]] = []
         self.update_annotation_value = WorkspaceDatasetWriteResult(ok=True)
@@ -103,7 +107,9 @@ def _build_fake_app_state(project_path: Path | None) -> Any:
     )
 
 
-def _build_facade(project_path: Path | None) -> tuple[AppStateExtensionFacade, _FakeWorkspaceDatasetView]:
+def _build_facade(
+    project_path: Path | None,
+) -> tuple[AppStateExtensionFacade, _FakeWorkspaceDatasetView]:
     state: Any = _build_fake_app_state(project_path)
     return AppStateExtensionFacade(state), state.workspace_dataset_view
 
@@ -131,7 +137,9 @@ def test_get_annotations_dir_returns_none_without_project() -> None:
     assert facade.get_annotations_dir() is None
 
 
-def test_get_annotations_dir_returns_none_when_annotations_missing(tmp_path: Path) -> None:
+def test_get_annotations_dir_returns_none_when_annotations_missing(
+    tmp_path: Path,
+) -> None:
     project_root = tmp_path / "example.slproj"
     project_root.mkdir()
     facade, _ = _build_facade(project_root)
@@ -139,7 +147,9 @@ def test_get_annotations_dir_returns_none_when_annotations_missing(tmp_path: Pat
     assert facade.get_annotations_dir() is None
 
 
-def test_get_annotations_dir_returns_path_when_annotations_exists(tmp_path: Path) -> None:
+def test_get_annotations_dir_returns_path_when_annotations_exists(
+    tmp_path: Path,
+) -> None:
     project_root = tmp_path / "example.slproj"
     annotations_dir = project_root / "annotations"
     annotations_dir.mkdir(parents=True)
@@ -151,7 +161,9 @@ def test_get_annotations_dir_returns_path_when_annotations_exists(tmp_path: Path
 def test_subscribe_to_selected_image_path_changed_connects_callback() -> None:
     app_state: Any = _build_fake_app_state(None)
     facade = AppStateExtensionFacade(app_state)
-    callback = lambda _path: None
+
+    def callback(_path: Any) -> None:
+        return None
 
     facade.subscribe_to_selectedImagePathChanged(callback)
 
@@ -202,13 +214,19 @@ def test_get_media_page_delegates_to_workspace_dataset_view() -> None:
 
 def test_replace_annotations_delegates_to_workspace_dataset_view() -> None:
     facade, workspace_dataset_view = _build_facade(None)
-    workspace_dataset_view.replace_annotations_value = WorkspaceDatasetWriteResult(ok=False, error="boom")
+    workspace_dataset_view.replace_annotations_value = WorkspaceDatasetWriteResult(
+        ok=False, error="boom"
+    )
     annotations = [{"key": "a1"}]
 
-    result = facade.replace_annotations(annotations=annotations, reason="sync", media_id=22)
+    result = facade.replace_annotations(
+        annotations=annotations, reason="sync", media_id=22
+    )
 
     assert result == WorkspaceDatasetWriteResult(ok=False, error="boom")
-    assert workspace_dataset_view.replace_annotations_calls == [(annotations, "sync", 22)]
+    assert workspace_dataset_view.replace_annotations_calls == [
+        (annotations, "sync", 22)
+    ]
 
 
 def test_update_annotation_delegates_to_workspace_dataset_view() -> None:
@@ -230,7 +248,9 @@ def test_delete_annotations_delegates_to_workspace_dataset_view() -> None:
     facade, workspace_dataset_view = _build_facade(None)
     keys = ["k1", "k2"]
 
-    result = facade.delete_annotations(annotation_keys=keys, reason="cleanup", media_id=3)
+    result = facade.delete_annotations(
+        annotation_keys=keys, reason="cleanup", media_id=3
+    )
 
     assert result == workspace_dataset_view.delete_annotations_value
     assert workspace_dataset_view.delete_annotations_calls == [(keys, "cleanup", 3)]

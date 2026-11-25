@@ -7,26 +7,25 @@ from PySide6.QtGui import QUndoCommand, QUndoStack
 
 class UndoManager:
     """Manages undo/redo operations for the application.
-    
+
     This manager wraps QUndoStack and provides a centralized way to
     push commands and manage undo/redo state.
     """
 
     def __init__(self, undo_limit: int = 100):
         """Initialize the undo manager.
-        
+
         Args:
             undo_limit: Maximum number of commands to keep in the stack.
         """
         self.undo_stack = QUndoStack()
         self.undo_stack.setUndoLimit(undo_limit)
 
-
     def push_command(self, command: QUndoCommand) -> None:
         """Push a command onto the undo stack.
-        
+
         The command's redo() method is called immediately.
-        
+
         Args:
             command: The command to execute and push.
         """
@@ -42,7 +41,7 @@ class UndoManager:
 
     def can_undo(self) -> bool:
         """Check if undo is available.
-        
+
         Returns:
             True if there are commands to undo.
         """
@@ -50,7 +49,7 @@ class UndoManager:
 
     def can_redo(self) -> bool:
         """Check if redo is available.
-        
+
         Returns:
             True if there are commands to redo.
         """
@@ -58,7 +57,7 @@ class UndoManager:
 
     def undo_text(self) -> str:
         """Get the text describing the undo command.
-        
+
         Returns:
             Description of the next command to undo.
         """
@@ -66,7 +65,7 @@ class UndoManager:
 
     def redo_text(self) -> str:
         """Get the text describing the redo command.
-        
+
         Returns:
             Description of the next command to redo.
         """
@@ -82,7 +81,7 @@ class UndoManager:
 
     def is_clean(self) -> bool:
         """Check if the current state is clean.
-        
+
         Returns:
             True if there are no unsaved changes since the last setClean().
         """
@@ -90,7 +89,7 @@ class UndoManager:
 
     def set_undo_limit(self, limit: int) -> None:
         """Set the maximum number of commands to keep.
-        
+
         Args:
             limit: Maximum number of commands.
         """
@@ -98,7 +97,7 @@ class UndoManager:
 
     def index(self) -> int:
         """Get the current index in the undo stack.
-        
+
         Returns:
             Current command index.
         """
@@ -106,7 +105,7 @@ class UndoManager:
 
     def count(self) -> int:
         """Get the total number of commands in the stack.
-        
+
         Returns:
             Number of commands.
         """

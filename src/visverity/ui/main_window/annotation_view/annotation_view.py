@@ -3,7 +3,7 @@ from __future__ import annotations
 from typing import Any, Callable
 
 import numpy as np
-from PySide6.QtCore import QPointF, QRectF, Qt, Slot
+from PySide6.QtCore import QLineF, QPointF, QRectF, Qt, Slot
 from PySide6.QtGui import (
     QBrush,
     QColor,
@@ -15,7 +15,6 @@ from PySide6.QtGui import (
     QWheelEvent,
 )
 from PySide6.QtWidgets import (
-    QApplication,
     QGraphicsItem,
     QGraphicsPathItem,
     QGraphicsScene,
@@ -130,7 +129,9 @@ class AnnotationView(QGraphicsView):
         outer_pen = QPen(QColor(0, 0, 0, 220))
         outer_pen.setWidth(2)
         painter.setPen(outer_pen)
-        painter.setBrush(QBrush(QColor(255, 255, 255, max(0, min(255, int(fill_alpha))))))
+        painter.setBrush(
+            QBrush(QColor(255, 255, 255, max(0, min(255, int(fill_alpha)))))
+        )
         painter.drawEllipse(circle_rect)
 
         inner_pen = QPen(QColor(255, 255, 255, 220))
@@ -144,11 +145,15 @@ class AnnotationView(QGraphicsView):
 
     def _build_brush_cursor(self) -> QCursor:
         image_diameter = self._tool_diameter_px(self._brush_size_px)
-        return self._build_circle_cursor(self._cursor_diameter_screen_px(image_diameter), 180)
+        return self._build_circle_cursor(
+            self._cursor_diameter_screen_px(image_diameter), 180
+        )
 
     def _build_eraser_cursor(self) -> QCursor:
         image_diameter = self._tool_diameter_px(self._eraser_size_px)
-        return self._build_circle_cursor(self._cursor_diameter_screen_px(image_diameter), 0)
+        return self._build_circle_cursor(
+            self._cursor_diameter_screen_px(image_diameter), 0
+        )
 
     def _tool_radius_px(self, size_px: int) -> int:
         return max(1, int(size_px) // 2)
@@ -190,7 +195,9 @@ class AnnotationView(QGraphicsView):
         )
 
         is_negative = self._current_sam_point_label == "neg"
-        fill_color = QColor(215, 53, 63, 220) if is_negative else QColor(26, 166, 76, 220)
+        fill_color = (
+            QColor(215, 53, 63, 220) if is_negative else QColor(26, 166, 76, 220)
+        )
         symbol = "-" if is_negative else "+"
 
         painter = QPainter(pixmap)
@@ -229,8 +236,8 @@ class AnnotationView(QGraphicsView):
         pen.setWidth(2)
         painter.setPen(pen)
         arm = 5.0
-        painter.drawLine(center - arm, center, center + arm, center)
-        painter.drawLine(center, center - arm, center, center + arm)
+        painter.drawLine(QLineF(center - arm, center, center + arm, center))
+        painter.drawLine(QLineF(center, center - arm, center, center + arm))
         painter.end()
 
         hot = int(round(center))
@@ -325,8 +332,16 @@ class AnnotationView(QGraphicsView):
         if source.ndim != 2:
             return np.zeros((canvas_h, canvas_w), dtype=np.uint8)
 
-        ox = int(round(float(origin[0]))) if isinstance(origin, tuple) and len(origin) == 2 else 0
-        oy = int(round(float(origin[1]))) if isinstance(origin, tuple) and len(origin) == 2 else 0
+        ox = (
+            int(round(float(origin[0])))
+            if isinstance(origin, tuple) and len(origin) == 2
+            else 0
+        )
+        oy = (
+            int(round(float(origin[1])))
+            if isinstance(origin, tuple) and len(origin) == 2
+            else 0
+        )
 
         x0 = max(0, ox)
         y0 = max(0, oy)
@@ -397,7 +412,9 @@ class AnnotationView(QGraphicsView):
         self._scene_items[key] = item
         return item
 
-    def update_scene_item(self, key: str, updater: Callable[[QGraphicsItem], None]) -> QGraphicsItem | None:
+    def update_scene_item(
+        self, key: str, updater: Callable[[QGraphicsItem], None]
+    ) -> QGraphicsItem | None:
         item = self._scene_items.get(key)
         if item is None:
             return None
@@ -413,7 +430,9 @@ class AnnotationView(QGraphicsView):
         return True
 
     def _remove_scene_item(self, item: Any) -> None:
-        keys_to_remove = [key for key, mapped_item in self._scene_items.items() if mapped_item is item]
+        keys_to_remove = [
+            key for key, mapped_item in self._scene_items.items() if mapped_item is item
+        ]
         for key in keys_to_remove:
             self._scene_items.pop(key, None)
         try:
@@ -476,14 +495,22 @@ class AnnotationView(QGraphicsView):
 
     def _clamp_scene_position(self, scene_pos: QPointF) -> QPointF:
         scene_rect = self._scene.sceneRect()
-        clamped_x = min(max(float(scene_pos.x()), float(scene_rect.left())), float(scene_rect.right()))
-        clamped_y = min(max(float(scene_pos.y()), float(scene_rect.top())), float(scene_rect.bottom()))
+        clamped_x = min(
+            max(float(scene_pos.x()), float(scene_rect.left())),
+            float(scene_rect.right()),
+        )
+        clamped_y = min(
+            max(float(scene_pos.y()), float(scene_rect.top())),
+            float(scene_rect.bottom()),
+        )
         return QPointF(clamped_x, clamped_y)
 
     def _scene_rect_contains(self, scene_pos: QPointF) -> bool:
         return bool(self._scene.sceneRect().contains(scene_pos))
 
-    def _update_polygon_preview(self, draw_points: list[QPointF], hover_point: QPointF | None) -> None:
+    def _update_polygon_preview(
+        self, draw_points: list[QPointF], hover_point: QPointF | None
+    ) -> None:
         if not draw_points:
             self._clear_polygon_preview()
             return
@@ -516,8 +543,6 @@ class AnnotationView(QGraphicsView):
             self._remove_scene_item(self._polygon_preview_item)
             self._polygon_preview_item = None
 
-
-
     def _render_mask_overlay(
         self,
         annotation_key: str,
@@ -549,7 +574,10 @@ class AnnotationView(QGraphicsView):
         handler = self._on_mouse_release_event
         if handler is not None and handler(event):
             return
-        if self._current_tool_mode() == "select" and event.button() == Qt.MouseButton.LeftButton:
+        if (
+            self._current_tool_mode() == "select"
+            and event.button() == Qt.MouseButton.LeftButton
+        ):
             _logger.debug("mouseReleaseEvent(select) forwarding to super")
         super().mouseReleaseEvent(event)
 

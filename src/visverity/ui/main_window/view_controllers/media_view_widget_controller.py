@@ -6,8 +6,12 @@ from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QWidget
 
 from visverity.projects.project import Project
-from visverity.ui.main_window.view_controllers.media_listview_controller import MediaListViewController
-from visverity.ui.main_window.view_controllers.ui_media_view_widget import Ui_MediaViewWidgetController
+from visverity.ui.main_window.view_controllers.media_listview_controller import (
+    MediaListViewController,
+)
+from visverity.ui.main_window.view_controllers.ui_media_view_widget import (
+    Ui_MediaViewWidgetController,
+)
 
 SEARCH_DEBOUNCE_MS = 250
 
@@ -45,7 +49,9 @@ class MediaViewWidgetController(QWidget):
     def _apply_search_text(self) -> None:
         if self._workspace_dataset_view is None:
             return
-        self._workspace_dataset_view.update_active_query(search_text=self.ui.searchLineEdit.text())
+        self._workspace_dataset_view.update_active_query(
+            search_text=self.ui.searchLineEdit.text()
+        )
 
     def _reset_search(self) -> None:
         self._search_timer.stop()

@@ -16,7 +16,7 @@ import sys
 import time
 from threading import Lock, get_ident
 from types import MappingProxyType
-from typing import Any, Callable, Mapping, TextIO
+from typing import Any, Callable, Mapping, TextIO, cast
 from uuid import uuid4
 from visverity.services.settings import settings_defaults as defaults
 
@@ -24,10 +24,21 @@ from visverity.services.settings import settings_defaults as defaults
 _URL_CREDENTIALS = re.compile(r"(https?://)[^\s/@]+(?::[^\s/@]*)?@", re.IGNORECASE)
 _SECRETS = re.compile(
     r"\b(password|passwd|token|api[_-]?key|secret|authorization)\s*([=:])\s*"
-    r"(?:Bearer\s+)?[^\s&,;]+", re.IGNORECASE,
+    r"(?:Bearer\s+)?[^\s&,;]+",
+    re.IGNORECASE,
 )
-_PRIVATE_KEYS = {"password", "passwd", "token", "api_key", "secret", "authorization",
-                 "image", "mask", "annotations", "prompt"}
+_PRIVATE_KEYS = {
+    "password",
+    "passwd",
+    "token",
+    "api_key",
+    "secret",
+    "authorization",
+    "image",
+    "mask",
+    "annotations",
+    "prompt",
+}
 _DIAGNOSTIC_FILE = re.compile(
     r"(?:visverity|crash)-(\d+)-([a-f0-9]{32})(?:\.jsonl(?:\.\d+)?|\.emergency\.jsonl(?:\.\d+)?|\.log)$"
 )
@@ -37,6 +48,7 @@ def _lock_session(stream: Any) -> bool:
     try:
         if os.name == "nt":
             import msvcrt
+
             stream.seek(0)
             if not stream.read(1):
                 stream.write(b"0")
@@ -45,6 +57,7 @@ def _lock_session(stream: Any) -> bool:
             msvcrt.locking(stream.fileno(), msvcrt.LK_NBLCK, 1)
         else:
             import fcntl
+
             fcntl.flock(stream.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
         return True
     except OSError:
@@ -53,8 +66,13 @@ def _lock_session(stream: Any) -> bool:
 
 def diagnostic_files(directory: Path) -> list[Path]:
     try:
-        return [path for path in directory.iterdir() if _DIAGNOSTIC_FILE.fullmatch(path.name)
-                and not path.is_symlink() and path.is_file()]
+        return [
+            path
+            for path in directory.iterdir()
+            if _DIAGNOSTIC_FILE.fullmatch(path.name)
+            and not path.is_symlink()
+            and path.is_file()
+        ]
     except OSError:
         return []
 
@@ -81,7 +99,13 @@ def prune_diagnostics(config: LoggingConfig) -> None:
                 leases.append(lease)
                 lease_paths.append(lease_path)
                 stats = [path.stat() for path in paths]
-                inactive.append((max(stat.st_mtime for stat in stats), sum(stat.st_size for stat in stats), paths))
+                inactive.append(
+                    (
+                        max(stat.st_mtime for stat in stats),
+                        sum(stat.st_size for stat in stats),
+                        paths,
+                    )
+                )
             except OSError:
                 continue
         inactive.sort(key=lambda item: item[0], reverse=True)
@@ -89,7 +113,11 @@ def prune_diagnostics(config: LoggingConfig) -> None:
         cutoff = time.time() - config.retention_days * 86400
         for index, (modified, size, paths) in enumerate(inactive):
             total += size
-            if modified >= cutoff and index < config.retention_sessions and total <= config.retention_bytes:
+            if (
+                modified >= cutoff
+                and index < config.retention_sessions
+                and total <= config.retention_bytes
+            ):
                 continue
             for path in paths:
                 try:
@@ -146,8 +174,13 @@ def _safe_fields(fields: dict[str, Any]) -> dict[str, str | int | float | bool |
 
 
 def parse_level(level: str) -> int:
-    levels = {"DEBUG": logging.DEBUG, "INFO": logging.INFO, "WARNING": logging.WARNING,
-              "ERROR": logging.ERROR, "CRITICAL": logging.CRITICAL}
+    levels = {
+        "DEBUG": logging.DEBUG,
+        "INFO": logging.INFO,
+        "WARNING": logging.WARNING,
+        "ERROR": logging.ERROR,
+        "CRITICAL": logging.CRITICAL,
+    }
     try:
         return levels[level.upper()]
     except (KeyError, AttributeError) as exc:
@@ -169,7 +202,9 @@ class LoggingConfig:
     def __post_init__(self) -> None:
         parse_level(self.level)
         if self.max_bytes < 1 or self.backup_count < 1 or self.queue_capacity < 1:
-            raise ValueError("Log size, backup count, and queue capacity must be positive")
+            raise ValueError(
+                "Log size, backup count, and queue capacity must be positive"
+            )
         if min(self.retention_days, self.retention_sessions, self.retention_bytes) < 1:
             raise ValueError("Retention limits must be positive")
 
@@ -181,7 +216,9 @@ class JsonLogFormatter(logging.Formatter):
 
     def format(self, record: logging.LogRecord) -> str:
         payload: dict[str, Any] = {
-            "timestamp": datetime.fromtimestamp(record.created, timezone.utc).isoformat(),
+            "timestamp": datetime.fromtimestamp(
+                record.created, timezone.utc
+            ).isoformat(),
             "level": record.levelname,
             "logger": record.name,
             "session_id": self._session_id,
@@ -192,7 +229,9 @@ class JsonLogFormatter(logging.Formatter):
         if record.exc_text:
             payload["exception"] = sanitize_text(record.exc_text)[:65536]
         elif record.exc_info:
-            payload["exception"] = sanitize_text(self.formatException(record.exc_info))[:65536]
+            payload["exception"] = sanitize_text(self.formatException(record.exc_info))[
+                :65536
+            ]
         fields = getattr(record, "fields", {})
         if isinstance(fields, dict):
             payload["fields"] = _safe_fields(fields)
@@ -203,7 +242,9 @@ class JsonLogFormatter(logging.Formatter):
 
 
 class _DiagnosticQueueHandler(QueueHandler):
-    def __init__(self, queue: Queue[logging.LogRecord], emergency: logging.Handler) -> None:
+    def __init__(
+        self, queue: Queue[logging.LogRecord], emergency: logging.Handler
+    ) -> None:
         super().__init__(queue)
         self._emergency = emergency
         self._drop_lock = Lock()
@@ -227,7 +268,10 @@ class _DiagnosticQueueHandler(QueueHandler):
         return prepared
 
     def enqueue(self, record: logging.LogRecord) -> None:
-        if record.levelno <= logging.DEBUG and self.queue.qsize() >= max(1, self.queue.maxsize * 3 // 4):
+        queue = cast(Queue[logging.LogRecord], self.queue)
+        if record.levelno <= logging.DEBUG and queue.qsize() >= max(
+            1, queue.maxsize * 3 // 4
+        ):
             with self._drop_lock:
                 self._dropped += 1
             return
@@ -242,7 +286,7 @@ class _DiagnosticQueueHandler(QueueHandler):
 
 class _DrainableQueueListener(QueueListener):
     def enqueue_sentinel(self) -> None:
-        self.queue.put(self._sentinel)
+        cast(Queue[Any], self.queue).put(getattr(self, "_sentinel"))
 
 
 class _SafeStreamHandler(logging.StreamHandler):
@@ -268,21 +312,32 @@ class _SafeFileHandler(RotatingFileHandler):
         try:
             super().flush()
         except (OSError, ValueError):
-            self._emergency.handle(logging.LogRecord(
-                "visverity.logging", logging.WARNING, "", 0,
-                "Unable to flush log file", (), None,
-            ))
+            self._emergency.handle(
+                logging.LogRecord(
+                    "visverity.logging",
+                    logging.WARNING,
+                    "",
+                    0,
+                    "Unable to flush log file",
+                    (),
+                    None,
+                )
+            )
 
 
 class _ExtensionSinkHandler(logging.Handler):
-    def __init__(self, formatter: JsonLogFormatter, on_failure: Callable[[], None]) -> None:
+    def __init__(
+        self, formatter: JsonLogFormatter, on_failure: Callable[[], None]
+    ) -> None:
         super().__init__()
         self.setFormatter(formatter)
         self._on_failure = on_failure
         self._sinks: dict[str, Callable[[Mapping[str, Any]], None]] = {}
         self._sink_lock = Lock()
 
-    def register(self, callback: Callable[[Mapping[str, Any]], None]) -> Callable[[], None]:
+    def register(
+        self, callback: Callable[[Mapping[str, Any]], None]
+    ) -> Callable[[], None]:
         key = uuid4().hex
         with self._sink_lock:
             self._sinks[key] = callback
@@ -322,7 +377,9 @@ class LoggingRuntime:
         self.log_path: Path | None = None
         self._closed = False
         self._session_lease: Any = None
-        self._lease_path = config.log_dir / f"session-{os.getpid()}-{self.session_id}.lock"
+        self._lease_path = (
+            config.log_dir / f"session-{os.getpid()}-{self.session_id}.lock"
+        )
         self._logger = logging.getLogger("visverity")
         self._previous_level = self._logger.level
         self._previous_propagate = self._logger.propagate
@@ -333,7 +390,9 @@ class LoggingRuntime:
         formatter = JsonLogFormatter(self.session_id)
         console_stream = stream if stream is not None else sys.stderr
         console: logging.Handler = (
-            _SafeStreamHandler(console_stream) if console_stream is not None else logging.NullHandler()
+            _SafeStreamHandler(console_stream)
+            if console_stream is not None
+            else logging.NullHandler()
         )
         console.setFormatter(formatter)
         self._emergency = console
@@ -346,15 +405,22 @@ class LoggingRuntime:
             prune_diagnostics(config)
             path = config.log_dir / f"visverity-{os.getpid()}-{self.session_id}.jsonl"
             file_handler = _SafeFileHandler(
-                path, maxBytes=config.max_bytes, backupCount=config.backup_count, encoding="utf-8",
+                path,
+                maxBytes=config.max_bytes,
+                backupCount=config.backup_count,
+                encoding="utf-8",
                 emergency=console,
             )
             file_handler.setFormatter(formatter)
             handlers.append(file_handler)
             self.log_path = path
             emergency_file = _SafeFileHandler(
-                path.with_suffix(".emergency.jsonl"), maxBytes=config.max_bytes, backupCount=1,
-                encoding="utf-8", delay=True, emergency=console,
+                path.with_suffix(".emergency.jsonl"),
+                maxBytes=config.max_bytes,
+                backupCount=1,
+                encoding="utf-8",
+                delay=True,
+                emergency=console,
             )
             emergency_file.setFormatter(formatter)
             self._emergency = emergency_file
@@ -362,10 +428,17 @@ class LoggingRuntime:
             if self._session_lease is not None:
                 self._session_lease.close()
                 self._session_lease = None
-            console.handle(logging.LogRecord(
-                "visverity.logging", logging.WARNING, "", 0,
-                "File logging unavailable; using console diagnostics", (), None,
-            ))
+            console.handle(
+                logging.LogRecord(
+                    "visverity.logging",
+                    logging.WARNING,
+                    "",
+                    0,
+                    "File logging unavailable; using console diagnostics",
+                    (),
+                    None,
+                )
+            )
         if config.console or not handlers:
             handlers.append(console)
         self._sink_handler = _ExtensionSinkHandler(formatter, self._sink_failed)
@@ -373,7 +446,9 @@ class LoggingRuntime:
         self._handlers = handlers
         queue: Queue[logging.LogRecord] = Queue(config.queue_capacity)
         self._queue_handler = _DiagnosticQueueHandler(queue, self._emergency)
-        self._listener = _DrainableQueueListener(queue, *handlers, respect_handler_level=True)
+        self._listener = _DrainableQueueListener(
+            queue, *handlers, respect_handler_level=True
+        )
         self._logger.setLevel(parse_level(config.level))
         self._logger.propagate = False
         self._logger.addHandler(self._queue_handler)
@@ -381,8 +456,13 @@ class LoggingRuntime:
 
     def _sink_failed(self) -> None:
         record = logging.LogRecord(
-            "visverity.logging", logging.ERROR, "", 0,
-            "Extension log sink disabled after failure", (), sys.exc_info(),
+            "visverity.logging",
+            logging.ERROR,
+            "",
+            0,
+            "Extension log sink disabled after failure",
+            (),
+            sys.exc_info(),
         )
         self.emit_urgent(record)
 
@@ -394,7 +474,7 @@ class LoggingRuntime:
     def flush_pending(self) -> None:
         thread = self._listener._thread
         if thread is not None and thread.ident != get_ident():
-            self._queue_handler.queue.join()
+            cast(Queue[logging.LogRecord], self._queue_handler.queue).join()
 
     @property
     def is_logging_thread(self) -> bool:
@@ -422,18 +502,25 @@ class LoggingRuntime:
             self._component_levels.setdefault(component, logger.level)
             logger.setLevel(numeric_level)
 
-    def register_sink(self, callback: Callable[[Mapping[str, Any]], None]) -> Callable[[], None]:
+    def register_sink(
+        self, callback: Callable[[Mapping[str, Any]], None]
+    ) -> Callable[[], None]:
         if self._closed:
             raise RuntimeError("Logging runtime is closed")
         return self._sink_handler.register(callback)
 
     def register_provider(
-        self, extension_id: str, name: str, provider: Callable[[], dict[str, Any]],
+        self,
+        extension_id: str,
+        name: str,
+        provider: Callable[[], dict[str, Any]],
     ) -> Callable[[], None]:
         if self._closed:
             raise RuntimeError("Logging runtime is closed")
         if not name or len(name) > 128:
-            raise ValueError("Diagnostic provider name must contain 1 to 128 characters")
+            raise ValueError(
+                "Diagnostic provider name must contain 1 to 128 characters"
+            )
         key = (extension_id, name)
         with self._provider_lock:
             if key in self._providers:
@@ -452,10 +539,15 @@ class LoggingRuntime:
     def register_extension_version(self, extension_id: str, version: str) -> None:
         if not re.fullmatch(r"[A-Za-z0-9_.-]{1,128}", extension_id):
             raise ValueError("Invalid extension identity")
-        if not isinstance(version, str) or not re.fullmatch(r"[A-Za-z0-9_.+-]{1,64}", version):
+        if not isinstance(version, str) or not re.fullmatch(
+            r"[A-Za-z0-9_.+-]{1,64}", version
+        ):
             raise ValueError("Invalid extension version")
         with self._provider_lock:
-            if extension_id not in self._extension_versions and len(self._extension_versions) >= 128:
+            if (
+                extension_id not in self._extension_versions
+                and len(self._extension_versions) >= 128
+            ):
                 raise ValueError("At most 128 extension versions may be registered")
             self._extension_versions[extension_id] = version
 
@@ -474,14 +566,17 @@ class LoggingRuntime:
             try:
                 contribution = provider()
                 if not isinstance(contribution, dict) or len(contribution) > 128:
-                    raise ValueError("Provider must return a dictionary with at most 128 scalar fields")
+                    raise ValueError(
+                        "Provider must return a dictionary with at most 128 scalar fields"
+                    )
                 fields = _safe_fields(contribution)
                 if len(json.dumps(fields).encode("utf-8")) > 65536:
                     raise ValueError("Diagnostic contribution exceeds 64 KB")
                 collected.setdefault(extension_id, {})[name] = fields
             except Exception:
                 logging.getLogger("visverity.logging").exception(
-                    "Diagnostic provider failed", extra={"extension_id": extension_id},
+                    "Diagnostic provider failed",
+                    extra={"extension_id": extension_id},
                 )
         return collected
 
@@ -493,8 +588,13 @@ class LoggingRuntime:
         self._listener.stop()
         if self.dropped_records:
             record = logging.LogRecord(
-                "visverity.logging", logging.WARNING, "", 0,
-                "Logging queue overflow: %s records dropped", (self.dropped_records,), None,
+                "visverity.logging",
+                logging.WARNING,
+                "",
+                0,
+                "Logging queue overflow: %s records dropped",
+                (self.dropped_records,),
+                None,
             )
             for handler in self._handlers:
                 handler.handle(record)
@@ -521,12 +621,16 @@ class LoggingRuntime:
 _runtime: LoggingRuntime | None = None
 
 
-def configure_logging(config: LoggingConfig, *, stream: TextIO | None = None) -> LoggingRuntime:
+def configure_logging(
+    config: LoggingConfig, *, stream: TextIO | None = None
+) -> LoggingRuntime:
     global _runtime
     if _runtime is not None:
         if _runtime.config == config:
             return _runtime
-        raise RuntimeError("Logging is already configured; use set_level or shut it down first")
+        raise RuntimeError(
+            "Logging is already configured; use set_level or shut it down first"
+        )
     _runtime = LoggingRuntime(config, stream=stream)
     return _runtime
 
@@ -537,7 +641,9 @@ def get_logging_runtime() -> LoggingRuntime:
     return _runtime
 
 
-def parse_logging_arguments(argv: list[str]) -> tuple[list[str], str, dict[str, str], bool]:
+def parse_logging_arguments(
+    argv: list[str],
+) -> tuple[list[str], str, dict[str, str], bool]:
     parser = argparse.ArgumentParser(add_help=False)
     parser.add_argument("--log-level", default=os.getenv("VISVERITY_LOG_LEVEL", "INFO"))
     parser.add_argument("--log-component", action="append", default=[])
@@ -548,10 +654,17 @@ def parse_logging_arguments(argv: list[str]) -> tuple[list[str], str, dict[str, 
     for specification in options.log_component:
         component, separator, level = specification.partition("=")
         if not separator or not component.startswith("visverity."):
-            raise ValueError("Component logging uses --log-component visverity.component=LEVEL")
+            raise ValueError(
+                "Component logging uses --log-component visverity.component=LEVEL"
+            )
         parse_level(level)
         components[component] = level
-    return argv[:1] + remaining, options.log_level.upper(), components, options.log_console
+    return (
+        argv[:1] + remaining,
+        options.log_level.upper(),
+        components,
+        options.log_console,
+    )
 
 
 def shutdown_logging() -> None:

@@ -4,10 +4,10 @@ from PySide6.QtGui import QAction, QPalette
 from PySide6.QtCore import QSize
 from PySide6.QtWidgets import (
     QMainWindow,
-    QStyle,
 )
 
 from visverity.resources.icon_utils import load_themed_icon
+
 
 def apply_toolbar_icons(window: QMainWindow) -> None:
     bundled_icons: dict[str, str] = {
@@ -22,7 +22,7 @@ def apply_toolbar_icons(window: QMainWindow) -> None:
         "actionUndo": ":/icons/undo.svg",
         "actionRedo": ":/icons/redo.svg",
         "actionModeSAM": ":/icons/sam.svg",
-        "actionModeKeyPoint": ":/icons/keypoint.svg"
+        "actionModeKeyPoint": ":/icons/keypoint.svg",
     }
     icon_color = window.palette().color(QPalette.ColorRole.WindowText)
     for name, path in bundled_icons.items():

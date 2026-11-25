@@ -19,7 +19,9 @@ class InferenceAdapter(Protocol):
         ...
 
     def predict(
-        self, media: FileInput, prompts: Mapping[str, object] | None,
+        self,
+        media: FileInput,
+        prompts: Mapping[str, object] | None,
     ) -> Mapping[str, np.ndarray]:
         """Run inference and return arrays normalized for the model's task."""
         ...

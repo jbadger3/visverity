@@ -10,12 +10,19 @@ from visverity.annotation.annotation_cache import (
     AnnotationCache,
 )
 from visverity.annotation.types import Annotation
-from visverity.annotation.shared.transform_utils import build_annotation_render_cache_from_annotations
+from visverity.annotation.shared.transform_utils import (
+    build_annotation_render_cache_from_annotations,
+)
 from visverity.annotation.shared.annotation_identity import annotation_visibility_key
-from visverity.services.runtime_jobs import AnnotationCacheRuntime, BaseWorker, RuntimeJobsService
+from visverity.services.runtime_jobs import (
+    AnnotationCacheRuntime,
+    BaseWorker,
+    RuntimeJobsService,
+)
 from visverity.state.project_state import ProjectState
 
 _logger = logging.getLogger(__name__)
+
 
 @dataclass(slots=True)
 class UIRuntimeState:
@@ -40,7 +47,9 @@ class _AnnotationCacheBuildWorker(BaseWorker):
     def run(self) -> None:
         try:
             self.check_interruption_points()
-            built_entries, built_index_map = build_annotation_render_cache_from_annotations(self._annotations)
+            built_entries, built_index_map = (
+                build_annotation_render_cache_from_annotations(self._annotations)
+            )
             self.check_interruption_points()
             self.finished.emit(
                 {
@@ -51,7 +60,9 @@ class _AnnotationCacheBuildWorker(BaseWorker):
         except InterruptedError:
             self.finished.emit({"entries": [], "index_map": {}})
         except Exception as exc:
-            _logger.exception("Annotation cache build failed", extra={"fields": self.log_fields})
+            _logger.exception(
+                "Annotation cache build failed", extra={"fields": self.log_fields}
+            )
             self.failed.emit(str(exc))
 
 
@@ -136,12 +147,16 @@ class AnnotationSyncService:
 
         worker = _AnnotationCacheBuildWorker(annotations)
 
-        def _emit_cache_ready(payload: dict[str, Any], current_id: int = current_request_id) -> None:
+        def _emit_cache_ready(
+            payload: dict[str, Any], current_id: int = current_request_id
+        ) -> None:
             entries = payload.get("entries", [])
             index_map = payload.get("index_map", {})
             bridge.cache_ready.emit(current_id, entries, index_map)
 
-        def _emit_cache_failed(_message: str, current_id: int = current_request_id) -> None:
+        def _emit_cache_failed(
+            _message: str, current_id: int = current_request_id
+        ) -> None:
             bridge.cache_ready.emit(current_id, [], {})
 
         runtime_cache.cache_job_id = self._runtime_jobs.submit_worker(
@@ -190,30 +205,25 @@ class AnnotationSyncService:
 
     def refresh_annotation_visibility(self) -> None:
         if self._state.refresh_annotation_visibility_in_progress:
-            _logger.debug(
-                "_refresh_annotation_visibility reentrant -> mark pending"
-            )
+            _logger.debug("_refresh_annotation_visibility reentrant -> mark pending")
             self._state.refresh_annotation_visibility_pending = True
             return
 
         self._state.refresh_annotation_visibility_pending = False
         self._state.refresh_annotation_visibility_in_progress = True
-        _logger.debug(
-            "_refresh_annotation_visibility start "
-        )
+        _logger.debug("_refresh_annotation_visibility start ")
         try:
             callback = self._render_annotation_visibility_callback
             if callback is None:
-                raise RuntimeError("Annotation render callback must be initialized before refreshing visibility")
+                raise RuntimeError(
+                    "Annotation render callback must be initialized before refreshing visibility"
+                )
             callback()
         finally:
             self._state.refresh_annotation_visibility_in_progress = False
             _logger.debug("_refresh_annotation_visibility end")
 
         if self._state.refresh_annotation_visibility_pending:
-            _logger.debug(
-                "_refresh_annotation_visibility scheduling pending refresh"
-            )
+            _logger.debug("_refresh_annotation_visibility scheduling pending refresh")
             self._state.refresh_annotation_visibility_pending = False
             QTimer.singleShot(0, self.refresh_annotation_visibility)
-

@@ -1,9 +1,8 @@
 from __future__ import annotations
 import logging
 
-_logger = logging.getLogger(__name__)
-
 import shutil
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -15,6 +14,8 @@ from visverity.exporters.base import ExportWorkerBase
 from visverity.exporters.coco_annotations import annotation_to_coco
 from visverity.dataset.domain import DatasetQuery
 from visverity.projects.project import Project
+
+_logger = logging.getLogger(__name__)
 
 
 def _export_result_payload(
@@ -95,7 +96,9 @@ class CocoExportWorker(ExportWorkerBase):
         self._project_path = Path(project_path)
         self._export_root = Path(export_root)
         self._dataset_folder_name = dataset_folder_name.strip() or "coco_export"
-        self._annotations_file_name = annotations_file_name.strip() or "annotations.json"
+        self._annotations_file_name = (
+            annotations_file_name.strip() or "annotations.json"
+        )
         self._include_images = include_images
 
     def _dataset_path(self) -> Path:
@@ -108,7 +111,9 @@ class CocoExportWorker(ExportWorkerBase):
         return self._dataset_path() / annotations_name
 
     @staticmethod
-    def _unique_image_relative_path(candidate_file_name: str, used_paths: set[str], image_id: int) -> str:
+    def _unique_image_relative_path(
+        candidate_file_name: str, used_paths: set[str], image_id: int
+    ) -> str:
         candidate = Path(candidate_file_name).as_posix()
         if candidate not in used_paths:
             used_paths.add(candidate)
@@ -121,7 +126,9 @@ class CocoExportWorker(ExportWorkerBase):
         counter = 2
         while True:
             unique_name = f"{stem}_{image_id}_{counter}{suffix}"
-            unique_path = (parent / unique_name).as_posix() if str(parent) != "." else unique_name
+            unique_path = (
+                (parent / unique_name).as_posix() if str(parent) != "." else unique_name
+            )
             if unique_path not in used_paths:
                 used_paths.add(unique_path)
                 return unique_path
@@ -153,7 +160,9 @@ class CocoExportWorker(ExportWorkerBase):
 
             try:
                 while True:
-                    media_records = index.query_media(DatasetQuery(), limit=page_size, offset=offset)
+                    media_records = index.query_media(
+                        DatasetQuery(), limit=page_size, offset=offset
+                    )
                     if not media_records:
                         break
 
@@ -227,7 +236,11 @@ class CocoExportWorker(ExportWorkerBase):
                             if not isinstance(annotation, dict):
                                 continue
                             typed_annotation = annotation_from_json(annotation)
-                            typed_annotation = replace(typed_annotation, id=next_annotation_id, image_id=image_id)
+                            typed_annotation = replace(
+                                typed_annotation,
+                                id=next_annotation_id,
+                                image_id=image_id,
+                            )
                             annotations.append(annotation_to_coco(typed_annotation))
                             next_annotation_id += 1
 
@@ -248,7 +261,9 @@ class CocoExportWorker(ExportWorkerBase):
                 output_json_path.parent.mkdir(parents=True, exist_ok=True)
                 with open(output_json_path, "w", encoding="utf-8") as handle:
                     handle.write(
-                        orjson.dumps(coco_payload, option=orjson.OPT_INDENT_2).decode("utf-8")
+                        orjson.dumps(coco_payload, option=orjson.OPT_INDENT_2).decode(
+                            "utf-8"
+                        )
                     )
 
             self.finished.emit(

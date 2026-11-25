@@ -42,8 +42,13 @@ def test_runtime_library_profiles_are_separate_but_models_are_shared(app_data) -
 def test_model_artifacts_are_separated_by_backend(app_data, family) -> None:
     onnx = paths.model_checkpoints_dir(family)
     torch = paths.model_checkpoints_dir(family, backend="torch")
-    assert onnx == app_data / "inference" / "runtimes" / "onnx" / "models" / "sam" / family
-    assert torch == app_data / "inference" / "runtimes" / "torch" / "models" / "sam" / family
+    assert (
+        onnx == app_data / "inference" / "runtimes" / "onnx" / "models" / "sam" / family
+    )
+    assert (
+        torch
+        == app_data / "inference" / "runtimes" / "torch" / "models" / "sam" / family
+    )
     assert onnx.is_dir() and torch.is_dir()
     assert not (app_data / family / "checkpoints").exists()
 
@@ -54,7 +59,9 @@ def test_invalid_backend_is_rejected(app_data, backend) -> None:
         paths.get_runtime_profile_dir(backend, profile="test-runtime")
 
 
-@pytest.mark.parametrize("profile", ["", "..", "../outside", "/absolute", "with/slash", "with\\slash"])
+@pytest.mark.parametrize(
+    "profile", ["", "..", "../outside", "/absolute", "with/slash", "with\\slash"]
+)
 def test_invalid_runtime_profile_is_rejected(app_data, profile) -> None:
     with pytest.raises(ValueError, match="profile"):
         paths.get_runtime_profile_dir(profile=profile)

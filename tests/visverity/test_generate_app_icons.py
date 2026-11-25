@@ -22,7 +22,9 @@ def test_macos_wrapper_preserves_source_svg_and_unique_gradients() -> None:
     foreground = wrapper[-1]
 
     assert foreground.tag == "{http://www.w3.org/2000/svg}g"
-    assert foreground.get("transform", "").startswith("translate(232 232) scale(0.546875)")
+    assert foreground.get("transform", "").startswith(
+        "translate(232 232) scale(0.546875)"
+    )
     assert not wrapper.findall(".//{http://www.w3.org/2000/svg}svg")
     assert foreground[0].get("fill") == "none"
     identifiers = [
@@ -56,7 +58,13 @@ def test_generated_icons_use_backdrop_only_for_macos(tmp_path: Path) -> None:
         assert windows_icon.getpixel((32, 128))[3] == 0
     macos_icon = icnsutil.IcnsFile(str(output / "icon.icns"))
     assert set(macos_icon.media) == {
-        "icp4", "icp5", "ic12", "ic07", "ic08", "ic09", "ic10"
+        "icp4",
+        "icp5",
+        "ic12",
+        "ic07",
+        "ic08",
+        "ic09",
+        "ic10",
     }
     with Image.open(BytesIO(macos_icon.media["ic07"])) as macos_image:
         assert macos_image.size == (128, 128)

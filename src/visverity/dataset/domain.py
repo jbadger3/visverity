@@ -51,7 +51,9 @@ class DatasetQuery:
         object.__setattr__(self, "tags", _clean_strings(self.tags))
         if self.media_ids is not None:
             # Preserve incoming order while removing duplicates.
-            object.__setattr__(self, "media_ids", tuple(dict.fromkeys(int(i) for i in self.media_ids)))
+            object.__setattr__(
+                self, "media_ids", tuple(dict.fromkeys(int(i) for i in self.media_ids))
+            )
         if self.sort_key is not None:
             object.__setattr__(self, "sort_key", SortKey(self.sort_key))
         object.__setattr__(self, "sort_direction", SortDirection(self.sort_direction))

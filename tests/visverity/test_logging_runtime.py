@@ -12,8 +12,15 @@ from queue import Queue
 import pytest
 
 from visverity.app_support.logging_runtime import (
-    JsonLogFormatter, LoggingConfig, _DiagnosticQueueHandler,
-    _SafeStreamHandler, _lock_session, configure_logging, parse_logging_arguments, prune_diagnostics, shutdown_logging,
+    JsonLogFormatter,
+    LoggingConfig,
+    _DiagnosticQueueHandler,
+    _SafeStreamHandler,
+    _lock_session,
+    configure_logging,
+    parse_logging_arguments,
+    prune_diagnostics,
+    shutdown_logging,
 )
 from visverity.extensions.api.diagnostics import DiagnosticsExtensionFacade
 
@@ -57,21 +64,29 @@ def test_component_debug_and_repeated_setup(tmp_path):
     logging.getLogger("visverity.sam.test").debug("visible")
     logging.getLogger("visverity.other").debug("hidden")
     shutdown_logging()
-    assert [record["message"] for record in read_records(runtime.log_path)] == ["visible"]
+    assert [record["message"] for record in read_records(runtime.log_path)] == [
+        "visible"
+    ]
     assert logging.getLogger("visverity.sam").level == logging.NOTSET
 
 
 def test_redacts_credentials_home_and_sensitive_fields(tmp_path):
     runtime = configure_logging(LoggingConfig(tmp_path))
     logging.getLogger("visverity.test").warning(
-        "https://alice:password@example.com/simple?token=secret %s", Path.home(),
+        "https://alice:password@example.com/simple?token=secret %s",
+        Path.home(),
         extra={"fields": {"prompt": "private", "token": "secret", "object": object()}},
     )
     shutdown_logging()
     text = runtime.log_path.read_text()
-    assert "alice" not in text and "password@" not in text and "token=secret" not in text
+    assert (
+        "alice" not in text and "password@" not in text and "token=secret" not in text
+    )
     assert str(Path.home()) not in text
-    assert read_records(runtime.log_path)[0]["fields"] == {"prompt": "[redacted]", "token": "[redacted]"}
+    assert read_records(runtime.log_path)[0]["fields"] == {
+        "prompt": "[redacted]",
+        "token": "[redacted]",
+    }
 
 
 def test_rotation_and_idempotent_shutdown(tmp_path):
@@ -102,7 +117,9 @@ def test_full_queue_counts_drops_and_preserves_errors_on_emergency_stream():
     emergency.setFormatter(JsonLogFormatter("session"))
     handler = _DiagnosticQueueHandler(queue, emergency)
     for level in (logging.DEBUG, logging.INFO, logging.ERROR):
-        handler.handle(logging.LogRecord("visverity.test", level, "", 0, "message", (), None))
+        handler.handle(
+            logging.LogRecord("visverity.test", level, "", 0, "message", (), None)
+        )
     assert handler.dropped_records == 2
     assert json.loads(stream.getvalue())["level"] == "ERROR"
 
@@ -118,17 +135,24 @@ def test_pro_logging_sinks_are_sanitized_immutable_and_failure_isolated(tmp_path
     diagnostics.register_sink(failing_sink)
     diagnostics.register_sink(received.append)
     diagnostics.logger.error(
-        "pro failure token=private", extra={"extension_id": "spoofed", "fields": {"job_id": "job-2"}},
+        "pro failure token=private",
+        extra={"extension_id": "spoofed", "fields": {"job_id": "job-2"}},
     )
     diagnostics.logger.info("still logging")
     shutdown_logging()
-    assert [event["message"] for event in received] == ["pro failure token=[redacted]", "still logging"]
+    assert [event["message"] for event in received] == [
+        "pro failure token=[redacted]",
+        "still logging",
+    ]
     assert received[0]["extension_id"] == "visverity.pro"
     assert received[0]["fields"]["job_id"] == "job-2"
     with pytest.raises(TypeError):
         received[0]["fields"]["job_id"] = "modified"
     assert "private" not in runtime.log_path.read_text()
-    assert any(record["message"] == "Extension log sink disabled after failure" for record in read_records(runtime.log_path))
+    assert any(
+        record["message"] == "Extension log sink disabled after failure"
+        for record in read_records(runtime.log_path)
+    )
 
 
 def test_sink_cleanup_and_provider_isolation(tmp_path):
@@ -139,7 +163,9 @@ def test_sink_cleanup_and_provider_isolation(tmp_path):
     cleanup()
     cleanup()
     diagnostics.logger.info("not forwarded")
-    provider_cleanup = diagnostics.register_provider("version", lambda: {"version": "1.0", "token": "private"})
+    provider_cleanup = diagnostics.register_provider(
+        "version", lambda: {"version": "1.0", "token": "private"}
+    )
     diagnostics.register_provider("broken", lambda: 1 / 0)
     assert runtime.collect_provider_diagnostics() == {
         "visverity.pro": {"version": {"version": "1.0", "token": "[redacted]"}},
@@ -153,7 +179,9 @@ def test_sink_cleanup_and_provider_isolation(tmp_path):
 
 def test_nonfinite_fields_do_not_break_listener(tmp_path):
     runtime = configure_logging(LoggingConfig(tmp_path))
-    logging.getLogger("visverity.test").info("valid JSON", extra={"fields": {"score": float("nan")}})
+    logging.getLogger("visverity.test").info(
+        "valid JSON", extra={"fields": {"score": float("nan")}}
+    )
     logging.getLogger("visverity.test").info("still alive")
     shutdown_logging()
     assert read_records(runtime.log_path)[0]["fields"]["score"] is None
@@ -163,11 +191,21 @@ def test_nonfinite_fields_do_not_break_listener(tmp_path):
 def test_logging_arguments_leave_qt_arguments_untouched(monkeypatch):
     monkeypatch.setenv("VISVERITY_LOG_LEVEL", "WARNING")
     assert parse_logging_arguments(["visverity", "-platform", "offscreen"]) == (
-        ["visverity", "-platform", "offscreen"], "WARNING", {}, False,
+        ["visverity", "-platform", "offscreen"],
+        "WARNING",
+        {},
+        False,
     )
-    assert parse_logging_arguments([
-        "visverity", "--log-level", "DEBUG", "--log-component", "visverity.sam=ERROR", "--log-console",
-    ]) == (["visverity"], "DEBUG", {"visverity.sam": "ERROR"}, True)
+    assert parse_logging_arguments(
+        [
+            "visverity",
+            "--log-level",
+            "DEBUG",
+            "--log-component",
+            "visverity.sam=ERROR",
+            "--log-console",
+        ]
+    ) == (["visverity"], "DEBUG", {"visverity.sam": "ERROR"}, True)
     with pytest.raises(ValueError):
         parse_logging_arguments(["visverity", "--log-component", "other=DEBUG"])
 
@@ -176,9 +214,15 @@ def test_debug_pressure_reserves_queue_space_for_normal_events():
     queue = Queue(4)
     handler = _DiagnosticQueueHandler(queue, logging.NullHandler())
     for index in range(4):
-        handler.handle(logging.LogRecord("visverity.test", logging.DEBUG, "", 0, "debug %s", (index,), None))
+        handler.handle(
+            logging.LogRecord(
+                "visverity.test", logging.DEBUG, "", 0, "debug %s", (index,), None
+            )
+        )
     assert handler.dropped_records == 1
-    handler.handle(logging.LogRecord("visverity.test", logging.INFO, "", 0, "important", (), None))
+    handler.handle(
+        logging.LogRecord("visverity.test", logging.INFO, "", 0, "important", (), None)
+    )
     assert queue.qsize() == 4
 
 
@@ -186,8 +230,16 @@ def test_emergency_errors_persist_without_a_console(tmp_path, monkeypatch):
     monkeypatch.setattr(sys, "stderr", None)
     runtime = configure_logging(LoggingConfig(tmp_path))
     handler = _DiagnosticQueueHandler(Queue(1), runtime._emergency)
-    handler.handle(logging.LogRecord("visverity.test", logging.INFO, "", 0, "fills queue", (), None))
-    handler.handle(logging.LogRecord("visverity.test", logging.ERROR, "", 0, "token=private", (), None))
+    handler.handle(
+        logging.LogRecord(
+            "visverity.test", logging.INFO, "", 0, "fills queue", (), None
+        )
+    )
+    handler.handle(
+        logging.LogRecord(
+            "visverity.test", logging.ERROR, "", 0, "token=private", (), None
+        )
+    )
     shutdown_logging()
     record = read_records(runtime.log_path.with_suffix(".emergency.jsonl"))[0]
     assert record["message"] == "token=[redacted]"
@@ -197,7 +249,9 @@ def test_closed_console_does_not_raise():
     stream = io.StringIO()
     stream.close()
     handler = _SafeStreamHandler(stream)
-    handler.handle(logging.LogRecord("visverity.test", logging.ERROR, "", 0, "failure", (), None))
+    handler.handle(
+        logging.LogRecord("visverity.test", logging.ERROR, "", 0, "failure", (), None)
+    )
 
 
 def test_file_write_failure_uses_sanitized_fallback(tmp_path):
@@ -212,7 +266,9 @@ def test_file_write_failure_uses_sanitized_fallback(tmp_path):
 
 @pytest.mark.parametrize("console", [False, True])
 @pytest.mark.parametrize("console_state", ["working", "missing", "closed", "broken"])
-def test_file_logging_and_pro_sinks_work_with_any_console(tmp_path, monkeypatch, console, console_state):
+def test_file_logging_and_pro_sinks_work_with_any_console(
+    tmp_path, monkeypatch, console, console_state
+):
     class BrokenStream(io.StringIO):
         def write(self, text):
             raise BrokenPipeError("Console pipe disconnected")
@@ -241,7 +297,9 @@ def test_file_logging_and_pro_sinks_work_with_any_console(tmp_path, monkeypatch,
         assert console_records == (records if console else [])
 
 
-def test_retention_prunes_old_sessions_but_not_live_unrelated_or_symlink_files(tmp_path):
+def test_retention_prunes_old_sessions_but_not_live_unrelated_or_symlink_files(
+    tmp_path,
+):
     old = tmp_path / f"visverity-123-{'a' * 32}.jsonl"
     crash = tmp_path / f"crash-123-{'a' * 32}.log"
     live = tmp_path / f"visverity-456-{'b' * 32}.jsonl"

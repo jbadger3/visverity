@@ -25,7 +25,6 @@ class ToolState(QObject):
         self._current_tool_mode = str(current_tool_mode)
         self._brush_size_px = int(brush_size_px)
         self._eraser_size_px = int(eraser_size_px)
-        
 
     @property
     def current_tool_mode(self) -> str:

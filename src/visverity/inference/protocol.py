@@ -5,7 +5,11 @@ import json
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, cast, Protocol
 
-from visverity.inference.backend_ids import BackendId, ONNX_BACKEND_ID, SUPPORTED_BACKEND_IDS
+from visverity.inference.backend_ids import (
+    BackendId,
+    ONNX_BACKEND_ID,
+    SUPPORTED_BACKEND_IDS,
+)
 from visverity.inference.inference_model_spec import ResolvedModelSpec
 
 if TYPE_CHECKING:
@@ -22,7 +26,9 @@ class InferenceProtocolError(ValueError):
 
 def encode_message(message: dict[str, Any]) -> bytes:
     try:
-        encoded = json.dumps(message, allow_nan=False, separators=(",", ":")).encode("utf-8")
+        encoded = json.dumps(message, allow_nan=False, separators=(",", ":")).encode(
+            "utf-8"
+        )
     except (TypeError, ValueError) as exc:
         raise InferenceProtocolError(str(exc)) from exc
     if len(encoded) > MAX_MESSAGE_BYTES:
@@ -33,6 +39,7 @@ def encode_message(message: dict[str, Any]) -> bytes:
 def decode_message(raw: bytes) -> dict[str, Any]:
     def _reject_constant(value: str) -> None:
         raise InferenceProtocolError(f"Invalid JSON constant: {value}")
+
     if len(raw) > MAX_MESSAGE_BYTES:
         raise InferenceProtocolError("Control message exceeds the size limit")
     try:
@@ -42,7 +49,6 @@ def decode_message(raw: bytes) -> dict[str, Any]:
     if not isinstance(message, dict):
         raise InferenceProtocolError("Control message must be an object")
     return message
-
 
 
 @dataclass(frozen=True)
@@ -79,19 +85,30 @@ class WorkerRuntimeSpec:
 
     def __post_init__(self) -> None:
         if self.backend not in SUPPORTED_BACKEND_IDS:
-            raise InferenceProtocolError(f"Unsupported worker backend: {self.backend!r}")
+            raise InferenceProtocolError(
+                f"Unsupported worker backend: {self.backend!r}"
+            )
         if self.runtime_path is not None and (
-            not isinstance(self.runtime_path, str) or not Path(self.runtime_path).is_absolute()
+            not isinstance(self.runtime_path, str)
+            or not Path(self.runtime_path).is_absolute()
         ):
             raise InferenceProtocolError("Runtime path must be absolute")
         if self.backend == "torch":
             if self.runtime_path is None:
-                raise InferenceProtocolError("Torch workers require an absolute runtime path")
+                raise InferenceProtocolError(
+                    "Torch workers require an absolute runtime path"
+                )
             if self.device not in {"cpu", "cuda"}:
-                raise InferenceProtocolError("Torch workers require an explicit CPU/CUDA device")
+                raise InferenceProtocolError(
+                    "Torch workers require an explicit CPU/CUDA device"
+                )
 
     def to_dict(self) -> dict[str, Any]:
-        return {"backend": self.backend, "runtime_path": self.runtime_path, "device": self.device}
+        return {
+            "backend": self.backend,
+            "runtime_path": self.runtime_path,
+            "device": self.device,
+        }
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> WorkerRuntimeSpec:
@@ -120,7 +137,8 @@ class LoadModelRequest:
 
     def to_dict(self) -> dict[str, Any]:
         return {
-            "request_type": self.request_type, "id": self.id,
+            "request_type": self.request_type,
+            "id": self.id,
             "process_token": self.process_token,
             "inference_token": self.inference_token,
             "model_spec": self.model_spec.to_dict(),
@@ -129,13 +147,18 @@ class LoadModelRequest:
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> LoadModelRequest:
         if data["request_type"] != "load":
-            raise InferenceProtocolError(f"Initialization failed! {cls.__name__} expected request_type 'load'. Received request_type {data['request_type']!r}.")
+            raise InferenceProtocolError(
+                f"Initialization failed! {cls.__name__} expected request_type 'load'. Received request_type {data['request_type']!r}."
+            )
         try:
             model_spec = ResolvedModelSpec.from_dict(data["model_spec"])
         except (KeyError, TypeError, ValueError) as exc:
-            raise InferenceProtocolError(f"Invalid resolved model specification: {exc}") from exc
+            raise InferenceProtocolError(
+                f"Invalid resolved model specification: {exc}"
+            ) from exc
         return cls(
-            id=data["id"], process_token=data["process_token"],
+            id=data["id"],
+            process_token=data["process_token"],
             inference_token=data["inference_token"],
             model_spec=model_spec,
         )
@@ -176,7 +199,6 @@ class UnloadModelRequest:
         )
 
 
-
 @dataclass(frozen=True)
 class InferRequest:
     """Infer with the loaded session and return outputs in the session directory."""
@@ -199,7 +221,9 @@ class InferRequest:
 
     def to_dict(self) -> dict[str, Any]:
         return {
-            "request_type": self.request_type, "id": self.id, "process_token": self.process_token,
+            "request_type": self.request_type,
+            "id": self.id,
+            "process_token": self.process_token,
             "inference_token": self.inference_token,
             "media": self.media.to_dict(),
             "prompts": self.prompts,
@@ -209,9 +233,12 @@ class InferRequest:
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> InferRequest:
         if data["request_type"] != "infer":
-            raise InferenceProtocolError(f"Initialization failed! {cls.__name__} expected request_type 'infer'. Received request_type {data['request_type']!r}.")
+            raise InferenceProtocolError(
+                f"Initialization failed! {cls.__name__} expected request_type 'infer'. Received request_type {data['request_type']!r}."
+            )
         return cls(
-            id=data["id"], process_token=data["process_token"],
+            id=data["id"],
+            process_token=data["process_token"],
             inference_token=data["inference_token"],
             media=FileInput.from_dict(data["media"]),
             prompts=data.get("prompts"),
@@ -230,13 +257,16 @@ class ReadyResponse:
     def to_dict(self) -> dict[str, Any]:
         return {
             "response_type": self.response_type,
-            "process_token": self.process_token, "protocol_version": self.protocol_version,
+            "process_token": self.process_token,
+            "protocol_version": self.protocol_version,
         }
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> ReadyResponse:
         if data["response_type"] != "ready":
-            raise InferenceProtocolError(f"Initialization failed! {cls.__name__} expected response_type 'ready'. Received response_type {data['response_type']!r}.")
+            raise InferenceProtocolError(
+                f"Initialization failed! {cls.__name__} expected response_type 'ready'. Received response_type {data['response_type']!r}."
+            )
         return cls(data["process_token"], data["protocol_version"])
 
 
@@ -256,17 +286,21 @@ class LoadResponse:
     def to_dict(self) -> dict[str, Any]:
         return {
             "response_type": self.response_type,
-            "id": self.id, "process_token": self.process_token,
+            "id": self.id,
+            "process_token": self.process_token,
             "result": {"inference_token": self.inference_token},
         }
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> LoadResponse:
         if data["response_type"] != "load_result":
-            raise InferenceProtocolError(f"Initialization failed! {cls.__name__} expected response_type 'load_result'. Received response_type {data['response_type']!r}.")
+            raise InferenceProtocolError(
+                f"Initialization failed! {cls.__name__} expected response_type 'load_result'. Received response_type {data['response_type']!r}."
+            )
         result = data["result"]
         return cls(
-            id=data["id"], process_token=data["process_token"],
+            id=data["id"],
+            process_token=data["process_token"],
             inference_token=result["inference_token"],
         )
 
@@ -321,12 +355,15 @@ class InferResponse:
             raise InferenceProtocolError("Inference token must not be empty")
         names = [output.name for output in self.outputs]
         if any(not name for name in names) or len(names) != len(set(names)):
-            raise InferenceProtocolError("Inference response outputs must have unique names")
+            raise InferenceProtocolError(
+                "Inference response outputs must have unique names"
+            )
 
     def to_dict(self) -> dict[str, Any]:
         return {
             "response_type": self.response_type,
-            "id": self.id, "process_token": self.process_token,
+            "id": self.id,
+            "process_token": self.process_token,
             "result": {
                 "outputs": [output.to_dict() for output in self.outputs],
                 "inference_token": self.inference_token,
@@ -338,11 +375,16 @@ class InferResponse:
         from visverity.inference.shared_inference_output import SharedInferenceOutput
 
         if data["response_type"] != "infer_result":
-            raise InferenceProtocolError(f"Initialization failed! {cls.__name__} expected response_type 'infer_result'. Received response_type {data['response_type']!r}.")
+            raise InferenceProtocolError(
+                f"Initialization failed! {cls.__name__} expected response_type 'infer_result'. Received response_type {data['response_type']!r}."
+            )
         result = data["result"]
         return cls(
-            id=data["id"], process_token=data["process_token"],
-            outputs=[SharedInferenceOutput.from_dict(output) for output in result["outputs"]],
+            id=data["id"],
+            process_token=data["process_token"],
+            outputs=[
+                SharedInferenceOutput.from_dict(output) for output in result["outputs"]
+            ],
             inference_token=result["inference_token"],
         )
 
@@ -364,23 +406,30 @@ class ErrorResponse:
     def to_dict(self) -> dict[str, Any]:
         return {
             "response_type": self.response_type,
-            "id": self.id, "process_token": self.process_token,
-            "inference_token": self.inference_token, "error": self.error,
+            "id": self.id,
+            "process_token": self.process_token,
+            "inference_token": self.inference_token,
+            "error": self.error,
         }
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> ErrorResponse:
         if data["response_type"] != "error":
-            raise InferenceProtocolError(f"Initialization failed! {cls.__name__} expected response_type 'error'. Received response_type {data['response_type']!r}.")
+            raise InferenceProtocolError(
+                f"Initialization failed! {cls.__name__} expected response_type 'error'. Received response_type {data['response_type']!r}."
+            )
         return cls(
-            error=data["error"], id=data.get("id"),
+            error=data["error"],
+            id=data.get("id"),
             process_token=data.get("process_token"),
             inference_token=data.get("inference_token"),
         )
 
 
 InferenceRequest = LoadModelRequest | UnloadModelRequest | InferRequest
-InferenceResponse = ReadyResponse | LoadResponse | UnloadModelResponse | InferResponse | ErrorResponse
+InferenceResponse = (
+    ReadyResponse | LoadResponse | UnloadModelResponse | InferResponse | ErrorResponse
+)
 
 
 def request_from_dict(data: dict[str, Any]) -> InferenceRequest:
@@ -391,7 +440,9 @@ def request_from_dict(data: dict[str, Any]) -> InferenceRequest:
         return UnloadModelRequest.from_dict(data)
     if request_type == "infer":
         return InferRequest.from_dict(data)
-    raise InferenceProtocolError(f"Unsupported inference request type: {request_type!r}")
+    raise InferenceProtocolError(
+        f"Unsupported inference request type: {request_type!r}"
+    )
 
 
 def response_from_dict(data: dict[str, Any]) -> InferenceResponse:
@@ -406,7 +457,10 @@ def response_from_dict(data: dict[str, Any]) -> InferenceResponse:
         return InferResponse.from_dict(data)
     if response_type == "error":
         return ErrorResponse.from_dict(data)
-    raise InferenceProtocolError(f"Unsupported inference response type: {response_type!r}")
+    raise InferenceProtocolError(
+        f"Unsupported inference response type: {response_type!r}"
+    )
+
 
 class InferenceAdapter(Protocol):
     pass

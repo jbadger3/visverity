@@ -76,14 +76,25 @@ class OxenManager(QObject):
         self._retiring_result: dict | None = None
         self._next_request_id = 0
         self._busy = False
-        self._request_callbacks: dict[int, tuple[Callable[[dict], None], Callable[[str], None], Callable[[str], None] | None]] = {}
+        self._request_callbacks: dict[
+            int,
+            tuple[
+                Callable[[dict], None],
+                Callable[[str], None],
+                Callable[[str], None] | None,
+            ],
+        ] = {}
         self.requestFinished.connect(self._request_succeeded)
         self.requestFailed.connect(self._request_failed)
         self.outputReceived.connect(self._request_output)
         self._startup_timer = QTimer(self)
         self._startup_timer.setSingleShot(True)
         self._startup_timer.setInterval(15000)
-        self._startup_timer.timeout.connect(lambda: self._fail_worker("Worker startup timed out.", "worker_startup_failed"))
+        self._startup_timer.timeout.connect(
+            lambda: self._fail_worker(
+                "Worker startup timed out.", "worker_startup_failed"
+            )
+        )
 
     @property
     def active_repo_path(self) -> Path | None:
@@ -98,22 +109,24 @@ class OxenManager(QObject):
     def worker_running(self) -> bool:
         return not self._process_ended
 
-
     @property
     def busy(self) -> bool:
         return self._busy
 
     def _check_owner_thread(self) -> None:
         if QThread.currentThread() != self.thread():
-            raise RuntimeError("Oxen process communication must run on the manager's Qt thread.")
-
+            raise RuntimeError(
+                "Oxen process communication must run on the manager's Qt thread."
+            )
 
     def start_worker(self) -> None:
         """Start the child without blocking; workerReady follows its ready frame."""
         self._check_owner_thread()
         if self._process is not None and not self._process_ended:
             if self._stopping or self._faulted:
-                raise RuntimeError("Wait for the previous worker to exit before starting another.")
+                raise RuntimeError(
+                    "Wait for the previous worker to exit before starting another."
+                )
             return
         if self._process is not None:
             self._process.deleteLater()
@@ -132,7 +145,8 @@ class OxenManager(QObject):
         process.errorOccurred.connect(self._worker_error)
         process.finished.connect(self._worker_finished)
         program, arguments = self._worker_command or (
-            sys.executable, ("-u", "-m", "visverity.oxen.oxen_process_worker"),
+            sys.executable,
+            ("-u", "-m", "visverity.oxen.oxen_process_worker"),
         )
         self._startup_timer.start()
         process.start(program, list(arguments))
@@ -165,8 +179,12 @@ class OxenManager(QObject):
         self._dispatch_request()
 
     def request(
-        self, action: str, data: dict | None = None, *,
-        on_finished: Callable[[dict], None], on_failed: Callable[[str], None],
+        self,
+        action: str,
+        data: dict | None = None,
+        *,
+        on_finished: Callable[[dict], None],
+        on_failed: Callable[[str], None],
         on_output: Callable[[str], None] | None = None,
     ) -> int | None:
         """Submit with per-request callbacks, keeping correlation inside the manager.
@@ -215,7 +233,12 @@ class OxenManager(QObject):
 
     def _dispatch_request(self) -> None:
         process = self._process
-        if process is None or self._faulted or not self._worker_ready or self._active_request is not None:
+        if (
+            process is None
+            or self._faulted
+            or not self._worker_ready
+            or self._active_request is not None
+        ):
             return
         if not self._request_queue:
             if self._stopping:
@@ -223,8 +246,15 @@ class OxenManager(QObject):
             return
         self._active_request = self._request_queue.popleft()
         request_id, action, data = self._active_request
-        _logger.info("Oxen request started", extra={"fields": {"request_id": request_id, "action": action}})
-        message = json.dumps({"id": request_id, "action": action, "data": data}, ensure_ascii=False, allow_nan=False)
+        _logger.info(
+            "Oxen request started",
+            extra={"fields": {"request_id": request_id, "action": action}},
+        )
+        message = json.dumps(
+            {"id": request_id, "action": action, "data": data},
+            ensure_ascii=False,
+            allow_nan=False,
+        )
         if process.write((message + "\n").encode("utf-8")) < 0:
             self._fail_worker("Could not write to the worker.")
 
@@ -239,16 +269,23 @@ class OxenManager(QObject):
             line, _, remaining = self._stdout_buffer.partition(b"\n")
             self._stdout_buffer[:] = remaining
             try:
-                frame = json.loads(line.decode("utf-8"), parse_constant=_reject_json_constant)
+                frame = json.loads(
+                    line.decode("utf-8"), parse_constant=_reject_json_constant
+                )
                 self._accept_worker_frame(frame)
             except (ValueError, TypeError, KeyError) as exc:
-                self._fail_worker(f"Invalid worker response: {exc}", "worker_protocol_error")
+                self._fail_worker(
+                    f"Invalid worker response: {exc}", "worker_protocol_error"
+                )
 
     def _accept_worker_frame(self, frame: object) -> None:
         if not isinstance(frame, dict):
             raise ValueError("Expected an object.")
         if not self._worker_ready:
-            if frame != {"type": "ready", "protocol_version": 1} or type(frame.get("protocol_version")) is not int:
+            if (
+                frame != {"type": "ready", "protocol_version": 1}
+                or type(frame.get("protocol_version")) is not int
+            ):
                 raise ValueError("Expected a version-1 ready message.")
             self._startup_timer.stop()
             self._worker_ready = True
@@ -256,13 +293,19 @@ class OxenManager(QObject):
             QTimer.singleShot(0, self._dispatch_request)
             return
         request = self._active_request
-        if request is None or type(frame.get("id")) is not int or frame["id"] != request[0]:
+        if (
+            request is None
+            or type(frame.get("id")) is not int
+            or frame["id"] != request[0]
+        ):
             raise ValueError("Unexpected response ID.")
         request_id, action, data = request
         response_type = frame.get("type")
         decoded_result: dict = {}
         if response_type == "result":
-            if set(frame) != {"id", "type", "result"} or not isinstance(frame["result"], dict):
+            if set(frame) != {"id", "type", "result"} or not isinstance(
+                frame["result"], dict
+            ):
                 raise ValueError("Expected an object result.")
             decoded_result = self._decode_result(frame["result"])
             if action in ("open", "init"):
@@ -280,12 +323,16 @@ class OxenManager(QObject):
         elif response_type == "error":
             error = frame.get("error")
             if (
-                set(frame) != {"id", "type", "error"} or not isinstance(error, dict)
+                set(frame) != {"id", "type", "error"}
+                or not isinstance(error, dict)
                 or set(error) != {"code", "title", "message", "details"}
                 or not all(isinstance(value, str) for value in error.values())
             ):
                 raise ValueError("Expected a structured error.")
-            if action in ("open", "init") and error["code"] == "repository_initialization_failed":
+            if (
+                action in ("open", "init")
+                and error["code"] == "repository_initialization_failed"
+            ):
                 self._repository_ready = False
                 self.last_refresh = {}
         else:
@@ -300,7 +347,17 @@ class OxenManager(QObject):
         if response_type == "result":
             self.requestFinished.emit(request_id, action, decoded_result)
         else:
-            _logger.error("Oxen request failed: %s", frame["error"]["message"], extra={"fields": {"request_id": request_id, "action": action, "code": frame["error"]["code"]}})
+            _logger.error(
+                "Oxen request failed: %s",
+                frame["error"]["message"],
+                extra={
+                    "fields": {
+                        "request_id": request_id,
+                        "action": action,
+                        "code": frame["error"]["code"],
+                    }
+                },
+            )
             self.requestFailed.emit(request_id, action, frame["error"])
         self._update_busy()
         QTimer.singleShot(0, self._dispatch_request)
@@ -318,9 +375,13 @@ class OxenManager(QObject):
         if "history" in decoded:
             decoded["history"] = history_from_dict(decoded["history"])
         if "commits" in decoded:
-            decoded["commits"] = tuple(commit_from_dict(commit) for commit in decoded["commits"])
+            decoded["commits"] = tuple(
+                commit_from_dict(commit) for commit in decoded["commits"]
+            )
         if "branches" in decoded:
-            decoded["branches"] = tuple(BranchRecord(**branch) for branch in decoded["branches"])
+            decoded["branches"] = tuple(
+                BranchRecord(**branch) for branch in decoded["branches"]
+            )
         if "item" in decoded:
             decoded["item"] = DiscardResult(**decoded["item"])
         if "items" in decoded:
@@ -333,7 +394,9 @@ class OxenManager(QObject):
         if self.sender() is not None and self.sender() is not self._process:
             return
         if self._process is not None:
-            text = self._stderr_decoder.decode(self._process.readAllStandardError().data())
+            text = self._stderr_decoder.decode(
+                self._process.readAllStandardError().data()
+            )
             if text:
                 self._publish_diagnostics(text)
 
@@ -341,14 +404,18 @@ class OxenManager(QObject):
         safe_text = sanitize_text(text)
         fields: dict[str, object] = {"stream": "stderr"}
         if self._active_request is not None:
-            fields.update(request_id=self._active_request[0], action=self._active_request[1])
+            fields.update(
+                request_id=self._active_request[0], action=self._active_request[1]
+            )
         _logger.info("%s", safe_text.rstrip(), extra={"fields": fields})
         self.outputReceived.emit(safe_text)
 
     def _fail_worker(self, message: str, code: str = "worker_failed") -> None:
         if self._faulted:
             return
-        _logger.error("Oxen worker failed: %s", message, extra={"fields": {"code": code}})
+        _logger.error(
+            "Oxen worker failed: %s", message, extra={"fields": {"code": code}}
+        )
         self._faulted = True
         self._repository_ready = False
         self._worker_ready = False
@@ -358,29 +425,51 @@ class OxenManager(QObject):
         self._active_request = None
         self._retiring_result = None
         self._request_queue.clear()
-        if self._process is not None and self._process.state() != QProcess.ProcessState.NotRunning:
+        if (
+            self._process is not None
+            and self._process.state() != QProcess.ProcessState.NotRunning
+        ):
             self._process.kill()
-        self.workerFailed.emit({
-            "code": code, "title": "Oxen Worker Failed", "message": message, "details": "",
-        })
+        self.workerFailed.emit(
+            {
+                "code": code,
+                "title": "Oxen Worker Failed",
+                "message": message,
+                "details": "",
+            }
+        )
         for request in ([active] if active is not None else []) + pending:
             request_id, action, data = request
-            self.requestFailed.emit(request_id, action, {
-                "code": code, "title": "Oxen Worker Failed", "message": message,
-                "details": "Operation outcome is unknown; inspect repository state before retrying." if request is active else "Request was not executed.",
-            })
+            self.requestFailed.emit(
+                request_id,
+                action,
+                {
+                    "code": code,
+                    "title": "Oxen Worker Failed",
+                    "message": message,
+                    "details": "Operation outcome is unknown; inspect repository state before retrying."
+                    if request is active
+                    else "Request was not executed.",
+                },
+            )
         self._update_busy()
 
     def _worker_error(self, error: QProcess.ProcessError) -> None:
         if self.sender() is not self._process:
             return
         if error == QProcess.ProcessError.FailedToStart:
-            message = self._process.errorString() if self._process is not None else "Worker failed to start."
+            message = (
+                self._process.errorString()
+                if self._process is not None
+                else "Worker failed to start."
+            )
             self._fail_worker(message, "worker_startup_failed")
             self._process_ended = True
             self.workerStopped.emit()
 
-    def _worker_finished(self, exit_code: int, exit_status: QProcess.ExitStatus) -> None:
+    def _worker_finished(
+        self, exit_code: int, exit_status: QProcess.ExitStatus
+    ) -> None:
         if self.sender() is not self._process:
             return
         self._read_worker_stdout()
@@ -391,11 +480,19 @@ class OxenManager(QObject):
         retiring_result = self._retiring_result
         retired_request = self._active_request if retiring_result is not None else None
         if self._stdout_buffer and not self._faulted:
-            self._fail_worker("Worker exited with an incomplete response.", "worker_protocol_error")
+            self._fail_worker(
+                "Worker exited with an incomplete response.", "worker_protocol_error"
+            )
         elif retired_request is not None:
             if exit_code != 0 or exit_status != QProcess.ExitStatus.NormalExit:
-                self._fail_worker(f"Worker failed while closing the repository with code {exit_code}.")
-        elif not self._stopping or self._active_request is not None or self._request_queue:
+                self._fail_worker(
+                    f"Worker failed while closing the repository with code {exit_code}."
+                )
+        elif (
+            not self._stopping
+            or self._active_request is not None
+            or self._request_queue
+        ):
             self._fail_worker(f"Worker exited with code {exit_code}.")
         self._startup_timer.stop()
         self._worker_ready = False
@@ -410,11 +507,12 @@ class OxenManager(QObject):
                 self._stopping = stopping
             else:
                 self.workerStopped.emit()
-            self.requestFinished.emit(retired_request[0], retired_request[1], retiring_result)
+            self.requestFinished.emit(
+                retired_request[0], retired_request[1], retiring_result
+            )
             self._update_busy()
         else:
             self.workerStopped.emit()
-
 
     def oxen_configured(self) -> bool:
         """Check whether Oxen has user and auth configuration."""
@@ -438,7 +536,7 @@ class OxenManager(QObject):
             raise OxenException(
                 title="Oxen Set User Config Failed",
                 user_message=str(e),
-                technical_details=str(e)
+                technical_details=str(e),
             )
 
     @property
@@ -479,13 +577,19 @@ class OxenManager(QObject):
         return self._command("unstage_all", {}, callbacks)
 
     def discard_changes(self, path, letter, **callbacks):
-        return self._command("discard_changes", {"rel_path": path, "letter": letter}, callbacks)
+        return self._command(
+            "discard_changes", {"rel_path": path, "letter": letter}, callbacks
+        )
 
     def discard_many(self, items, **callbacks):
-        return self._command("discard_many", {"items": [list(item) for item in items]}, callbacks)
+        return self._command(
+            "discard_many", {"items": [list(item) for item in items]}, callbacks
+        )
 
     def remove(self, path: Path, staged=False, **callbacks):
-        return self._command("remove", {"path": str(path.absolute()), "staged": staged}, callbacks)
+        return self._command(
+            "remove", {"path": str(path.absolute()), "staged": staged}, callbacks
+        )
 
     def refresh_oxen_snapshot(self, *, include_history=True, **callbacks):
         return self._command("refresh", {"include_history": include_history}, callbacks)

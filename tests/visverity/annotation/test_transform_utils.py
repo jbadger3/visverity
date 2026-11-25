@@ -21,7 +21,12 @@ def _sample_mask() -> np.ndarray:
 
 
 def test_annotation_class_id_from_typed_annotation() -> None:
-    assert transform_utils.annotation_class_id(BBoxAnnotation(id=1, class_id=7, bbox=(0, 0, 1, 1))) == 7
+    assert (
+        transform_utils.annotation_class_id(
+            BBoxAnnotation(id=1, class_id=7, bbox=(0, 0, 1, 1))
+        )
+        == 7
+    )
 
 
 def test_annotation_bbox_from_typed_annotation() -> None:
@@ -81,7 +86,10 @@ def test_annotation_mask_pixel_anchor_returns_foreground_point() -> None:
 
     assert anchor is not None
     assert mask[int(anchor[1]), int(anchor[0])] == 1
-    assert transform_utils.annotation_mask_pixel_anchor(np.zeros((4, 4), dtype=np.uint8)) is None
+    assert (
+        transform_utils.annotation_mask_pixel_anchor(np.zeros((4, 4), dtype=np.uint8))
+        is None
+    )
 
 
 def test_annotation_keypoints_anchor_uses_first_visible_keypoint() -> None:
@@ -119,10 +127,14 @@ def test_build_annotation_render_entry_for_bbox_annotation() -> None:
 def test_build_annotation_render_cache_from_annotations() -> None:
     annotations = [
         BBoxAnnotation(id=1, class_id=1, bbox=(0.0, 0.0, 1.0, 1.0)),
-        PolygonAnnotation(id=2, class_id=1, segmentation=(((0.0, 0.0), (2.0, 0.0), (2.0, 2.0)),)),
+        PolygonAnnotation(
+            id=2, class_id=1, segmentation=(((0.0, 0.0), (2.0, 0.0), (2.0, 2.0)),)
+        ),
     ]
 
-    entries, index_map = transform_utils.build_annotation_render_cache_from_annotations(annotations)
+    entries, index_map = transform_utils.build_annotation_render_cache_from_annotations(
+        annotations
+    )
 
     assert len(entries) == 2
     assert index_map == {"id:1": 0, "id:2": 1}

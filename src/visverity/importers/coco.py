@@ -1,8 +1,6 @@
 from __future__ import annotations
 import logging
 
-_logger = logging.getLogger(__name__)
-
 import shutil
 from collections import Counter, defaultdict
 from pathlib import Path
@@ -12,9 +10,15 @@ import orjson
 from PySide6.QtCore import Slot
 
 from visverity.annotation.codecs import annotation_to_json
-from visverity.importers.base import IMAGE_EXTENSIONS, ImportWorkerBase, parallel_import_map
+from visverity.importers.base import (
+    IMAGE_EXTENSIONS,
+    ImportWorkerBase,
+    parallel_import_map,
+)
 from visverity.importers.coco_annotations import annotation_from_coco
 from visverity.projects.project import Project
+
+_logger = logging.getLogger(__name__)
 
 
 def _coco_import_result_payload(
@@ -125,7 +129,12 @@ class CocoImportWorker(ImportWorkerBase):
                     continue
                 image_id = image.get("id")
                 file_name = image.get("file_name")
-                if isinstance(image_id, bool) or not isinstance(image_id, int) or not isinstance(file_name, str) or not file_name:
+                if (
+                    isinstance(image_id, bool)
+                    or not isinstance(image_id, int)
+                    or not isinstance(file_name, str)
+                    or not file_name
+                ):
                     continue
                 name = Path(file_name)
                 if name.suffix.lower() not in IMAGE_EXTENSIONS:
@@ -150,24 +159,30 @@ class CocoImportWorker(ImportWorkerBase):
                 with index.transaction():
                     index.replace_classes(normalized_classes)
                     total = len(jobs)
-                    for offset, (image, destination) in enumerate(parallel_import_map(_copy_coco_image, jobs), start=1):
+                    for offset, (image, destination) in enumerate(
+                        parallel_import_map(_copy_coco_image, jobs), start=1
+                    ):
                         if self._is_canceled():
                             canceled = True
                             break
 
-                        self.progress.emit(offset, total, f"Processing COCO image {offset}/{total}")
+                        self.progress.emit(
+                            offset, total, f"Processing COCO image {offset}/{total}"
+                        )
 
                         image_id = image.get("id")
                         width = image.get("width")
                         height = image.get("height")
                         width_value = (
                             int(width)
-                            if isinstance(width, (int, float)) and not isinstance(width, bool)
+                            if isinstance(width, (int, float))
+                            and not isinstance(width, bool)
                             else None
                         )
                         height_value = (
                             int(height)
-                            if isinstance(height, (int, float)) and not isinstance(height, bool)
+                            if isinstance(height, (int, float))
+                            and not isinstance(height, bool)
                             else None
                         )
 
@@ -184,7 +199,9 @@ class CocoImportWorker(ImportWorkerBase):
                             height=height_value,
                         )
                         index.replace_media_class_counts(
-                            media_id, class_counts_by_image.get(image_id, {}), object_count=object_count,
+                            media_id,
+                            class_counts_by_image.get(image_id, {}),
+                            object_count=object_count,
                         )
                         index.set_annotation_state(
                             media_id,
@@ -197,7 +214,9 @@ class CocoImportWorker(ImportWorkerBase):
                         )
                         imported_count += 1
 
-                annotations_by_image_id: dict[int, list[dict[str, Any]]] = defaultdict(list)
+                annotations_by_image_id: dict[int, list[dict[str, Any]]] = defaultdict(
+                    list
+                )
 
                 for annotation in annotations:
                     if not isinstance(annotation, dict):
@@ -215,8 +234,13 @@ class CocoImportWorker(ImportWorkerBase):
 
                 project.annotations_dir.mkdir(exist_ok=True)
                 write_total = len(annotation_file_by_image_id)
-                writes = [(path, annotations_by_image_id.get(image_id, [])) for image_id, path in annotation_file_by_image_id.items()]
-                for offset, _ in enumerate(parallel_import_map(_write_coco_annotations, writes), start=1):
+                writes = [
+                    (path, annotations_by_image_id.get(image_id, []))
+                    for image_id, path in annotation_file_by_image_id.items()
+                ]
+                for offset, _ in enumerate(
+                    parallel_import_map(_write_coco_annotations, writes), start=1
+                ):
                     if self._is_canceled():
                         canceled = True
                         break
@@ -231,7 +255,8 @@ class CocoImportWorker(ImportWorkerBase):
             finally:
                 index.close()
 
-            self._complete_import(project,
+            self._complete_import(
+                project,
                 _coco_import_result_payload(
                     canceled=canceled,
                     imported_count=imported_count,
@@ -240,7 +265,7 @@ class CocoImportWorker(ImportWorkerBase):
                     total_media=total_media,
                     counts=counts,
                     classes=normalized_classes,
-                )
+                ),
             )
         except Exception as exc:
             _logger.exception("COCO import failed", extra={"fields": self.log_fields})

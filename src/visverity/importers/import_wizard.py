@@ -22,6 +22,7 @@ from visverity.importers.raw import RawImportWorker
 from visverity.services.runtime_jobs import RuntimeJobsService
 from visverity.state.app_state import app_state
 
+
 class ImportWizardDialog(QDialog):
     """Choose what kind of data source to import into the current project."""
 
@@ -79,21 +80,22 @@ class DirectorySelectionDialog(QDialog):
             self._initial_dir,
             QFileDialog.Option.ShowDirsOnly,
         )
-        
+
         if not selected_dir:
             return QDialog.DialogCode.Rejected
-        
+
         self._selected_directory = selected_dir
         return QDialog.DialogCode.Accepted
 
     def selected_directory(self) -> str:
         return self._selected_directory
 
+
 class ImportWizard(QObject):
     importCompleted = Signal(object)
     importFailed = Signal(str)
     importStarted = Signal()  # a worker is about to write many files
-    
+
     def __init__(
         self,
         window: QMainWindow,
@@ -125,7 +127,9 @@ class ImportWizard(QObject):
         self._import_type = "raw_images"
         project = app_state.project.current_project
         if project is None:
-            QMessageBox.information(self._window, "Import", "Open or create a project first.")
+            QMessageBox.information(
+                self._window, "Import", "Open or create a project first."
+            )
             return
 
         dialog = DirectorySelectionDialog(
@@ -152,12 +156,13 @@ class ImportWizard(QObject):
             self.on_job_failed,
         )
 
-
     def _import_coco_dataset(self) -> None:
         self._import_type = "coco"
         project = app_state.project.current_project
         if project is None:
-            QMessageBox.information(self._window, "Import", "Open or create a project first.")
+            QMessageBox.information(
+                self._window, "Import", "Open or create a project first."
+            )
             return
 
         annotation_path, _ = QFileDialog.getOpenFileName(

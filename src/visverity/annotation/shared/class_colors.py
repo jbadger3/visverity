@@ -16,7 +16,9 @@ if TYPE_CHECKING:
 def palette_colors(palette_name: str = defaults.COLOR_PALETTE) -> tuple[str, ...]:
     if palette_name not in defaults.COLOR_PALETTES:
         raise ValueError(f"Unsupported color palette: {palette_name}")
-    return tuple(color.upper() for color in colorcet.palette[palette_name.replace("-", "_")])
+    return tuple(
+        color.upper() for color in colorcet.palette[palette_name.replace("-", "_")]
+    )
 
 
 def default_class_color(
@@ -41,11 +43,17 @@ def normalize_class_color(
             return parsed.name(QColor.NameFormat.HexRgb).upper()
 
     if isinstance(raw_value, list) and len(raw_value) in (3, 4):
-        rgb_values = [int(value) for value in raw_value[:3] if isinstance(value, (int, float))]
+        rgb_values = [
+            int(value) for value in raw_value[:3] if isinstance(value, (int, float))
+        ]
         if len(rgb_values) == 3 and all(0 <= value <= 255 for value in rgb_values):
             return QColor(*rgb_values).name(QColor.NameFormat.HexRgb).upper()
 
-    return default_class_color(class_id, palette_name).name(QColor.NameFormat.HexRgb).upper()
+    return (
+        default_class_color(class_id, palette_name)
+        .name(QColor.NameFormat.HexRgb)
+        .upper()
+    )
 
 
 def class_color_from_state(app_state: AppState, class_id: int | None) -> QColor:

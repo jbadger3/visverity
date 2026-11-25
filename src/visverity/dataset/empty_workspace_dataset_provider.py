@@ -3,7 +3,11 @@ from __future__ import annotations
 from pathlib import Path
 
 from visverity.annotation.image_loader import ImageLoadResult
-from visverity.dataset.domain import DatasetAnnotationsSnapshot, DatasetMediaItem, DatasetQuery
+from visverity.dataset.domain import (
+    DatasetAnnotationsSnapshot,
+    DatasetMediaItem,
+    DatasetQuery,
+)
 
 
 class EmptyWorkspaceDatasetProvider:

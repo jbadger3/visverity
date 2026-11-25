@@ -37,7 +37,9 @@ class ProjectWorkspaceDatasetProvider:
 
         index = self._project.get_index()
         try:
-            records = index.query_media(query, limit=normalized_limit, offset=normalized_offset)
+            records = index.query_media(
+                query, limit=normalized_limit, offset=normalized_offset
+            )
         finally:
             index.close()
         return self._records_to_media_items(records)
@@ -67,7 +69,9 @@ class ProjectWorkspaceDatasetProvider:
                 annotation_state = index.get_annotation_state(record.id)
                 return self._build_media_item(
                     record,
-                    status=annotation_state.annotation_status if annotation_state is not None else None,
+                    status=annotation_state.annotation_status
+                    if annotation_state is not None
+                    else None,
                 )
 
             assert media_path is not None
@@ -78,7 +82,9 @@ class ProjectWorkspaceDatasetProvider:
                 normalized = candidate
 
             try:
-                rel_path = normalized.relative_to(self._project.path.resolve()).as_posix()
+                rel_path = normalized.relative_to(
+                    self._project.path.resolve()
+                ).as_posix()
             except ValueError:
                 return None
 
@@ -89,7 +95,9 @@ class ProjectWorkspaceDatasetProvider:
             annotation_state = index.get_annotation_state(record.id)
             return self._build_media_item(
                 record,
-                status=annotation_state.annotation_status if annotation_state is not None else None,
+                status=annotation_state.annotation_status
+                if annotation_state is not None
+                else None,
             )
         finally:
             index.close()
@@ -109,12 +117,19 @@ class ProjectWorkspaceDatasetProvider:
         annotation_result = self._project.load_annotations_for_image(media_path)
 
         image_info = record
-        if annotation_state is not None and annotation_state.annotation_status != record.annotation_status:
-            image_info = replace(record, annotation_status=annotation_state.annotation_status)
+        if (
+            annotation_state is not None
+            and annotation_state.annotation_status != record.annotation_status
+        ):
+            image_info = replace(
+                record, annotation_status=annotation_state.annotation_status
+            )
 
         source_revision = None
         if annotation_result.annotation_path.exists():
-            source_revision = str(int(annotation_result.annotation_path.stat().st_mtime_ns))
+            source_revision = str(
+                int(annotation_result.annotation_path.stat().st_mtime_ns)
+            )
 
         return DatasetAnnotationsSnapshot(
             media_id=record.id,
@@ -141,24 +156,34 @@ class ProjectWorkspaceDatasetProvider:
 
         return load_image(target_path)
 
-    def _records_to_media_items(self, records: list[MediaRecord]) -> list[DatasetMediaItem]:
+    def _records_to_media_items(
+        self, records: list[MediaRecord]
+    ) -> list[DatasetMediaItem]:
         if not records:
             return []
 
         index = self._project.get_index()
         try:
-            status_by_media_id = index.get_annotation_states([record.id for record in records])
+            status_by_media_id = index.get_annotation_states(
+                [record.id for record in records]
+            )
         finally:
             index.close()
 
         media_items: list[DatasetMediaItem] = []
         for record in records:
             annotation_state = status_by_media_id.get(record.id)
-            status = annotation_state.annotation_status if annotation_state is not None else None
+            status = (
+                annotation_state.annotation_status
+                if annotation_state is not None
+                else None
+            )
             media_items.append(self._build_media_item(record, status=status))
         return media_items
 
-    def _build_media_item(self, record: MediaRecord, *, status: str | None) -> DatasetMediaItem:
+    def _build_media_item(
+        self, record: MediaRecord, *, status: str | None
+    ) -> DatasetMediaItem:
         return DatasetMediaItem(
             media_id=record.id,
             absolute_path=self._resolve_media_path(record),

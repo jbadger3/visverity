@@ -1,8 +1,6 @@
 from __future__ import annotations
 import logging
 
-_logger = logging.getLogger(__name__)
-
 import shutil
 from pathlib import Path
 from typing import Any
@@ -11,6 +9,8 @@ from PySide6.QtCore import Slot
 
 from visverity.importers.base import IMAGE_EXTENSIONS, ImportWorkerBase
 from visverity.projects.project import Project
+
+_logger = logging.getLogger(__name__)
 
 
 def _raw_import_result_payload(
@@ -81,7 +81,9 @@ class RawImportWorker(ImportWorkerBase):
                             canceled = True
                             break
 
-                        self.progress.emit(offset, total, f"Importing image {offset}/{total}")
+                        self.progress.emit(
+                            offset, total, f"Importing image {offset}/{total}"
+                        )
 
                         relative_from_source = image_path.relative_to(self._source_root)
                         destination = import_root / relative_from_source
@@ -111,7 +113,8 @@ class RawImportWorker(ImportWorkerBase):
             finally:
                 index.close()
 
-            self._complete_import(project,
+            self._complete_import(
+                project,
                 _raw_import_result_payload(
                     canceled=canceled,
                     imported_count=imported_count,
@@ -119,8 +122,10 @@ class RawImportWorker(ImportWorkerBase):
                     total_media=total_media,
                     counts=counts,
                     oxen_paths=[str(path) for path in _top_level_dirs(touched_dirs)],
-                )
+                ),
             )
         except Exception as exc:
-            _logger.exception("Raw image import failed", extra={"fields": self.log_fields})
+            _logger.exception(
+                "Raw image import failed", extra={"fields": self.log_fields}
+            )
             self.failed.emit(f"Raw image import failed:\n{exc}")

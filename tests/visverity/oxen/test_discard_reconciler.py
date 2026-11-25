@@ -38,7 +38,9 @@ def test_classify_and_pair_paths() -> None:
 
 
 @pytest.mark.parametrize("letter", ["A", "U"])
-def test_discarding_uncommitted_media_purges_row_and_annotation_file(tmp_path: Path, letter: str) -> None:
+def test_discarding_uncommitted_media_purges_row_and_annotation_file(
+    tmp_path: Path, letter: str
+) -> None:
     project = _project(tmp_path)
     _add_media(project, "media/sub/a.png")
     annotation_path = project.annotations_dir / "sub" / "a.png.jsonl"
@@ -78,16 +80,22 @@ def test_discarding_modified_media_is_not_a_media_set_change(tmp_path: Path) -> 
     assert _reconciler(project).reconcile(DiscardResult("media/a.png", "M")) is False
 
 
-def test_discarding_uncommitted_annotation_resets_counts_and_status(tmp_path: Path) -> None:
+def test_discarding_uncommitted_annotation_resets_counts_and_status(
+    tmp_path: Path,
+) -> None:
     project = _project(tmp_path)
     media_id = _add_media(project, "media/a.png")
     index = project.get_index()
     try:
-        index.set_annotation_state(media_id, status="in_progress", has_annotations=True, object_count=2)
+        index.set_annotation_state(
+            media_id, status="in_progress", has_annotations=True, object_count=2
+        )
     finally:
         index.close()
 
-    changed = _reconciler(project).reconcile(DiscardResult("annotations/a.png.jsonl", "U"))
+    changed = _reconciler(project).reconcile(
+        DiscardResult("annotations/a.png.jsonl", "U")
+    )
 
     assert changed is False
     index = project.get_index()
@@ -129,14 +137,18 @@ def test_discarding_modified_annotation_restores_counts_and_committed_status(
     index = project.get_index()
     try:
         index.upsert_class(class_id=0, name="object", color=None)
-        index.set_annotation_state(media_id, status="review", has_annotations=True, object_count=1)
+        index.set_annotation_state(
+            media_id, status="review", has_annotations=True, object_count=1
+        )
     finally:
         index.close()
     project.archive_project_index()
 
     index = project.get_index()
     try:
-        index.set_annotation_state(media_id, status="done", has_annotations=True, object_count=5)
+        index.set_annotation_state(
+            media_id, status="done", has_annotations=True, object_count=5
+        )
         index.replace_media_class_counts(media_id, {0: 5}, object_count=5)
     finally:
         index.close()
@@ -161,16 +173,22 @@ def test_discarding_modified_annotation_restores_counts_and_committed_status(
         assert record.annotation_status == "review"
         assert record.object_count == 1
         assert record.has_annotations is True
-        class_counts = index._get_connection().execute(
-            "SELECT class_id, count FROM media_class_counts WHERE media_id = ?",
-            (media_id,),
-        ).fetchall()
+        class_counts = (
+            index._get_connection()
+            .execute(
+                "SELECT class_id, count FROM media_class_counts WHERE media_id = ?",
+                (media_id,),
+            )
+            .fetchall()
+        )
         assert [tuple(row) for row in class_counts] == expected_class_counts
     finally:
         index.close()
 
 
-def test_reconcile_many_handles_a_batch_and_reads_the_committed_csv_once(tmp_path: Path, monkeypatch) -> None:
+def test_reconcile_many_handles_a_batch_and_reads_the_committed_csv_once(
+    tmp_path: Path, monkeypatch
+) -> None:
     project = _project(tmp_path)
     for name in ("a", "b", "c"):
         _add_media(project, f"media/{name}.png")
@@ -178,7 +196,9 @@ def test_reconcile_many_handles_a_batch_and_reads_the_committed_csv_once(tmp_pat
     try:
         for name in ("a", "b"):
             record = index.find_media_by_rel_path(f"media/{name}.png")
-            index.set_annotation_state(record.id, status="in_progress", has_annotations=True, object_count=3)
+            index.set_annotation_state(
+                record.id, status="in_progress", has_annotations=True, object_count=3
+            )
     finally:
         index.close()
     uncommitted = project.annotations_dir / "c.png.jsonl"
@@ -188,7 +208,9 @@ def test_reconcile_many_handles_a_batch_and_reads_the_committed_csv_once(tmp_pat
     reconciler = _reconciler(project)
     loads: list[int] = []
     original = reconciler._load_committed_states
-    monkeypatch.setattr(reconciler, "_load_committed_states", lambda: (loads.append(1), original())[1])
+    monkeypatch.setattr(
+        reconciler, "_load_committed_states", lambda: (loads.append(1), original())[1]
+    )
 
     changed = reconciler.reconcile_many(
         [
@@ -203,8 +225,12 @@ def test_reconcile_many_handles_a_batch_and_reads_the_committed_csv_once(tmp_pat
     assert not uncommitted.exists()
     index = project.get_index()
     try:
-        assert index.find_media_by_rel_path("media/a.png").annotation_status == "unstarted"
-        assert index.find_media_by_rel_path("media/b.png").annotation_status == "unstarted"
+        assert (
+            index.find_media_by_rel_path("media/a.png").annotation_status == "unstarted"
+        )
+        assert (
+            index.find_media_by_rel_path("media/b.png").annotation_status == "unstarted"
+        )
         assert index.find_media_including_deleted("media/c.png") is None
     finally:
         index.close()

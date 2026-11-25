@@ -14,9 +14,19 @@ from visverity.annotation.tool_handlers import PanZoomModeHandler
 from visverity.annotation.tool_handlers import PolygonModeHandler
 from visverity.annotation.tool_handlers import SamModeHandler
 from visverity.annotation.tool_handlers import SelectModeHandler
-from visverity.annotation.types import BBox, BBoxAnnotation, KeypointsAnnotation, MaskAnnotation, Point, Polygon, PolygonAnnotation
+from visverity.annotation.types import (
+    BBox,
+    BBoxAnnotation,
+    KeypointsAnnotation,
+    MaskAnnotation,
+    Point,
+    Polygon,
+    PolygonAnnotation,
+)
 from visverity.services.settings import settings_defaults as defaults
-from visverity.ui.main_window.annotation_view.annotation_item_presentation import AnnotationItemPresentation
+from visverity.ui.main_window.annotation_view.annotation_item_presentation import (
+    AnnotationItemPresentation,
+)
 
 if TYPE_CHECKING:
     from visverity.ui.main_window.annotation_view.annotation_view import AnnotationView
@@ -25,7 +35,9 @@ if TYPE_CHECKING:
 class AnnotationViewController(QObject):
     """Owns view-level interaction routing and tool mode handler orchestration."""
 
-    tool_mode_changed = Signal(str) #consumed by annotation view to update presented tool mode
+    tool_mode_changed = Signal(
+        str
+    )  # consumed by annotation view to update presented tool mode
     request_add_bbox = Signal(float, float, float, float)
     request_add_polygon = Signal(object)
     request_overlay_selected = Signal(object, object)
@@ -43,11 +55,16 @@ class AnnotationViewController(QObject):
         self._polygon_draw_start_guard: Callable[[], bool] | None = None
         self._can_edit_mask_handler: Callable[[], bool] | None = None
         self._can_create_mask_handler: Callable[[], bool] | None = None
-        self._request_apply_mask_brush_handler: Callable[
-            [str | None, np.ndarray | None, np.ndarray],
-            str | None,
-        ] | None = None
-        self._request_apply_mask_erase_handler: Callable[[str, np.ndarray, np.ndarray], None] | None = None
+        self._request_apply_mask_brush_handler: (
+            Callable[
+                [str | None, np.ndarray | None, np.ndarray],
+                str | None,
+            ]
+            | None
+        ) = None
+        self._request_apply_mask_erase_handler: (
+            Callable[[str, np.ndarray, np.ndarray], None] | None
+        ) = None
         self._request_commit_sam_handler: Callable[[], None] | None = None
         self._mode_handlers: dict[str, ToolModeHandler] = {
             "pan_zoom": PanZoomModeHandler(),
@@ -58,7 +75,9 @@ class AnnotationViewController(QObject):
             "brush": BrushModeHandler(self),
             "eraser": EraserModeHandler(self),
         }
-        set_input_event_handlers = getattr(annotation_view, "set_input_event_handlers", None)
+        set_input_event_handlers = getattr(
+            annotation_view, "set_input_event_handlers", None
+        )
         if callable(set_input_event_handlers):
             set_input_event_handlers(
                 on_mouse_press=self.dispatch_mouse_press,
@@ -70,7 +89,9 @@ class AnnotationViewController(QObject):
         self._wire_presented_tool_mode()
 
     def _wire_presented_tool_mode(self) -> None:
-        set_presented_tool_mode = getattr(self._annotation_view, "set_presented_tool_mode", None)
+        set_presented_tool_mode = getattr(
+            self._annotation_view, "set_presented_tool_mode", None
+        )
         if callable(set_presented_tool_mode):
             self.tool_mode_changed.connect(set_presented_tool_mode)
             set_presented_tool_mode(str(self.tool_mode))
@@ -84,8 +105,12 @@ class AnnotationViewController(QObject):
         *,
         can_edit_mask: Callable[[], bool] | None = None,
         can_create_mask: Callable[[], bool] | None = None,
-        on_request_apply_mask_brush: Callable[[str | None, np.ndarray | None, np.ndarray], str | None] | None = None,
-        on_request_apply_mask_erase: Callable[[str, np.ndarray, np.ndarray], None] | None = None,
+        on_request_apply_mask_brush: Callable[
+            [str | None, np.ndarray | None, np.ndarray], str | None
+        ]
+        | None = None,
+        on_request_apply_mask_erase: Callable[[str, np.ndarray, np.ndarray], None]
+        | None = None,
         on_request_commit_sam: Callable[[], None] | None = None,
     ) -> None:
         self._can_edit_mask_handler = can_edit_mask
@@ -179,7 +204,9 @@ class AnnotationViewController(QObject):
         old_polygons: list[list[tuple[float, float]]],
         new_polygons: list[list[tuple[float, float]]],
     ) -> None:
-        self.request_update_polygon_geometry.emit(annotation_key, old_polygons, new_polygons)
+        self.request_update_polygon_geometry.emit(
+            annotation_key, old_polygons, new_polygons
+        )
 
     def request_add_sam_point_prompt(
         self,
@@ -197,7 +224,9 @@ class AnnotationViewController(QObject):
         y1: float,
         label: str,
     ) -> None:
-        self.request_add_sam_box.emit(float(x0), float(y0), float(x1), float(y1), str(label))
+        self.request_add_sam_box.emit(
+            float(x0), float(y0), float(x1), float(y1), str(label)
+        )
 
     def request_reset_sam_preview_state(self) -> None:
         self.request_reset_sam_preview.emit()
@@ -319,7 +348,9 @@ class AnnotationViewController(QObject):
 
     def set_bbox_overlays(
         self,
-        overlays: list[tuple[BBoxAnnotation | None, BBox | None, AnnotationItemPresentation]],
+        overlays: list[
+            tuple[BBoxAnnotation | None, BBox | None, AnnotationItemPresentation]
+        ],
         id_font_size: int = 9,
     ) -> None:
         view = self._annotation_view
@@ -336,8 +367,23 @@ class AnnotationViewController(QObject):
 
     def set_segmentation_overlays(
         self,
-        polygon_overlays: list[tuple[PolygonAnnotation | None, tuple[Polygon, ...] | None, AnnotationItemPresentation]],
-        mask_overlays: list[tuple[MaskAnnotation | None, np.ndarray, Point | None, Point | None, Point, AnnotationItemPresentation]],
+        polygon_overlays: list[
+            tuple[
+                PolygonAnnotation | None,
+                tuple[Polygon, ...] | None,
+                AnnotationItemPresentation,
+            ]
+        ],
+        mask_overlays: list[
+            tuple[
+                MaskAnnotation | None,
+                np.ndarray,
+                Point | None,
+                Point | None,
+                Point,
+                AnnotationItemPresentation,
+            ]
+        ],
         id_font_size: int = 9,
     ) -> None:
         view = self._annotation_view
@@ -354,7 +400,9 @@ class AnnotationViewController(QObject):
 
     def set_point_overlays(
         self,
-        points: list[tuple[KeypointsAnnotation | None, Point, AnnotationItemPresentation]],
+        points: list[
+            tuple[KeypointsAnnotation | None, Point, AnnotationItemPresentation]
+        ],
         id_font_size: int = 9,
     ) -> None:
         view = self._annotation_view

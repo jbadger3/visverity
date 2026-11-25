@@ -28,7 +28,9 @@ from visverity.annotation.types import (
 
 def _coco_id(value: int | str, field: str) -> int:
     if isinstance(value, bool) or not isinstance(value, int):
-        raise AnnotationCodecError(f"COCO {field} must be an integer; received {value!r}")
+        raise AnnotationCodecError(
+            f"COCO {field} must be an integer; received {value!r}"
+        )
     return value
 
 
@@ -46,11 +48,16 @@ def _polygon_bbox(polygons: tuple[Polygon, ...]) -> BBox:
 def _polygon_area(polygons: tuple[Polygon, ...]) -> float:
     area = 0.0
     for polygon in polygons:
-        area += abs(sum(
-            polygon[index][0] * polygon[(index + 1) % len(polygon)][1]
-            - polygon[(index + 1) % len(polygon)][0] * polygon[index][1]
-            for index in range(len(polygon))
-        )) / 2.0
+        area += (
+            abs(
+                sum(
+                    polygon[index][0] * polygon[(index + 1) % len(polygon)][1]
+                    - polygon[(index + 1) % len(polygon)][0] * polygon[index][1]
+                    for index in range(len(polygon))
+                )
+            )
+            / 2.0
+        )
     return area
 
 
@@ -85,22 +92,30 @@ def annotation_to_coco(annotation: Annotation) -> dict[str, Any]:
             "caption": annotation.caption,
         }
     if isinstance(annotation, ImageClassAnnotation):
-        raise AnnotationCodecError("COCO standard annotations have no image-class record type")
+        raise AnnotationCodecError(
+            "COCO standard annotations have no image-class record type"
+        )
 
     result = _base_to_coco(annotation, with_class=True)
     if isinstance(annotation, BBoxAnnotation):
         annotation_bbox = bbox(annotation.bbox)
         result.update(
             bbox=list(annotation_bbox),
-            area=annotation.area if annotation.area is not None else _bbox_area(annotation_bbox),
+            area=annotation.area
+            if annotation.area is not None
+            else _bbox_area(annotation_bbox),
             iscrowd=int(annotation.iscrowd),
         )
         return result
     if isinstance(annotation, MaskAnnotation):
-        segmentation = {"size": list(annotation.segmentation.size), "counts": annotation.segmentation.counts}
+        segmentation = {
+            "size": list(annotation.segmentation.size),
+            "counts": annotation.segmentation.counts,
+        }
         try:
             annotation_bbox = annotation.bbox or tuple(
-                float(value) for value in coco_mask.toBbox(segmentation)  # type: ignore
+                float(value)
+                for value in coco_mask.toBbox(segmentation)  # type: ignore
             )
             annotation_area = (
                 annotation.area
@@ -108,7 +123,9 @@ def annotation_to_coco(annotation: Annotation) -> dict[str, Any]:
                 else float(coco_mask.area(segmentation))  # type: ignore
             )
         except Exception as exc:
-            raise AnnotationCodecError("mask RLE could not be decoded for COCO export") from exc
+            raise AnnotationCodecError(
+                "mask RLE could not be decoded for COCO export"
+            ) from exc
         result.update(
             segmentation=segmentation,
             bbox=list(bbox(annotation_bbox)),
@@ -118,7 +135,11 @@ def annotation_to_coco(annotation: Annotation) -> dict[str, Any]:
         return result
     if isinstance(annotation, PolygonAnnotation):
         annotation_bbox = annotation.bbox or _polygon_bbox(annotation.segmentation)
-        annotation_area = annotation.area if annotation.area is not None else _polygon_area(annotation.segmentation)
+        annotation_area = (
+            annotation.area
+            if annotation.area is not None
+            else _polygon_area(annotation.segmentation)
+        )
         result.update(
             segmentation=[
                 [coordinate for point in polygon for coordinate in point]
@@ -136,16 +157,24 @@ def annotation_to_coco(annotation: Annotation) -> dict[str, Any]:
         num_keypoints = 0
         for index, keypoint in enumerate(annotation.keypoints):
             if keypoint.score is not None:
-                raise AnnotationCodecError(f"COCO cannot represent keypoints[{index}].score")
+                raise AnnotationCodecError(
+                    f"COCO cannot represent keypoints[{index}].score"
+                )
             if keypoint.visibility is None:
-                raise AnnotationCodecError(f"COCO export requires keypoints[{index}].visibility")
+                raise AnnotationCodecError(
+                    f"COCO export requires keypoints[{index}].visibility"
+                )
             if keypoint.visibility == KeypointVisibility.NOT_LABELED:
                 if keypoint.point is not None:
-                    raise AnnotationCodecError(f"keypoints[{index}] with visibility 0 must have no point")
+                    raise AnnotationCodecError(
+                        f"keypoints[{index}] with visibility 0 must have no point"
+                    )
                 flat_keypoints.extend((0, 0, int(keypoint.visibility)))
             else:
                 if keypoint.point is None:
-                    raise AnnotationCodecError(f"keypoints[{index}] with visibility 1 or 2 must have a point")
+                    raise AnnotationCodecError(
+                        f"keypoints[{index}] with visibility 1 or 2 must have a point"
+                    )
                 flat_keypoints.extend((*keypoint.point, int(keypoint.visibility)))
                 num_keypoints += 1
         result.update(
@@ -156,4 +185,6 @@ def annotation_to_coco(annotation: Annotation) -> dict[str, Any]:
             iscrowd=int(annotation.iscrowd),
         )
         return result
-    raise AnnotationCodecError(f"unsupported annotation subtype: {type(annotation).__name__}")
+    raise AnnotationCodecError(
+        f"unsupported annotation subtype: {type(annotation).__name__}"
+    )

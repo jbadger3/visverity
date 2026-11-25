@@ -3,10 +3,14 @@ from __future__ import annotations
 from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Callable
+from typing import TYPE_CHECKING, Callable
 
 from visverity.annotation.types import Annotation
-from visverity.dataset.domain import DatasetAnnotationsSnapshot, DatasetMediaItem, DatasetQuery
+from visverity.dataset.domain import (
+    DatasetAnnotationsSnapshot,
+    DatasetMediaItem,
+    DatasetQuery,
+)
 from visverity.dataset.workspace_dataset_protocols import (
     WorkspaceDatasetProvider,
     WorkspaceDatasetWriteResult,
@@ -38,7 +42,9 @@ class AppStateExtensionFacade(ExtensionAppStateAPI):
     def get_current_image_path(self) -> Path | None:
         return self._app_state.selection.selected_image_path
 
-    def subscribe_to_selectedImagePathChanged(self, callback: Callable[[Path], None]) -> None:
+    def subscribe_to_selectedImagePathChanged(
+        self, callback: Callable[[Path], None]
+    ) -> None:
         self._app_state.selection.selectedImagePathChanged.connect(callback)
 
     def override_workspace_dataset_view(
@@ -58,13 +64,17 @@ class AppStateExtensionFacade(ExtensionAppStateAPI):
         return self._app_state.workspace_dataset_view.annotations_snapshot
 
     def get_annotations_snapshot(self, *, media_id: int) -> DatasetAnnotationsSnapshot:
-        return self._app_state.workspace_dataset_view.get_annotations_snapshot(media_id=media_id)
+        return self._app_state.workspace_dataset_view.get_annotations_snapshot(
+            media_id=media_id
+        )
 
     def count_media(self) -> int:
         return self._app_state.workspace_dataset_view.count_media()
 
     def get_media_page(self, *, limit: int, offset: int = 0) -> list[DatasetMediaItem]:
-        return self._app_state.workspace_dataset_view.get_media_page(limit=limit, offset=offset)
+        return self._app_state.workspace_dataset_view.get_media_page(
+            limit=limit, offset=offset
+        )
 
     def replace_annotations(
         self,
@@ -105,6 +115,5 @@ class AppStateExtensionFacade(ExtensionAppStateAPI):
             media_id=media_id,
         )
 
-    
 
 __all__ = ["AppStateExtensionFacade", "ExtensionAppStateAPI"]

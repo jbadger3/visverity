@@ -21,13 +21,37 @@ def _populate(index: ProjectIndex) -> None:
     media_a = index.upsert_media(rel_path="media/a.png", width=640, height=480)
     media_b = index.upsert_media(rel_path="media/b.png", width=320, height=240)
     run_id = index.create_annotation_run(name="run-1")
-    index.set_annotation_state(media_a, status="done", has_annotations=True, object_count=2, run_id=run_id)
-    index.set_annotation_state(media_b, status="in_progress", has_annotations=True, object_count=1, run_id=run_id)
+    index.set_annotation_state(
+        media_a, status="done", has_annotations=True, object_count=2, run_id=run_id
+    )
+    index.set_annotation_state(
+        media_b,
+        status="in_progress",
+        has_annotations=True,
+        object_count=1,
+        run_id=run_id,
+    )
     conn = index._get_connection()
-    conn.execute("INSERT INTO media_class_counts(media_id, class_id, count) VALUES (?, ?, ?)", (media_a, 1, 2))
-    conn.execute("INSERT INTO dataset_splits(media_id, split, created_at) VALUES (?, 'train', datetime('now'))", (media_a,))
-    index.record_audit_event(user_id="local_user", oxen_commit_hash="commit-1", summary={"object_count": 2}, timestamp="2026-09-18T12:00:00+00:00")
-    index.record_audit_event(user_id="local_user", oxen_commit_hash="commit-2", summary={"object_count": 1}, timestamp="2026-09-19T12:00:00+00:00")
+    conn.execute(
+        "INSERT INTO media_class_counts(media_id, class_id, count) VALUES (?, ?, ?)",
+        (media_a, 1, 2),
+    )
+    conn.execute(
+        "INSERT INTO dataset_splits(media_id, split, created_at) VALUES (?, 'train', datetime('now'))",
+        (media_a,),
+    )
+    index.record_audit_event(
+        user_id="local_user",
+        oxen_commit_hash="commit-1",
+        summary={"object_count": 2},
+        timestamp="2026-09-18T12:00:00+00:00",
+    )
+    index.record_audit_event(
+        user_id="local_user",
+        oxen_commit_hash="commit-2",
+        summary={"object_count": 1},
+        timestamp="2026-09-19T12:00:00+00:00",
+    )
 
 
 def test_archive_creates_export_dir_and_writes_non_empty_tables(tmp_path: Path) -> None:
@@ -63,15 +87,24 @@ def test_archive_then_rehydrate_round_trips_all_tables(tmp_path: Path) -> None:
     try:
         media_a = target.find_media_by_rel_path("media/a.png")
         media_b = target.find_media_by_rel_path("media/b.png")
-        assert media_a is not None and media_a.annotation_status == "done" and media_a.object_count == 2
-        assert media_b is not None and media_b.annotation_status == "in_progress" and media_b.object_count == 1
+        assert (
+            media_a is not None
+            and media_a.annotation_status == "done"
+            and media_a.object_count == 2
+        )
+        assert (
+            media_b is not None
+            and media_b.annotation_status == "in_progress"
+            and media_b.object_count == 1
+        )
 
         classes = {record.id: record.name for record in target.list_classes()}
         assert classes == {1: "car", 2: "truck"}
 
         conn = target._get_connection()
         class_count_row = conn.execute(
-            "SELECT count FROM media_class_counts WHERE media_id = ? AND class_id = 1", (media_a.id,)
+            "SELECT count FROM media_class_counts WHERE media_id = ? AND class_id = 1",
+            (media_a.id,),
         ).fetchone()
         assert class_count_row is not None and class_count_row[0] == 2
 
@@ -87,7 +120,9 @@ def test_archive_then_rehydrate_round_trips_all_tables(tmp_path: Path) -> None:
         assert audit_rows[0][1] is None
         assert audit_rows[1][1] == audit_rows[0][2]
 
-        fts_row = conn.execute("SELECT rowid FROM media_fts WHERE media_fts MATCH 'media'").fetchall()
+        fts_row = conn.execute(
+            "SELECT rowid FROM media_fts WHERE media_fts MATCH 'media'"
+        ).fetchall()
         assert any(row[0] == media_a.id for row in fts_row)
 
         assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
@@ -157,7 +192,10 @@ def test_archive_and_rehydrate_respect_small_chunk_size(tmp_path: Path) -> None:
     try:
         assert target.total_media() == 5
         for index_offset in range(5):
-            assert target.find_media_by_rel_path(f"media/item-{index_offset}.png") is not None
+            assert (
+                target.find_media_by_rel_path(f"media/item-{index_offset}.png")
+                is not None
+            )
     finally:
         target.close()
 
@@ -182,7 +220,9 @@ def test_archive_overwrites_stale_rows_when_table_becomes_empty(tmp_path: Path) 
         target.close()
 
 
-def test_rehydrate_defers_indexes_and_triggers_then_restores_them(tmp_path: Path) -> None:
+def test_rehydrate_defers_indexes_and_triggers_then_restores_them(
+    tmp_path: Path,
+) -> None:
     source = _index(tmp_path / "source.sqlite")
     export_dir = tmp_path / "metadata"
     try:
@@ -191,18 +231,36 @@ def test_rehydrate_defers_indexes_and_triggers_then_restores_them(tmp_path: Path
         connection.execute("INSERT INTO tags(name) VALUES ('vehicle')")
         connection.execute("INSERT INTO media_tags(media_id, tag_id) VALUES (1, 1)")
         connection.execute("UPDATE media SET updated_at = '2026-01-01' WHERE id = 1")
-        expected_schema = [tuple(row) for row in connection.execute(
-            "SELECT type, name, sql FROM sqlite_master WHERE type IN ('trigger', 'index') ORDER BY type, name"
-        )]
+        expected_schema = [
+            tuple(row)
+            for row in connection.execute(
+                "SELECT type, name, sql FROM sqlite_master WHERE type IN ('trigger', 'index') ORDER BY type, name"
+            )
+        ]
         source.archive(export_dir)
     finally:
         source.close()
 
     class InspectingIndex(ProjectIndex):
         def rehydrate_table(self, table_name, import_dir, cursor, chunk_size=100_000):
-            assert cursor.execute("SELECT COUNT(*) FROM sqlite_master WHERE type = 'trigger'").fetchone()[0] == 0
-            assert cursor.execute("SELECT 1 FROM sqlite_master WHERE name = 'idx_media_status'").fetchone() is None
-            assert cursor.execute("SELECT 1 FROM sqlite_master WHERE name = 'idx_active_run'").fetchone() is not None
+            assert (
+                cursor.execute(
+                    "SELECT COUNT(*) FROM sqlite_master WHERE type = 'trigger'"
+                ).fetchone()[0]
+                == 0
+            )
+            assert (
+                cursor.execute(
+                    "SELECT 1 FROM sqlite_master WHERE name = 'idx_media_status'"
+                ).fetchone()
+                is None
+            )
+            assert (
+                cursor.execute(
+                    "SELECT 1 FROM sqlite_master WHERE name = 'idx_active_run'"
+                ).fetchone()
+                is not None
+            )
             assert cursor.execute("PRAGMA cache_size").fetchone()[0] == -65536
             super().rehydrate_table(table_name, import_dir, cursor, chunk_size=1)
 
@@ -210,36 +268,70 @@ def test_rehydrate_defers_indexes_and_triggers_then_restores_them(tmp_path: Path
     target.rehydrate(export_dir)
     try:
         connection = target._get_connection()
-        assert [tuple(row) for row in connection.execute(
-            "SELECT type, name, sql FROM sqlite_master WHERE type IN ('trigger', 'index') ORDER BY type, name"
-        )] == expected_schema
-        assert tuple(connection.execute(
-            "SELECT total_media, total_active_media, total_annotations FROM dataset_summary_stats"
-        ).fetchone()) == (2, 2, 3)
-        assert connection.execute("SELECT updated_at FROM media WHERE id = 1").fetchone()[0] == '2026-01-01'
-        assert connection.execute("SELECT has_annotations FROM media WHERE id = 1").fetchone()[0] == 1
-        assert [row[0] for row in connection.execute(
-            "SELECT rowid FROM media_fts WHERE media_fts MATCH 'vehicle'"
-        )] == [1]
+        assert [
+            tuple(row)
+            for row in connection.execute(
+                "SELECT type, name, sql FROM sqlite_master WHERE type IN ('trigger', 'index') ORDER BY type, name"
+            )
+        ] == expected_schema
+        assert tuple(
+            connection.execute(
+                "SELECT total_media, total_active_media, total_annotations FROM dataset_summary_stats"
+            ).fetchone()
+        ) == (2, 2, 3)
+        assert (
+            connection.execute("SELECT updated_at FROM media WHERE id = 1").fetchone()[
+                0
+            ]
+            == "2026-01-01"
+        )
+        assert (
+            connection.execute(
+                "SELECT has_annotations FROM media WHERE id = 1"
+            ).fetchone()[0]
+            == 1
+        )
+        assert [
+            row[0]
+            for row in connection.execute(
+                "SELECT rowid FROM media_fts WHERE media_fts MATCH 'vehicle'"
+            )
+        ] == [1]
         connection.execute("INSERT INTO tags(name) VALUES ('newtag')")
         connection.execute("INSERT INTO media_tags(media_id, tag_id) VALUES (2, 2)")
-        assert [row[0] for row in connection.execute(
-            "SELECT rowid FROM media_fts WHERE media_fts MATCH 'newtag'"
-        )] == [2]
-        connection.execute("UPDATE media SET object_count = 5, is_deleted = 1 WHERE id = 1")
-        assert tuple(connection.execute(
-            "SELECT total_media, total_active_media, total_annotations FROM dataset_summary_stats"
-        ).fetchone()) == (2, 1, 1)
-        assert connection.execute("SELECT COUNT(*) FROM media_fts WHERE rowid = 1").fetchone()[0] == 0
-        assert connection.execute("PRAGMA integrity_check").fetchone()[0] == 'ok'
+        assert [
+            row[0]
+            for row in connection.execute(
+                "SELECT rowid FROM media_fts WHERE media_fts MATCH 'newtag'"
+            )
+        ] == [2]
+        connection.execute(
+            "UPDATE media SET object_count = 5, is_deleted = 1 WHERE id = 1"
+        )
+        assert tuple(
+            connection.execute(
+                "SELECT total_media, total_active_media, total_annotations FROM dataset_summary_stats"
+            ).fetchone()
+        ) == (2, 1, 1)
+        assert (
+            connection.execute(
+                "SELECT COUNT(*) FROM media_fts WHERE rowid = 1"
+            ).fetchone()[0]
+            == 0
+        )
+        assert connection.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
     finally:
         target.close()
 
 
-def test_rehydrate_removes_incomplete_database_after_invalid_import(tmp_path: Path) -> None:
+def test_rehydrate_removes_incomplete_database_after_invalid_import(
+    tmp_path: Path,
+) -> None:
     metadata = tmp_path / "metadata"
     metadata.mkdir()
-    (metadata / "media.csv").write_text("id|rel_path|media_type\n1|media/a.png|invalid\n")
+    (metadata / "media.csv").write_text(
+        "id|rel_path|media_type\n1|media/a.png|invalid\n"
+    )
     path = tmp_path / "target.sqlite"
     target = ProjectIndex(path)
 
@@ -263,7 +355,9 @@ def test_rehydrate_rejects_foreign_key_violations(tmp_path: Path) -> None:
     assert not path.exists()
 
 
-def test_rehydrate_streams_legacy_columns_and_header_only_tables(tmp_path: Path) -> None:
+def test_rehydrate_streams_legacy_columns_and_header_only_tables(
+    tmp_path: Path,
+) -> None:
     metadata = tmp_path / "metadata"
     metadata.mkdir()
     (metadata / "media.csv").write_text(
@@ -275,9 +369,13 @@ def test_rehydrate_streams_legacy_columns_and_header_only_tables(tmp_path: Path)
     target = ProjectIndex(tmp_path / "target.sqlite")
     target.rehydrate(metadata)
     try:
-        rows = target._get_connection().execute(
-            "SELECT id, object_count, has_annotations, width FROM media ORDER BY id"
-        ).fetchall()
+        rows = (
+            target._get_connection()
+            .execute(
+                "SELECT id, object_count, has_annotations, width FROM media ORDER BY id"
+            )
+            .fetchall()
+        )
         assert [tuple(row) for row in rows] == [(1, 2, 1, None), (2, 0, 0, None)]
         assert target.list_classes() == []
     finally:
@@ -291,7 +389,9 @@ def test_failed_rehydrate_preserves_existing_index(tmp_path: Path) -> None:
     index.close()
     metadata = tmp_path / "metadata"
     metadata.mkdir()
-    (metadata / "media.csv").write_text("id|rel_path|media_type\n1|media/a.png|invalid\n")
+    (metadata / "media.csv").write_text(
+        "id|rel_path|media_type\n1|media/a.png|invalid\n"
+    )
 
     with pytest.raises(sqlite3.IntegrityError):
         index.rehydrate(metadata)
@@ -311,7 +411,10 @@ def test_rehydrate_reports_phases_and_imported_rows(tmp_path: Path) -> None:
     source.close()
     messages = []
     target = ProjectIndex(tmp_path / "target.sqlite")
-    target.rehydrate(metadata, progress=lambda value, total, message: messages.append((total, message)))
+    target.rehydrate(
+        metadata,
+        progress=lambda value, total, message: messages.append((total, message)),
+    )
 
     assert (0, "Importing media: 1 rows") in messages
     assert (0, "Building search index...") in messages
@@ -339,18 +442,31 @@ def test_rehydrate_reports_import_batches_before_table_finishes(tmp_path: Path) 
     messages = []
     target = ProjectIndex(tmp_path / "target.sqlite")
     try:
-        target.rehydrate(metadata, progress=lambda value, total, message: messages.append(message))
+        target.rehydrate(
+            metadata, progress=lambda value, total, message: messages.append(message)
+        )
         assert target.total_media() == 5_001
-        assert [message for message in messages if message.startswith("Importing media:")] == [
-            "Importing media: 5,000 rows", "Importing media: 5,001 rows",
+        assert [
+            message for message in messages if message.startswith("Importing media:")
+        ] == [
+            "Importing media: 5,000 rows",
+            "Importing media: 5,001 rows",
         ]
-        assert any(message.startswith("Disabling ") and "triggers" in message for message in messages)
-        assert any(message.startswith("Building secondary index idx_media_status") for message in messages)
+        assert any(
+            message.startswith("Disabling ") and "triggers" in message
+            for message in messages
+        )
+        assert any(
+            message.startswith("Building secondary index idx_media_status")
+            for message in messages
+        )
     finally:
         target.close()
 
 
-def test_rehydrate_refuses_publication_while_old_wal_reader_is_open(tmp_path: Path) -> None:
+def test_rehydrate_refuses_publication_while_old_wal_reader_is_open(
+    tmp_path: Path,
+) -> None:
     source = _index(tmp_path / "source.sqlite")
     source.upsert_media(rel_path="media/a.png")
     metadata = tmp_path / "metadata"

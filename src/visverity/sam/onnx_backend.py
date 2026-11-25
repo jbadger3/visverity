@@ -18,14 +18,15 @@ from visverity.inference.inference_model_spec import (
     ResolvedArtifact,
     ResolvedArtifactBundle,
 )
-from visverity.sam.inference_process_sam_controller import InferenceProcessSamController
 from visverity.sam.model_registry import MODEL_REGISTRY
 from visverity.sam.backend_provider import SamBackendProvider
 from visverity.services.runtime_jobs import BaseWorker
 
 
 class OnnxModelPreparationWorker(BaseWorker):
-    def __init__(self, model_spec: ModelCatalogEntry, variant_spec: ModelVariantSpec) -> None:
+    def __init__(
+        self, model_spec: ModelCatalogEntry, variant_spec: ModelVariantSpec
+    ) -> None:
         super().__init__()
         self._model_spec = model_spec
         self._variant_spec = variant_spec
@@ -36,7 +37,9 @@ class OnnxModelPreparationWorker(BaseWorker):
             self.progress.emit(1, 1, f"Using cached {label}")
             return
         if not url:
-            raise RuntimeError(f"Model artifact URL is missing: {self._variant_spec.display_name or label} / {label}")
+            raise RuntimeError(
+                f"Model artifact URL is missing: {self._variant_spec.display_name or label} / {label}"
+            )
 
         target.parent.mkdir(parents=True, exist_ok=True)
         partial = target.with_suffix(f"{target.suffix}.part")
@@ -50,7 +53,9 @@ class OnnxModelPreparationWorker(BaseWorker):
             response.close()
             partial.unlink(missing_ok=True)
             downloaded = 0
-            response = urlopen(Request(url, headers={"User-Agent": "VisVerity/0.1"}), timeout=120)
+            response = urlopen(
+                Request(url, headers={"User-Agent": "VisVerity/0.1"}), timeout=120
+            )
             status = int(getattr(response, "status", 200) or 200)
         mode = "ab" if downloaded and status == 206 else "wb"
         with response, partial.open(mode) as stream:
@@ -74,45 +79,62 @@ class OnnxModelPreparationWorker(BaseWorker):
             self.check_interruption_points()
             artifact_bundle = self._variant_spec.artifact_bundle
             if artifact_bundle is None:
-                raise RuntimeError("ONNX model specification is missing its artifact bundle")
+                raise RuntimeError(
+                    "ONNX model specification is missing its artifact bundle"
+                )
             runtime_path = prepare_onnx_runtime(
                 should_cancel=lambda: bool(self._is_cancelled),
                 on_status=lambda message: self.progress.emit(0, 0, message),
-                on_output_line=lambda stream, line: self.output.emit(str(stream), str(line)),
+                on_output_line=lambda stream, line: self.output.emit(
+                    str(stream), str(line)
+                ),
             )
             resolved_artifacts: list[ResolvedArtifact] = []
             for artifact in artifact_bundle.files:
                 self.check_interruption_points()
                 filename = artifact.filename
                 if not filename:
-                    raise RuntimeError(f"Unable to determine artifact file name: {artifact.artifact_id}")
-                target = paths.model_checkpoints_dir(self._model_spec.architecture_id) / filename
+                    raise RuntimeError(
+                        f"Unable to determine artifact file name: {artifact.artifact_id}"
+                    )
+                target = (
+                    paths.model_checkpoints_dir(self._model_spec.architecture_id)
+                    / filename
+                )
                 url = urljoin(artifact_bundle.source.location, filename)
                 label = self._variant_spec.display_name or self._model_spec.display_name
                 self._download_artifact(url, target, f"{label} {artifact.artifact_id}")
                 local_path = str(target.resolve())
-                resolved_artifacts.append(ResolvedArtifact(
-                    artifact_id=artifact.artifact_id,
-                    role=artifact.role,
-                    local_path=local_path,
-                    checksum=artifact.checksum,
-                ))
+                resolved_artifacts.append(
+                    ResolvedArtifact(
+                        artifact_id=artifact.artifact_id,
+                        role=artifact.role,
+                        local_path=local_path,
+                        checksum=artifact.checksum,
+                    )
+                )
             self.check_interruption_points()
-            self.finished.emit({
-                "resolved_artifacts": ResolvedArtifactBundle(
-                    bundle_id=artifact_bundle.bundle_id,
-                    artifacts=tuple(resolved_artifacts),
-                ),
-                "runtime_spec": WorkerRuntimeSpec(
-                    backend=ONNX_BACKEND_ID,
-                    runtime_path=str(runtime_path) if runtime_path is not None else None,
-                ),
-                "canceled": False,
-            })
+            self.finished.emit(
+                {
+                    "resolved_artifacts": ResolvedArtifactBundle(
+                        bundle_id=artifact_bundle.bundle_id,
+                        artifacts=tuple(resolved_artifacts),
+                    ),
+                    "runtime_spec": WorkerRuntimeSpec(
+                        backend=ONNX_BACKEND_ID,
+                        runtime_path=str(runtime_path)
+                        if runtime_path is not None
+                        else None,
+                    ),
+                    "canceled": False,
+                }
+            )
         except (InterruptedError, InstallCanceled):
             self.finished.emit({"canceled": True})
         except HTTPError as exc:
-            self.failed.emit(f"Failed to prepare {self._variant_spec.display_name or self._model_spec.display_name}: {exc}")
+            self.failed.emit(
+                f"Failed to prepare {self._variant_spec.display_name or self._model_spec.display_name}: {exc}"
+            )
         except Exception as exc:
             self.failed.emit(str(exc))
 

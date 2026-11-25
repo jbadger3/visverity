@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any
 
 from visverity.annotation.image_loader import ImageLoadResult
 from visverity.annotation.types import Annotation, ImageClassAnnotation
@@ -44,7 +43,9 @@ class _ProviderStub:
         media_path: Path | str | None = None,
     ) -> DatasetMediaItem | None:
         if media_id == 1:
-            return DatasetMediaItem(media_id=1, absolute_path=Path("/tmp/image_0001.png"))
+            return DatasetMediaItem(
+                media_id=1, absolute_path=Path("/tmp/image_0001.png")
+            )
         if media_path is not None:
             return DatasetMediaItem(media_id=1, absolute_path=Path(media_path))
         return None
@@ -119,6 +120,25 @@ def test_provider_stub_matches_protocol_contract() -> None:
 def test_data_writer_stub_matches_protocol_contract() -> None:
     gateway: WorkspaceDatasetWriter = _CommandGatewayStub()
 
-    assert gateway.replace_annotations(media_id=1, annotations=[ImageClassAnnotation(id=1, class_id=1)], reason="test").ok is True
-    assert gateway.update_annotation(media_id=1, annotation_key="annotation:1", annotation=ImageClassAnnotation(id=1, class_id=1)).ok is True
-    assert gateway.delete_annotations(media_id=1, annotation_keys=["id:1"], reason="test").ok is True
+    assert (
+        gateway.replace_annotations(
+            media_id=1,
+            annotations=[ImageClassAnnotation(id=1, class_id=1)],
+            reason="test",
+        ).ok
+        is True
+    )
+    assert (
+        gateway.update_annotation(
+            media_id=1,
+            annotation_key="annotation:1",
+            annotation=ImageClassAnnotation(id=1, class_id=1),
+        ).ok
+        is True
+    )
+    assert (
+        gateway.delete_annotations(
+            media_id=1, annotation_keys=["id:1"], reason="test"
+        ).ok
+        is True
+    )

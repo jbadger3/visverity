@@ -6,6 +6,7 @@ from visverity.services.settings import settings_defaults as defaults
 TOOL_SIZE_MIN = ToolbarController.TOOL_SIZE_MIN
 TOOL_SIZE_MAX = ToolbarController.TOOL_SIZE_MAX
 
+
 class SettingKeys:
     debug_logging = "diagnostics/debug_logging"
     backend = "backend/engine"
@@ -39,4 +40,3 @@ class SettingKeys:
 
 
 WINDOW_STATE_SCHEMA = defaults.WINDOW_STATE_SCHEMA
-

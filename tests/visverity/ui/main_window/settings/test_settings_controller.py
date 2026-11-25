@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from types import SimpleNamespace
 
 import pytest
 from PySide6.QtCore import QByteArray
@@ -10,10 +9,13 @@ import visverity.services.settings.settings_keys as settings_module
 from visverity.services.settings import settings_defaults as defaults
 import visverity.services.settings.settings_controller as settings_controller_module
 from visverity.services.settings.settings_controller import SettingsController
-from visverity.state.app_state import AppState, app_state
+from visverity.state.app_state import AppState
+
 
 def test_state_and_controller_defaults_share_settings_definitions() -> None:
-    from visverity.services.settings import SettingsController as ExportedSettingsController
+    from visverity.services.settings import (
+        SettingsController as ExportedSettingsController,
+    )
 
     state = AppState()
     assert ExportedSettingsController is SettingsController
@@ -34,7 +36,9 @@ def test_state_and_controller_defaults_share_settings_definitions() -> None:
     assert SettingsController.DEFAULT_COLOR_PALETTE == defaults.COLOR_PALETTE
 
 
-def test_missing_settings_restore_shared_defaults_not_widget_values(monkeypatch) -> None:
+def test_missing_settings_restore_shared_defaults_not_widget_values(
+    monkeypatch,
+) -> None:
     class _EmptySettings:
         def value(self, key, default=None, type=None):
             return default
@@ -43,7 +47,7 @@ def test_missing_settings_restore_shared_defaults_not_widget_values(monkeypatch)
             return False
 
     monkeypatch.setattr(settings_controller_module, "QSettings", _EmptySettings)
-    app = QApplication.instance() or QApplication([])
+    _app = QApplication.instance() or QApplication([])
     state = AppState()
     state.tool.brush_size_px = 77
     state.tool.eraser_size_px = 88
@@ -66,8 +70,16 @@ def test_missing_settings_restore_shared_defaults_not_widget_values(monkeypatch)
 
     SettingsController().restore_application_settings(window, state)
 
-    assert state.viewport.show_class_names == names.isChecked() == defaults.SHOW_CLASS_NAMES
-    assert state.viewport.show_annotation_ids == identifiers.isChecked() == defaults.SHOW_ANNOTATION_IDS
+    assert (
+        state.viewport.show_class_names
+        == names.isChecked()
+        == defaults.SHOW_CLASS_NAMES
+    )
+    assert (
+        state.viewport.show_annotation_ids
+        == identifiers.isChecked()
+        == defaults.SHOW_ANNOTATION_IDS
+    )
     assert state.viewport.marker_opacity == opacity.value() == defaults.MARKER_OPACITY
     assert state.viewport.show_mask_borders == defaults.SHOW_MASK_BORDERS
     assert state.tool.brush_size_px == defaults.BRUSH_SIZE
@@ -79,20 +91,36 @@ def test_missing_settings_restore_shared_defaults_not_widget_values(monkeypatch)
     window.deleteLater()
 
 
-@pytest.mark.parametrize("saved_width,expected", [
-    (0.5, 0.5), (4.0, 4.0), (-10.0, 0.5), (10.0, 4.0), ("3.5", 3.5),
-    (None, 2.0), ("invalid", 2.0), (float("nan"), 2.0), (float("inf"), 2.0),
-])
-def test_bbox_border_width_restore_validates_saved_values(monkeypatch, saved_width, expected) -> None:
+@pytest.mark.parametrize(
+    "saved_width,expected",
+    [
+        (0.5, 0.5),
+        (4.0, 4.0),
+        (-10.0, 0.5),
+        (10.0, 4.0),
+        ("3.5", 3.5),
+        (None, 2.0),
+        ("invalid", 2.0),
+        (float("nan"), 2.0),
+        (float("inf"), 2.0),
+    ],
+)
+def test_bbox_border_width_restore_validates_saved_values(
+    monkeypatch, saved_width, expected
+) -> None:
     class _Settings:
         def value(self, key, default=None, type=None):
-            return saved_width if key == settings_module.SettingKeys.bbox_border_width else default
+            return (
+                saved_width
+                if key == settings_module.SettingKeys.bbox_border_width
+                else default
+            )
 
         def contains(self, key):
             return False
 
     monkeypatch.setattr(settings_controller_module, "QSettings", _Settings)
-    app = QApplication.instance() or QApplication([])
+    _app = QApplication.instance() or QApplication([])
     state = AppState()
     window = QMainWindow()
     SettingsController().restore_application_settings(window, state)
@@ -105,7 +133,11 @@ def test_bbox_border_width_signals_and_persistence_are_idempotent(monkeypatch) -
     saved = []
     changed = []
     state.viewport.bboxBorderWidthChanged.connect(changed.append)
-    monkeypatch.setattr(SettingsController, "save_setting", lambda self, key, value: saved.append((key, value)))
+    monkeypatch.setattr(
+        SettingsController,
+        "save_setting",
+        lambda self, key, value: saved.append((key, value)),
+    )
     controller = SettingsController()
     controller.wire_display_settings_bindings(state)
     controller.wire_display_settings_bindings(state)
@@ -117,20 +149,34 @@ def test_bbox_border_width_signals_and_persistence_are_idempotent(monkeypatch) -
     assert saved == [(settings_module.SettingKeys.bbox_border_width, 1.5)]
 
 
-@pytest.mark.parametrize("saved_width,expected", [
-    (None, 4.0), ("invalid", 4.0), (float("nan"), 4.0), (float("inf"), 4.0),
-    (-10.0, 1.0), (10.0, 8.0), ("2.5", 2.5),
-])
-def test_mask_border_width_restore_validates_saved_values(monkeypatch, saved_width, expected) -> None:
+@pytest.mark.parametrize(
+    "saved_width,expected",
+    [
+        (None, 4.0),
+        ("invalid", 4.0),
+        (float("nan"), 4.0),
+        (float("inf"), 4.0),
+        (-10.0, 1.0),
+        (10.0, 8.0),
+        ("2.5", 2.5),
+    ],
+)
+def test_mask_border_width_restore_validates_saved_values(
+    monkeypatch, saved_width, expected
+) -> None:
     class _Settings:
         def value(self, key, default=None, type=None):
-            return saved_width if key == settings_module.SettingKeys.mask_border_width else default
+            return (
+                saved_width
+                if key == settings_module.SettingKeys.mask_border_width
+                else default
+            )
 
         def contains(self, key):
             return False
 
     monkeypatch.setattr(settings_controller_module, "QSettings", _Settings)
-    app = QApplication.instance() or QApplication([])
+    _app = QApplication.instance() or QApplication([])
     state = AppState()
     window = QMainWindow()
     SettingsController().restore_application_settings(window, state)
@@ -141,7 +187,11 @@ def test_mask_border_width_restore_validates_saved_values(monkeypatch, saved_wid
 def test_mask_border_width_saves_once_and_rejects_nonfinite_values(monkeypatch) -> None:
     state = AppState()
     saved = []
-    monkeypatch.setattr(SettingsController, "save_setting", lambda self, key, value: saved.append((key, value)))
+    monkeypatch.setattr(
+        SettingsController,
+        "save_setting",
+        lambda self, key, value: saved.append((key, value)),
+    )
     controller = SettingsController()
     controller.wire_display_settings_bindings(state)
     controller.wire_display_settings_bindings(state)
@@ -157,7 +207,11 @@ def test_mask_border_preference_saves_once_per_change(monkeypatch) -> None:
     saved = []
     changed = []
     state.viewport.showMaskBordersChanged.connect(changed.append)
-    monkeypatch.setattr(SettingsController, "save_setting", lambda self, key, value: saved.append((key, value)))
+    monkeypatch.setattr(
+        SettingsController,
+        "save_setting",
+        lambda self, key, value: saved.append((key, value)),
+    )
     controller = SettingsController()
     controller.wire_display_settings_bindings(state)
     controller.wire_display_settings_bindings(state)
@@ -165,17 +219,22 @@ def test_mask_border_preference_saves_once_per_change(monkeypatch) -> None:
     state.viewport.show_mask_borders = False
     state.viewport.show_mask_borders = True
     assert changed == [False, True]
-    assert saved == [(settings_module.SettingKeys.show_mask_borders, False), (settings_module.SettingKeys.show_mask_borders, True)]
+    assert saved == [
+        (settings_module.SettingKeys.show_mask_borders, False),
+        (settings_module.SettingKeys.show_mask_borders, True),
+    ]
 
 
 def test_stub_preferences_use_defaults_and_validate_saved_choices(monkeypatch) -> None:
     values = {}
     monkeypatch.setattr(
-        SettingsController, "get_setting",
+        SettingsController,
+        "get_setting",
         lambda self, key, default=None: values.get(key, default),
     )
     monkeypatch.setattr(
-        SettingsController, "save_setting",
+        SettingsController,
+        "save_setting",
         lambda self, key, value: values.update({key: value}),
     )
     controller = SettingsController(pytorch_available=True)
@@ -197,12 +256,22 @@ def test_stub_preferences_use_defaults_and_validate_saved_choices(monkeypatch) -
 
 
 @pytest.mark.parametrize("palette_name", SettingsController.COLOR_PALETTES)
-def test_palette_preference_reads_correct_name_without_writing(monkeypatch, palette_name) -> None:
+def test_palette_preference_reads_correct_name_without_writing(
+    monkeypatch, palette_name
+) -> None:
     key = settings_module.SettingKeys.color_palette
     values = {key: palette_name}
     saved = []
-    monkeypatch.setattr(SettingsController, "get_setting", lambda self, key, default=None: values.get(key, default))
-    monkeypatch.setattr(SettingsController, "save_setting", lambda self, key, value: saved.append((key, value)))
+    monkeypatch.setattr(
+        SettingsController,
+        "get_setting",
+        lambda self, key, default=None: values.get(key, default),
+    )
+    monkeypatch.setattr(
+        SettingsController,
+        "save_setting",
+        lambda self, key, value: saved.append((key, value)),
+    )
     controller = SettingsController()
     assert controller.get_color_palette() == palette_name
     assert saved == []
@@ -214,7 +283,11 @@ def test_palette_state_validates_and_persists_once(monkeypatch) -> None:
     saved = []
     changed = []
     state.viewport.colorPaletteChanged.connect(changed.append)
-    monkeypatch.setattr(SettingsController, "get_setting", lambda self, key, default=None: values.get(key, default))
+    monkeypatch.setattr(
+        SettingsController,
+        "get_setting",
+        lambda self, key, default=None: values.get(key, default),
+    )
 
     def save(self, key, value):
         values[key] = value
@@ -233,17 +306,31 @@ def test_palette_state_validates_and_persists_once(monkeypatch) -> None:
 
 
 def test_palette_restores_into_live_state_without_rewriting(monkeypatch) -> None:
-    app = QApplication.instance() or QApplication([])
+    _app = QApplication.instance() or QApplication([])
     state = AppState()
     saved = []
-    monkeypatch.setattr(SettingsController, "get_setting", lambda self, key, default=None: "glasbey-dark" if key == settings_module.SettingKeys.color_palette else default)
-    monkeypatch.setattr(SettingsController, "save_setting", lambda self, key, value: saved.append((key, value)))
+    monkeypatch.setattr(
+        SettingsController,
+        "get_setting",
+        lambda self, key, default=None: (
+            "glasbey-dark"
+            if key == settings_module.SettingKeys.color_palette
+            else default
+        ),
+    )
+    monkeypatch.setattr(
+        SettingsController,
+        "save_setting",
+        lambda self, key, value: saved.append((key, value)),
+    )
     controller = SettingsController()
     controller.wire_display_settings_bindings(state)
     window = QMainWindow()
     controller.restore_application_settings(window, state)
     assert state.viewport.color_palette == "glasbey-dark"
-    assert not any(key == settings_module.SettingKeys.color_palette for key, value in saved)
+    assert not any(
+        key == settings_module.SettingKeys.color_palette for key, value in saved
+    )
     window.deleteLater()
 
 
@@ -332,7 +419,9 @@ def test_save_window_settings_persists_window_dimensions(monkeypatch) -> None:
     ]
 
 
-def test_restore_or_apply_default_dock_layout_restores_saved_state_when_present() -> None:
+def test_restore_or_apply_default_dock_layout_restores_saved_state_when_present() -> (
+    None
+):
     controller = SettingsController()
 
     class _FakeSettings:
@@ -400,7 +489,9 @@ def test_restore_or_apply_default_dock_layout_applies_defaults_when_no_state() -
         def addDockWidget(self, area: object, dock: _FakeDock) -> None:
             self.add_calls.append((area, dock.name))
 
-        def splitDockWidget(self, first: _FakeDock, second: _FakeDock, orientation: object) -> None:
+        def splitDockWidget(
+            self, first: _FakeDock, second: _FakeDock, orientation: object
+        ) -> None:
             self.split_calls.append((first.name, second.name, orientation))
 
     window = _FakeWindow()
@@ -415,7 +506,9 @@ def test_restore_or_apply_default_dock_layout_applies_defaults_when_no_state() -
     assert window.docks["samDockWidget"].visible_values == [True]
 
 
-def test_restore_or_apply_default_dock_layout_applies_defaults_when_schema_changes() -> None:
+def test_restore_or_apply_default_dock_layout_applies_defaults_when_schema_changes() -> (
+    None
+):
     controller = SettingsController()
 
     class _FakeSettings:
@@ -435,7 +528,9 @@ def test_restore_or_apply_default_dock_layout_applies_defaults_when_schema_chang
 
     original = SettingsController._apply_default_dock_layout
     try:
-        SettingsController._apply_default_dock_layout = lambda _self, _window: called.__setitem__("defaults", called["defaults"] + 1)
+        SettingsController._apply_default_dock_layout = lambda _self, _window: (
+            called.__setitem__("defaults", called["defaults"] + 1)
+        )
         controller._restore_or_apply_default_dock_layout(_FakeWindow(), _FakeSettings())
     finally:
         SettingsController._apply_default_dock_layout = original
@@ -443,7 +538,9 @@ def test_restore_or_apply_default_dock_layout_applies_defaults_when_schema_chang
     assert called["defaults"] == 1
 
 
-def test_wire_display_settings_bindings_persists_sam_selection_signals(monkeypatch) -> None:
+def test_wire_display_settings_bindings_persists_sam_selection_signals(
+    monkeypatch,
+) -> None:
     saved: list[tuple[str, object]] = []
     isolated_state = AppState()
     settings_controller = SettingsController()
@@ -487,8 +584,12 @@ def test_wire_display_settings_bindings_is_idempotent(monkeypatch) -> None:
     assert saved.count((settings_module.SettingKeys.sam_model, new_model)) == 1
 
 
-@pytest.mark.parametrize("model_id", ["sam2.1_hiera_tiny", "sam3.0", "", "unavailable-model"])
-def test_sam_model_id_persistence_round_trip_without_catalog(monkeypatch, qapp, model_id) -> None:
+@pytest.mark.parametrize(
+    "model_id", ["sam2.1_hiera_tiny", "sam3.0", "", "unavailable-model"]
+)
+def test_sam_model_id_persistence_round_trip_without_catalog(
+    monkeypatch, qapp, model_id
+) -> None:
     values = {}
 
     class MemorySettings:
@@ -534,7 +635,11 @@ class _FakeOxenView:
         self.applied: list[dict] = []
 
     def view_settings(self) -> dict:
-        return {"graph_expanded": True, "branches_expanded": False, "history_column_widths": [300, 90, 80, 60]}
+        return {
+            "graph_expanded": True,
+            "branches_expanded": False,
+            "history_column_widths": [300, 90, 80, 60],
+        }
 
     def apply_view_settings(self, settings: dict) -> None:
         self.applied.append(dict(settings))
@@ -542,7 +647,11 @@ class _FakeOxenView:
 
 def test_save_window_settings_persists_oxen_view_state(monkeypatch) -> None:
     saved: list[tuple[str, object]] = []
-    monkeypatch.setattr(SettingsController, "save_setting", lambda self, key, value: saved.append((key, value)))
+    monkeypatch.setattr(
+        SettingsController,
+        "save_setting",
+        lambda self, key, value: saved.append((key, value)),
+    )
     oxen_view = _FakeOxenView()
 
     class _FakeWindow:
@@ -584,7 +693,11 @@ def test_restore_oxen_view_settings_passes_saved_values_to_the_view() -> None:
     SettingsController()._restore_oxen_view_settings(_FakeWindow(), _FakeSettings())
 
     assert oxen_view.applied == [
-        {"graph_expanded": True, "branches_expanded": False, "history_column_widths": "300,90,80,60"}
+        {
+            "graph_expanded": True,
+            "branches_expanded": False,
+            "history_column_widths": "300,90,80,60",
+        }
     ]
 
 

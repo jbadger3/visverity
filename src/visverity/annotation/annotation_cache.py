@@ -28,11 +28,15 @@ class AnnotationCache:
         return self.entries, self.index_by_key
 
     def rebuild(self, annotations: list[Annotation]) -> list[dict[str, Any]]:
-        entries, entry_by_key = build_annotation_render_cache_from_annotations(annotations)
+        entries, entry_by_key = build_annotation_render_cache_from_annotations(
+            annotations
+        )
         self.set(entries, entry_by_key)
         return entries
 
-    def ensure(self, annotations: list[Annotation], allow_rebuild: bool = True) -> list[dict[str, Any]]:
+    def ensure(
+        self, annotations: list[Annotation], allow_rebuild: bool = True
+    ) -> list[dict[str, Any]]:
         if self.entries is None or self.index_by_key is None:
             if not allow_rebuild:
                 return []
@@ -57,6 +61,5 @@ class AnnotationCache:
         entries[cache_index] = build_annotation_render_entry(annotation, index_1based)
         # Key can change if annotation id changed; keep lookup map in sync.
         self.index_by_key = {
-            entry["annotation_key"]: idx
-            for idx, entry in enumerate(entries)
+            entry["annotation_key"]: idx for idx, entry in enumerate(entries)
         }

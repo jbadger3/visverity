@@ -20,6 +20,7 @@ from visverity.annotation.types import (
 )
 from visverity.state.app_state import app_state
 
+
 def test_identity_helpers_match_facade_behavior() -> None:
     numeric = BBoxAnnotation(id=42, class_id=1, bbox=(0.0, 0.0, 1.0, 1.0))
     string_id = CaptionAnnotation(id="xyz", caption="caption")
@@ -38,29 +39,65 @@ def test_identity_helpers_match_facade_behavior() -> None:
 
 
 def test_modality_helpers_match_facade_behavior() -> None:
-    mask_annotation = MaskAnnotation(id=1, class_id=1, segmentation=RLEMask(size=(10, 10), counts="abc"))
-    poly_annotation = PolygonAnnotation(id=2, class_id=1, segmentation=(((0.0, 0.0), (10.0, 0.0), (10.0, 10.0)),))
-    keypoints_annotation = KeypointsAnnotation(id=3, class_id=1, keypoints=(Keypoint((1.0, 2.0), KeypointVisibility.VISIBLE),))
+    mask_annotation = MaskAnnotation(
+        id=1, class_id=1, segmentation=RLEMask(size=(10, 10), counts="abc")
+    )
+    poly_annotation = PolygonAnnotation(
+        id=2, class_id=1, segmentation=(((0.0, 0.0), (10.0, 0.0), (10.0, 10.0)),)
+    )
+    keypoints_annotation = KeypointsAnnotation(
+        id=3, class_id=1, keypoints=(Keypoint((1.0, 2.0), KeypointVisibility.VISIBLE),)
+    )
     bbox_annotation = BBoxAnnotation(id=4, class_id=1, bbox=(0.0, 0.0, 10.0, 10.0))
     caption_annotation = CaptionAnnotation(id=5, caption="hello")
-    crowd_annotation = BBoxAnnotation(id=6, class_id=1, bbox=(0.0, 0.0, 10.0, 10.0), iscrowd=True)
+    crowd_annotation = BBoxAnnotation(
+        id=6, class_id=1, bbox=(0.0, 0.0, 10.0, 10.0), iscrowd=True
+    )
 
-    assert annotation_modalities.annotation_primary_modality(mask_annotation) == "Segmentation (mask)"
-    assert annotation_modalities.annotation_primary_modality(poly_annotation) == "Segmentation (polygon)"
-    assert annotation_modalities.annotation_primary_modality(keypoints_annotation) == "Keypoints"
-    assert annotation_modalities.annotation_primary_modality(bbox_annotation) == "Bounding Box"
-    assert annotation_modalities.annotation_primary_modality(caption_annotation) == "Caption"
-    assert annotation_modalities.annotation_primary_modality(crowd_annotation) == "Bounding Box"
+    assert (
+        annotation_modalities.annotation_primary_modality(mask_annotation)
+        == "Segmentation (mask)"
+    )
+    assert (
+        annotation_modalities.annotation_primary_modality(poly_annotation)
+        == "Segmentation (polygon)"
+    )
+    assert (
+        annotation_modalities.annotation_primary_modality(keypoints_annotation)
+        == "Keypoints"
+    )
+    assert (
+        annotation_modalities.annotation_primary_modality(bbox_annotation)
+        == "Bounding Box"
+    )
+    assert (
+        annotation_modalities.annotation_primary_modality(caption_annotation)
+        == "Caption"
+    )
+    assert (
+        annotation_modalities.annotation_primary_modality(crowd_annotation)
+        == "Bounding Box"
+    )
 
-    assert annotation_modalities.get_annotation_modalities(mask_annotation) == ["Segmentation (mask)"]
+    assert annotation_modalities.get_annotation_modalities(mask_annotation) == [
+        "Segmentation (mask)"
+    ]
     assert annotation_modalities.get_annotation_modalities(Annotation(id=7)) == []
 
-    assert annotation_modalities._annotation_type(poly_annotation) == "segmentation (poly)"
-    assert annotation_modalities._annotation_display_modality(bbox_annotation) == "Bounding Box"
-    assert annotation_modalities._annotation_is_visible_by_modalities(
-        bbox_annotation,
-        {"Bounding Box": False},
-    ) is False
+    assert (
+        annotation_modalities._annotation_type(poly_annotation) == "segmentation (poly)"
+    )
+    assert (
+        annotation_modalities._annotation_display_modality(bbox_annotation)
+        == "Bounding Box"
+    )
+    assert (
+        annotation_modalities._annotation_is_visible_by_modalities(
+            bbox_annotation,
+            {"Bounding Box": False},
+        )
+        is False
+    )
 
 
 def test_class_color_helpers_match_facade_behavior() -> None:
@@ -84,11 +121,20 @@ def test_class_helpers_behave_as_expected() -> None:
     assert class_helpers.class_label({}, 9) == "Class 9"
 
 
-@pytest.mark.parametrize("palette_name", [
-    "glasbey", "glasbey-cool", "glasbey-warm", "glasbey-dark", "glasbey-light",
-])
+@pytest.mark.parametrize(
+    "palette_name",
+    [
+        "glasbey",
+        "glasbey-cool",
+        "glasbey-warm",
+        "glasbey-dark",
+        "glasbey-light",
+    ],
+)
 def test_class_colors_use_exact_colorcet_palette(palette_name) -> None:
-    expected = tuple(color.upper() for color in colorcet.palette[palette_name.replace("-", "_")])
+    expected = tuple(
+        color.upper() for color in colorcet.palette[palette_name.replace("-", "_")]
+    )
     assert class_colors.palette_colors(palette_name) == expected
     assert len(expected) == 256
     for class_id, color_hex in enumerate(expected, start=1):
@@ -98,12 +144,17 @@ def test_class_colors_use_exact_colorcet_palette(palette_name) -> None:
     assert class_colors.normalize_class_color(None, 3, palette_name) == expected[2]
     assert class_colors.normalize_class_color("invalid", 3, palette_name) == expected[2]
     assert class_colors.normalize_class_color("#abcDEF", 3, palette_name) == "#ABCDEF"
-    assert class_colors.normalize_class_color([12, 34, 56], 3, palette_name) == "#0C2238"
+    assert (
+        class_colors.normalize_class_color([12, 34, 56], 3, palette_name) == "#0C2238"
+    )
 
 
 @pytest.mark.parametrize("class_id", [None, -1, 0, 1, 257])
 def test_class_color_index_boundaries(class_id) -> None:
-    assert class_colors.default_class_color(class_id).name().upper() == class_colors.palette_colors()[0]
+    assert (
+        class_colors.default_class_color(class_id).name().upper()
+        == class_colors.palette_colors()[0]
+    )
 
 
 def test_unknown_palette_is_rejected() -> None:

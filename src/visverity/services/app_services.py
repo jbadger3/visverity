@@ -44,7 +44,9 @@ class AppServices:
     _annotation_sync: AnnotationSyncService | None = None
     _runtime_jobs: RuntimeJobsService | None = None
     _project_controller: ProjectController | None = None
-    _extension_signal_hub: ExtensionSignalHub | None = None  # Placeholder for the extension signal hub
+    _extension_signal_hub: ExtensionSignalHub | None = (
+        None  # Placeholder for the extension signal hub
+    )
 
     def __new__(cls, *args: Any, **kwargs: Any) -> AppServices:
         if cls._instance is None:
@@ -64,11 +66,7 @@ class AppServices:
         if type(self)._initialized:
             return
 
-        if (
-            window is None
-            or app_state is None
-            or recent_projects is None
-        ):
+        if window is None or app_state is None or recent_projects is None:
             raise RuntimeError(
                 "AppServices singleton is not initialized. "
                 "First construction must provide window, app_state, and recent_projects."
@@ -81,7 +79,7 @@ class AppServices:
         self._runtime = RuntimeDependencies()
         self._settings_controller = SettingsController()
         self._project_controller = None
-        self._extension_signal_hub = ExtensionSignalHub()  
+        self._extension_signal_hub = ExtensionSignalHub()
         self._runtime_jobs = RuntimeJobsService()
 
         self._annotation_sync = AnnotationSyncService(

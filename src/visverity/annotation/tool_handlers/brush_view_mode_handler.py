@@ -10,7 +10,9 @@ from PySide6.QtCore import Qt
 from visverity.annotation.shared.tool_mode_handler import ToolModeHandler
 
 if TYPE_CHECKING:
-    from visverity.annotation.shared.annotation_view_controller import AnnotationViewController
+    from visverity.annotation.shared.annotation_view_controller import (
+        AnnotationViewController,
+    )
 
 
 class BrushModeHandler(ToolModeHandler):
@@ -135,8 +137,12 @@ class BrushModeHandler(ToolModeHandler):
         )
 
         if dirty:
-            assert after is not None and isinstance(after, np.ndarray), "After mask must be a valid numpy array"
-            _ = self._owner.request_apply_mask_brush(key if isinstance(key, str) else None, before, after)
+            assert after is not None and isinstance(after, np.ndarray), (
+                "After mask must be a valid numpy array"
+            )
+            _ = self._owner.request_apply_mask_brush(
+                key if isinstance(key, str) else None, before, after
+            )
         elif isinstance(key, str):
             cropped = view.overlay_renderer.mask_overlay_array(key)
             if isinstance(cropped, np.ndarray):
@@ -151,7 +157,9 @@ class BrushModeHandler(ToolModeHandler):
     def prepare_session(self, view: Any, annotation_key: str | None) -> None:
         if self._owner.tool_mode != "brush":
             return
-        if self._session_key == annotation_key and isinstance(self._session_mask, np.ndarray):
+        if self._session_key == annotation_key and isinstance(
+            self._session_mask, np.ndarray
+        ):
             return
         self._ensure_session(view, annotation_key)
 
@@ -171,7 +179,9 @@ class BrushModeHandler(ToolModeHandler):
             event.accept()
             return True
 
-        if not self._ensure_session(view, selected_key if isinstance(selected_key, str) else None):
+        if not self._ensure_session(
+            view, selected_key if isinstance(selected_key, str) else None
+        ):
             event.accept()
             return True
 

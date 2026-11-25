@@ -16,7 +16,7 @@ import sys
 import pytest
 
 from visverity import app as app_module
-from visverity.state.app_state import AppState, app_state
+from visverity.state.app_state import AppState
 from visverity.services.settings.settings_controller import SettingsController
 from visverity.app_support.logging_runtime import LoggingConfig, shutdown_logging
 
@@ -84,9 +84,13 @@ class _FakeWindow:
         self.toolbar_controller = SimpleNamespace()
         self.sam_dock_controller = SimpleNamespace()
         self.classes_tableview_controller = SimpleNamespace(selected_class_id=lambda: 1)
-        self.annotations_tableview_controller = SimpleNamespace(selected_annotation_keys=lambda: [])
+        self.annotations_tableview_controller = SimpleNamespace(
+            selected_annotation_keys=lambda: []
+        )
         self.class_controller = SimpleNamespace(
-            wire_class_buttons=lambda: _FakeAppServices.class_wire_calls.append(("wired",)),
+            wire_class_buttons=lambda: _FakeAppServices.class_wire_calls.append(
+                ("wired",)
+            ),
         )
         self.annotation_view_controller = SimpleNamespace(
             annotation_view=annotation_view,
@@ -99,9 +103,15 @@ class _FakeWindow:
             request_add_sam_box=_FakeSignal(),
             request_reset_sam_preview=_FakeSignal(),
             set_brush_size=lambda value: setattr(annotation_view, "brush_size", value),
-            set_eraser_size=lambda value: setattr(annotation_view, "eraser_size", value),
-            set_sam_input_mode=lambda value: setattr(annotation_view, "sam_input_mode", value),
-            set_sam_point_label=lambda value: setattr(annotation_view, "sam_point_label", value),
+            set_eraser_size=lambda value: setattr(
+                annotation_view, "eraser_size", value
+            ),
+            set_sam_input_mode=lambda value: setattr(
+                annotation_view, "sam_input_mode", value
+            ),
+            set_sam_point_label=lambda value: setattr(
+                annotation_view, "sam_point_label", value
+            ),
             set_polygon_draw_start_guard=lambda _guard: None,
             set_mask_edit_handlers=lambda **_kwargs: None,
         )
@@ -116,7 +126,9 @@ class _FakeWindow:
     def _wire_application_shutdown(self) -> None:
         self.shutdown_wired = True
 
-    def create_annotation_workflow_controller(self, _services: Any) -> _FakeWorkflowController:
+    def create_annotation_workflow_controller(
+        self, _services: Any
+    ) -> _FakeWorkflowController:
         return self._annotation_workflow_controller
 
     def findChild(self, _child_type: Any, object_name: str) -> Any:
@@ -276,10 +288,16 @@ class _FakeAppServices:
         self.on_overlay_annotation_clicked = lambda *_args, **_kwargs: None
         self.render_selected_image = lambda *_args, **_kwargs: None
         self._media_list_controller = SimpleNamespace(clear=lambda: None)
-        self._classes_list_controller = SimpleNamespace(selected_class_id=lambda: 1, clear=lambda: None)
-        self._annotations_list_controller = SimpleNamespace(selected_annotation_keys=lambda: [], clear=lambda: None)
+        self._classes_list_controller = SimpleNamespace(
+            selected_class_id=lambda: 1, clear=lambda: None
+        )
+        self._annotations_list_controller = SimpleNamespace(
+            selected_annotation_keys=lambda: [], clear=lambda: None
+        )
         self.set_classes_in_state = lambda *_args, **_kwargs: None
-        self.undo_manager = SimpleNamespace(push_command=lambda *_args, **_kwargs: None, clear=lambda: None)
+        self.undo_manager = SimpleNamespace(
+            push_command=lambda *_args, **_kwargs: None, clear=lambda: None
+        )
         self.runtime = SimpleNamespace(sam_controller=None)
         self.annotation_sync = SimpleNamespace(
             on_tool_mode_changed=lambda *_args, **_kwargs: None,
@@ -298,8 +316,12 @@ class _FakeAppServices:
         else:
             self._project_controller = SimpleNamespace(wire_actions=lambda _app: None)
         self.class_controller = SimpleNamespace(
-            bind_buttons=lambda **kwargs: _FakeAppServices.class_bind_calls.append(kwargs),
-            wire_class_buttons=lambda: _FakeAppServices.class_wire_calls.append(("wired",)),
+            bind_buttons=lambda **kwargs: _FakeAppServices.class_bind_calls.append(
+                kwargs
+            ),
+            wire_class_buttons=lambda: _FakeAppServices.class_wire_calls.append(
+                ("wired",)
+            ),
         )
         _FakeAppServices.latest = self
 
@@ -353,9 +375,15 @@ class _FakeAppServices:
             request_add_sam_box=sam_box_signal,
             request_reset_sam_preview=sam_reset_signal,
             set_brush_size=lambda value: setattr(annotation_view, "brush_size", value),
-            set_eraser_size=lambda value: setattr(annotation_view, "eraser_size", value),
-            set_sam_input_mode=lambda value: setattr(annotation_view, "sam_input_mode", value),
-            set_sam_point_label=lambda value: setattr(annotation_view, "sam_point_label", value),
+            set_eraser_size=lambda value: setattr(
+                annotation_view, "eraser_size", value
+            ),
+            set_sam_input_mode=lambda value: setattr(
+                annotation_view, "sam_input_mode", value
+            ),
+            set_sam_point_label=lambda value: setattr(
+                annotation_view, "sam_point_label", value
+            ),
             set_polygon_draw_start_guard=lambda _guard: None,
             set_mask_edit_handlers=lambda **_kwargs: None,
         )
@@ -378,6 +406,7 @@ class _FakeAppServices:
 
     def shutdown_runtime_jobs(self) -> None:
         return None
+
 
 def test_setup_app_sets_bundled_window_icon(monkeypatch: pytest.MonkeyPatch) -> None:
     from PySide6.QtWidgets import QApplication, QWidget
@@ -404,7 +433,9 @@ def test_setup_app_sets_bundled_window_icon(monkeypatch: pytest.MonkeyPatch) -> 
         application.setStyleSheet(original_stylesheet)
 
 
-def test_wire_application_initializes_services_and_bootstrap_wiring(monkeypatch) -> None:
+def test_wire_application_initializes_services_and_bootstrap_wiring(
+    monkeypatch,
+) -> None:
     annotation_view = _FakeAnnotationView()
     window = _FakeWindow(annotation_view=annotation_view)
     fake_app = SimpleNamespace(exec=lambda: 0)
@@ -486,9 +517,14 @@ def test_bootstrap_failure_is_logged_and_logging_is_drained(monkeypatch, tmp_pat
     monkeypatch.setattr(app_module, "_run_app", fail_bootstrap)
     with pytest.raises(RuntimeError, match="bootstrap failed"):
         app_module.main(logging_config=LoggingConfig(tmp_path))
-    records = [json.loads(line) for line in next(tmp_path.glob("*.jsonl")).read_text().splitlines()]
+    records = [
+        json.loads(line)
+        for line in next(tmp_path.glob("*.jsonl")).read_text().splitlines()
+    ]
     assert [record["message"] for record in records] == [
-        "Application starting", "Application failed", "Application stopped",
+        "Application starting",
+        "Application failed",
+        "Application stopped",
     ]
     assert "RuntimeError: bootstrap failed token=[redacted]" in records[1]["exception"]
 
@@ -505,13 +541,19 @@ def test_qapplication_setup_failure_is_logged(monkeypatch, tmp_path):
     assert "Application failed" in text
 
 
-@pytest.mark.parametrize("arguments,environment,expected", [
-    ([], None, "DEBUG"),
-    (["--log-level", "WARNING"], None, "WARNING"),
-    ([], "ERROR", "ERROR"),
-])
-def test_saved_debug_preference_yields_to_explicit_logging_controls(monkeypatch, arguments, environment, expected):
+@pytest.mark.parametrize(
+    "arguments,environment,expected",
+    [
+        ([], None, "DEBUG"),
+        (["--log-level", "WARNING"], None, "WARNING"),
+        ([], "ERROR", "ERROR"),
+    ],
+)
+def test_saved_debug_preference_yields_to_explicit_logging_controls(
+    monkeypatch, arguments, environment, expected
+):
     from visverity.app_support.logging_runtime import get_logging_runtime
+
     monkeypatch.setattr(SettingsController, "get_debug_logging", lambda self: True)
     monkeypatch.setattr(sys, "argv", ["visverity", *arguments])
     if environment is None:
@@ -520,6 +562,10 @@ def test_saved_debug_preference_yields_to_explicit_logging_controls(monkeypatch,
         monkeypatch.setenv("VISVERITY_LOG_LEVEL", environment)
     monkeypatch.setattr(app_module, "setup_app", lambda: SimpleNamespace())
     observed = []
-    monkeypatch.setattr(app_module, "_run_app", lambda *args: observed.append(get_logging_runtime().level) or 0)
+    monkeypatch.setattr(
+        app_module,
+        "_run_app",
+        lambda *args: observed.append(get_logging_runtime().level) or 0,
+    )
     assert app_module.main() == 0
     assert observed == [expected]

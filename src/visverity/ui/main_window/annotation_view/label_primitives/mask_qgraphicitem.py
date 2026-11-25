@@ -1,12 +1,15 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from typing import Any, cast
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QGraphicsItem, QGraphicsPixmapItem
 
 from visverity.annotation.types import MaskAnnotation
-from visverity.ui.main_window.annotation_view.label_primitives.item_utils import without_qt_selected_style
+from visverity.ui.main_window.annotation_view.label_primitives.item_utils import (
+    without_qt_selected_style,
+)
 
 
 class MaskQGraphicItem(QGraphicsPixmapItem):
@@ -49,4 +52,4 @@ class MaskQGraphicItem(QGraphicsPixmapItem):
 
     def paint(self, painter, option, widget=None) -> None:
         # Keep selection style driven by overlay coloring; suppress Qt's dotted selected frame.
-        super().paint(painter, without_qt_selected_style(option), widget)
+        cast(Any, super().paint)(painter, without_qt_selected_style(option), widget)

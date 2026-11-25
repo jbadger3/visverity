@@ -19,9 +19,13 @@ class WorkingTreeMonitor(QObject):
     """
 
     workingTreeChanged = Signal()
-    _requested = Signal()  # hops from a worker thread onto the thread that owns this object
+    _requested = (
+        Signal()
+    )  # hops from a worker thread onto the thread that owns this object
 
-    def __init__(self, parent: QObject | None = None, interval_ms: int = DEFAULT_INTERVAL_MS) -> None:
+    def __init__(
+        self, parent: QObject | None = None, interval_ms: int = DEFAULT_INTERVAL_MS
+    ) -> None:
         super().__init__(parent)
         self._timer = QTimer(self)
         self._timer.setSingleShot(True)

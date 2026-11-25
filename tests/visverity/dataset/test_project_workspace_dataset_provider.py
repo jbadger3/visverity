@@ -6,7 +6,9 @@ import orjson
 from visverity.annotation.codecs import annotation_to_json
 from visverity.annotation.types import Annotation, ImageClassAnnotation
 from visverity.dataset.domain import DatasetQuery
-from visverity.dataset.project_workspace_dataset_provider import ProjectWorkspaceDatasetProvider
+from visverity.dataset.project_workspace_dataset_provider import (
+    ProjectWorkspaceDatasetProvider,
+)
 from visverity.dataset.workspace_dataset_protocols import WorkspaceDatasetProvider
 from visverity.projects.project import Project
 from visverity.projects.project_index import MediaRecord
@@ -60,7 +62,9 @@ def _seed_media(
 def test_project_workspace_dataset_provider_matches_protocol(tmp_path: Path) -> None:
     project = _create_project(tmp_path)
 
-    provider: WorkspaceDatasetProvider = ProjectWorkspaceDatasetProvider(project=project)
+    provider: WorkspaceDatasetProvider = ProjectWorkspaceDatasetProvider(
+        project=project
+    )
 
     assert provider.count_media(query=DatasetQuery()) == 0
 
@@ -148,7 +152,9 @@ def test_status_query_filters_rows(tmp_path: Path) -> None:
 
     provider = ProjectWorkspaceDatasetProvider(project=project)
 
-    page = provider.get_media_page(limit=10, offset=0, query=DatasetQuery(statuses=("done",)))
+    page = provider.get_media_page(
+        limit=10, offset=0, query=DatasetQuery(statuses=("done",))
+    )
 
     assert [item.media_id for item in page] == [done_id]
     assert provider.count_media(query=DatasetQuery(statuses=("done",))) == 1

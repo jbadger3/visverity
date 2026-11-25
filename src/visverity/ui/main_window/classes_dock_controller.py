@@ -42,7 +42,9 @@ class ClassesDockController(QDockWidget):
             raise RuntimeError("Classes dock controller has not been wired")
         return tableview_controller.selected_class_id()
 
-    def set_classes_in_state(self, classes: list[dict[str, object]], *, persist: bool = True) -> None:
+    def set_classes_in_state(
+        self, classes: list[dict[str, object]], *, persist: bool = True
+    ) -> None:
         class_controller = self._class_controller
         if class_controller is None:
             raise RuntimeError("Classes dock controller has not been wired")

@@ -4,8 +4,12 @@ from pathlib import Path
 
 from visverity.annotation.types import BBoxAnnotation
 from visverity.dataset.domain import DatasetQuery
-from visverity.dataset.project_workspace_dataset_provider import ProjectWorkspaceDatasetProvider
-from visverity.dataset.project_workspace_dataset_writer import ProjectWorkspaceDatasetWriter
+from visverity.dataset.project_workspace_dataset_provider import (
+    ProjectWorkspaceDatasetProvider,
+)
+from visverity.dataset.project_workspace_dataset_writer import (
+    ProjectWorkspaceDatasetWriter,
+)
 from visverity.projects.project import Project
 
 
@@ -33,8 +37,13 @@ def test_writes_keep_class_search_in_sync(tmp_path: Path) -> None:
         reason="t",
     )
     assert result.ok
-    assert [item.media_id for item in provider.get_media_page(limit=10, offset=0, query=query)] == [media_id]
+    assert [
+        item.media_id
+        for item in provider.get_media_page(limit=10, offset=0, query=query)
+    ] == [media_id]
 
-    result = writer.delete_annotations(media_id=media_id, annotation_keys=["id:1", "id:2"], reason="t")
+    result = writer.delete_annotations(
+        media_id=media_id, annotation_keys=["id:1", "id:2"], reason="t"
+    )
     assert result.ok
     assert provider.count_media(query=query) == 0

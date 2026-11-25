@@ -1,4 +1,3 @@
-
 from __future__ import annotations
 
 import numpy as np
@@ -21,12 +20,15 @@ from PySide6.QtWidgets import (
 from visverity.state.sam_state import SAMState
 from visverity.sam.model_registry import MODEL_REGISTRY
 from visverity.inference.inference_model_spec import ModelCatalogEntry
-from visverity.sam.sam_manager import SAMManager, SAM_MODELS_BY_SELECTION, SAM_MODEL_NO_SELECTION
+from visverity.sam.sam_manager import (
+    SAMManager,
+    SAM_MODELS_BY_SELECTION,
+    SAM_MODEL_NO_SELECTION,
+)
+
 
 class SamDockController(QDockWidget):
-    """Controller for the SAM dock widget.
-
-    """
+    """Controller for the SAM dock widget."""
 
     MODEL_VARIANT_ROLE = int(Qt.ItemDataRole.UserRole) + 1
 
@@ -49,12 +51,20 @@ class SamDockController(QDockWidget):
             self._refresh_model_catalog()
 
     def eventFilter(self, watched: QObject, event: QEvent) -> bool:
-        if self._controls_wired and watched is self.model_combo_box and event.type() == QEvent.Type.Show:
+        if (
+            self._controls_wired
+            and watched is self.model_combo_box
+            and event.type() == QEvent.Type.Show
+        ):
             self._refresh_model_catalog()
         return super().eventFilter(watched, event)
 
     def _model_specs(self) -> tuple[ModelCatalogEntry, ...]:
-        return self._sam_manager.model_specs if self._sam_manager is not None else tuple(MODEL_REGISTRY)
+        return (
+            self._sam_manager.model_specs
+            if self._sam_manager is not None
+            else tuple(MODEL_REGISTRY)
+        )
 
     @property
     def selected_model_spec(self) -> ModelCatalogEntry | None:
@@ -75,7 +85,8 @@ class SamDockController(QDockWidget):
             for spec in self._model_specs():
                 for variant in spec.variants:
                     self.model_combo_box.addItem(
-                        variant.display_name or f"{spec.display_name} {variant.variant_id}",
+                        variant.display_name
+                        or f"{spec.display_name} {variant.variant_id}",
                         spec.model_id,
                     )
                     self.model_combo_box.setItemData(
@@ -83,12 +94,17 @@ class SamDockController(QDockWidget):
                         variant.variant_id,
                         self.MODEL_VARIANT_ROLE,
                     )
-            selected_index = next((
-                index for index in range(self.model_combo_box.count())
-                if self.model_combo_box.itemData(index) == self._sam_state.sam_model_id
-                and self.model_combo_box.itemData(index, self.MODEL_VARIANT_ROLE)
-                == self._sam_state.sam_variant_id
-            ), -1)
+            selected_index = next(
+                (
+                    index
+                    for index in range(self.model_combo_box.count())
+                    if self.model_combo_box.itemData(index)
+                    == self._sam_state.sam_model_id
+                    and self.model_combo_box.itemData(index, self.MODEL_VARIANT_ROLE)
+                    == self._sam_state.sam_variant_id
+                ),
+                -1,
+            )
             if selected_index < 0:
                 selected_index = 0
             self.model_combo_box.setCurrentIndex(selected_index)
@@ -134,7 +150,7 @@ class SamDockController(QDockWidget):
             self.score_threshold_slider.valueChanged.connect(
                 lambda *_args: self._sync_score_threshold_label()
             )
-        
+
         self.prompt_text_edit.editingFinished.connect(
             lambda: self.apply_sam_prompt(
                 sam_state=self._require_sam_state(),
@@ -162,7 +178,6 @@ class SamDockController(QDockWidget):
         sam_state.currentMasksChanged.connect(self._sync_review_widgets_visibility)
         self._sync_review_widgets_visibility()
         self._review_widgets_wired = True
-    
 
     def ensure_sam_tool_ready(
         self,
@@ -172,7 +187,9 @@ class SamDockController(QDockWidget):
     ) -> bool:
         if sam_manager is None:
             return True
-        return isinstance(host_window, QMainWindow) and sam_manager.ensure_selected_model_ready(host_window)
+        return isinstance(
+            host_window, QMainWindow
+        ) and sam_manager.ensure_selected_model_ready(host_window)
 
     def apply_sam_model(
         self,
@@ -188,7 +205,11 @@ class SamDockController(QDockWidget):
             selected_variant = variant_id.strip()
         else:
             model_spec = next(
-                (spec for spec in self._model_specs() if spec.model_id == selected_model),
+                (
+                    spec
+                    for spec in self._model_specs()
+                    if spec.model_id == selected_model
+                ),
                 None,
             )
             variants = model_spec.variants if model_spec is not None else ()
@@ -208,7 +229,8 @@ class SamDockController(QDockWidget):
         ):
             return False
         if (selected_model, selected_variant) == (
-            sam_state.sam_model_id, sam_state.sam_variant_id
+            sam_state.sam_model_id,
+            sam_state.sam_variant_id,
         ):
             return True
 
@@ -270,22 +292,32 @@ class SamDockController(QDockWidget):
         if sam_prompt_text_edit is None:
             raise RuntimeError("samPromptLineEdit not found in UI")
         self._sam_prompt_text_edit = sam_prompt_text_edit
-        self._accept_sam_push_button = self.findChild(QPushButton, "acceptSamPushButton")
-        self._select_all_sam_push_button = self.findChild(QPushButton, "selectAllSamPushButton")
-        self._deselect_all_sam_push_button = self.findChild(QPushButton, "deselectAllSamPushButton")
-        self._sam_score_threshold_label = self.findChild(QLabel, "samScoreThresholdLabel")
-        self._sam_score_threshold_slider = self.findChild(QSlider, "samScoreThresholdHorizontalSlider")
+        self._accept_sam_push_button = self.findChild(
+            QPushButton, "acceptSamPushButton"
+        )
+        self._select_all_sam_push_button = self.findChild(
+            QPushButton, "selectAllSamPushButton"
+        )
+        self._deselect_all_sam_push_button = self.findChild(
+            QPushButton, "deselectAllSamPushButton"
+        )
+        self._sam_score_threshold_label = self.findChild(
+            QLabel, "samScoreThresholdLabel"
+        )
+        self._sam_score_threshold_slider = self.findChild(
+            QSlider, "samScoreThresholdHorizontalSlider"
+        )
         sam_table_view = self.findChild(QTableView, "samTableView")
         if sam_table_view is None:
             sam_table_view = self.findChild(QTableView, "samTableViewController")
         self._sam_table_view = sam_table_view
         self._sam_group_box = self.findChild(QGroupBox, "samGroupBox")
         self._ui_wired = True
-   
+
     @property
     def model_combo_box(self) -> QComboBox:
         return self._sam_model_combo_box
-    
+
     @property
     def point_mode_button(self) -> QToolButton:
         return self._sam_point_mode_button
@@ -368,7 +400,9 @@ class SamDockController(QDockWidget):
             if is_sam3:
                 self.prompt_text_edit.setStatusTip("Text prompt used for SAM 3")
             else:
-                self.prompt_text_edit.setStatusTip("Prompt is available when SAM 3 is selected")
+                self.prompt_text_edit.setStatusTip(
+                    "Prompt is available when SAM 3 is selected"
+                )
         except RuntimeError:
             return
 
@@ -380,9 +414,9 @@ class SamDockController(QDockWidget):
         )
         if self._sam_manager is not None:
             host_window = self.window()
-            accepted = isinstance(host_window, QMainWindow) and self._sam_manager.select_model(
-                host_window, model_id, variant_id
-            )
+            accepted = isinstance(
+                host_window, QMainWindow
+            ) and self._sam_manager.select_model(host_window, model_id, variant_id)
         else:
             accepted = self.apply_sam_model(
                 sam_state=sam_state, model_id=model_id, variant_id=variant_id
@@ -432,12 +466,18 @@ class SamDockController(QDockWidget):
             was_blocked = self.model_combo_box.blockSignals(True)
             try:
                 variant_id = self._require_sam_state().sam_variant_id
-                selected_index = next((
-                    index for index in range(self.model_combo_box.count())
-                    if self.model_combo_box.itemData(index) == model_id
-                    and self.model_combo_box.itemData(index, self.MODEL_VARIANT_ROLE)
-                    == variant_id
-                ), -1)
+                selected_index = next(
+                    (
+                        index
+                        for index in range(self.model_combo_box.count())
+                        if self.model_combo_box.itemData(index) == model_id
+                        and self.model_combo_box.itemData(
+                            index, self.MODEL_VARIANT_ROLE
+                        )
+                        == variant_id
+                    ),
+                    -1,
+                )
                 self.model_combo_box.setCurrentIndex(max(0, selected_index))
             finally:
                 self.model_combo_box.blockSignals(was_blocked)
@@ -523,7 +563,11 @@ class SamDockController(QDockWidget):
             return
 
         content_widget.adjustSize()
-        reference_widget = self._sam_group_box if isinstance(self._sam_group_box, QGroupBox) else content_widget
+        reference_widget = (
+            self._sam_group_box
+            if isinstance(self._sam_group_box, QGroupBox)
+            else content_widget
+        )
         target_height = int(reference_widget.sizeHint().height())
         if target_height <= 0:
             return

@@ -49,7 +49,9 @@ def _checked_states(controller: SamTableViewController) -> list[bool]:
     states: list[bool] = []
     for row_index in range(controller._model.rowCount()):
         item = controller._model.item(row_index, 0)
-        states.append(bool(item is not None and item.checkState() == Qt.CheckState.Checked))
+        states.append(
+            bool(item is not None and item.checkState() == Qt.CheckState.Checked)
+        )
     return states
 
 
@@ -58,7 +60,9 @@ def test_sync_rows_unchecks_scores_below_threshold() -> None:
 
     controller = SamTableViewController()
     sam_state = SAMState()
-    sam_state.sam_model_id, sam_state.sam_variant_id = _model_selection_for_family("sam3")
+    sam_state.sam_model_id, sam_state.sam_variant_id = _model_selection_for_family(
+        "sam3"
+    )
     dock = _FakeSamDockController()
     workflow = SimpleNamespace(commit_sam_preview_annotations=lambda: None)
     controller.wire_review_table(
@@ -85,7 +89,9 @@ def test_sam2_default_selection_checks_only_top_score_above_threshold() -> None:
 
     controller = SamTableViewController()
     sam_state = SAMState()
-    sam_state.sam_model_id, sam_state.sam_variant_id = _model_selection_for_family("sam2")
+    sam_state.sam_model_id, sam_state.sam_variant_id = _model_selection_for_family(
+        "sam2"
+    )
     dock = _FakeSamDockController()
     workflow = SimpleNamespace(commit_sam_preview_annotations=lambda: None)
     controller.wire_review_table(
@@ -112,7 +118,9 @@ def test_sam2_sync_ignores_prefilled_all_true_prior_selection() -> None:
 
     controller = SamTableViewController()
     sam_state = SAMState()
-    sam_state.sam_model_id, sam_state.sam_variant_id = _model_selection_for_family("sam2")
+    sam_state.sam_model_id, sam_state.sam_variant_id = _model_selection_for_family(
+        "sam2"
+    )
     dock = _FakeSamDockController()
     workflow = SimpleNamespace(commit_sam_preview_annotations=lambda: None)
     controller.wire_review_table(
@@ -171,7 +179,9 @@ def test_sam2_slider_keeps_only_top_above_threshold_checked() -> None:
 
     controller = SamTableViewController()
     sam_state = SAMState()
-    sam_state.sam_model_id, sam_state.sam_variant_id = _model_selection_for_family("sam2")
+    sam_state.sam_model_id, sam_state.sam_variant_id = _model_selection_for_family(
+        "sam2"
+    )
     dock = _FakeSamDockController()
     workflow = SimpleNamespace(commit_sam_preview_annotations=lambda: None)
     controller.wire_review_table(

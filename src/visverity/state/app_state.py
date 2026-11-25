@@ -5,15 +5,23 @@ from __future__ import annotations
 
 from PySide6.QtCore import QObject
 
-from visverity.dataset.empty_workspace_dataset_provider import EmptyWorkspaceDatasetProvider
+from visverity.dataset.empty_workspace_dataset_provider import (
+    EmptyWorkspaceDatasetProvider,
+)
 from visverity.dataset.empty_workspace_dataset_writer import EmptyWorkspaceDatasetWriter
 from visverity.dataset.workspace_dataset_view import WorkspaceDatasetView
 
-from visverity.state import ProjectState, SAMState, SelectionState, ToolState, ViewportState
+from visverity.state import (
+    ProjectState,
+    SAMState,
+    SelectionState,
+    ToolState,
+    ViewportState,
+)
 
 
 class AppState(QObject):
-    """ A singleton for the runtime state of the application."""
+    """A singleton for the runtime state of the application."""
 
     project: ProjectState
     tool: ToolState
@@ -34,5 +42,6 @@ class AppState(QObject):
             provider=EmptyWorkspaceDatasetProvider(),
             writer=EmptyWorkspaceDatasetWriter(),
         )
+
 
 app_state = AppState()

@@ -160,8 +160,6 @@ from uuid import uuid4
 
 from visverity.app_support.logging_runtime import JsonLogFormatter, _SafeStreamHandler
 
-_logger = logging.getLogger(__name__)
-
 from visverity.oxen.oxen_exceptions import (
     OxenException,
     OxenInitializationError,
@@ -177,8 +175,11 @@ from visverity.oxen.oxen_types import (
     is_commit_id_branch_name,
     parse_oxen_timestamp,
 )
+
 if TYPE_CHECKING:
     from oxen import Repo
+
+_logger = logging.getLogger(__name__)
 
 
 def _reject_json_constant(value: str) -> None:
@@ -197,7 +198,11 @@ class OxenProcessWorker:
     """Execute a serial JSON Lines session using child-local repository state."""
 
     def __init__(
-        self, input_stream: TextIO, output_stream: TextIO, *, repo_factory: Callable[[str], Repo] | None = None,
+        self,
+        input_stream: TextIO,
+        output_stream: TextIO,
+        *,
+        repo_factory: Callable[[str], Repo] | None = None,
     ) -> None:
         if repo_factory is None:
             from oxen import Repo
@@ -243,19 +248,33 @@ class OxenProcessWorker:
         }
 
     def send_response(self, response: dict[str, Any]) -> None:
-        message = json.dumps(response, default=_json_value, ensure_ascii=False, allow_nan=False)
+        message = json.dumps(
+            response, default=_json_value, ensure_ascii=False, allow_nan=False
+        )
         self._output_stream.write(message + "\n")
         self._output_stream.flush()
 
     def send_error(
-        self, request_id: int | None, code: str, message: str,
-        *, title: str = "Invalid Request", details: str = "",
+        self,
+        request_id: int | None,
+        code: str,
+        message: str,
+        *,
+        title: str = "Invalid Request",
+        details: str = "",
     ) -> None:
-        self.send_response({
-            "id": request_id,
-            "type": "error",
-            "error": {"code": code, "title": title, "message": message, "details": details},
-        })
+        self.send_response(
+            {
+                "id": request_id,
+                "type": "error",
+                "error": {
+                    "code": code,
+                    "title": title,
+                    "message": message,
+                    "details": details,
+                },
+            }
+        )
 
     def handle_request(self, request: Any) -> None:
         request_id = request.get("id") if isinstance(request, dict) else None
@@ -269,13 +288,19 @@ class OxenProcessWorker:
             or not request["action"]
             or not isinstance(request["data"], dict)
         ):
-            self.send_error(request_id, "invalid_request", "Expected a positive integer id, string action, and object data.")
+            self.send_error(
+                request_id,
+                "invalid_request",
+                "Expected a positive integer id, string action, and object data.",
+            )
             return
 
         action, data = request["action"], request["data"]
         handler = self._handlers.get(action)
         if handler is None:
-            self.send_error(request_id, "unknown_action", f"Unsupported action: {action}")
+            self.send_error(
+                request_id, "unknown_action", f"Unsupported action: {action}"
+            )
             return
         try:
             self._validate_data(action, data)
@@ -292,46 +317,91 @@ class OxenProcessWorker:
                 code = "repository_initialization_failed"
             elif isinstance(exc, OxenRepoNotSetError):
                 code = "repository_not_open"
-            self.send_error(request_id, code, exc.user_message, title=exc.title, details=exc.technical_details)
+            self.send_error(
+                request_id,
+                code,
+                exc.user_message,
+                title=exc.title,
+                details=exc.technical_details,
+            )
             return
         except Exception as exc:
-            _logger.exception("Oxen operation failed", extra={"fields": {"request_id": request_id, "action": action}})
-            self.send_error(request_id, "operation_failed", str(exc), title="Oxen Operation Failed", details=type(exc).__name__)
+            _logger.exception(
+                "Oxen operation failed",
+                extra={"fields": {"request_id": request_id, "action": action}},
+            )
+            self.send_error(
+                request_id,
+                "operation_failed",
+                str(exc),
+                title="Oxen Operation Failed",
+                details=type(exc).__name__,
+            )
             return
         try:
             self.send_response(response)
         except (TypeError, ValueError) as exc:
-            self.send_error(request_id, "operation_failed", str(exc), title="Oxen Response Failed", details=type(exc).__name__)
+            self.send_error(
+                request_id,
+                "operation_failed",
+                str(exc),
+                title="Oxen Response Failed",
+                details=type(exc).__name__,
+            )
 
     @staticmethod
     def _validate_data(action: str, data: dict[str, Any]) -> None:
         fields = {
-            "init": {"path"}, "open": {"path"}, "close": set(),
-            "add": {"path"}, "commit": {"message"},
-            "refresh": {"include_history"}, "read_oxen_snapshot": set(),
-            "log": set(), "list_branches": set(), "history": set(),
-            "stage": {"paths"}, "unstage": {"paths"},
-            "stage_all": set(), "unstage_all": set(),
-            "discard_changes": {"rel_path", "letter"}, "discard_many": {"items"},
-            "remove": {"path", "staged"}, "modified_paths": set(),
-            "checkout_branch": {"name"}, "checkout_commit": {"commit_id"},
-            "create_branch": {"name"}, "delete_branch": {"name"}, "merge_branch": {"name"},
-            "abort_merge": set(), "merge_in_progress": set(),
-            "ensure_clean": {"action"}, "ensure_no_merge": {"action"},
-            "is_detached": set(), "detached_origin": set(), "is_branch_merged": {"name"},
+            "init": {"path"},
+            "open": {"path"},
+            "close": set(),
+            "add": {"path"},
+            "commit": {"message"},
+            "refresh": {"include_history"},
+            "read_oxen_snapshot": set(),
+            "log": set(),
+            "list_branches": set(),
+            "history": set(),
+            "stage": {"paths"},
+            "unstage": {"paths"},
+            "stage_all": set(),
+            "unstage_all": set(),
+            "discard_changes": {"rel_path", "letter"},
+            "discard_many": {"items"},
+            "remove": {"path", "staged"},
+            "modified_paths": set(),
+            "checkout_branch": {"name"},
+            "checkout_commit": {"commit_id"},
+            "create_branch": {"name"},
+            "delete_branch": {"name"},
+            "merge_branch": {"name"},
+            "abort_merge": set(),
+            "merge_in_progress": set(),
+            "ensure_clean": {"action"},
+            "ensure_no_merge": {"action"},
+            "is_detached": set(),
+            "detached_origin": set(),
+            "is_branch_merged": {"name"},
         }
         if set(data) != fields[action]:
             raise ValueError(f"Unexpected or missing arguments for {action}.")
         if action in ("init", "open", "add", "remove"):
             path = data["path"]
-            if not isinstance(path, str) or not path or "\0" in path or not Path(path).is_absolute():
+            if (
+                not isinstance(path, str)
+                or not path
+                or "\0" in path
+                or not Path(path).is_absolute()
+            ):
                 raise ValueError("path must be an absolute path string.")
             if action == "remove" and type(data["staged"]) is not bool:
                 raise ValueError("staged must be a boolean.")
         elif action == "commit":
             message = data["message"]
             if not isinstance(message, str) or not message.strip() or "\0" in message:
-                raise ValueError("message must be a nonblank string without null characters.")
+                raise ValueError(
+                    "message must be a nonblank string without null characters."
+                )
         elif action == "refresh" and type(data["include_history"]) is not bool:
             raise ValueError("include_history must be a boolean.")
         elif action in ("stage", "unstage"):
@@ -340,25 +410,51 @@ class OxenProcessWorker:
             for path in data["paths"]:
                 OxenProcessWorker._validate_relative_path(path)
         elif action in ("discard_changes", "discard_many"):
-            items = [[data["rel_path"], data["letter"]]] if action == "discard_changes" else data["items"]
+            items = (
+                [[data["rel_path"], data["letter"]]]
+                if action == "discard_changes"
+                else data["items"]
+            )
             if not isinstance(items, list):
                 raise ValueError("items must be an array of [path, letter] pairs.")
             for item in items:
-                if not isinstance(item, list) or len(item) != 2 or item[1] not in ("A", "U", "M", "D"):
-                    raise ValueError("Discard items require a path and an A/U/M/D change letter.")
+                if (
+                    not isinstance(item, list)
+                    or len(item) != 2
+                    or item[1] not in ("A", "U", "M", "D")
+                ):
+                    raise ValueError(
+                        "Discard items require a path and an A/U/M/D change letter."
+                    )
                 OxenProcessWorker._validate_relative_path(item[0])
-        elif action in ("checkout_branch", "create_branch", "delete_branch", "merge_branch", "is_branch_merged"):
+        elif action in (
+            "checkout_branch",
+            "create_branch",
+            "delete_branch",
+            "merge_branch",
+            "is_branch_merged",
+        ):
             name = data["name"]
             if not isinstance(name, str) or not name.strip() or "\0" in name:
-                raise ValueError("name must be a nonblank string without null characters.")
+                raise ValueError(
+                    "name must be a nonblank string without null characters."
+                )
             if action == "create_branch" and is_commit_id_branch_name(name.strip()):
                 raise ValueError("A branch name cannot be a commit ID.")
         elif action == "checkout_commit":
-            if not isinstance(data["commit_id"], str) or not is_commit_id_branch_name(data["commit_id"]):
+            if not isinstance(data["commit_id"], str) or not is_commit_id_branch_name(
+                data["commit_id"]
+            ):
                 raise ValueError("commit_id must be an Oxen hexadecimal commit ID.")
         elif action in ("ensure_clean", "ensure_no_merge"):
-            if not isinstance(data["action"], str) or not data["action"].strip() or "\0" in data["action"]:
-                raise ValueError("action must be a nonblank string without null characters.")
+            if (
+                not isinstance(data["action"], str)
+                or not data["action"].strip()
+                or "\0" in data["action"]
+            ):
+                raise ValueError(
+                    "action must be a nonblank string without null characters."
+                )
 
     @staticmethod
     def _validate_relative_path(path: Any) -> None:
@@ -367,10 +463,15 @@ class OxenProcessWorker:
         normalized = path.replace("\\", "/")
         parts = Path(normalized).parts
         if (
-            Path(normalized).is_absolute() or PureWindowsPath(normalized).drive
-            or not parts or ".." in parts or parts[0].lower() == ".oxen"
+            Path(normalized).is_absolute()
+            or PureWindowsPath(normalized).drive
+            or not parts
+            or ".." in parts
+            or parts[0].lower() == ".oxen"
         ):
-            raise ValueError("Paths must stay inside the repository and outside .oxen metadata.")
+            raise ValueError(
+                "Paths must stay inside the repository and outside .oxen metadata."
+            )
 
     def _require_repo(self) -> Repo:
         if self._repo is None:
@@ -390,11 +491,14 @@ class OxenProcessWorker:
         for target in targets:
             resolved = target.resolve()
             if (
-                not resolved.is_relative_to(root) or resolved == root
-                or resolved == root / ".oxen" or (root / ".oxen") in resolved.parents
+                not resolved.is_relative_to(root)
+                or resolved == root
+                or resolved == root / ".oxen"
+                or (root / ".oxen") in resolved.parents
             ):
                 raise OxenException(
-                    title="Invalid Repository Path", user_message=f"Unsafe repository path: {target}",
+                    title="Invalid Repository Path",
+                    user_message=f"Unsafe repository path: {target}",
                     technical_details="Path resolves outside the working tree or into repository metadata.",
                 )
         return targets
@@ -414,7 +518,9 @@ class OxenProcessWorker:
         path = Path(data["path"])
         self._release_repo()
         if not (path / ".oxen").is_dir():
-            raise OxenInitializationError(str(path), "The path is not an initialized Oxen repository.")
+            raise OxenInitializationError(
+                str(path), "The path is not an initialized Oxen repository."
+            )
         try:
             self._repo = self._repo_factory(str(path))
         except Exception as exc:
@@ -432,7 +538,9 @@ class OxenProcessWorker:
             self._repo.add(data["path"])
         except Exception as exc:
             raise OxenException(
-                title="Oxen Add Failed", user_message=str(exc), technical_details=str(exc),
+                title="Oxen Add Failed",
+                user_message=str(exc),
+                technical_details=str(exc),
             ) from exc
         return {}
 
@@ -444,7 +552,9 @@ class OxenProcessWorker:
             self._repo.commit(data["message"])
         except Exception as exc:
             raise OxenException(
-                title="Oxen Commit Failed", user_message=str(exc), technical_details=str(exc),
+                title="Oxen Commit Failed",
+                user_message=str(exc),
+                technical_details=str(exc),
             ) from exc
         return {}
 
@@ -458,7 +568,11 @@ class OxenProcessWorker:
                 else:
                     repo.rm(str(target), staged=True)
         except Exception as exc:
-            raise OxenException(title="Oxen Stage Failed", user_message=str(exc), technical_details=str(exc)) from exc
+            raise OxenException(
+                title="Oxen Stage Failed",
+                user_message=str(exc),
+                technical_details=str(exc),
+            ) from exc
         return {}
 
     def _unstage(self, data: dict[str, Any]) -> dict[str, Any]:
@@ -468,7 +582,11 @@ class OxenProcessWorker:
             for target in targets:
                 repo.restore(str(target), staged=True)
         except Exception as exc:
-            raise OxenException(title="Oxen Unstage Failed", user_message=str(exc), technical_details=str(exc)) from exc
+            raise OxenException(
+                title="Oxen Unstage Failed",
+                user_message=str(exc),
+                technical_details=str(exc),
+            ) from exc
         return {}
 
     def _stage_all(self, data: dict[str, Any]) -> dict[str, Any]:
@@ -476,7 +594,11 @@ class OxenProcessWorker:
         try:
             repo.add(str(repo.path))
         except Exception as exc:
-            raise OxenException(title="Oxen Stage Failed", user_message=str(exc), technical_details=str(exc)) from exc
+            raise OxenException(
+                title="Oxen Stage Failed",
+                user_message=str(exc),
+                technical_details=str(exc),
+            ) from exc
         return {}
 
     def _unstage_all(self, data: dict[str, Any]) -> dict[str, Any]:
@@ -484,7 +606,11 @@ class OxenProcessWorker:
         try:
             repo.restore(str(repo.path), staged=True)
         except Exception as exc:
-            raise OxenException(title="Oxen Unstage Failed", user_message=str(exc), technical_details=str(exc)) from exc
+            raise OxenException(
+                title="Oxen Unstage Failed",
+                user_message=str(exc),
+                technical_details=str(exc),
+            ) from exc
         return {}
 
     def _discard_items(self, items: list[list[str]]) -> list[DiscardResult]:
@@ -494,15 +620,26 @@ class OxenProcessWorker:
             for target, (_, letter) in zip(targets, items):
                 if letter == "A":
                     repo.restore(str(target), staged=True)
-            deleted = [str(target) for target, (_, letter) in zip(targets, items) if letter in ("A", "U")]
+            deleted = [
+                str(target)
+                for target, (_, letter) in zip(targets, items)
+                if letter in ("A", "U")
+            ]
             if deleted:
                 repo.clean(deleted, force=True)
             for target, (_, letter) in zip(targets, items):
                 if letter not in ("A", "U"):
                     repo.restore(str(target))
         except Exception as exc:
-            raise OxenException(title="Oxen Discard Changes Failed", user_message=str(exc), technical_details=str(exc)) from exc
-        return [DiscardResult(rel_path=path.replace("\\", "/"), letter=letter) for path, letter in items]
+            raise OxenException(
+                title="Oxen Discard Changes Failed",
+                user_message=str(exc),
+                technical_details=str(exc),
+            ) from exc
+        return [
+            DiscardResult(rel_path=path.replace("\\", "/"), letter=letter)
+            for path, letter in items
+        ]
 
     def _discard_changes(self, data: dict[str, Any]) -> dict[str, Any]:
         return {"item": self._discard_items([[data["rel_path"], data["letter"]]])[0]}
@@ -513,7 +650,9 @@ class OxenProcessWorker:
     def _remove(self, data: dict[str, Any]) -> dict[str, Any]:
         repo = self._require_repo()
         root = Path(repo.path).resolve()
-        target = self._relative_targets([Path(data["path"]).relative_to(root).as_posix()])[0]
+        target = self._relative_targets(
+            [Path(data["path"]).relative_to(root).as_posix()]
+        )[0]
         try:
             if data["staged"]:
                 repo.rm(str(target), staged=True)
@@ -522,7 +661,11 @@ class OxenProcessWorker:
             else:
                 target.unlink(missing_ok=True)
         except Exception as exc:
-            raise OxenException(title="Oxen Remove Failed", user_message=str(exc), technical_details=str(exc)) from exc
+            raise OxenException(
+                title="Oxen Remove Failed",
+                user_message=str(exc),
+                technical_details=str(exc),
+            ) from exc
         return {}
 
     def _modified_paths(self, data: dict[str, Any]) -> dict[str, Any]:
@@ -530,12 +673,16 @@ class OxenProcessWorker:
         return {"paths": self._read_snapshot().modified}
 
     def _has_merge(self) -> bool:
-        return self._repo is not None and (Path(self._repo.path) / ".oxen" / "MERGE_HEAD").exists()
+        return (
+            self._repo is not None
+            and (Path(self._repo.path) / ".oxen" / "MERGE_HEAD").exists()
+        )
 
     def _ensure_no_merge_action(self, action: str) -> None:
         if self._has_merge():
             raise OxenException(
-                title="Oxen Merge In Progress", user_message=f"A merge is in progress. Abort it before {action}.",
+                title="Oxen Merge In Progress",
+                user_message=f"A merge is in progress. Abort it before {action}.",
                 technical_details="MERGE_HEAD exists",
             )
 
@@ -545,7 +692,8 @@ class OxenProcessWorker:
         snapshot = self._read_snapshot()
         if not snapshot.is_repo_clean:
             raise OxenException(
-                title="Oxen Pending Changes", user_message=f"Commit or discard all pending changes before {action}.",
+                title="Oxen Pending Changes",
+                user_message=f"Commit or discard all pending changes before {action}.",
                 technical_details=f"staged={snapshot.staged}, unstaged={snapshot.unstaged}",
             )
 
@@ -575,7 +723,11 @@ class OxenProcessWorker:
         return {"origin": self._detached_origin if self._detached() else None}
 
     def _drop_detached_branch(self, previous: str | None) -> None:
-        if previous is None or not is_commit_id_branch_name(previous) or previous == self._current_branch_name():
+        if (
+            previous is None
+            or not is_commit_id_branch_name(previous)
+            or previous == self._current_branch_name()
+        ):
             return
         self._detached_context = None
         self._detached_origin = None
@@ -591,7 +743,11 @@ class OxenProcessWorker:
         try:
             repo.checkout(data["name"])
         except Exception as exc:
-            raise OxenException(title="Oxen Checkout Failed", user_message=str(exc), technical_details=str(exc)) from exc
+            raise OxenException(
+                title="Oxen Checkout Failed",
+                user_message=str(exc),
+                technical_details=str(exc),
+            ) from exc
         self._drop_detached_branch(previous)
         return {}
 
@@ -601,15 +757,25 @@ class OxenProcessWorker:
         commit_id = data["commit_id"]
         previous = self._current_branch_name()
         was_detached = previous is not None and is_commit_id_branch_name(previous)
-        context = self._detached_context if was_detached and self._detached_context else self._read_log()
+        context = (
+            self._detached_context
+            if was_detached and self._detached_context
+            else self._read_log()
+        )
         origin = self._detached_origin if was_detached else previous
         try:
             repo.checkout(commit_id)
         except Exception as exc:
             if self._current_branch_name() != commit_id:
-                raise OxenException(title="Oxen Checkout Failed", user_message=str(exc), technical_details=str(exc)) from exc
+                raise OxenException(
+                    title="Oxen Checkout Failed",
+                    user_message=str(exc),
+                    technical_details=str(exc),
+                ) from exc
         self._drop_detached_branch(previous)
-        self._detached_context = context if any(commit.id == commit_id for commit in context) else None
+        self._detached_context = (
+            context if any(commit.id == commit_id for commit in context) else None
+        )
         self._detached_origin = origin
         return {}
 
@@ -620,7 +786,11 @@ class OxenProcessWorker:
         try:
             repo.checkout(data["name"].strip(), create=True)
         except Exception as exc:
-            raise OxenException(title="Oxen Create Branch Failed", user_message=str(exc), technical_details=str(exc)) from exc
+            raise OxenException(
+                title="Oxen Create Branch Failed",
+                user_message=str(exc),
+                technical_details=str(exc),
+            ) from exc
         self._drop_detached_branch(previous)
         return {}
 
@@ -629,23 +799,35 @@ class OxenProcessWorker:
         name = data["name"]
         if name == PROTECTED_BRANCH or name == self._current_branch_name():
             raise OxenException(
-                title="Oxen Delete Branch Failed", user_message="The main or current branch cannot be deleted.",
+                title="Oxen Delete Branch Failed",
+                user_message="The main or current branch cannot be deleted.",
                 technical_details=name,
             )
         try:
             repo.branch(name, delete=True)
         except Exception as exc:
-            raise OxenException(title="Oxen Delete Branch Failed", user_message=str(exc), technical_details=str(exc)) from exc
+            raise OxenException(
+                title="Oxen Delete Branch Failed",
+                user_message=str(exc),
+                technical_details=str(exc),
+            ) from exc
         return {}
 
     def _is_branch_merged(self, data: dict[str, Any]) -> dict[str, Any]:
-        branch = next((branch for branch in self._read_branches() if branch.name == data["name"]), None)
+        branch = next(
+            (branch for branch in self._read_branches() if branch.name == data["name"]),
+            None,
+        )
         if branch is None:
             raise OxenException(
-                title="Oxen Branch Not Found", user_message=f"The branch '{data['name']}' does not exist.",
+                title="Oxen Branch Not Found",
+                user_message=f"The branch '{data['name']}' does not exist.",
                 technical_details=data["name"],
             )
-        return {"value": int(branch.commit_id, 16) in {int(commit.id, 16) for commit in self._read_log()}}
+        return {
+            "value": int(branch.commit_id, 16)
+            in {int(commit.id, 16) for commit in self._read_log()}
+        }
 
     def _merge_branch(self, data: dict[str, Any]) -> dict[str, Any]:
         repo = self._require_repo()
@@ -654,13 +836,18 @@ class OxenProcessWorker:
         name = data["name"]
         if current is None or is_commit_id_branch_name(current) or name == current:
             raise OxenException(
-                title="Oxen Merge Failed", user_message="Check out a branch and select a different branch to merge.",
+                title="Oxen Merge Failed",
+                user_message="Check out a branch and select a different branch to merge.",
                 technical_details=f"current={current}, source={name}",
             )
         try:
             repo.merge(name)
         except Exception as exc:
-            raise OxenException(title="Oxen Merge Failed", user_message=str(exc), technical_details=str(exc)) from exc
+            raise OxenException(
+                title="Oxen Merge Failed",
+                user_message=str(exc),
+                technical_details=str(exc),
+            ) from exc
         if self._has_merge():
             self._abort_merge({})
             raise OxenException(
@@ -679,14 +866,26 @@ class OxenProcessWorker:
             (root / ".oxen" / "MERGE_HEAD").unlink(missing_ok=True)
             shutil.rmtree(root / ".oxen" / "merge", ignore_errors=True)
             status = repo.status()
-            staged = [*status.added_files(), *status.modified_files(), *status.removed_files()]
+            staged = [
+                *status.added_files(),
+                *status.modified_files(),
+                *status.removed_files(),
+            ]
             for path in staged:
                 repo.restore(str(root / path), staged=True)
-            for path in [*staged, *status.unstaged_modified_files(), *status.unstaged_removed_files()]:
+            for path in [
+                *staged,
+                *status.unstaged_modified_files(),
+                *status.unstaged_removed_files(),
+            ]:
                 repo.restore(str(root / path))
             repo.clean(force=True)
         except Exception as exc:
-            raise OxenException(title="Oxen Abort Merge Failed", user_message=str(exc), technical_details=str(exc)) from exc
+            raise OxenException(
+                title="Oxen Abort Merge Failed",
+                user_message=str(exc),
+                technical_details=str(exc),
+            ) from exc
         return {}
 
     def _read_snapshot(self) -> OxenStatusSnapshot:
@@ -724,20 +923,40 @@ class OxenProcessWorker:
                 for path in paths
             )
             added = tuple(path for path, letter in staged if letter == "A")
-            removed = tuple(dict.fromkeys(path for path, letter in (*staged, *unstaged) if letter == "D"))
-            modified = tuple(dict.fromkeys(path for path, letter in (*staged, *unstaged) if letter == "M"))
+            removed = tuple(
+                dict.fromkeys(
+                    path for path, letter in (*staged, *unstaged) if letter == "D"
+                )
+            )
+            modified = tuple(
+                dict.fromkeys(
+                    path for path, letter in (*staged, *unstaged) if letter == "M"
+                )
+            )
             merge_in_progress = (root / ".oxen" / "MERGE_HEAD").exists()
             return OxenStatusSnapshot(
                 branch_name=str(current.name) if current is not None else "No commits",
                 commit_id=str(current.commit_id) if current is not None else "",
-                branches=tuple((str(branch.name), str(branch.commit_id)) for branch in repo.branches()) if current is not None else (),
-                added=added, removed=removed, modified=modified, untracked=tuple(untracked),
-                staged=staged, unstaged=unstaged, merge_in_progress=merge_in_progress,
+                branches=tuple(
+                    (str(branch.name), str(branch.commit_id))
+                    for branch in repo.branches()
+                )
+                if current is not None
+                else (),
+                added=added,
+                removed=removed,
+                modified=modified,
+                untracked=tuple(untracked),
+                staged=staged,
+                unstaged=unstaged,
+                merge_in_progress=merge_in_progress,
                 is_repo_clean=not (staged or unstaged or merge_in_progress),
             )
         except Exception as exc:
             raise OxenException(
-                title="Oxen Refresh Status Failed", user_message=str(exc), technical_details=str(exc),
+                title="Oxen Refresh Status Failed",
+                user_message=str(exc),
+                technical_details=str(exc),
             ) from exc
 
     def _snapshot(self, data: dict[str, Any]) -> dict[str, Any]:
@@ -748,10 +967,15 @@ class OxenProcessWorker:
         result: dict[str, Any] = {"snapshot": snapshot}
         if data["include_history"]:
             if not snapshot.commit_id:
-                result.update(history=HistoryView((), None, False), branches=(), detached_origin=None)
+                result.update(
+                    history=HistoryView((), None, False),
+                    branches=(),
+                    detached_origin=None,
+                )
             else:
                 result.update(
-                    history=self._read_history(), branches=self._read_branches(),
+                    history=self._read_history(),
+                    branches=self._read_branches(),
                     detached_origin=self._detached_origin if self._detached() else None,
                 )
         return result
@@ -765,15 +989,20 @@ class OxenProcessWorker:
                 return ()
             return tuple(
                 CommitRecord(
-                    id=str(commit.id), parent_ids=tuple(str(parent) for parent in commit.parent_ids),
-                    message=str(commit.message), author=str(commit.author), email=str(commit.email),
+                    id=str(commit.id),
+                    parent_ids=tuple(str(parent) for parent in commit.parent_ids),
+                    message=str(commit.message),
+                    author=str(commit.author),
+                    email=str(commit.email),
                     timestamp=parse_oxen_timestamp(commit.timestamp),
                 )
                 for commit in repo.log()
             )
         except Exception as exc:
             raise OxenException(
-                title="Oxen Log Failed", user_message=str(exc), technical_details=str(exc),
+                title="Oxen Log Failed",
+                user_message=str(exc),
+                technical_details=str(exc),
             ) from exc
 
     def _log(self, data: dict[str, Any]) -> dict[str, Any]:
@@ -789,7 +1018,8 @@ class OxenProcessWorker:
                 return ()
             return tuple(
                 BranchRecord(
-                    name=str(branch.name), commit_id=str(branch.commit_id),
+                    name=str(branch.name),
+                    commit_id=str(branch.commit_id),
                     is_current=str(branch.name) == str(current.name),
                 )
                 for branch in repo.branches()
@@ -797,7 +1027,9 @@ class OxenProcessWorker:
             )
         except Exception as exc:
             raise OxenException(
-                title="Oxen List Branches Failed", user_message=str(exc), technical_details=str(exc),
+                title="Oxen List Branches Failed",
+                user_message=str(exc),
+                technical_details=str(exc),
             ) from exc
 
     def _list_branches(self, data: dict[str, Any]) -> dict[str, Any]:
@@ -811,10 +1043,16 @@ class OxenProcessWorker:
         current = repo.current_branch
         head_id = commits[0].id if commits else None
         detached = current is not None and is_commit_id_branch_name(str(current.name))
-        if detached and self._detached_context and any(commit.id == head_id for commit in self._detached_context):
+        if (
+            detached
+            and self._detached_context
+            and any(commit.id == head_id for commit in self._detached_context)
+        ):
             commits = self._detached_context
         return HistoryView(
-            commits=commits, head_id=head_id, is_detached=detached,
+            commits=commits,
+            head_id=head_id,
+            is_detached=detached,
         )
 
     def _history(self, data: dict[str, Any]) -> dict[str, Any]:
@@ -837,12 +1075,15 @@ class OxenProcessWorker:
 def main() -> int:
     sys.stdout.flush()
     sys.stderr.flush()
-    #grab handles to stdin and stdout
+    # grab handles to stdin and stdout
     with (
-        os.fdopen(os.dup(sys.stdout.fileno()), "w", encoding="utf-8", newline="\n") as output_stream,
-        os.fdopen(os.dup(sys.stdin.fileno()), "r", encoding="utf-8", errors="strict") as input_stream,
+        os.fdopen(
+            os.dup(sys.stdout.fileno()), "w", encoding="utf-8", newline="\n"
+        ) as output_stream,
+        os.fdopen(
+            os.dup(sys.stdin.fileno()), "r", encoding="utf-8", errors="strict"
+        ) as input_stream,
     ):
-
         os.dup2(sys.stderr.fileno(), sys.stdout.fileno())
         sys.stdout = sys.stderr
 

@@ -80,13 +80,21 @@ def parse_oxen_timestamp(value: str) -> datetime | None:
     match = _TIMESTAMP_PATTERN.match(str(value).strip())
     if match is None:
         return None
-    year, month, day, hour, minute, second, fraction, sign, off_h, off_m, off_s = match.groups()
+    year, month, day, hour, minute, second, fraction, sign, off_h, off_m, off_s = (
+        match.groups()
+    )
     offset = timedelta(hours=int(off_h), minutes=int(off_m), seconds=int(off_s or 0))
     if sign == "-":
         offset = -offset
     microsecond = int((fraction or "0")[:6].ljust(6, "0"))
     return datetime(
-        int(year), int(month), int(day), int(hour), int(minute), int(second), microsecond,
+        int(year),
+        int(month),
+        int(day),
+        int(hour),
+        int(minute),
+        int(second),
+        microsecond,
         tzinfo=timezone(offset),
     )
 
@@ -98,8 +106,11 @@ def is_commit_id_branch_name(name: str) -> bool:
 def commit_from_dict(value: dict) -> CommitRecord:
     timestamp = value["timestamp"]
     return CommitRecord(
-        id=value["id"], parent_ids=tuple(value["parent_ids"]), message=value["message"],
-        author=value["author"], email=value["email"],
+        id=value["id"],
+        parent_ids=tuple(value["parent_ids"]),
+        message=value["message"],
+        author=value["author"],
+        email=value["email"],
         timestamp=datetime.fromisoformat(timestamp) if timestamp is not None else None,
     )
 
@@ -118,5 +129,6 @@ def snapshot_from_dict(value: dict) -> OxenStatusSnapshot:
 def history_from_dict(value: dict) -> HistoryView:
     return HistoryView(
         commits=tuple(commit_from_dict(commit) for commit in value["commits"]),
-        head_id=value["head_id"], is_detached=value["is_detached"],
+        head_id=value["head_id"],
+        is_detached=value["is_detached"],
     )

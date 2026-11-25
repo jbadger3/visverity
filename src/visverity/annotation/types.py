@@ -47,6 +47,7 @@ Point: TypeAlias = tuple[float, float]
 Polygon: TypeAlias = tuple[Point, ...]
 """A polygon represented by an ordered tuple of ``(x, y)`` points."""
 
+
 class KeypointVisibility(IntEnum):
     """COCO visibility annotation for one keypoint."""
 

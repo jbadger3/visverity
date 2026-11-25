@@ -7,6 +7,7 @@ from typing import Any
 from visverity.projects.project_controller import ProjectController
 from visverity.state.app_state import AppState, app_state
 
+
 class _FakeSignal:
     def __init__(self) -> None:
         self._callbacks: list[Any] = []
@@ -172,22 +173,35 @@ def _build_services() -> tuple[Any, _FakeWindow, AppState, Any, Any, Any]:
         return 1
 
     oxen_manager.request = request
-    oxen_manager.open = lambda path, **callbacks: request("open", {"path": str(path)}, **callbacks)
+    oxen_manager.open = lambda path, **callbacks: request(
+        "open", {"path": str(path)}, **callbacks
+    )
     oxen_manager.close = lambda **callbacks: request("close", **callbacks)
     services = SimpleNamespace(
         window=window,
         app_state=app_state,
-        recent_projects=SimpleNamespace(add_project_calls=[], add_project=lambda path: services.recent_projects.add_project_calls.append(path)),
+        recent_projects=SimpleNamespace(
+            add_project_calls=[],
+            add_project=lambda path: services.recent_projects.add_project_calls.append(
+                path
+            ),
+        ),
         annotation_sync=SimpleNamespace(
-            clear_annotation_render_cache=lambda: setattr(trace, "cache_clears", trace.cache_clears + 1)
+            clear_annotation_render_cache=lambda: setattr(
+                trace, "cache_clears", trace.cache_clears + 1
+            )
         ),
         class_controller=SimpleNamespace(
             set_classes_in_state=lambda classes: trace.classes_sets.append(classes)
         ),
         annotations_tableview_controller=lambda: annotations_controller,
         media_listview_controller=lambda: media_controller,
-        refresh_class_hotkeys=lambda: setattr(trace, "hotkeys_refreshes", trace.hotkeys_refreshes + 1),
-        undo_manager=SimpleNamespace(clear=lambda: setattr(trace, "undo_clears", trace.undo_clears + 1)),
+        refresh_class_hotkeys=lambda: setattr(
+            trace, "hotkeys_refreshes", trace.hotkeys_refreshes + 1
+        ),
+        undo_manager=SimpleNamespace(
+            clear=lambda: setattr(trace, "undo_clears", trace.undo_clears + 1)
+        ),
         workspace_dataset_view=workspace_dataset_view,
         runtime_jobs=SimpleNamespace(active_jobs=lambda: []),
         oxen_manager=oxen_manager,
@@ -196,7 +210,9 @@ def _build_services() -> tuple[Any, _FakeWindow, AppState, Any, Any, Any]:
 
 
 def test_set_active_project_updates_state_and_ui() -> None:
-    services, window, app_state, media_controller, annotations_controller, trace = _build_services()
+    services, window, app_state, media_controller, annotations_controller, trace = (
+        _build_services()
+    )
     controller = ProjectController(services)
     project = _FakeProject(Path("/tmp/demo.slproj"), name="Demo")
 
@@ -222,7 +238,9 @@ def test_set_active_project_updates_state_and_ui() -> None:
 
 
 def test_close_active_project_clears_state_and_controllers() -> None:
-    services, window, app_state, media_controller, annotations_controller, trace = _build_services()
+    services, window, app_state, media_controller, annotations_controller, trace = (
+        _build_services()
+    )
     controller = ProjectController(services)
     app_state.project.current_project = SimpleNamespace(path=Path("/tmp/demo.slproj"))
     app_state.project.is_dirty = True
@@ -242,7 +260,14 @@ def test_close_active_project_clears_state_and_controllers() -> None:
 def test_open_project_path_rejects_non_project_folder(monkeypatch) -> None:
     from visverity.projects import project_controller as project_controller_module
 
-    services, _window, _app_state, _media_controller, _annotations_controller, _trace = _build_services()
+    (
+        services,
+        _window,
+        _app_state,
+        _media_controller,
+        _annotations_controller,
+        _trace,
+    ) = _build_services()
     controller = ProjectController(services)
     warnings: list[tuple[str, str]] = []
 
@@ -259,7 +284,14 @@ def test_open_project_path_rejects_non_project_folder(monkeypatch) -> None:
 
 
 def test_create_initial_oxen_commit_stages_project_paths() -> None:
-    services, _window, _app_state, _media_controller, _annotations_controller, _trace = _build_services()
+    (
+        services,
+        _window,
+        _app_state,
+        _media_controller,
+        _annotations_controller,
+        _trace,
+    ) = _build_services()
     controller = ProjectController(services)
     controller._activate_project = lambda project: None
     project_path = Path("/tmp/demo.slproj")
@@ -295,7 +327,9 @@ def _project_with_real_index(tmp_path: Path) -> Any:
     return SimpleNamespace(get_index=_get_index)
 
 
-def test_require_oxen_user_configured_registers_system_user_in_project(tmp_path: Path) -> None:
+def test_require_oxen_user_configured_registers_system_user_in_project(
+    tmp_path: Path,
+) -> None:
     services, *_rest = _build_services()
     services.oxen_manager.get_current_user = lambda: SimpleNamespace(
         user_id="jonathan", name="Jon", email="jon@example.com"
@@ -307,12 +341,19 @@ def test_require_oxen_user_configured_registers_system_user_in_project(tmp_path:
 
     index = project.get_index()
     try:
-        assert index.find_user_by_identity(user_id="jonathan", name="Jon", email="jon@example.com") is not None
+        assert (
+            index.find_user_by_identity(
+                user_id="jonathan", name="Jon", email="jon@example.com"
+            )
+            is not None
+        )
     finally:
         index.close()
 
 
-def test_require_oxen_user_configured_prompts_for_name_and_email_when_unconfigured(monkeypatch) -> None:
+def test_require_oxen_user_configured_prompts_for_name_and_email_when_unconfigured(
+    monkeypatch,
+) -> None:
     from visverity.oxen.oxen_exceptions import OxenNoUserConfiguredError
     from visverity.projects import project_controller as project_controller_module
 
@@ -349,7 +390,9 @@ def test_require_oxen_user_configured_prompts_for_name_and_email_when_unconfigur
     assert configured == [("Jon", "jon@example.com")]
 
 
-def test_require_oxen_user_configured_returns_false_when_dialog_rejected(monkeypatch) -> None:
+def test_require_oxen_user_configured_returns_false_when_dialog_rejected(
+    monkeypatch,
+) -> None:
     from visverity.oxen.oxen_exceptions import OxenNoUserConfiguredError
     from visverity.projects import project_controller as project_controller_module
 
@@ -370,4 +413,3 @@ def test_require_oxen_user_configured_returns_false_when_dialog_rejected(monkeyp
     monkeypatch.setattr(project_controller_module, "OxenUserConfigInputDialog", _Dialog)
 
     assert ProjectController(services).require_oxen_user_configured() is False
-

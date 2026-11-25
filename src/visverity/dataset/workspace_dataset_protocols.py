@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Protocol
+from typing import Protocol
 
 from visverity.annotation.types import Annotation
 from visverity.annotation.image_loader import ImageLoadResult

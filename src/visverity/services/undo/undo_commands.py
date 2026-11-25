@@ -17,13 +17,15 @@ if TYPE_CHECKING:
 
 class VisverityCommand(QUndoCommand):
     """Base class for all Visverity undo/redo commands.
-    
+
     Subclasses should implement redo() and undo() methods.
     """
 
-    def __init__(self, description: str = "Command", parent: QUndoCommand | None = None):
+    def __init__(
+        self, description: str = "Command", parent: QUndoCommand | None = None
+    ):
         """Initialize the command.
-        
+
         Args:
             description: Human-readable description of the command.
             parent: Parent command (for command compression).
@@ -41,7 +43,7 @@ class VisverityCommand(QUndoCommand):
 
 class PropertyChangeCommand(VisverityCommand):
     """Generic command for changing an object property.
-    
+
     This scaffolding command can be used for simple property changes.
     Subclass it for more complex operations.
     """
@@ -55,7 +57,7 @@ class PropertyChangeCommand(VisverityCommand):
         description: str | None = None,
     ):
         """Initialize a property change command.
-        
+
         Args:
             obj: The object whose property will change.
             property_name: Name of the property to change.
@@ -66,7 +68,7 @@ class PropertyChangeCommand(VisverityCommand):
         if description is None:
             description = f"Change {property_name}"
         super().__init__(description)
-        
+
         self.obj = obj
         self.property_name = property_name
         self.new_value = new_value
@@ -83,13 +85,15 @@ class PropertyChangeCommand(VisverityCommand):
 
 class MacroCommand(VisverityCommand):
     """Scaffolding for grouping multiple commands into a single undo action.
-    
+
     This allows you to execute multiple commands as a single undoable step.
     """
 
-    def __init__(self, description: str, commands: list[VisverityCommand] | None = None):
+    def __init__(
+        self, description: str, commands: list[VisverityCommand] | None = None
+    ):
         """Initialize a macro command.
-        
+
         Args:
             description: Description for the entire group of commands.
             commands: Optional list of commands to execute.
@@ -99,7 +103,7 @@ class MacroCommand(VisverityCommand):
 
     def add_command(self, command: VisverityCommand) -> None:
         """Add a command to this macro.
-        
+
         Args:
             command: The command to add.
         """
@@ -125,7 +129,7 @@ class AnnotationCommand(VisverityCommand):
 
     def __init__(self, description: str = "Modify Annotation"):
         """Initialize annotation command.
-        
+
         Args:
             description: Human-readable description.
         """
@@ -257,7 +261,7 @@ class ClassCommand(VisverityCommand):
 
     def __init__(self, description: str = "Modify Class"):
         """Initialize class command.
-        
+
         Args:
             description: Human-readable description.
         """
@@ -282,7 +286,7 @@ class AddClassCommand(ClassCommand):
         on_apply: Callable[[list[dict[str, Any]]], None],
     ):
         """Initialize add class command.
-        
+
         Args:
             app_state: The application state.
             class_def: The class dict to add.
@@ -315,7 +319,7 @@ class RemoveClassCommand(ClassCommand):
         on_apply: Callable[[list[dict[str, Any]]], None],
     ):
         """Initialize remove class command.
-        
+
         Args:
             app_state: The application state.
             class_id: The ID of the class to remove.
@@ -323,11 +327,11 @@ class RemoveClassCommand(ClassCommand):
         """
         # Find class name for better description
         class_name = "Unknown"
-        for cls_def in (app_state.project.classes or []):
+        for cls_def in app_state.project.classes or []:
             if isinstance(cls_def, dict) and cls_def.get("id") == class_id:
                 class_name = cls_def.get("name", "Unknown")
                 break
-        
+
         super().__init__(f"Remove Class '{class_name}'")
         self.class_id = class_id
         self.on_apply = on_apply
@@ -337,8 +341,7 @@ class RemoveClassCommand(ClassCommand):
     def redo(self) -> None:
         """Remove the class."""
         new_classes = [
-            dict(c) for c in self.old_classes
-            if c.get("id") != self.class_id
+            dict(c) for c in self.old_classes if c.get("id") != self.class_id
         ]
         self.on_apply(new_classes)
 
@@ -466,8 +469,8 @@ class DeleteProjectImageCommand(VisverityCommand):
         annotation_path = self._project.annotation_path_for_image(self._image_path)
         if annotation_path.exists() and annotation_path.is_file():
             try:
-                self._annotation_file_snapshots[annotation_path] = annotation_path.read_text(
-                    encoding="utf-8"
+                self._annotation_file_snapshots[annotation_path] = (
+                    annotation_path.read_text(encoding="utf-8")
                 )
             except OSError:
                 pass

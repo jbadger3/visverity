@@ -49,15 +49,21 @@ def _model() -> ModelCatalogEntry:
 
 
 def _register_backends(service: InferenceService) -> None:
-    service.register_backend("onnx", worker_module="test.onnx_worker", prepare_worker=Mock())
-    service.register_backend("torch", worker_module="test.torch_worker", prepare_worker=Mock())
+    service.register_backend(
+        "onnx", worker_module="test.onnx_worker", prepare_worker=Mock()
+    )
+    service.register_backend(
+        "torch", worker_module="test.torch_worker", prepare_worker=Mock()
+    )
 
 
 def test_register_and_get_backend() -> None:
     service = InferenceService()
     prepare_worker = Mock()
 
-    service.register_backend("onnx", worker_module="test.onnx_worker", prepare_worker=prepare_worker)
+    service.register_backend(
+        "onnx", worker_module="test.onnx_worker", prepare_worker=prepare_worker
+    )
 
     registration = service.get_backend("onnx")
     assert registration.worker_module == "test.onnx_worker"
@@ -66,26 +72,38 @@ def test_register_and_get_backend() -> None:
 
 def test_backend_registration_rejects_duplicate_and_unknown_ids() -> None:
     service = InferenceService()
-    service.register_backend("onnx", worker_module="test.onnx_worker", prepare_worker=Mock())
+    service.register_backend(
+        "onnx", worker_module="test.onnx_worker", prepare_worker=Mock()
+    )
 
     with pytest.raises(ValueError, match="already registered"):
-        service.register_backend("onnx", worker_module="test.other_worker", prepare_worker=Mock())
+        service.register_backend(
+            "onnx", worker_module="test.other_worker", prepare_worker=Mock()
+        )
     with pytest.raises(ValueError, match="Unsupported backend ID"):
-        service.register_backend(cast(Any, "sam"), worker_module="test.sam_worker", prepare_worker=Mock())
+        service.register_backend(
+            cast(Any, "sam"), worker_module="test.sam_worker", prepare_worker=Mock()
+        )
     with pytest.raises(KeyError, match="Unknown inference backend"):
         service.get_backend("torch")
 
 
-def test_catalog_registration_requires_registered_backend_and_matching_variants() -> None:
+def test_catalog_registration_requires_registered_backend_and_matching_variants() -> (
+    None
+):
     service = InferenceService()
     model = _model()
 
     with pytest.raises(KeyError, match="Unknown inference backend"):
         service.register_catalog("onnx", (model,))
 
-    service.register_backend("torch", worker_module="test.torch_worker", prepare_worker=Mock())
+    service.register_backend(
+        "torch", worker_module="test.torch_worker", prepare_worker=Mock()
+    )
     with pytest.raises(ValueError, match="no variants"):
-        service.register_catalog("torch", (replace(model, variants=(model.variants[0],)),))
+        service.register_catalog(
+            "torch", (replace(model, variants=(model.variants[0],)),)
+        )
 
 
 def test_models_for_task_filters_by_model_task_and_backend_not_adapter() -> None:
@@ -99,9 +117,12 @@ def test_models_for_task_filters_by_model_task_and_backend_not_adapter() -> None
     torch_segmentation = service.models_for_task("torch", "segmentation")
     onnx_classification = service.models_for_task("onnx", "classification")
 
-    assert [variant.variant_id for variant in onnx_segmentation[0].variants] == ["onnx-tiny"]
+    assert [variant.variant_id for variant in onnx_segmentation[0].variants] == [
+        "onnx-tiny"
+    ]
     assert [variant.adapter_id for variant in torch_segmentation[0].variants] == [
-        "transformers", "test-other-adapter",
+        "transformers",
+        "test-other-adapter",
     ]
     assert onnx_classification == onnx_segmentation
     assert service.models_for_task("torch", "classification") == torch_segmentation
@@ -126,8 +147,13 @@ def client_service(monkeypatch, qtbot, tmp_path):
     service = InferenceService()
     manager = service.process_manager
     model = ResolvedModelSpec(
-        "example", "tiny", "sam2",
-        ResolvedArtifactBundle("example", (ResolvedArtifact("encoder", "encoder", str(tmp_path / "encoder")),)),
+        "example",
+        "tiny",
+        "sam2",
+        ResolvedArtifactBundle(
+            "example",
+            (ResolvedArtifact("encoder", "encoder", str(tmp_path / "encoder")),),
+        ),
         WorkerRuntimeSpec(),
         "onnxruntime",
     )
@@ -170,7 +196,9 @@ def test_client_receives_only_its_registered_requests(client_service, qtbot) -> 
     observer_result.assert_not_called()
 
 
-def test_takeover_drops_queued_result_and_revokes_old_client(client_service, qtbot) -> None:
+def test_takeover_drops_queued_result_and_revokes_old_client(
+    client_service, qtbot
+) -> None:
     service, model, media = client_service
     manager = service.process_manager
     owner, successor = service.create_client(), service.create_client()
@@ -199,7 +227,9 @@ def test_takeover_drops_queued_result_and_revokes_old_client(client_service, qtb
     manager.stop.assert_called_once_with()
 
 
-def test_client_delivers_synchronous_supersession_and_worker_failure_in_order(client_service, qtbot) -> None:
+def test_client_delivers_synchronous_supersession_and_worker_failure_in_order(
+    client_service, qtbot
+) -> None:
     service, model, media = client_service
     manager = service.process_manager
     owner = service.create_client()
@@ -222,7 +252,9 @@ def test_client_delivers_synchronous_supersession_and_worker_failure_in_order(cl
         manager.requestFailed.emit(next_request, "Worker exited")
         manager.sessionFailed.emit("Worker crashed")
     assert [entry.args for entry in notifications.mock_calls] == [
-        (first_request, "Superseded"), (next_request, "Worker exited"), ("Worker crashed",),
+        (first_request, "Superseded"),
+        (next_request, "Worker exited"),
+        ("Worker crashed",),
     ]
     with pytest.raises(RuntimeError, match="does not own"):
         owner.predict(media)

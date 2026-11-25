@@ -5,8 +5,13 @@ from pathlib import Path
 
 from PySide6.QtWidgets import QMainWindow
 
-from visverity.services.runtime_jobs import RuntimeJobsService, SignalWorker, run_tracked_worker_with_progress
+from visverity.services.runtime_jobs import (
+    RuntimeJobsService,
+    SignalWorker,
+    run_tracked_worker_with_progress,
+)
 from visverity.importers.base import ImportWorkerBase
+
 
 class _ImportJob(SignalWorker):
     def __init__(self, worker, manager):
@@ -20,7 +25,9 @@ class _ImportJob(SignalWorker):
 
     def run(self):
         self.progress.emit(0, 0, "Importing files and annotations...")
-        self.run_local(self._worker, on_finished=self._prepared, on_failed=self.failed.emit)
+        self.run_local(
+            self._worker, on_finished=self._prepared, on_failed=self.failed.emit
+        )
 
     def _prepared(self, payload):
         self._payload = payload
@@ -37,20 +44,29 @@ class _ImportJob(SignalWorker):
         if target is None:
             self._payload["oxen_staged"] = True
             self.progress.emit(
-                0, 0, f"Import complete. {self._completed_targets} of {self._target_count} staging targets completed.",
+                0,
+                0,
+                f"Import complete. {self._completed_targets} of {self._target_count} staging targets completed.",
             )
             self.finished.emit(self._payload)
             return
         try:
-            display_path = Path(target).relative_to(self._payload["project_path"]).as_posix()
+            display_path = (
+                Path(target).relative_to(self._payload["project_path"]).as_posix()
+            )
         except ValueError:
             display_path = Path(target).name
         self.progress.emit(
-            0, 0, f"Staging {display_path} with Oxen...\n"
+            0,
+            0,
+            f"Staging {display_path} with Oxen...\n"
             f"{self._completed_targets} of {self._target_count} staging targets completed.",
         )
         self._manager.request(
-            "add", {"path": target}, on_finished=self._target_completed, on_failed=self._staging_failed,
+            "add",
+            {"path": target},
+            on_finished=self._target_completed,
+            on_failed=self._staging_failed,
             on_output=lambda text: self.output.emit("stderr", text),
         )
 
@@ -64,6 +80,7 @@ class _ImportJob(SignalWorker):
             f"{self._completed_targets} of {self._target_count} staging targets completed. "
             f"Some files may be partially staged.\n{message}"
         )
+
 
 def run_import_worker(
     window: QMainWindow,

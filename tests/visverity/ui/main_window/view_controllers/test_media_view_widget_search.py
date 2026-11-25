@@ -5,20 +5,29 @@ from pathlib import Path
 from PySide6.QtWidgets import QApplication
 
 from visverity.dataset.domain import DatasetMediaItem, DatasetQuery
-from visverity.dataset.empty_workspace_dataset_provider import EmptyWorkspaceDatasetProvider
+from visverity.dataset.empty_workspace_dataset_provider import (
+    EmptyWorkspaceDatasetProvider,
+)
 from visverity.dataset.workspace_dataset_view import WorkspaceDatasetView
-from visverity.ui.main_window.view_controllers.media_view_widget_controller import MediaViewWidgetController
+from visverity.ui.main_window.view_controllers.media_view_widget_controller import (
+    MediaViewWidgetController,
+)
 
 
 class _SearchProvider(EmptyWorkspaceDatasetProvider):
-    def get_media_page(self, *, limit: int, offset: int, query: DatasetQuery) -> list[DatasetMediaItem]:
+    def get_media_page(
+        self, *, limit: int, offset: int, query: DatasetQuery
+    ) -> list[DatasetMediaItem]:
         del limit
         if offset:
             return []
         names = ["cat.png", "dog.png"]
         if query.search_text:
             names = [name for name in names if name.startswith(query.search_text)]
-        return [DatasetMediaItem(media_id=i, absolute_path=Path("/tmp") / name) for i, name in enumerate(names, 1)]
+        return [
+            DatasetMediaItem(media_id=i, absolute_path=Path("/tmp") / name)
+            for i, name in enumerate(names, 1)
+        ]
 
 
 def _ensure_app() -> QApplication:

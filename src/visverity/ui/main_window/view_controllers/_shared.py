@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from PySide6.QtCore import QModelIndex, QSortFilterProxyModel, Qt
+from PySide6.QtCore import QModelIndex, QPersistentModelIndex, QSortFilterProxyModel, Qt
 
 
 IMAGE_LIST_PAGE_SIZE = 200
@@ -11,7 +11,11 @@ ANNOTATION_KEY_ROLE = Qt.ItemDataRole.UserRole + 4
 
 
 class _ClassSortProxyModel(QSortFilterProxyModel):
-    def lessThan(self, left: QModelIndex, right: QModelIndex) -> bool:
+    def lessThan(
+        self,
+        left: QModelIndex | QPersistentModelIndex,
+        right: QModelIndex | QPersistentModelIndex,
+    ) -> bool:
         if left.column() == 1:
             left_value = left.data(Qt.ItemDataRole.DisplayRole)
             right_value = right.data(Qt.ItemDataRole.DisplayRole)
@@ -29,7 +33,11 @@ class _ClassSortProxyModel(QSortFilterProxyModel):
 
 
 class _AnnotationSortProxyModel(QSortFilterProxyModel):
-    def lessThan(self, left: QModelIndex, right: QModelIndex) -> bool:
+    def lessThan(
+        self,
+        left: QModelIndex | QPersistentModelIndex,
+        right: QModelIndex | QPersistentModelIndex,
+    ) -> bool:
         if left.column() == 1:
             left_value = left.data(Qt.ItemDataRole.DisplayRole)
             right_value = right.data(Qt.ItemDataRole.DisplayRole)

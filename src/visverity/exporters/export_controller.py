@@ -4,8 +4,12 @@ from typing import Any, Callable
 
 from PySide6.QtWidgets import QMainWindow, QMessageBox
 
-from visverity.services.runtime_jobs import RuntimeJobsService, run_tracked_worker_with_progress
+from visverity.services.runtime_jobs import (
+    RuntimeJobsService,
+    run_tracked_worker_with_progress,
+)
 from visverity.exporters.base import ExportWorkerBase
+
 
 def run_export_worker(
     window: QMainWindow,

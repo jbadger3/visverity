@@ -57,7 +57,10 @@ def test_steady_notifications_still_emit_periodically() -> None:
 def test_notifications_from_worker_threads_collapse_to_one() -> None:
     monitor, emitted = _monitor()
 
-    threads = [threading.Thread(target=lambda: [monitor.notify() for _ in range(250)]) for _ in range(4)]
+    threads = [
+        threading.Thread(target=lambda: [monitor.notify() for _ in range(250)])
+        for _ in range(4)
+    ]
     for thread in threads:
         thread.start()
     for thread in threads:

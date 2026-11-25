@@ -1,6 +1,10 @@
 from __future__ import annotations
 
+from pathlib import Path
+from types import SimpleNamespace
+
 import numpy as np
+import orjson
 import pytest
 from pycocotools import mask as coco_mask
 
@@ -10,6 +14,7 @@ from visverity.annotation.codecs import (
     annotation_to_json,
 )
 from visverity.exporters.coco_annotations import annotation_to_coco
+from visverity.exporters.coco import CocoExportWorker, Project
 from visverity.importers.coco_annotations import annotation_from_coco
 from visverity.annotation.types import (
     AnnotationOrigin,
@@ -35,6 +40,38 @@ def _sample_mask_rle() -> RLEMask:
     return RLEMask(size=(5, 6), counts=counts)
 
 
+def test_coco_export_assigns_annotation_and_image_ids(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    annotation = BBoxAnnotation(id=99, image_id=42, class_id=3, bbox=(1, 2, 4, 5))
+    annotation_path = tmp_path / "annotations.jsonl"
+    annotation_path.write_bytes(orjson.dumps(annotation_to_json(annotation)) + b"\n")
+    media = SimpleNamespace(rel_path="image.png", width=12, height=10)
+    index = SimpleNamespace(
+        total_media=lambda: 1,
+        query_media=lambda _query, limit, offset: [media] if offset == 0 else [],
+        close=lambda: None,
+    )
+    project = SimpleNamespace(
+        classes=[{"id": 3, "name": "object"}],
+        path=tmp_path,
+        name="test project",
+        get_index=lambda: index,
+        annotation_path_for_image=lambda _image_path: annotation_path,
+    )
+    monkeypatch.setattr(Project, "open", lambda _path: project)
+    worker = CocoExportWorker(tmp_path, tmp_path, "export", "annotations", False)
+    failures: list[str] = []
+    worker.failed.connect(failures.append)
+
+    worker.run()
+
+    assert failures == []
+    payload = orjson.loads((tmp_path / "export" / "annotations.json").read_bytes())
+    assert payload["annotations"][0]["id"] == 1
+    assert payload["annotations"][0]["image_id"] == 1
+
+
 @pytest.mark.parametrize(
     "annotation",
     [
@@ -46,7 +83,9 @@ def _sample_mask_rle() -> RLEMask:
             area=20.0,
             iscrowd=True,
             score=0.91,
-            origin=AnnotationOrigin(kind="model", id="detector", version="v2", run_id="run-1"),
+            origin=AnnotationOrigin(
+                kind="model", id="detector", version="v2", run_id="run-1"
+            ),
         ),
         MaskAnnotation(
             id=2,
@@ -67,7 +106,10 @@ def _sample_mask_rle() -> RLEMask:
             class_id=1,
             keypoints=(
                 Keypoint(point=None, visibility=KeypointVisibility.NOT_LABELED),
-                Keypoint(point=(10.0, 20.0), visibility=KeypointVisibility.LABELED_NOT_VISIBLE),
+                Keypoint(
+                    point=(10.0, 20.0),
+                    visibility=KeypointVisibility.LABELED_NOT_VISIBLE,
+                ),
                 Keypoint(point=(11.0, 21.0), score=0.88),
             ),
             bbox=(2.0, 3.0, 20.0, 30.0),
@@ -85,7 +127,11 @@ def test_native_json_keypoints_use_named_fields() -> None:
     annotation = KeypointsAnnotation(
         id=1,
         class_id=2,
-        keypoints=(Keypoint(point=(3.0, 4.0), visibility=KeypointVisibility.VISIBLE, score=0.75),),
+        keypoints=(
+            Keypoint(
+                point=(3.0, 4.0), visibility=KeypointVisibility.VISIBLE, score=0.75
+            ),
+        ),
     )
 
     payload = annotation_to_json(annotation)
@@ -98,7 +144,9 @@ def test_native_json_keypoints_use_named_fields() -> None:
 
 def test_native_json_rejects_missing_required_ids_and_unknown_fields() -> None:
     with pytest.raises(AnnotationCodecError, match="missing required field: id"):
-        annotation_from_json({"annotation_type": "bbox", "class_id": 1, "bbox": [0, 0, 1, 1]})
+        annotation_from_json(
+            {"annotation_type": "bbox", "class_id": 1, "bbox": [0, 0, 1, 1]}
+        )
 
     with pytest.raises(AnnotationCodecError, match="unsupported fields"):
         annotation_from_json(
@@ -214,7 +262,11 @@ def test_coco_keypoints_reject_count_mismatch_and_unrepresentable_scores() -> No
         id=1,
         image_id=10,
         class_id=1,
-        keypoints=(Keypoint(point=(1.0, 2.0), visibility=KeypointVisibility.VISIBLE, score=0.9),),
+        keypoints=(
+            Keypoint(
+                point=(1.0, 2.0), visibility=KeypointVisibility.VISIBLE, score=0.9
+            ),
+        ),
         bbox=(0.0, 0.0, 2.0, 3.0),
         area=6.0,
     )

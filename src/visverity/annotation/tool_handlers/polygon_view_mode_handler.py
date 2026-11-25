@@ -9,7 +9,9 @@ from PySide6.QtCore import Qt
 from visverity.annotation.shared.tool_mode_handler import ToolModeHandler
 
 if TYPE_CHECKING:
-    from visverity.annotation.shared.annotation_view_controller import AnnotationViewController
+    from visverity.annotation.shared.annotation_view_controller import (
+        AnnotationViewController,
+    )
 
 
 class PolygonModeHandler(ToolModeHandler):
@@ -23,7 +25,9 @@ class PolygonModeHandler(ToolModeHandler):
         self._hover_point = None
         view._clear_polygon_preview()
 
-    def _add_point(self, view: Any, scene_pos: QPointF) -> tuple[bool, list[tuple[float, float]] | None]:
+    def _add_point(
+        self, view: Any, scene_pos: QPointF
+    ) -> tuple[bool, list[tuple[float, float]] | None]:
         if not self._draw_points:
             self._draw_points = [scene_pos]
             self._hover_point = scene_pos
@@ -36,7 +40,9 @@ class PolygonModeHandler(ToolModeHandler):
             dx = float(scene_pos.x() - first.x())
             dy = float(scene_pos.y() - first.y())
             if (dx * dx + dy * dy) <= (close_threshold * close_threshold):
-                points = [(float(point.x()), float(point.y())) for point in self._draw_points]
+                points = [
+                    (float(point.x()), float(point.y())) for point in self._draw_points
+                ]
                 self._cancel_draw(view)
                 return (True, points)
 
@@ -58,10 +64,12 @@ class PolygonModeHandler(ToolModeHandler):
             if view._pixmap_item is None:
                 event.accept()
                 return True
-            scene_pos = view._clamp_scene_position(view.mapToScene(event.position().toPoint()))
+            scene_pos = view._clamp_scene_position(
+                view.mapToScene(event.position().toPoint())
+            )
             if not self._draw_points and not self._owner.can_start_polygon_draw():
-                    event.accept()
-                    return True
+                event.accept()
+                return True
             finished, points = self._add_point(view, scene_pos)
             if finished and points is not None:
                 self._owner.request_add_polygon_annotation(points)
@@ -80,7 +88,9 @@ class PolygonModeHandler(ToolModeHandler):
     def on_mouse_move(self, view: Any, event: Any) -> bool:
         if not self._draw_points:
             return False
-        self._hover_point = view._clamp_scene_position(view.mapToScene(event.position().toPoint()))
+        self._hover_point = view._clamp_scene_position(
+            view.mapToScene(event.position().toPoint())
+        )
         view._update_polygon_preview(self._draw_points, self._hover_point)
         event.accept()
         return True

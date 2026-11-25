@@ -4,16 +4,32 @@ Cross platform computer vision labeling tool.
 
 ## Development setup
 
-Install in editable mode with the development tools so the CLI command and
-test dependencies are available:
+Install [uv](https://docs.astral.sh/uv/getting-started/installation/) and run
+the following from the project root:
 
 ```bash
-python -m pip install -e ".[dev]"
+uv sync --locked --extra dev --python 3.12
 ```
 
-Run tests with `python -m pytest`. Some Oxen integration tests create commits
-and require an Oxen user name and email; configure these in VisVerity when
-creating or opening a project before running those tests.
+This creates `.venv` and installs VisVerity in editable mode with its runtime
+and development dependencies from `uv.lock`. Python 3.12 or newer is required;
+uv can install Python if needed. In VS Code, select the interpreter in `.venv`
+(`.venv/bin/python` on macOS/Linux or `.venv\Scripts\python.exe` on Windows).
+
+Run tests with `uv run --no-sync python -m pytest`. Some Oxen integration tests
+create commits and require an Oxen user name and email; configure these in
+VisVerity when creating or opening a project before running those tests.
+
+Run the same quality checks as CI from the project root:
+
+```bash
+uv run --no-sync ruff check
+uv run --no-sync ruff format --check
+uv run --no-sync pyright
+```
+
+Use `uv run --no-sync ruff format` to format Python files. After changing
+dependencies, update the lockfile with `uv lock` and repeat the sync command.
 
 ## Extension API usage
 
@@ -34,25 +50,27 @@ from visverity.extensions.api import ExtensionContext, VisVerityExtension
 
 
 class ExampleExtension(VisVerityExtension):
-	extension_id = "example.menu.action"
-	display_name = "Example Menu Action"
+    extension_id = "example.menu.action"
+    display_name = "Example Menu Action"
 
-	def initialize(self, context: ExtensionContext) -> None:
-		context.ui.add_menu_action(
-			menu_object_name="menuTools",
-			action_object_name="actionExampleExtension",
-			text="Run Example Extension",
-			on_triggered=lambda: context.services.diagnostics.logger.info("Example clicked"),
-		)
+    def initialize(self, context: ExtensionContext) -> None:
+        context.ui.add_menu_action(
+            menu_object_name="menuTools",
+            action_object_name="actionExampleExtension",
+            text="Run Example Extension",
+            on_triggered=lambda: context.services.diagnostics.logger.info(
+                "Example clicked"
+            ),
+        )
 ```
 
 To override an existing action (by object name), call:
 
 ```python
 context.ui.override_menu_action(
-	action_object_name="actionSomeExistingAction",
-	text="My Custom Label",
-	on_triggered=my_handler,
+    action_object_name="actionSomeExistingAction",
+    text="My Custom Label",
+    on_triggered=my_handler,
 )
 ```
 
@@ -63,8 +81,8 @@ Icons are predominantly from [phosphoricons](https://phosphoricons.com/)
 Generate application icons after changing `assets/icon.svg`:
 
 ```bash
-python scripts/generate_app_icons.py
-pyside6-rcc src/visverity/resources/resources.qrc -o src/visverity/resources/resources_rc.py
+uv run --no-sync python scripts/generate_app_icons.py
+uv run --no-sync pyside6-rcc src/visverity/resources/resources.qrc -o src/visverity/resources/resources_rc.py
 ```
 
 The generator defaults to `assets/icon.svg` and writes the runtime SVG, Linux
@@ -88,16 +106,16 @@ Rebuild the generated Qt resource module after changing `src/visverity/resources
 or any referenced icon files:
 
 ```bash
-pyside6-rcc src/visverity/resources/resources.qrc -o src/visverity/resources/resources_rc.py
+uv run --no-sync pyside6-rcc src/visverity/resources/resources.qrc -o src/visverity/resources/resources_rc.py
 ```
 
 This compiles the `.qrc` manifest into Python so Qt can resolve bundled paths like
 `:/icons/undo.svg` at runtime.
 
-For UI changes run the following to regenerate the main_window.py file.
+For UI changes run the following to regenerate the ui_main_window.py file.
 
 ```bash
-pyside6-uic src/visverity/ui/main_window/main_window.ui -o src/visverity/ui/main_window/main_window.py
+uv run --no-sync pyside6-uic src/visverity/ui/main_window/main_window.ui -o src/visverity/ui/main_window/ui_main_window.py
 ```
 
 ## Run
@@ -105,7 +123,7 @@ pyside6-uic src/visverity/ui/main_window/main_window.ui -o src/visverity/ui/main
 Start the desktop app:
 
 ```bash
-visverity
+uv run --no-sync visverity
 ```
 
 When creating or opening a project for the first time, VisVerity prompts for
@@ -152,39 +170,32 @@ colors, including custom colors, with the selected palette and save them.
 
 ## Build with Briefcase
 
-Run these commands from the project root using the Python environment you want
-to build with. On macOS, install the Xcode command line tools first. The current
+Run these commands from the project root. On macOS, install the Xcode command
+line tools first. The current
 macOS configuration targets macOS 15 or newer and builds for the host
 architecture only (Apple Silicon when built on an Apple Silicon Mac).
 
-Install the app and Briefcase:
+Install the app, development tools, and Briefcase into the project environment:
 
 ```bash
-python -m pip install -e ".[build]"
+uv sync --locked --extra dev --extra build --python 3.12
 ```
 
 Generate the platform application icons from `assets/icon.svg` and rebuild the
 Qt resources. These commands regenerate files in `src/visverity/resources/`:
 
 ```bash
-python scripts/generate_app_icons.py
-pyside6-rcc src/visverity/resources/resources.qrc -o src/visverity/resources/resources_rc.py
-```
-
-If `pyside6-rcc` is not on your PATH, use the executable in the selected Python
-environment (on macOS/Linux):
-
-```bash
-"$(python -c 'import sysconfig; print(sysconfig.get_path("scripts"))')/pyside6-rcc" src/visverity/resources/resources.qrc -o src/visverity/resources/resources_rc.py
+uv run --no-sync python scripts/generate_app_icons.py
+uv run --no-sync pyside6-rcc src/visverity/resources/resources.qrc -o src/visverity/resources/resources_rc.py
 ```
 
 Create the app once, then build it with the current source, dependencies, and
 icons:
 
 ```bash
-python -m briefcase create
-python -m briefcase build -r --update-resources
-python -m briefcase run
+uv run --no-sync python -m briefcase create
+uv run --no-sync python -m briefcase build -r --update-resources
+uv run --no-sync python -m briefcase run
 ```
 
 For an existing app, skip `create` and use `build --update-resources` to refresh

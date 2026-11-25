@@ -10,7 +10,9 @@ from PySide6.QtWidgets import QGraphicsItem, QGraphicsRectItem
 from visverity.annotation.shared.tool_mode_handler import ToolModeHandler
 
 if TYPE_CHECKING:
-    from visverity.annotation.shared.annotation_view_controller import AnnotationViewController
+    from visverity.annotation.shared.annotation_view_controller import (
+        AnnotationViewController,
+    )
 
 
 _BBOX_PREVIEW_SCENE_KEY = "bbox.preview"
@@ -30,7 +32,9 @@ class BBoxModeHandler(ToolModeHandler):
         if view._pixmap_item is None:
             event.accept()
             return True
-        scene_pos = view._clamp_scene_position(view.mapToScene(event.position().toPoint()))
+        scene_pos = view._clamp_scene_position(
+            view.mapToScene(event.position().toPoint())
+        )
         self._start_box_drag(view, scene_pos)
         event.accept()
         return True
@@ -38,7 +42,10 @@ class BBoxModeHandler(ToolModeHandler):
     def on_mouse_move(self, view: Any, event: Any) -> bool:
         if not bool(self._drag_active):
             return False
-        self._update_box_drag(view, view._clamp_scene_position(view.mapToScene(event.position().toPoint())))
+        self._update_box_drag(
+            view,
+            view._clamp_scene_position(view.mapToScene(event.position().toPoint())),
+        )
         event.accept()
         return True
 
@@ -83,7 +90,9 @@ class BBoxModeHandler(ToolModeHandler):
             item.setBrush(fill)
             item.setZValue(5.0)
             scene_item = view.set_scene_item(_BBOX_PREVIEW_SCENE_KEY, item)
-            self._preview_item = scene_item if isinstance(scene_item, QGraphicsRectItem) else None
+            self._preview_item = (
+                scene_item if isinstance(scene_item, QGraphicsRectItem) else None
+            )
 
         def _apply_rect(item: QGraphicsItem) -> None:
             if isinstance(item, QGraphicsRectItem):

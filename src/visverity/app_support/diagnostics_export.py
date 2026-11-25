@@ -12,7 +12,11 @@ from tempfile import NamedTemporaryFile
 from typing import Any
 from zipfile import ZIP_DEFLATED, ZipFile
 
-from visverity.app_support.logging_runtime import LoggingRuntime, diagnostic_files, sanitize_text
+from visverity.app_support.logging_runtime import (
+    LoggingRuntime,
+    diagnostic_files,
+    sanitize_text,
+)
 from visverity.services.settings import settings_defaults as defaults
 
 
@@ -25,12 +29,45 @@ _QUOTED_SECRET = re.compile(
 _URL = re.compile(r"https?://[^\s\"'<>]+", re.IGNORECASE)
 _SENSITIVE_ASSIGNMENT = re.compile(
     r"\b(password|passwd|token|api[_-]?key|secret|authorization|prompt|annotations?|masks?|images?)"
-    r"[\"']?\s*[:=].*", re.IGNORECASE,
+    r"[\"']?\s*[:=].*",
+    re.IGNORECASE,
 )
-_RECORD_KEYS = {"timestamp", "level", "logger", "session_id", "process", "thread", "message", "exception", "extension_id"}
-_FIELD_KEYS = {"job_id", "category", "request_id", "action", "code", "state", "stream", "worker",
-               "session", "operation", "line", "package_count", "pre", "return_code"}
-_PROVIDER_KEYS = {"version", "status", "code", "enabled", "available", "count", "duration_ms"}
+_RECORD_KEYS = {
+    "timestamp",
+    "level",
+    "logger",
+    "session_id",
+    "process",
+    "thread",
+    "message",
+    "exception",
+    "extension_id",
+}
+_FIELD_KEYS = {
+    "job_id",
+    "category",
+    "request_id",
+    "action",
+    "code",
+    "state",
+    "stream",
+    "worker",
+    "session",
+    "operation",
+    "line",
+    "package_count",
+    "pre",
+    "return_code",
+}
+_PROVIDER_KEYS = {
+    "version",
+    "status",
+    "code",
+    "enabled",
+    "available",
+    "count",
+    "duration_ms",
+}
 
 
 def sanitize_support_text(text: str) -> str:
@@ -51,6 +88,7 @@ def _safe_value(value: Any) -> str | int | float | bool | None:
         return value
     if isinstance(value, float):
         import math
+
         return value if math.isfinite(value) else None
     return None
 
@@ -65,12 +103,18 @@ def _safe_exception(text: str) -> str:
 
 
 def _sanitize_record(record: dict[str, Any]) -> dict[str, Any]:
-    result = {key: _safe_value(value) for key, value in record.items() if key in _RECORD_KEYS}
+    result: dict[str, Any] = {
+        key: _safe_value(value) for key, value in record.items() if key in _RECORD_KEYS
+    }
     if isinstance(record.get("exception"), str):
         result["exception"] = _safe_exception(record["exception"])
     fields = record.get("fields")
     if isinstance(fields, dict):
-        result["fields"] = {key: _safe_value(value) for key, value in fields.items() if key in _FIELD_KEYS}
+        result["fields"] = {
+            key: _safe_value(value)
+            for key, value in fields.items()
+            if key in _FIELD_KEYS
+        }
     return result
 
 
@@ -94,7 +138,9 @@ def _log_payload(path: Path) -> bytes:
         except (ValueError, UnicodeDecodeError, RecursionError):
             continue
         if isinstance(record, dict):
-            lines.append(json.dumps(_sanitize_record(record), ensure_ascii=True, allow_nan=False))
+            lines.append(
+                json.dumps(_sanitize_record(record), ensure_ascii=True, allow_nan=False)
+            )
     return ("\n".join(lines) + "\n").encode("utf-8")
 
 
@@ -102,7 +148,9 @@ def _crash_payload(path: Path) -> bytes:
     lines = []
     for line in _read_tail(path).decode("utf-8", errors="replace").splitlines():
         stripped = line.strip()
-        if stripped.startswith(("File ", "Thread ", "Current thread ", "Fatal Python error:", "  File ")):
+        if stripped.startswith(
+            ("File ", "Thread ", "Current thread ", "Fatal Python error:", "  File ")
+        ):
             lines.append(sanitize_support_text(line))
     return ("\n".join(lines) + "\n").encode("utf-8")
 
@@ -116,12 +164,17 @@ def _version(name: str) -> str:
 
 def environment_manifest(runtime: LoggingRuntime) -> dict[str, Any]:
     from PySide6.QtCore import qVersion
+
     ort = sys.modules.get("onnxruntime")
     providers = []
     if ort is not None:
         try:
-            providers = [value for value in ort.get_available_providers()
-                         if isinstance(value, str) and re.fullmatch(r"[A-Za-z]+ExecutionProvider", value)]
+            providers = [
+                value
+                for value in ort.get_available_providers()
+                if isinstance(value, str)
+                and re.fullmatch(r"[A-Za-z]+ExecutionProvider", value)
+            ]
         except Exception:
             pass
     return {
@@ -131,14 +184,26 @@ def environment_manifest(runtime: LoggingRuntime) -> dict[str, Any]:
         "os": {"system": platform.system(), "release": platform.release()},
         "python_version": platform.python_version(),
         "qt_version": qVersion(),
-        "package_versions": {name: _version(name) for name in ("PySide6-Essentials", "numpy", "onnxruntime", "onnxruntime-gpu", "onnxruntime-directml", "oxenai")},
+        "package_versions": {
+            name: _version(name)
+            for name in (
+                "PySide6-Essentials",
+                "numpy",
+                "onnxruntime",
+                "onnxruntime-gpu",
+                "onnxruntime-directml",
+                "oxenai",
+            )
+        },
         "onnx_providers": providers,
         "extensions": runtime.extension_versions,
         "dropped_log_records": runtime.dropped_records,
     }
 
 
-def export_diagnostics(runtime: LoggingRuntime, destination: Path, *, include_crashes: bool = False) -> Path:
+def export_diagnostics(
+    runtime: LoggingRuntime, destination: Path, *, include_crashes: bool = False
+) -> Path:
     if destination.resolve().parent == runtime.config.log_dir.resolve():
         raise ValueError("Export diagnostics outside the internal logs directory")
     runtime.flush_pending()
@@ -149,15 +214,24 @@ def export_diagnostics(runtime: LoggingRuntime, destination: Path, *, include_cr
     for extension_id, contributions_by_name in contributions.items():
         for name, fields in contributions_by_name.items():
             safe_fields = {
-                key: _safe_value(value) for key, value in fields.items()
-                if (key in _PROVIDER_KEYS or key.endswith(("_version", "_count", "_enabled")))
-                and (not isinstance(value, str) or re.fullmatch(r"[A-Za-z0-9_.+-]{1,64}", value))
+                key: _safe_value(value)
+                for key, value in fields.items()
+                if (
+                    key in _PROVIDER_KEYS
+                    or key.endswith(("_version", "_count", "_enabled"))
+                )
+                and (
+                    not isinstance(value, str)
+                    or re.fullmatch(r"[A-Za-z0-9_.+-]{1,64}", value)
+                )
             }
             encoded_size = len(json.dumps(safe_fields).encode("utf-8"))
             if provider_bytes + encoded_size > 256 * 1024:
                 continue
             provider_bytes += encoded_size
-            providers.setdefault(sanitize_support_text(extension_id), {})[sanitize_support_text(name)] = safe_fields
+            providers.setdefault(sanitize_support_text(extension_id), {})[
+                sanitize_support_text(name)
+            ] = safe_fields
     manifest["extension_diagnostics"] = providers
     manifest["includes_sanitized_crashes"] = include_crashes
     runtime.flush_pending()
@@ -178,7 +252,10 @@ def export_diagnostics(runtime: LoggingRuntime, destination: Path, *, include_cr
             payload = _crash_payload(path) if is_crash else _log_payload(path)
         except OSError:
             continue
-        if len(payload) > defaults.DIAGNOSTICS_EXPORT_FILE_BYTES or total + len(payload) > defaults.DIAGNOSTICS_EXPORT_BYTES:
+        if (
+            len(payload) > defaults.DIAGNOSTICS_EXPORT_FILE_BYTES
+            or total + len(payload) > defaults.DIAGNOSTICS_EXPORT_BYTES
+        ):
             continue
         suffix = "log" if is_crash else "jsonl"
         entries.append((f"logs/diagnostic-{len(entries) + 1:02d}.{suffix}", payload))
@@ -186,12 +263,19 @@ def export_diagnostics(runtime: LoggingRuntime, destination: Path, *, include_cr
         if len(entries) >= defaults.DIAGNOSTICS_EXPORT_FILES:
             break
     manifest["exported_files"] = len(entries)
-    manifest_bytes = json.dumps(manifest, ensure_ascii=True, allow_nan=False, indent=2).encode("utf-8")
+    manifest_bytes = json.dumps(
+        manifest, ensure_ascii=True, allow_nan=False, indent=2
+    ).encode("utf-8")
     if len(manifest_bytes) > 1024 * 1024:
         raise ValueError("Diagnostic manifest exceeds 1 MB")
     temporary: Path | None = None
     try:
-        with NamedTemporaryFile(prefix=".visverity-diagnostics-", suffix=".zip", dir=destination.parent, delete=False) as stream:
+        with NamedTemporaryFile(
+            prefix=".visverity-diagnostics-",
+            suffix=".zip",
+            dir=destination.parent,
+            delete=False,
+        ) as stream:
             temporary = Path(stream.name)
         with ZipFile(temporary, "w", compression=ZIP_DEFLATED) as archive:
             archive.writestr("manifest.json", manifest_bytes)

@@ -64,7 +64,10 @@ class ArtifactBundleSpec:
         if len(artifact_ids) != len(self.files):
             raise ValueError("artifact IDs must be unique within a bundle")
         for artifact in self.files:
-            if artifact.companion_for is not None and artifact.companion_for not in artifact_ids:
+            if (
+                artifact.companion_for is not None
+                and artifact.companion_for not in artifact_ids
+            ):
                 raise ValueError(
                     f"artifact {artifact.artifact_id!r} references an unknown companion"
                 )
@@ -108,7 +111,9 @@ class ResolvedArtifactBundle:
         if not artifact_ids or len(set(artifact_ids)) != len(artifact_ids):
             raise ValueError("resolved artifact IDs must be nonempty and unique")
         object.__setattr__(
-            self, "artifacts", tuple(sorted(self.artifacts, key=lambda artifact: artifact.artifact_id))
+            self,
+            "artifacts",
+            tuple(sorted(self.artifacts, key=lambda artifact: artifact.artifact_id)),
         )
 
     def to_dict(self) -> dict[str, object]:
@@ -128,13 +133,16 @@ class ResolvedArtifactBundle:
         for raw_artifact in raw_artifacts:
             if not isinstance(raw_artifact, dict):
                 raise ValueError("resolved artifact must be an object")
-            artifacts.append(ResolvedArtifact(
-                artifact_id=raw_artifact["artifact_id"],
-                role=raw_artifact["role"],
-                local_path=raw_artifact["local_path"],
-                checksum=raw_artifact.get("checksum"),
-            ))
+            artifacts.append(
+                ResolvedArtifact(
+                    artifact_id=raw_artifact["artifact_id"],
+                    role=raw_artifact["role"],
+                    local_path=raw_artifact["local_path"],
+                    checksum=raw_artifact.get("checksum"),
+                )
+            )
         return cls(data["bundle_id"], tuple(artifacts))
+
 
 @dataclass(frozen=True, slots=True)
 class ModelInputSpec:
@@ -177,7 +185,9 @@ class ResolvedModelSpec:
             variant_id=data["variant_id"],
             architecture_id=data["architecture_id"],
             adapter_id=data["adapter_id"],
-            resolved_artifacts=ResolvedArtifactBundle.from_dict(data["resolved_artifacts"]),
+            resolved_artifacts=ResolvedArtifactBundle.from_dict(
+                data["resolved_artifacts"]
+            ),
             runtime=WorkerRuntimeSpec.from_dict(data["runtime"]),
         )
 
@@ -201,7 +211,10 @@ class ModelVariantSpec:
             raise ValueError("adapter_id must not be empty")
         if self.display_name is not None and not self.display_name.strip():
             raise ValueError("display_name must not be empty when provided")
-        if self.estimated_download_bytes is not None and self.estimated_download_bytes < 0:
+        if (
+            self.estimated_download_bytes is not None
+            and self.estimated_download_bytes < 0
+        ):
             raise ValueError("estimated_download_bytes must not be negative")
 
 

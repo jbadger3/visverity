@@ -92,4 +92,6 @@ class QtUIExtensionAPI(UIExtensionAPI):
 
 if TYPE_CHECKING:
     # Static-only conformance assertion so protocol drift is flagged by type checkers.
-    _ui_protocol_conformance_check: UIExtensionAPI = QtUIExtensionAPI(cast(QMainWindow, None))
+    _ui_protocol_conformance_check: UIExtensionAPI = QtUIExtensionAPI(
+        cast(QMainWindow, None)
+    )

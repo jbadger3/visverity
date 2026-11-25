@@ -2,8 +2,10 @@
 
 ## Unreleased
 
+- Switched development setup to uv, Ruff, and Pyright and added GitHub Actions checks.
+- Raised the minimum Python version to 3.12.
+- Fixed COCO export failing when assigning annotation IDs.
 - Fixed Oxen user setup on fresh installations with no existing user configuration.
-- Added a development dependency extra for pytest, pytest-qt, and Black.
 - Documented Briefcase builds and application icon refresh.
 - Fixed Oxen discard reconciliation to rebuild class counts from typed annotations, including captions without class IDs.
 

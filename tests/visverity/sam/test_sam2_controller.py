@@ -28,7 +28,6 @@ class _FakeDecoderSession:
         return [_FakeOutputMeta(name) for name in self._output_names]
 
 
-
 def _new_controller() -> SAM2Controller:
     return SAM2Controller(
         config="sam2_test",
@@ -63,11 +62,15 @@ def test_add_point_prompt_rejects_unknown_label() -> None:
 
 def test_set_model_returns_none_when_config_and_paths_are_unchanged() -> None:
     controller = _new_controller()
-    result = controller.set_model("sam2_test", Path("/tmp/encoder.onnx"), Path("/tmp/decoder.onnx"))
+    result = controller.set_model(
+        "sam2_test", Path("/tmp/encoder.onnx"), Path("/tmp/decoder.onnx")
+    )
     assert result is None
 
 
-def test_build_decoder_inputs_includes_points_and_latest_box(monkeypatch, tmp_path) -> None:
+def test_build_decoder_inputs_includes_points_and_latest_box(
+    monkeypatch, tmp_path
+) -> None:
     controller = _new_controller()
     controller.decoder_model = object()
     monkeypatch.setattr(
@@ -97,7 +100,9 @@ def test_build_decoder_inputs_includes_points_and_latest_box(monkeypatch, tmp_pa
     assert tuple(inputs["point_coords"].shape) == (1, 4, 2)
     assert tuple(inputs["point_labels"].shape) == (1, 4)
     # point labels (pos/neg) then box corner labels (2,3)
-    assert np.array_equal(inputs["point_labels"], np.array([[1.0, 0.0, 2.0, 3.0]], dtype=np.float32))
+    assert np.array_equal(
+        inputs["point_labels"], np.array([[1.0, 0.0, 2.0, 3.0]], dtype=np.float32)
+    )
 
 
 def test_select_decoder_output_prefers_exact_name() -> None:
@@ -169,7 +174,9 @@ def test_predict_returns_masks_scores_and_outputs(monkeypatch, tmp_path) -> None
             "high_res_feats_1": np.zeros((1, 64, 128, 128), dtype=np.float32),
         },
     )
-    monkeypatch.setattr(controller, "_resize_masks_to_original", lambda masks_raw: masks_raw)
+    monkeypatch.setattr(
+        controller, "_resize_masks_to_original", lambda masks_raw: masks_raw
+    )
 
     result = controller.predict()
 
@@ -178,8 +185,12 @@ def test_predict_returns_masks_scores_and_outputs(monkeypatch, tmp_path) -> None
     assert isinstance(result["scores"], np.ndarray)
     assert "masks" in result["outputs"]
     named_outputs = controller.get_prediction_outputs(result)
-    assert {"masks", "scores", "decoder:masks", "decoder:iou_predictions"} <= set(named_outputs)
-    assert np.array_equal(named_outputs["masks"], controller.extract_masks_from_prediction(result)[0])
+    assert {"masks", "scores", "decoder:masks", "decoder:iou_predictions"} <= set(
+        named_outputs
+    )
+    assert np.array_equal(
+        named_outputs["masks"], controller.extract_masks_from_prediction(result)[0]
+    )
     assert fake_decoder.inputs_received is not None
     assert "point_coords" in fake_decoder.inputs_received
 
@@ -195,7 +206,9 @@ def test_image_path_controls_encoder_cache(monkeypatch, tmp_path) -> None:
         "load_image_from_path",
         lambda _path: np.zeros((2, 2, 3), dtype=np.uint8),
     )
-    monkeypatch.setattr(controller, "_run_encoder", lambda: encoder_runs.append(True) or {})
+    monkeypatch.setattr(
+        controller, "_run_encoder", lambda: encoder_runs.append(True) or {}
+    )
 
     controller.set_current_image(first_path)
     first_outputs = controller._encoder_outputs

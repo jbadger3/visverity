@@ -50,7 +50,9 @@ class SAMState(QObject):
         self._sam_box_prompt = sam_box_prompt
         self._sam_current_masks = sam_current_masks
         self._sam_current_scores = list(sam_current_scores or [])
-        self._sam_review_selection = [bool(selected) for selected in (sam_review_selection or [])]
+        self._sam_review_selection = [
+            bool(selected) for selected in (sam_review_selection or [])
+        ]
         self._sam_review_active_mask_index = (
             int(sam_review_active_mask_index)
             if isinstance(sam_review_active_mask_index, int)

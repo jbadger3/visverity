@@ -42,7 +42,10 @@ class CrashCapture:
         if faulthandler.is_enabled():
             self._logger.debug("Existing native fault handler retained")
             return
-        path = self._runtime.config.log_dir / f"crash-{os.getpid()}-{self._runtime.session_id}.log"
+        path = (
+            self._runtime.config.log_dir
+            / f"crash-{os.getpid()}-{self._runtime.session_id}.log"
+        )
         try:
             stream = path.open("wb")
             try:
@@ -57,35 +60,57 @@ class CrashCapture:
             self._logger.warning("Native crash capture unavailable", exc_info=True)
 
     def _exception_hook(
-        self, exception_type: type[BaseException], exception: BaseException, traceback: TracebackType | None,
+        self,
+        exception_type: type[BaseException],
+        exception: BaseException,
+        traceback: TracebackType | None,
     ) -> None:
         if issubclass(exception_type, (KeyboardInterrupt, SystemExit)):
             self._previous_sys_hook(exception_type, exception, traceback)
             return
-        self._capture_exception("Unhandled Python exception", exception_type, exception, traceback)
+        self._capture_exception(
+            "Unhandled Python exception", exception_type, exception, traceback
+        )
 
     def _thread_exception_hook(self, args: threading.ExceptHookArgs) -> None:
         if issubclass(args.exc_type, SystemExit):
             return
-        self._capture_exception("Unhandled thread exception", args.exc_type, args.exc_value, args.exc_traceback)
+        self._capture_exception(
+            "Unhandled thread exception",
+            args.exc_type,
+            args.exc_value,
+            args.exc_traceback,
+        )
 
     def _capture_exception(
-        self, message: str, exception_type: type[BaseException],
-        exception: BaseException | None, traceback: TracebackType | None,
+        self,
+        message: str,
+        exception_type: type[BaseException],
+        exception: BaseException | None,
+        traceback: TracebackType | None,
     ) -> None:
         if getattr(self._guard, "active", False):
             return
         self._guard.active = True
         try:
             record = self._logger.makeRecord(
-                self._logger.name, logging.ERROR, "", 0, message, (),
-                (exception_type, exception, traceback),
+                self._logger.name,
+                logging.ERROR,
+                "",
+                0,
+                message,
+                (),
+                (exception_type, exception, traceback)
+                if exception is not None
+                else None,
             )
             self._runtime.emit_urgent(record)
         finally:
             self._guard.active = False
 
-    def _qt_message(self, kind: QtMsgType, context: QMessageLogContext, message: str) -> None:
+    def _qt_message(
+        self, kind: QtMsgType, context: QMessageLogContext, message: str
+    ) -> None:
         if getattr(self._guard, "active", False):
             return
         if self._runtime.is_logging_thread and kind != QtMsgType.QtFatalMsg:
@@ -93,16 +118,31 @@ class CrashCapture:
         self._guard.active = True
         try:
             levels = {
-                QtMsgType.QtDebugMsg: logging.DEBUG, QtMsgType.QtInfoMsg: logging.INFO,
-                QtMsgType.QtWarningMsg: logging.WARNING, QtMsgType.QtCriticalMsg: logging.ERROR,
+                QtMsgType.QtDebugMsg: logging.DEBUG,
+                QtMsgType.QtInfoMsg: logging.INFO,
+                QtMsgType.QtWarningMsg: logging.WARNING,
+                QtMsgType.QtCriticalMsg: logging.ERROR,
                 QtMsgType.QtFatalMsg: logging.CRITICAL,
             }
             level = levels.get(kind, logging.WARNING)
             logger = logging.getLogger("visverity.qt")
-            fields = {"category": context.category, "function": context.function, "line": context.line}
+            fields = {
+                "category": context.category,
+                "function": context.function,
+                "line": context.line,
+            }
             if kind == QtMsgType.QtFatalMsg:
                 self._runtime.flush_pending()
-                record = logger.makeRecord(logger.name, level, "", 0, message, (), None, extra={"fields": fields})
+                record = logger.makeRecord(
+                    logger.name,
+                    level,
+                    "",
+                    0,
+                    message,
+                    (),
+                    None,
+                    extra={"fields": fields},
+                )
                 self._runtime.emit_urgent(record)
             else:
                 logger.log(level, "%s", message, extra={"fields": fields})

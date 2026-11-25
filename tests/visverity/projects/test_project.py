@@ -14,10 +14,12 @@ def _new_project(tmp_path: Path) -> Project:
 
 def test_save_class_colors_updates_cache_and_persisted_colors(tmp_path: Path) -> None:
     project = Project(tmp_path)
-    project.save_classes([
-        {"id": 1, "name": "First", "color": "#123456", "extra": "retained"},
-        {"id": 3, "name": "Third", "color": "#654321"},
-    ])
+    project.save_classes(
+        [
+            {"id": 1, "name": "First", "color": "#123456", "extra": "retained"},
+            {"id": 3, "name": "Third", "color": "#654321"},
+        ]
+    )
 
     project.save_class_colors({1: "#FF0000", 3: "#00FF00"})
 
@@ -26,11 +28,14 @@ def test_save_class_colors_updates_cache_and_persisted_colors(tmp_path: Path) ->
         {"id": 3, "name": "Third", "color": "#00FF00"},
     ]
     assert [(entry["id"], entry["color"]) for entry in project.load_classes()] == [
-        (1, "#FF0000"), (3, "#00FF00"),
+        (1, "#FF0000"),
+        (3, "#00FF00"),
     ]
 
 
-def test_migrate_legacy_media_folder_renames_and_rewrites_rel_paths(tmp_path: Path) -> None:
+def test_migrate_legacy_media_folder_renames_and_rewrites_rel_paths(
+    tmp_path: Path,
+) -> None:
     project = _new_project(tmp_path)
     legacy_dir = project.path / "images"
     project.media_dir.rmdir()
@@ -60,7 +65,9 @@ def test_migrate_legacy_media_folder_renames_and_rewrites_rel_paths(tmp_path: Pa
         index.close()
 
 
-def test_migrate_legacy_media_folder_is_noop_when_media_already_exists(tmp_path: Path) -> None:
+def test_migrate_legacy_media_folder_is_noop_when_media_already_exists(
+    tmp_path: Path,
+) -> None:
     project = _new_project(tmp_path)
     legacy_dir = project.path / "images"
     legacy_dir.mkdir()
@@ -69,8 +76,6 @@ def test_migrate_legacy_media_folder_is_noop_when_media_already_exists(tmp_path:
 
     assert migrated is False
     assert legacy_dir.exists()
-
-
 
 
 def test_delete_image_removes_media_and_annotation_file(tmp_path: Path) -> None:
@@ -104,7 +109,9 @@ def test_delete_image_removes_media_and_annotation_file(tmp_path: Path) -> None:
     assert not annotation_path.exists()
 
 
-def test_delete_image_removes_nested_media_and_legacy_annotation_file(tmp_path: Path) -> None:
+def test_delete_image_removes_nested_media_and_legacy_annotation_file(
+    tmp_path: Path,
+) -> None:
     project = _new_project(tmp_path)
     copied_image_rel = Path("media") / "sub" / "image_b.jpg"
     copied_image_abs = (project.path / copied_image_rel).resolve()
@@ -153,7 +160,9 @@ def test_project_index_jsonb_unknown_fields_preservation(tmp_path: Path) -> None
     index = project.get_index()
     try:
         # Inject unknown media fields directly into the stored JSON document.
-        media_id = index.upsert_media(rel_path="media/test.png", width=1920, height=1080)
+        media_id = index.upsert_media(
+            rel_path="media/test.png", width=1920, height=1080
+        )
         connection = index._get_connection()
         connection.execute(
             "UPDATE media SET jsondata = json_set(jsondata, '$.custom_tag', ?, '$.camera_id', ?) WHERE id = ?",
@@ -175,9 +184,17 @@ def test_project_index_jsonb_unknown_fields_preservation(tmp_path: Path) -> None
         assert not hasattr(index.get_media(media_id), "extra")
 
         # Class unknown fields survive class updates too.
-        index.replace_classes([
-            {"id": 1, "name": "car", "color": "#FF0000", "description": "Automobile class", "tags": ["vehicle"]},
-        ])
+        index.replace_classes(
+            [
+                {
+                    "id": 1,
+                    "name": "car",
+                    "color": "#FF0000",
+                    "description": "Automobile class",
+                    "tags": ["vehicle"],
+                },
+            ]
+        )
         index.upsert_class(class_id=1, name="vehicle", color="#00FF00")
         classes = index.list_classes()
         assert len(classes) == 1
@@ -196,7 +213,9 @@ def test_create_initializes_metadata_dir_and_archives_index(tmp_path: Path) -> N
     project = _new_project(tmp_path)
 
     assert project.metadata_dir.is_dir()
-    assert {path.stem for path in project.metadata_dir.glob("*.csv")} == set(TABLE_NAMES)
+    assert {path.stem for path in project.metadata_dir.glob("*.csv")} == set(
+        TABLE_NAMES
+    )
 
 
 def test_oxenignore_does_not_ignore_metadata_dir(tmp_path: Path) -> None:
@@ -229,4 +248,3 @@ def test_archive_and_rehydrate_project_index_round_trip(tmp_path: Path) -> None:
         assert classes == {1: "car"}
     finally:
         index.close()
-

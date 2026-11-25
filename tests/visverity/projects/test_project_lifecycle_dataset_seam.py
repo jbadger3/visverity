@@ -10,8 +10,12 @@ from visverity.dataset import (
     EmptyWorkspaceDatasetWriter,
     WorkspaceDatasetView,
 )
-from visverity.dataset.project_workspace_dataset_provider import ProjectWorkspaceDatasetProvider
-from visverity.dataset.project_workspace_dataset_writer import ProjectWorkspaceDatasetWriter
+from visverity.dataset.project_workspace_dataset_provider import (
+    ProjectWorkspaceDatasetProvider,
+)
+from visverity.dataset.project_workspace_dataset_writer import (
+    ProjectWorkspaceDatasetWriter,
+)
 from visverity.projects.index_models import MediaRecord
 from visverity.projects.project_controller import ProjectController
 from visverity.state.app_state import AppState
@@ -133,15 +137,19 @@ def test_project_activation_publishes_media_after_dataset_reads_resume(tmp_path)
     index.close()
     view = WorkspaceDatasetView(provider=EmptyWorkspaceDatasetProvider())
     state = SimpleNamespace(
-        workspace_dataset_view=view, project=SimpleNamespace(current_project=None),
-        selection=SimpleNamespace(), display_name="Test",
+        workspace_dataset_view=view,
+        project=SimpleNamespace(current_project=None),
+        selection=SimpleNamespace(),
+        display_name="Test",
     )
     services = _FakeServices(state)
     services.window._set_project_operation_active = view.set_suspended
     controller = ProjectController(services)
     published_pages, activation_pages = [], []
     view.mediaPageChanged.connect(published_pages.append)
-    controller.activeProjectChanged.connect(lambda current: activation_pages.append(view.get_media_page(limit=200)))
+    controller.activeProjectChanged.connect(
+        lambda current: activation_pages.append(view.get_media_page(limit=200))
+    )
 
     controller.set_active_project(project)
 
@@ -150,7 +158,9 @@ def test_project_activation_publishes_media_after_dataset_reads_resume(tmp_path)
     assert [item.rel_path for item in published_pages[-1]] == ["media/image.png"]
 
 
-def test_open_project_activates_project_provider_writer_and_resets_selection_state() -> None:
+def test_open_project_activates_project_provider_writer_and_resets_selection_state() -> (
+    None
+):
     state = _build_isolated_state()
     services = _FakeServices(state)
     controller = ProjectController(services)  # type: ignore[arg-type]
@@ -158,7 +168,9 @@ def test_open_project_activates_project_provider_writer_and_resets_selection_sta
 
     state.selection.selected_image_path = Path("/tmp/old.png")
     state.project.selected_annotation_path = Path("/tmp/old.json")
-    state.project.selected_image_info = MediaRecord(id=9, rel_path=None, width=None, height=None, media_type="image")
+    state.project.selected_image_info = MediaRecord(
+        id=9, rel_path=None, width=None, height=None, media_type="image"
+    )
     state.project.selected_image_annotations = [{"id": 9}]
     state.selection.selected_annotation_keys = ["id:9"]
     state.project.annotation_visibility = {"id:9": True}
@@ -184,7 +196,9 @@ def test_open_project_activates_project_provider_writer_and_resets_selection_sta
     assert "Opened project" in services.window.statusBar().messages[0][0]
 
 
-def test_close_project_restores_empty_provider_writer_and_clears_selected_media_state() -> None:
+def test_close_project_restores_empty_provider_writer_and_clears_selected_media_state() -> (
+    None
+):
     state = _build_isolated_state()
     services = _FakeServices(state)
     controller = ProjectController(services)  # type: ignore[arg-type]
@@ -194,7 +208,9 @@ def test_close_project_restores_empty_provider_writer_and_clears_selected_media_
 
     state.selection.selected_image_path = Path("/tmp/frame.png")
     state.project.selected_annotation_path = Path("/tmp/frame.png.json")
-    state.project.selected_image_info = MediaRecord(id=42, rel_path=None, width=None, height=None, media_type="image")
+    state.project.selected_image_info = MediaRecord(
+        id=42, rel_path=None, width=None, height=None, media_type="image"
+    )
     state.project.selected_image_annotations = [{"id": 1}]
     state.selection.selected_annotation_keys = ["id:1"]
     state.project.annotation_visibility = {"id:1": True}
