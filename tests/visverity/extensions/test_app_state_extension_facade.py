@@ -5,6 +5,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
+from visverity.annotation.types import Annotation, BBoxAnnotation
 from visverity.dataset.domain import DatasetQuery
 from visverity.dataset.workspace_dataset_protocols import WorkspaceDatasetWriteResult
 from visverity.extensions.api.app_state import AppStateExtensionFacade
@@ -34,7 +35,7 @@ class _FakeWorkspaceDatasetView:
         self.get_media_page_value: list[object] = []
         self.replace_annotations_calls: list[tuple[list[dict[str, Any]], str, int | None]] = []
         self.replace_annotations_value = WorkspaceDatasetWriteResult(ok=True)
-        self.update_annotation_calls: list[tuple[str, dict[str, Any], int | None]] = []
+        self.update_annotation_calls: list[tuple[str, Annotation, int | None]] = []
         self.update_annotation_value = WorkspaceDatasetWriteResult(ok=True)
         self.delete_annotations_calls: list[tuple[list[str], str, int | None]] = []
         self.delete_annotations_value = WorkspaceDatasetWriteResult(ok=True)
@@ -75,10 +76,10 @@ class _FakeWorkspaceDatasetView:
         self,
         *,
         annotation_key: str,
-        patch: dict[str, Any],
+        annotation: Annotation,
         media_id: int | None = None,
     ) -> WorkspaceDatasetWriteResult:
-        self.update_annotation_calls.append((annotation_key, patch, media_id))
+        self.update_annotation_calls.append((annotation_key, annotation, media_id))
         return self.update_annotation_value
 
     def delete_annotations(
@@ -212,12 +213,17 @@ def test_replace_annotations_delegates_to_workspace_dataset_view() -> None:
 
 def test_update_annotation_delegates_to_workspace_dataset_view() -> None:
     facade, workspace_dataset_view = _build_facade(None)
-    patch = {"label": "cat"}
+    annotation = BBoxAnnotation(
+        id="ann-1", image_id=7, class_id=1, bbox=(10.0, 20.0, 30.0, 40.0)
+    )
 
-    result = facade.update_annotation(annotation_key="ann-1", patch=patch, media_id=7)
+    result = facade.update_annotation(
+        annotation_key="ann-1", annotation=annotation, media_id=7
+    )
 
     assert result == workspace_dataset_view.update_annotation_value
-    assert workspace_dataset_view.update_annotation_calls == [("ann-1", patch, 7)]
+    assert workspace_dataset_view.update_annotation_calls == [("ann-1", annotation, 7)]
+    assert workspace_dataset_view.update_annotation_calls[0][1] is annotation
 
 
 def test_delete_annotations_delegates_to_workspace_dataset_view() -> None:

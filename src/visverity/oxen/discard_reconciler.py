@@ -7,6 +7,7 @@ from typing import Sequence
 
 from PySide6.QtGui import QImageReader
 
+from visverity.annotation.shared.transform_utils import annotation_class_id
 from visverity.oxen.oxen_types import DiscardResult
 from visverity.services.runtime_jobs import BaseWorker, SignalWorker
 from visverity.projects.project import Project
@@ -108,9 +109,8 @@ class DiscardReconciler:
         annotations = load.annotations
         class_counts: dict[int, int] = {}
         for annotation in annotations:
-            class_value = annotation.get("class_id", annotation.get("category_id"))
-            if class_value is not None:
-                class_id = int(class_value)
+            class_id = annotation_class_id(annotation)
+            if class_id is not None:
                 class_counts[class_id] = class_counts.get(class_id, 0) + 1
 
         committed = self._committed_media_state(media_rel_path)

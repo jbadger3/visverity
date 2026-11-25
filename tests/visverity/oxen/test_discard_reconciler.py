@@ -100,11 +100,35 @@ def test_discarding_uncommitted_annotation_resets_counts_and_status(tmp_path: Pa
         index.close()
 
 
-def test_discarding_modified_annotation_restores_counts_and_committed_status(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    ("annotation_payload", "expected_class_counts"),
+    [
+        pytest.param(
+            {
+                "annotation_type": "bbox",
+                "class_id": 0,
+                "bbox": [10.0, 20.0, 30.0, 40.0],
+            },
+            [(0, 1)],
+            id="bounding-box",
+        ),
+        pytest.param(
+            {"annotation_type": "caption", "caption": "A test image"},
+            [],
+            id="caption-without-class",
+        ),
+    ],
+)
+def test_discarding_modified_annotation_restores_counts_and_committed_status(
+    tmp_path: Path,
+    annotation_payload: dict[str, object],
+    expected_class_counts: list[tuple[int, int]],
+) -> None:
     project = _project(tmp_path)
     media_id = _add_media(project, "media/a.png")
     index = project.get_index()
     try:
+        index.upsert_class(class_id=0, name="object", color=None)
         index.set_annotation_state(media_id, status="review", has_annotations=True, object_count=1)
     finally:
         index.close()
@@ -113,10 +137,20 @@ def test_discarding_modified_annotation_restores_counts_and_committed_status(tmp
     index = project.get_index()
     try:
         index.set_annotation_state(media_id, status="done", has_annotations=True, object_count=5)
+        index.replace_media_class_counts(media_id, {0: 5}, object_count=5)
     finally:
         index.close()
     annotation_path = project.annotations_dir / "a.png.jsonl"
-    annotation_path.write_bytes(orjson.dumps({"class_id": 0}) + b"\n")
+    annotation_path.write_bytes(
+        orjson.dumps(
+            {
+                "id": 1,
+                "image_id": media_id,
+                **annotation_payload,
+            }
+        )
+        + b"\n"
+    )
 
     _reconciler(project).reconcile(DiscardResult("annotations/a.png.jsonl", "M"))
 
@@ -126,6 +160,12 @@ def test_discarding_modified_annotation_restores_counts_and_committed_status(tmp
         assert record is not None
         assert record.annotation_status == "review"
         assert record.object_count == 1
+        assert record.has_annotations is True
+        class_counts = index._get_connection().execute(
+            "SELECT class_id, count FROM media_class_counts WHERE media_id = ?",
+            (media_id,),
+        ).fetchall()
+        assert [tuple(row) for row in class_counts] == expected_class_counts
     finally:
         index.close()
 
