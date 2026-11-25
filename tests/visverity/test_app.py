@@ -379,6 +379,31 @@ class _FakeAppServices:
     def shutdown_runtime_jobs(self) -> None:
         return None
 
+def test_setup_app_sets_bundled_window_icon(monkeypatch: pytest.MonkeyPatch) -> None:
+    from PySide6.QtWidgets import QApplication, QWidget
+
+    application = QApplication.instance() or QApplication([])
+    original_icon = application.windowIcon()
+    original_desktop_file = application.desktopFileName()
+    original_palette = application.palette()
+    original_stylesheet = application.styleSheet()
+    monkeypatch.setattr(app_module, "QApplication", lambda _args: application)
+
+    try:
+        assert app_module.setup_app() is application
+        if sys.platform == "linux":
+            assert application.desktopFileName() == "com.dabblingbadgerllc.visverity"
+        assert not application.windowIcon().isNull()
+        assert not application.windowIcon().pixmap(32, 32).isNull()
+        window = QWidget()
+        assert window.windowIcon().cacheKey() == application.windowIcon().cacheKey()
+    finally:
+        application.setWindowIcon(original_icon)
+        application.setDesktopFileName(original_desktop_file)
+        application.setPalette(original_palette)
+        application.setStyleSheet(original_stylesheet)
+
+
 def test_wire_application_initializes_services_and_bootstrap_wiring(monkeypatch) -> None:
     annotation_view = _FakeAnnotationView()
     window = _FakeWindow(annotation_view=annotation_view)

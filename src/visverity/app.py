@@ -5,7 +5,7 @@ import os
 import sys
 
 import qdarktheme
-from PySide6.QtGui import QPalette
+from PySide6.QtGui import QIcon, QPalette
 from PySide6.QtWidgets import QApplication
 
 from PySide6.QtCore import QCoreApplication, Qt
@@ -50,6 +50,9 @@ def setup_app() -> QCoreApplication:
     app = QApplication(sys.argv)
     app.setOrganizationName("DabblingBadgerLLC")
     app.setApplicationName("VisVerity")
+    if sys.platform == "linux":
+        app.setDesktopFileName("com.dabblingbadgerllc.visverity")
+    app.setWindowIcon(QIcon(":/icons/app.svg"))
     theme = _system_theme(app)
     app.setStyleSheet(qdarktheme.load_stylesheet(theme))
     app.setPalette(qdarktheme.load_palette(theme))

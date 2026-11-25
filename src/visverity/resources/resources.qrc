@@ -1,6 +1,7 @@
 <!DOCTYPE RCC>
 <RCC version="1.0">
     <qresource prefix="/icons">
+        <file alias="app.svg">icon.svg</file>
         <file alias="undo.svg">icons/arrow-bend-up-left-light.svg</file>
         <file alias="redo.svg">icons/arrow-bend-up-right-light.svg</file>
         <file alias="bounding-box.svg">icons/bounding-box-light.svg</file>

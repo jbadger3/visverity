@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "visverity"
-version = "0.1.0"
+version = "0.1.1"
 description = "Cross platform computer vision labeling tool"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -17,6 +17,7 @@ dependencies = [
     "onnxruntime; sys_platform == 'darwin'",
     "onnxruntime-directml>=1.24.4; sys_platform == 'win32'",
     "pillow",
+    "icnsutil",
     "ftfy",
     "regex",
     "oxenai>=0.64.0",
@@ -39,15 +40,15 @@ package-dir = {"" = "src"}
 where = ["src"]
 
 [tool.setuptools.package-data]
-visverity = ["ui/*.ui", "resources/*.qrc", "resources/icons/*.svg", "resources/resources_rc.py"]
+visverity = ["ui/*.ui", "resources/*.qrc", "resources/icons/*.svg", "resources/icon.svg", "resources/icon-*.png", "resources/icon.ico", "resources/icon.icns", "resources/resources_rc.py"]
 
 [tool.pyright]
 ignore = ["**/tests/**"]
 
 [tool.briefcase]
 project_name = "VisVerity"
-bundle = "com.dabblingbadger.visverity"
-version = "0.1.0"
+bundle = "com.dabblingbadgerllc"
+version = "0.1.1"
 url = "https://example.com/visverity"
 license.text = "Proprietary"
 author = "VisVerity"
@@ -58,6 +59,7 @@ formal_name = "VisVerity"
 description = "Cross platform computer vision labeling tool"
 long_description = "VisVerity is a desktop computer vision labeling tool."
 console_app = false
+icon = "src/visverity/resources/icon"
 sources = ["src/visverity"]
 requires = [
     "PySide6-Essentials>=6.7",
@@ -65,7 +67,8 @@ requires = [
     "numpy>=1.26",
     "colorcet>=3.1.0",
     "pycocotools>=2.0.7",
-    "pillow==12.2.2",
+    "pillow",
+    "icnsutil",
     "oxenai>=0.56.1",
     "orjson>=3.10.0",
     "polars>=1.44.2",
