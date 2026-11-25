@@ -422,11 +422,13 @@ class OxenManager(QObject):
 
     def get_current_user(self) -> OxenUser:
         """Return the configured user or raise OxenNoUserConfiguredError."""
+        user_config = Path(oxen.util.get_oxen_config_dir()) / "user_config.toml"
         try:
-            user = current_user()
-            return OxenUser(user_id=getpass.getuser(), name=user.name, email=user.email)
-        except Exception:
-            raise OxenNoUserConfiguredError()
+            user_config.stat()
+        except FileNotFoundError as exc:
+            raise OxenNoUserConfiguredError() from exc
+        user = current_user()
+        return OxenUser(user_id=getpass.getuser(), name=user.name, email=user.email)
 
     def set_user_config(self, name: str, email: str) -> None:
         """Set global Oxen user configuration, shared across repositories."""

@@ -311,7 +311,7 @@ class ProjectController(QObject):
         oxen_manager = self._services.oxen_manager
         try:
             user = oxen_manager.get_current_user()
-        except (OSError, OxenNoUserConfiguredError):
+        except OxenNoUserConfiguredError:
             config_dialog = OxenUserConfigInputDialog(parent=self._services.window)
             if config_dialog.exec() != QDialog.DialogCode.Accepted:
                 return False

@@ -26,6 +26,11 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+dev = [
+    "black",
+    "pytest",
+    "pytest-qt",
+]
 build = [
     "briefcase>=0.3.26"
 ]
@@ -75,6 +80,8 @@ requires = [
 ]
 
 [tool.briefcase.app.visverity.macOS]
+min_os_version = "15.0"
+universal_build = false
 requires = [
     "onnxruntime"
 ]
