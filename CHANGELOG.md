@@ -5,6 +5,7 @@
 - Fixed Oxen user setup on fresh installations with no existing user configuration.
 - Added a development dependency extra for pytest, pytest-qt, and Black.
 - Documented Briefcase builds and application icon refresh.
+- Fixed Oxen discard reconciliation to rebuild class counts from typed annotations, including captions without class IDs.
 
 ## 0.1.1
 
