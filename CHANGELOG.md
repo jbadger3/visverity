@@ -2,10 +2,43 @@
 
 ## Unreleased
 
-- Completed refactor roadmap phases 0 through 6.
-- Split `AnnotationView` internals into focused overlay, mode, interaction-state, and interaction-coordination modules.
-- Split `AppServices` responsibilities into focused services under `src/visverity/services/`.
-- Removed local circular-workaround import markers and updated roadmap metrics/documentation.
+- Fixed Oxen user setup on fresh installations with no existing user configuration.
+- Added a development dependency extra for pytest, pytest-qt, and Black.
+- Documented Briefcase builds and application icon refresh.
+
+## 0.1.1
+
+### Added
+
+- Added SAM3 support and multi-mask SAM2/SAM3 review with selectable previews, sortable results, visibility controls, and score-threshold filtering.
+- Added Oxen project version control with a commit graph, branch checkout and deletion, staging and unstaging, discard actions, detached-HEAD indicators, and merge-conflict guardrails.
+- Added automatic working-tree status refresh and persistent Oxen tab layout.
+- Added project and media queries, full-text search of imported COCO annotation classes, and project summary statistics.
+- Added an application settings dialog, system-aware theming, and persistent dock layout and visibility.
+- Added Colorcet class palettes, palette previews, and bulk class-color remapping.
+- Added configurable bounding-box border width, dashed bounding boxes, and NumPy-based segmentation-mask borders.
+- Added undoable media deletion and annotation visibility toggling with the space bar in select mode.
+- Added an extension host and public APIs for UI actions, application state, services, signals, diagnostics, and background jobs.
+- Added structured logging, crash capture, and diagnostic report export.
+- Added a rounded gradient backdrop to generated macOS icons while retaining freeform Linux, Windows, and Qt icons.
+
+### Changed
+
+- Moved inference to a background process to keep the application responsive, with an adapter-based inference architecture.
+- Moved Oxen repository operations into a managed background process and consolidated threaded work under the runtime-jobs service.
+- Migrated the project index to DuckDB, with managed media storage, JSONL annotations, and project-index archiving and rehydration.
+- Introduced typed annotation contracts and shared annotation codecs, plus swappable workspace dataset providers and writers.
+- Split annotation tools, application services, and UI controllers into focused modules with signal-based coordination.
+- Standardized user-facing terminology on "class" instead of "category" and refreshed toolbar icons and selection highlighting.
+
+### Fixed
+
+- Preserved unsaved annotations after save failures and added Save, Discard, and Cancel safeguards when closing the application.
+- Fixed brush-stroke undo recording on mouse release and brush/eraser edits being lost when switching annotations.
+- Fixed annotation decoding for images with non-square aspect ratios and removed the unwanted `images/` prefix from COCO export filenames.
+- Avoided unnecessary class rewrites during project activation and improved import progress feedback.
+- Fixed empty-project checkout, refreshed the Oxen graph after checkout, and protected project metadata from manual repository changes.
+- Improved cleanup of annotation images, background jobs, Oxen worker locks, and SAM resources when closing projects, switching models, or exiting.
 
 ## 0.1.0
 

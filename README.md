@@ -4,11 +4,16 @@ Cross platform computer vision labeling tool.
 
 ## Development setup
 
-Install in editable mode so the CLI command is available:
+Install in editable mode with the development tools so the CLI command and
+test dependencies are available:
 
 ```bash
-python -m pip install -e .
+python -m pip install -e ".[dev]"
 ```
+
+Run tests with `python -m pytest`. Some Oxen integration tests create commits
+and require an Oxen user name and email; configure these in VisVerity when
+creating or opening a project before running those tests.
 
 ## Extension API usage
 
@@ -81,6 +86,10 @@ Start the desktop app:
 visverity
 ```
 
+When creating or opening a project for the first time, VisVerity prompts for
+an Oxen user name and email if they have not already been configured. These
+are used to identify commits; an Oxen account is not required for local work.
+
 ### Class colors
 
 Open File > Settings > Annotation > Display to choose a Colorcet palette:
@@ -93,6 +102,66 @@ Existing saved and imported colors remain unchanged when switching palettes.
 Double-click a class color swatch to choose a custom color.
 Use **Map classes to palette** below the previews to replace all current class
 colors, including custom colors, with the selected palette and save them.
+
+## Build with Briefcase
+
+Run these commands from the project root using the Python environment you want
+to build with. On macOS, install the Xcode command line tools first. The current
+macOS configuration targets macOS 15 or newer and builds for the host
+architecture only (Apple Silicon when built on an Apple Silicon Mac).
+
+Install the app and Briefcase:
+
+```bash
+python -m pip install -e ".[build]"
+```
+
+Generate the platform application icons from `assets/icon.svg` and rebuild the
+Qt resources. These commands regenerate files in `src/visverity/resources/`:
+
+```bash
+python scripts/generate_app_icons.py
+pyside6-rcc src/visverity/resources/resources.qrc -o src/visverity/resources/resources_rc.py
+```
+
+If `pyside6-rcc` is not on your PATH, use the executable in the selected Python
+environment (on macOS/Linux):
+
+```bash
+"$(python -c 'import sysconfig; print(sysconfig.get_path("scripts"))')/pyside6-rcc" src/visverity/resources/resources.qrc -o src/visverity/resources/resources_rc.py
+```
+
+Create the app once, then build it with the current source, dependencies, and
+icons:
+
+```bash
+python -m briefcase create
+python -m briefcase build -r --update-resources
+python -m briefcase run
+```
+
+For an existing app, skip `create` and use `build --update-resources` to refresh
+the source and icons. Add `-r` when dependencies have changed. On macOS, the
+built app is at `build/visverity/macos/app/VisVerity.app`. To confirm that the
+current macOS icon was installed, run:
+
+```bash
+cmp src/visverity/resources/icon.icns build/visverity/macos/app/VisVerity.app/Contents/Resources/visverity.icns
+```
+
+No output means the files match. If Finder still shows an old icon after the
+files match, it may be displaying a cached icon.
+
+To create a distributable package after building:
+
+```bash
+python -m briefcase package
+```
+
+macOS distribution normally requires a signing identity and notarization. For
+local testing without a distribution identity, use
+`python -m briefcase package --adhoc-sign`; the resulting app is not suitable
+for distribution to other computers.
 
 ## Build a standalone executable (PyInstaller)
 
@@ -129,8 +198,6 @@ You can also control this with an environment variable:
 ```bash
 VISVERITY_DEBUG_TRACE=1 python -m visverity
 ```
-
-
 
 ## Loading the Qt Widgets Designer
 
