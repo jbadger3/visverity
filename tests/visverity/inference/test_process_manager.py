@@ -79,9 +79,7 @@ def artifact_selection(
 
 def echo_script(infer_action: str = "pass", load_action: str = "pass") -> str:
     return "\n".join([
-        "import json, sys, os, numpy as np",
-        "from visverity.inference.shared_inference_output import SharedInferenceOutput",
-        "from visverity.inference.inference_model_spec import ResolvedModelSpec",
+        "import json, sys, os",
         "from visverity.inference.protocol import ErrorResponse, InferResponse, LoadModelRequest, LoadResponse, ReadyResponse, UnloadModelRequest, UnloadModelResponse, request_from_dict",
         "token = os.environ.get('VISVERITY_INFERENCE_PROCESS_TOKEN', '')",
         "print(json.dumps(ReadyResponse(process_token=token).to_dict()), flush=True)",
@@ -94,6 +92,8 @@ def echo_script(infer_action: str = "pass", load_action: str = "pass") -> str:
         "        response = UnloadModelResponse(request.id, request.process_token, request.inference_token)",
         "    else:",
         f"        {infer_action}",
+        "        import numpy as np",
+        "        from visverity.inference.shared_inference_output import SharedInferenceOutput",
         "        outputs = [SharedInferenceOutput.from_dict(SharedInferenceOutput.write(SharedInferenceOutput(directory=request.output_directory, request_id=request.id, name=name).to_dict(), array)) for name, array in (('masks', np.ones((1,2,2),dtype=np.uint8)), ('scores', np.array([0.75],dtype=np.float32)))]",
         "        response = InferResponse(request.id, request.process_token, outputs, request.inference_token)",
         "    print(json.dumps(response.to_dict()),flush=True)",

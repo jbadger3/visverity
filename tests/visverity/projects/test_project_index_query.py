@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from shutil import copyfile
 
 import pytest
 
@@ -8,10 +9,20 @@ from visverity.dataset.domain import DatasetQuery, SortDirection, SortKey
 from visverity.projects.project_index import ProjectIndex
 
 
-@pytest.fixture
-def index(tmp_path: Path):
-    idx = ProjectIndex(tmp_path / "index.db")
+@pytest.fixture(scope="module")
+def initialized_index_path(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    path = tmp_path_factory.mktemp("initialized-index") / "index.db"
+    idx = ProjectIndex(path)
     idx.initialize()
+    idx.close()
+    return path
+
+
+@pytest.fixture
+def index(tmp_path: Path, initialized_index_path: Path):
+    path = tmp_path / "index.db"
+    copyfile(initialized_index_path, path)
+    idx = ProjectIndex(path)
     yield idx
     idx.close()
 

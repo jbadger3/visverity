@@ -322,6 +322,7 @@ def test_rehydrate_reports_phases_and_imported_rows(tmp_path: Path) -> None:
     assert messages[-1] == (0, "Publishing rebuilt project index...")
 
 
+@pytest.mark.large_data
 def test_rehydrate_reports_import_batches_before_table_finishes(tmp_path: Path) -> None:
     source = _index(tmp_path / "source.sqlite")
     metadata = tmp_path / "metadata"
