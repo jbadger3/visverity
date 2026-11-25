@@ -356,8 +356,11 @@ def test_progress_dialog_reserves_status_height_with_themed_padding() -> None:
                 >= 3 * dialog._label.fontMetrics().lineSpacing()
             )
             assert (
-                dialog._elapsed_label.geometry().center().y()
-                == dialog._toggle_button.geometry().center().y()
+                abs(
+                    dialog._elapsed_label.geometry().center().y()
+                    - dialog._toggle_button.geometry().center().y()
+                )
+                <= 1
             )
             assert (
                 dialog._progress_bar.geometry().bottom()

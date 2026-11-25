@@ -1,7 +1,9 @@
 from io import StringIO
 import json
+from queue import Empty, Queue
 import subprocess
 import sys
+from threading import Thread
 from types import SimpleNamespace
 import pytest
 
@@ -43,7 +45,6 @@ def _worker_request(worker, output, action, data=None):
 
 @pytest.fixture(scope="module")
 def shared_worker_session():
-    import select
     from tempfile import TemporaryFile
 
     with (
@@ -58,12 +59,29 @@ def shared_worker_session():
             bufsize=1,
         ) as process,
     ):
+        assert process.stdin is not None and process.stdout is not None
+        lines: Queue[str | None] = Queue()
+
+        def read_stdout():
+            try:
+                for line in process.stdout:
+                    lines.put(line)
+            finally:
+                lines.put(None)
+
+        reader = Thread(target=read_stdout, daemon=True)
+        reader.start()
+
+        def read_response(timeout, description):
+            try:
+                line = lines.get(timeout=timeout)
+            except Empty:
+                pytest.fail(f"{description} timed out")
+            assert line is not None, f"Worker exited before {description}"
+            return json.loads(line)
+
         try:
-            assert process.stdin is not None and process.stdout is not None
-            assert select.select([process.stdout], [], [], 15)[0], (
-                "Worker startup timed out"
-            )
-            assert json.loads(process.stdout.readline()) == {
+            assert read_response(15, "Worker startup") == {
                 "type": "ready",
                 "protocol_version": 1,
             }
@@ -83,10 +101,7 @@ def shared_worker_session():
                     + "\n"
                 )
                 process.stdin.flush()
-                assert select.select([process.stdout], [], [], 30)[0], (
-                    f"Worker request timed out: {action}"
-                )
-                response = json.loads(process.stdout.readline())
+                response = read_response(30, f"Worker request {action}")
                 assert response["id"] == request_id
                 assert response["type"] == ("error" if expect_error else "result"), (
                     response
@@ -96,11 +111,18 @@ def shared_worker_session():
             yield request
         finally:
             try:
-                process.communicate(timeout=15)
+                try:
+                    process.stdin.close()
+                except BrokenPipeError:
+                    pass
+                process.wait(timeout=15)
             except subprocess.TimeoutExpired:
                 process.kill()
-                process.communicate()
+                process.wait()
                 raise
+            finally:
+                reader.join(timeout=15)
+                assert not reader.is_alive(), "Worker stdout reader did not stop"
 
 
 @pytest.fixture
@@ -1439,25 +1461,51 @@ def test_startup_isolates_output_and_forbids_manager_and_qt_imports():
 def test_subprocess_flushes_ready_and_buffers_split_utf8_frames(
     worker_session, tmp_path
 ):
-    import select
+    from tempfile import TemporaryFile
+    from time import monotonic
 
     root = tmp_path / "repo-\u00e9"
     root.mkdir()
     worker_session("init", {"path": str(root)})
     worker_session("close")
-    with subprocess.Popen(
-        [sys.executable, "-u", "-m", "visverity.oxen.oxen_process_worker"],
-        stdin=subprocess.PIPE,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        bufsize=0,
-    ) as process:
+    with (
+        TemporaryFile() as diagnostics,
+        subprocess.Popen(
+            [sys.executable, "-u", "-m", "visverity.oxen.oxen_process_worker"],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=diagnostics,
+            bufsize=0,
+        ) as process,
+    ):
+        assert process.stdin is not None and process.stdout is not None
+        output_bytes: Queue[bytes | None] = Queue()
+
+        def read_stdout():
+            try:
+                while data := process.stdout.read(1):
+                    output_bytes.put(data)
+            finally:
+                output_bytes.put(None)
+
+        reader = Thread(target=read_stdout, daemon=True)
+        reader.start()
+
+        def read_line(timeout):
+            deadline = monotonic() + timeout
+            line = bytearray()
+            while True:
+                try:
+                    data = output_bytes.get(timeout=max(0, deadline - monotonic()))
+                except Empty:
+                    pytest.fail("Worker response timed out")
+                assert data is not None, "Worker exited before completing its response"
+                line.extend(data)
+                if data == b"\n":
+                    return bytes(line)
+
         try:
-            assert process.stdin is not None and process.stdout is not None
-            assert select.select([process.stdout], [], [], 10)[0], (
-                "Worker did not flush ready"
-            )
-            assert json.loads(process.stdout.readline()) == {
+            assert json.loads(read_line(10)) == {
                 "type": "ready",
                 "protocol_version": 1,
             }
@@ -1470,16 +1518,22 @@ def test_subprocess_flushes_ready_and_buffers_split_utf8_frames(
             ).encode("utf-8")
             split = payload.index(b"\xc3") + 1
             process.stdin.write(payload[:split])
-            assert not select.select([process.stdout], [], [], 0.1)[0]
+            with pytest.raises(Empty):
+                output_bytes.get(timeout=0.1)
             process.stdin.write(payload[split:])
             process.stdin.write(b'{"id": 2, "action": "close", "data": {}}\n')
-            output, diagnostics = process.communicate(timeout=30)
-            assert process.returncode == 0, diagnostics
-            assert [json.loads(line) for line in output.splitlines()] == [
+            process.stdin.close()
+            process.wait(timeout=30)
+            diagnostics.seek(0)
+            assert process.returncode == 0, diagnostics.read()
+            assert [json.loads(read_line(10)) for _ in range(2)] == [
                 {"id": 1, "type": "result", "result": {}},
                 {"id": 2, "type": "result", "result": {}},
             ]
+            assert output_bytes.get(timeout=10) is None
         finally:
             if process.poll() is None:
                 process.kill()
-                process.communicate()
+                process.wait()
+            reader.join(timeout=10)
+            assert not reader.is_alive(), "Worker stdout reader did not stop"
