@@ -20,7 +20,7 @@ TABLE_NAMES = tuple(
 )
 
 
-SCHEMA="""
+SCHEMA = """
     PRAGMA foreign_keys = ON;
 
     CREATE TABLE IF NOT EXISTS users (
@@ -291,7 +291,9 @@ def _summary_trigger_sql() -> str:
             "total_annotations": f"CASE WHEN {row}.is_deleted = 0 THEN {row}.object_count ELSE 0 END",
         }
         for status, column in _STATUS_COUNT_COLUMNS.items():
-            terms[column] = f"({row}.is_deleted = 0 AND {row}.annotation_status = '{status}')"
+            terms[column] = (
+                f"({row}.is_deleted = 0 AND {row}.annotation_status = '{status}')"
+            )
         return terms
 
     def assignments(add: str | None, subtract: str | None) -> str:
@@ -327,7 +329,12 @@ def _summary_trigger_sql() -> str:
     return (
         trigger(insert_name, "INSERT", "NEW", None)
         + trigger(delete_name, "DELETE", None, "OLD")
-        + trigger(update_name, "UPDATE OF is_deleted, annotation_status, object_count", "NEW", "OLD")
+        + trigger(
+            update_name,
+            "UPDATE OF is_deleted, annotation_status, object_count",
+            "NEW",
+            "OLD",
+        )
     )
 
 

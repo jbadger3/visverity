@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Any, Callable
+from typing import Any
 from PySide6.QtCore import QPersistentModelIndex
 from PySide6.QtCore import QItemSelectionModel, QModelIndex, Qt, Signal
 from PySide6.QtGui import QColor, QPainter, QStandardItem, QStandardItemModel
@@ -13,10 +13,17 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from visverity.annotation.shared.class_colors import default_class_color, normalize_class_color
+from visverity.annotation.shared.class_colors import (
+    default_class_color,
+    normalize_class_color,
+)
 from visverity.annotation.shared.class_helpers import class_id_value, class_label
 from visverity.services.settings import settings_defaults as defaults
-from visverity.ui.main_window.view_controllers._shared import CLASS_COLOR_ROLE, CLASS_ID_ROLE, _ClassSortProxyModel
+from visverity.ui.main_window.view_controllers._shared import (
+    CLASS_COLOR_ROLE,
+    CLASS_ID_ROLE,
+    _ClassSortProxyModel,
+)
 
 
 class ClassesTableModel(QStandardItemModel):
@@ -26,7 +33,9 @@ class ClassesTableModel(QStandardItemModel):
 
 
 class _ClassColorDelegate(QStyledItemDelegate):
-    def paint(self, painter: QPainter, option: Any, index: QModelIndex | QPersistentModelIndex) -> None:
+    def paint(
+        self, painter: QPainter, option: Any, index: QModelIndex | QPersistentModelIndex
+    ) -> None:
         super().paint(painter, option, index)
 
         color = QColor(index.data(CLASS_COLOR_ROLE))
@@ -113,7 +122,9 @@ class ClassesTableViewController(QTableView):
             visible_item.setEditable(False)
             visible_item.setCheckable(True)
             visible = visibility_by_id.get(class_id, True)
-            visible_item.setCheckState(Qt.CheckState.Checked if visible else Qt.CheckState.Unchecked)
+            visible_item.setCheckState(
+                Qt.CheckState.Checked if visible else Qt.CheckState.Unchecked
+            )
 
             id_item = QStandardItem(str(class_id))
             id_item.setEditable(False)
@@ -123,7 +134,9 @@ class ClassesTableViewController(QTableView):
 
             color_hex = colors_by_id.get(
                 class_id,
-                normalize_class_color(class_def.get("color"), class_id, self._color_palette),
+                normalize_class_color(
+                    class_def.get("color"), class_id, self._color_palette
+                ),
             )
             color_item = QStandardItem("")
             color_item.setEditable(False)
@@ -132,7 +145,9 @@ class ClassesTableViewController(QTableView):
             for item in (visible_item, id_item, name_item, color_item):
                 item.setData(class_id, CLASS_ID_ROLE)
 
-            self.class_table_model.appendRow([visible_item, id_item, name_item, color_item])
+            self.class_table_model.appendRow(
+                [visible_item, id_item, name_item, color_item]
+            )
 
         self._suppress_changes = False
         self.sortByColumn(self._sort_section, self._sort_order)
@@ -293,5 +308,9 @@ class ClassesTableViewController(QTableView):
         normalized_hex = color.name(QColor.NameFormat.HexRgb).upper()
         item.setData(normalized_hex, CLASS_COLOR_ROLE)
         item.setBackground(color)
-        item.setForeground(QColor("#000000") if color.lightness() > 140 else QColor("#FFFFFF"))
-        item.setToolTip(f"Double-click to customize this class color ({normalized_hex})")
+        item.setForeground(
+            QColor("#000000") if color.lightness() > 140 else QColor("#FFFFFF")
+        )
+        item.setToolTip(
+            f"Double-click to customize this class color ({normalized_hex})"
+        )

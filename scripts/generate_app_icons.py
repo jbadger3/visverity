@@ -47,37 +47,37 @@ MACOS_WRAPPER = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 102
 
 
 def build_macos_svg(master_svg_text: str) -> bytes:
-        """Wrap the source SVG in a rounded gradient backdrop for macOS.
+    """Wrap the source SVG in a rounded gradient backdrop for macOS.
 
-        Args:
-                master_svg_text: Complete source SVG, including any XML declaration.
+    Args:
+            master_svg_text: Complete source SVG, including any XML declaration.
 
-        Returns:
-            UTF-8 SVG bytes retaining source proportions and gradient definitions.
-        """
-        foreground = ElementTree.fromstring(master_svg_text)
-        origin_x, origin_y, width, height = map(
-            float, foreground.get("viewBox", "0 0 1024 1024").replace(",", " ").split()
-        )
-        if width <= 0 or height <= 0:
-            raise ValueError("Source SVG viewBox must have positive dimensions")
-        scale = min(560 / width, 560 / height)
-        offset_x = 232 + (560 - width * scale) / 2
-        offset_y = 232 + (560 - height * scale) / 2
-        foreground.tag = "{http://www.w3.org/2000/svg}g"
-        for attribute in ("viewBox", "width", "height", "x", "y", "version"):
-            foreground.attrib.pop(attribute, None)
-        wrapper = ElementTree.fromstring(MACOS_WRAPPER)
-        inset = ElementTree.SubElement(
-            wrapper,
-            "{http://www.w3.org/2000/svg}g",
-            transform=(
-                f"translate({offset_x:g} {offset_y:g}) scale({scale:g}) "
-                f"translate({-origin_x:g} {-origin_y:g})"
-            ),
-        )
-        inset.append(foreground)
-        return ElementTree.tostring(wrapper, encoding="utf-8")
+    Returns:
+        UTF-8 SVG bytes retaining source proportions and gradient definitions.
+    """
+    foreground = ElementTree.fromstring(master_svg_text)
+    origin_x, origin_y, width, height = map(
+        float, foreground.get("viewBox", "0 0 1024 1024").replace(",", " ").split()
+    )
+    if width <= 0 or height <= 0:
+        raise ValueError("Source SVG viewBox must have positive dimensions")
+    scale = min(560 / width, 560 / height)
+    offset_x = 232 + (560 - width * scale) / 2
+    offset_y = 232 + (560 - height * scale) / 2
+    foreground.tag = "{http://www.w3.org/2000/svg}g"
+    for attribute in ("viewBox", "width", "height", "x", "y", "version"):
+        foreground.attrib.pop(attribute, None)
+    wrapper = ElementTree.fromstring(MACOS_WRAPPER)
+    inset = ElementTree.SubElement(
+        wrapper,
+        "{http://www.w3.org/2000/svg}g",
+        transform=(
+            f"translate({offset_x:g} {offset_y:g}) scale({scale:g}) "
+            f"translate({-origin_x:g} {-origin_y:g})"
+        ),
+    )
+    inset.append(foreground)
+    return ElementTree.tostring(wrapper, encoding="utf-8")
 
 
 def render_svg(svg_path: Path, size: int) -> Path:
@@ -108,7 +108,7 @@ def main() -> None:
     args = parser.parse_args()
 
     # Offscreen platform plugin allows headless execution in CI/WSL/SSH
-    app = QGuiApplication.instance() or QGuiApplication(["-platform", "offscreen"])
+    _app = QGuiApplication.instance() or QGuiApplication(["-platform", "offscreen"])
 
     svg_path = args.input.resolve()
     out_dir = args.output.resolve()
@@ -132,7 +132,9 @@ def main() -> None:
     icns = icnsutil.IcnsFile()
     with TemporaryDirectory(prefix="visverity-macos-icons-") as temporary_dir:
         macos_svg_path = Path(temporary_dir) / "icon.svg"
-        macos_svg_path.write_bytes(build_macos_svg(target_svg.read_text(encoding="utf-8")))
+        macos_svg_path.write_bytes(
+            build_macos_svg(target_svg.read_text(encoding="utf-8"))
+        )
         for size, key in {
             16: "icp4",
             32: "icp5",

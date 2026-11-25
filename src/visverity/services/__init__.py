@@ -27,5 +27,9 @@ __all__ = [
 def __getattr__(name: str):
     if name not in __all__:
         raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
-    module = "annotation_sync" if name in ("AnnotationSyncService", "UIRuntimeState") else "runtime_jobs"
+    module = (
+        "annotation_sync"
+        if name in ("AnnotationSyncService", "UIRuntimeState")
+        else "runtime_jobs"
+    )
     return getattr(import_module(f"{__name__}.{module}"), name)

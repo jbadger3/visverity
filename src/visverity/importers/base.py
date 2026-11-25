@@ -13,10 +13,16 @@ _Item = TypeVar("_Item")
 _Result = TypeVar("_Result")
 
 
-def parallel_import_map(function: Callable[[_Item], _Result], items: Iterable[_Item], *, workers: int = 4) -> Iterator[_Result]:
+def parallel_import_map(
+    function: Callable[[_Item], _Result], items: Iterable[_Item], *, workers: int = 4
+) -> Iterator[_Result]:
     iterator = iter(items)
-    with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="import-io") as pool:
-        pending = deque(pool.submit(function, item) for item in islice(iterator, workers * 2))
+    with ThreadPoolExecutor(
+        max_workers=workers, thread_name_prefix="import-io"
+    ) as pool:
+        pending = deque(
+            pool.submit(function, item) for item in islice(iterator, workers * 2)
+        )
         while pending:
             result = pending.popleft().result()
             try:
@@ -42,6 +48,12 @@ class ImportWorkerBase(BaseWorker):
             self.progress.emit(0, 0, "Exporting project index...")
             project.archive_project_index(progress=self.progress.emit)
             paths = payload.get("oxen_paths")
-            targets = [project.path / path for path in paths] if paths else [project.media_dir, project.annotations_dir]
-            payload["oxen_stage_paths"] = [str(target) for target in [*targets, project.metadata_dir]]
+            targets = (
+                [project.path / path for path in paths]
+                if paths
+                else [project.media_dir, project.annotations_dir]
+            )
+            payload["oxen_stage_paths"] = [
+                str(target) for target in [*targets, project.metadata_dir]
+            ]
         self.finished.emit(payload)

@@ -13,13 +13,17 @@ from shiboken6 import isValid
 
 from visverity.annotation.shared.class_colors import palette_colors
 from visverity.annotation.types import BBoxAnnotation, MaskAnnotation, RLEMask
-from visverity.dataset.empty_workspace_dataset_provider import EmptyWorkspaceDatasetProvider
+from visverity.dataset.empty_workspace_dataset_provider import (
+    EmptyWorkspaceDatasetProvider,
+)
 from visverity.dataset.workspace_dataset_view import WorkspaceDatasetView
 from visverity.projects.project import Project
 from visverity.state.app_state import AppState, app_state
 import visverity.ui.main_window.main_window_controller as mw_module
 from visverity.ui.main_window.main_window_controller import MainWindowController
-from visverity.ui.main_window.annotation_view.annotation_item_presentation import AnnotationItemPresentation
+from visverity.ui.main_window.annotation_view.annotation_item_presentation import (
+    AnnotationItemPresentation,
+)
 
 
 class _FakeSignal:
@@ -61,7 +65,9 @@ class _FakeRuntimeServices:
         def _hide_all_annotations(*_args, **_kwargs) -> None:
             self.hide_all_calls += 1
 
-        self.runtime_jobs = SimpleNamespace(active_jobs=lambda: [], cancel_all=lambda: None)
+        self.runtime_jobs = SimpleNamespace(
+            active_jobs=lambda: [], cancel_all=lambda: None
+        )
         self.workspace_dataset_view = object()
         self.annotation_sync = SimpleNamespace(
             state=SimpleNamespace(last_tool_mode=None),
@@ -83,8 +89,12 @@ class _FakeRuntimeServices:
         )
         self.oxen_manager = SimpleNamespace(
             oxenSnapshotChanged=_FakeSignal(),
-            workerStopped=_FakeSignal(), worker_running=False, busy=False, repository_ready=False,
-            last_refresh={}, stop_worker=lambda: None,
+            workerStopped=_FakeSignal(),
+            worker_running=False,
+            busy=False,
+            repository_ready=False,
+            last_refresh={},
+            stop_worker=lambda: None,
             refresh_oxen_snapshot=lambda: None,
             add=lambda *_args, **_kwargs: None,
             commit=lambda *_args, **_kwargs: None,
@@ -148,18 +158,29 @@ def _ensure_qapplication() -> QApplication:
 def _new_controller() -> MainWindowController:
     _ensure_qapplication()
     # Other tests leave fake dataset views on the shared app_state; the media list needs a real one.
-    app_state.workspace_dataset_view = WorkspaceDatasetView(provider=EmptyWorkspaceDatasetProvider())
+    app_state.workspace_dataset_view = WorkspaceDatasetView(
+        provider=EmptyWorkspaceDatasetProvider()
+    )
     return MainWindowController(app_state)
 
 
-@pytest.mark.parametrize("saved_model_id,saved_variant_id,resolved_model_id,resolved_variant_id", [
-    ("sam2.1", "tiny", "sam2.1", "tiny"),
-    ("sam3.0", "default", "sam3.0", "default"),
-    ("sam2.1_hiera_tiny", "", "", ""),
-    ("unavailable-model", "", "", ""),
-    ("", "", "", ""),
-])
-def test_model_catalog_is_populated_on_show_without_changing_restored_state(monkeypatch, saved_model_id, saved_variant_id, resolved_model_id, resolved_variant_id) -> None:
+@pytest.mark.parametrize(
+    "saved_model_id,saved_variant_id,resolved_model_id,resolved_variant_id",
+    [
+        ("sam2.1", "tiny", "sam2.1", "tiny"),
+        ("sam3.0", "default", "sam3.0", "default"),
+        ("sam2.1_hiera_tiny", "", "", ""),
+        ("unavailable-model", "", "", ""),
+        ("", "", "", ""),
+    ],
+)
+def test_model_catalog_is_populated_on_show_without_changing_restored_state(
+    monkeypatch,
+    saved_model_id,
+    saved_variant_id,
+    resolved_model_id,
+    resolved_variant_id,
+) -> None:
     _ensure_qapplication()
     state = AppState()
     state.sam.sam_model_id = saved_model_id
@@ -168,9 +189,11 @@ def test_model_catalog_is_populated_on_show_without_changing_restored_state(monk
     monkeypatch.setattr(mw_module, "ImportWizard", _FakeImportWizard)
     services = _FakeRuntimeServices()
     events = []
-    services.settings_controller.save_setting = lambda key, value: events.append((key, value))
-    services.settings_controller.wire_display_settings_bindings = lambda bound_state: events.append(
-        ("bindings", bound_state.sam.sam_model_id)
+    services.settings_controller.save_setting = lambda key, value: events.append(
+        (key, value)
+    )
+    services.settings_controller.wire_display_settings_bindings = lambda bound_state: (
+        events.append(("bindings", bound_state.sam.sam_model_id))
     )
     try:
         controller.bind_and_wire(services)
@@ -180,7 +203,9 @@ def test_model_catalog_is_populated_on_show_without_changing_restored_state(monk
         assert events == [("bindings", saved_model_id)]
         controller.show()
         assert combo.currentData() == resolved_model_id
-        assert (combo.currentData(controller.sam_dock_controller.MODEL_VARIANT_ROLE) or "") == resolved_variant_id
+        assert (
+            combo.currentData(controller.sam_dock_controller.MODEL_VARIANT_ROLE) or ""
+        ) == resolved_variant_id
         assert state.sam.sam_model_id == saved_model_id
         assert events == [("bindings", saved_model_id)]
     finally:
@@ -214,7 +239,9 @@ def test_file_settings_opens_modal_dialog_without_project(monkeypatch) -> None:
     controller.deleteLater()
 
 
-def test_settings_map_classes_button_updates_and_saves_current_project(monkeypatch) -> None:
+def test_settings_map_classes_button_updates_and_saves_current_project(
+    monkeypatch,
+) -> None:
     _ensure_qapplication()
     state = AppState()
     controller = MainWindowController(state)
@@ -228,14 +255,20 @@ def test_settings_map_classes_button_updates_and_saves_current_project(monkeypat
         saved.append(project.classes)
 
     def save_class_colors(colors):
-        save_classes([dict(entry, color=colors[entry["id"]]) for entry in project.classes])
+        save_classes(
+            [dict(entry, color=colors[entry["id"]]) for entry in project.classes]
+        )
 
-    project = SimpleNamespace(classes=[], save_classes=save_classes, save_class_colors=save_class_colors)
+    project = SimpleNamespace(
+        classes=[], save_classes=save_classes, save_class_colors=save_class_colors
+    )
     state.project.current_project = project
-    controller.classes_dock_controller.set_classes_in_state([
-        {"id": 1, "name": "First", "color": "#123456"},
-        {"id": 3, "name": "Third", "color": "#654321"},
-    ])
+    controller.classes_dock_controller.set_classes_in_state(
+        [
+            {"id": 1, "name": "First", "color": "#123456"},
+            {"id": 3, "name": "Third", "color": "#654321"},
+        ]
+    )
     saved.clear()
 
     def execute(dialog):
@@ -257,13 +290,17 @@ def test_settings_map_classes_button_updates_and_saves_current_project(monkeypat
     QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
 
 
-def test_project_activation_populates_classes_without_saving(monkeypatch, tmp_path) -> None:
+def test_project_activation_populates_classes_without_saving(
+    monkeypatch, tmp_path
+) -> None:
     _ensure_qapplication()
     project = Project(tmp_path)
-    project.save_classes([
-        {"id": 1, "name": "Custom", "color": "#abcDEF"},
-        {"id": 2, "name": "Default"},
-    ])
+    project.save_classes(
+        [
+            {"id": 1, "name": "Custom", "color": "#abcDEF"},
+            {"id": 2, "name": "Default"},
+        ]
+    )
     project.load_classes()
     saved_classes = [dict(entry) for entry in project.classes]
 
@@ -282,7 +319,10 @@ def test_project_activation_populates_classes_without_saving(monkeypatch, tmp_pa
     controller._handle_active_project_changed(project)
 
     assert project.classes == saved_classes
-    assert state.project.class_colors == {1: "#ABCDEF", 2: palette_colors("glasbey-cool")[1]}
+    assert state.project.class_colors == {
+        1: "#ABCDEF",
+        2: palette_colors("glasbey-cool")[1],
+    }
     assert state.project.class_visibility == {1: False, 2: True}
     assert [entry["name"] for entry in state.project.classes] == ["Custom", "Default"]
 
@@ -293,7 +333,9 @@ def test_project_activation_populates_classes_without_saving(monkeypatch, tmp_pa
     QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
 
 
-def test_bbox_border_width_binds_restored_value_and_updates_rendered_boxes(monkeypatch) -> None:
+def test_bbox_border_width_binds_restored_value_and_updates_rendered_boxes(
+    monkeypatch,
+) -> None:
     _ensure_qapplication()
     state = AppState()
     state.viewport.bbox_border_width = 3.5
@@ -305,11 +347,13 @@ def test_bbox_border_width_binds_restored_value_and_updates_rendered_boxes(monke
     pixmap = QPixmap(100, 100)
     pixmap.fill(QColor("white"))
     view_controller.set_image(pixmap)
-    overlays = [(
-        BBoxAnnotation(id=1, class_id=1, bbox=(10.0, 10.0, 20.0, 20.0)),
-        (10.0, 10.0, 20.0, 20.0),
-        AnnotationItemPresentation(annotation_key="id:1", color=QColor("red")),
-    )]
+    overlays = [
+        (
+            BBoxAnnotation(id=1, class_id=1, bbox=(10.0, 10.0, 20.0, 20.0)),
+            (10.0, 10.0, 20.0, 20.0),
+            AnnotationItemPresentation(annotation_key="id:1", color=QColor("red")),
+        )
+    ]
     view_controller.set_bbox_overlays(overlays)
     renderer = view_controller.annotation_view.overlay_renderer
     assert renderer._bbox_overlay_items["id:1"].pen().widthF() == 3.5
@@ -323,7 +367,9 @@ def test_bbox_border_width_binds_restored_value_and_updates_rendered_boxes(monke
     QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
 
 
-def test_mask_border_preference_binds_restored_value_and_live_toggle(monkeypatch) -> None:
+def test_mask_border_preference_binds_restored_value_and_live_toggle(
+    monkeypatch,
+) -> None:
     _ensure_qapplication()
     state = AppState()
     state.viewport.show_mask_borders = True
@@ -337,10 +383,25 @@ def test_mask_border_preference_binds_restored_value_and_live_toggle(monkeypatch
     pixmap.fill(QColor("white"))
     view_controller.set_image(pixmap)
     renderer = view_controller.annotation_view.overlay_renderer
-    renderer._runtime_jobs = SimpleNamespace(submit_worker=lambda **kwargs: "mask-job", cancel_job=lambda job: None)
+    renderer._runtime_jobs = SimpleNamespace(
+        submit_worker=lambda **kwargs: "mask-job", cancel_job=lambda job: None
+    )
     mask = np.ones((7, 7), dtype=np.uint8)
-    presentation = AnnotationItemPresentation(annotation_key="id:1", color=QColor(12, 34, 56, 120))
-    overlays = [(MaskAnnotation(id=1, class_id=1, segmentation=RLEMask(size=(7, 7), counts="")), mask, None, None, (0.0, 0.0), presentation)]
+    presentation = AnnotationItemPresentation(
+        annotation_key="id:1", color=QColor(12, 34, 56, 120)
+    )
+    overlays = [
+        (
+            MaskAnnotation(
+                id=1, class_id=1, segmentation=RLEMask(size=(7, 7), counts="")
+            ),
+            mask,
+            None,
+            None,
+            (0.0, 0.0),
+            presentation,
+        )
+    ]
     view_controller.set_segmentation_overlays([], overlays)
     renderer.render_mask_overlay("id:1", mask)
     item = renderer._mask_overlay_items["id:1"]["pixmap_item"]
@@ -363,12 +424,17 @@ def test_mask_border_preference_binds_restored_value_and_live_toggle(monkeypatch
     QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
 
 
-@pytest.mark.parametrize("choice,allowed,retries", [
-    (QMessageBox.StandardButton.Cancel, False, 0),
-    (QMessageBox.StandardButton.Discard, True, 0),
-    (QMessageBox.StandardButton.Save, True, 1),
-])
-def test_close_prompt_save_discard_cancel(monkeypatch, choice, allowed, retries) -> None:
+@pytest.mark.parametrize(
+    "choice,allowed,retries",
+    [
+        (QMessageBox.StandardButton.Cancel, False, 0),
+        (QMessageBox.StandardButton.Discard, True, 0),
+        (QMessageBox.StandardButton.Save, True, 1),
+    ],
+)
+def test_close_prompt_save_discard_cancel(
+    monkeypatch, choice, allowed, retries
+) -> None:
     _ensure_qapplication()
     controller = MainWindowController(AppState())
     calls = []
@@ -381,7 +447,11 @@ def test_close_prompt_save_discard_cancel(monkeypatch, choice, allowed, retries)
 
     workflow.save_pending_annotation_changes = save
     controller._annotation_workflow_controller = workflow
-    monkeypatch.setattr(controller.annotation_view_controller, "flush_brush_session", lambda: calls.append("flush"))
+    monkeypatch.setattr(
+        controller.annotation_view_controller,
+        "flush_brush_session",
+        lambda: calls.append("flush"),
+    )
     monkeypatch.setattr(mw_module.QMessageBox, "warning", lambda *args: choice)
     assert controller._confirm_close_with_unsaved_changes() is allowed
     assert calls.count("save") == retries
@@ -397,10 +467,16 @@ def test_failed_save_blocks_close_and_keeps_pending_changes(monkeypatch) -> None
         has_pending_annotation_saves=True,
         save_pending_annotation_changes=lambda: ["image.png: disk full"],
     )
-    monkeypatch.setattr(controller.annotation_view_controller, "flush_brush_session", lambda: None)
-    monkeypatch.setattr(mw_module.QMessageBox, "warning", lambda *args: QMessageBox.StandardButton.Save)
+    monkeypatch.setattr(
+        controller.annotation_view_controller, "flush_brush_session", lambda: None
+    )
+    monkeypatch.setattr(
+        mw_module.QMessageBox, "warning", lambda *args: QMessageBox.StandardButton.Save
+    )
     errors = []
-    monkeypatch.setattr(mw_module.QMessageBox, "critical", lambda *args: errors.append(args[2]))
+    monkeypatch.setattr(
+        mw_module.QMessageBox, "critical", lambda *args: errors.append(args[2])
+    )
     assert not controller._confirm_close_with_unsaved_changes()
     assert controller._annotation_workflow_controller.has_pending_annotation_saves
     assert "disk full" in errors[0]
@@ -410,15 +486,21 @@ def test_failed_save_blocks_close_and_keeps_pending_changes(monkeypatch) -> None
 
 
 @pytest.mark.parametrize("close_source", ["window", "menu", "application"])
-def test_canceling_window_close_does_not_start_shutdown(monkeypatch, close_source) -> None:
+def test_canceling_window_close_does_not_start_shutdown(
+    monkeypatch, close_source
+) -> None:
     _ensure_qapplication()
     controller = MainWindowController(AppState())
     services = _FakeRuntimeServices()
     calls = []
     services.runtime_jobs.cancel_all = lambda: calls.append("cancel jobs")
-    services.settings_controller.save_window_settings = lambda window: calls.append("save settings")
+    services.settings_controller.save_window_settings = lambda window: calls.append(
+        "save settings"
+    )
     controller._services = services
-    monkeypatch.setattr(controller, "_confirm_close_with_unsaved_changes", lambda: False)
+    monkeypatch.setattr(
+        controller, "_confirm_close_with_unsaved_changes", lambda: False
+    )
     controller._wire_application_shutdown()
     controller.show()
     if close_source == "window":
@@ -443,7 +525,9 @@ def test_accepted_close_waits_for_jobs_and_worker(monkeypatch, qtbot) -> None:
     calls = []
     services.runtime_jobs.active_jobs = lambda: active_jobs
     services.runtime_jobs.cancel_all = lambda: calls.append("cancel jobs")
-    services.settings_controller.save_window_settings = lambda window: calls.append("save settings")
+    services.settings_controller.save_window_settings = lambda window: calls.append(
+        "save settings"
+    )
     services.oxen_manager.worker_running = True
 
     def stop_worker():
@@ -466,10 +550,16 @@ def test_accepted_close_waits_for_jobs_and_worker(monkeypatch, qtbot) -> None:
 
 
 @pytest.mark.parametrize("phase", ["loading", "busy"])
-def test_accepted_close_waits_for_inference_process(monkeypatch, qtbot, tmp_path, phase) -> None:
+def test_accepted_close_waits_for_inference_process(
+    monkeypatch, qtbot, tmp_path, phase
+) -> None:
     import sys
 
-    from visverity.inference.protocol import FileInput, InferRequest, LoadModelRequest, WorkerRuntimeSpec
+    from visverity.inference.protocol import (
+        FileInput,
+        InferRequest,
+        WorkerRuntimeSpec,
+    )
     from visverity.inference.inference_model_spec import (
         ResolvedArtifact,
         ResolvedArtifactBundle,
@@ -485,40 +575,45 @@ def test_accepted_close_waits_for_inference_process(monkeypatch, qtbot, tmp_path
     services.inference_service = inference
     client = inference.create_client()
     process = inference.process_manager
-    script = "\n".join([
-        "import json, os, sys, threading",
-        "from visverity.inference.protocol import InferRequest, InferResponse, LoadModelRequest, LoadResponse, ReadyResponse, request_from_dict",
-        "token=os.environ.get('VISVERITY_INFERENCE_PROCESS_TOKEN','')",
-        "print(json.dumps(ReadyResponse(process_token=token).to_dict()),flush=True)",
-        "for line in sys.stdin:",
-        "    request=request_from_dict(json.loads(line))",
-        "    if isinstance(request, LoadModelRequest):",
-        f"        if {phase == 'loading'!r}: threading.Event().wait()",
-        "        response=LoadResponse(request.id,request.process_token,request.inference_token)",
-        "    else:",
-        f"        if {phase == 'busy'!r}: threading.Event().wait()",
-        "        import numpy as np",
-        "        from visverity.inference.shared_inference_output import SharedInferenceOutput",
-        "        outputs=[SharedInferenceOutput.from_dict(SharedInferenceOutput.write(SharedInferenceOutput(directory=request.output_directory,request_id=request.id,name=name).to_dict(),array)) for name,array in (('masks',np.empty((0,1,1),dtype=np.uint8)),('scores',np.empty((0,),dtype=np.float32)))]",
-        "        response=InferResponse(request.id,request.process_token,outputs,request.inference_token)",
-        "    print(json.dumps(response.to_dict()),flush=True)",
-    ])
+    script = "\n".join(
+        [
+            "import json, os, sys, threading",
+            "from visverity.inference.protocol import InferRequest, InferResponse, LoadModelRequest, LoadResponse, ReadyResponse, request_from_dict",
+            "token=os.environ.get('VISVERITY_INFERENCE_PROCESS_TOKEN','')",
+            "print(json.dumps(ReadyResponse(process_token=token).to_dict()),flush=True)",
+            "for line in sys.stdin:",
+            "    request=request_from_dict(json.loads(line))",
+            "    if isinstance(request, LoadModelRequest):",
+            f"        if {phase == 'loading'!r}: threading.Event().wait()",
+            "        response=LoadResponse(request.id,request.process_token,request.inference_token)",
+            "    else:",
+            f"        if {phase == 'busy'!r}: threading.Event().wait()",
+            "        import numpy as np",
+            "        from visverity.inference.shared_inference_output import SharedInferenceOutput",
+            "        outputs=[SharedInferenceOutput.from_dict(SharedInferenceOutput.write(SharedInferenceOutput(directory=request.output_directory,request_id=request.id,name=name).to_dict(),array)) for name,array in (('masks',np.empty((0,1,1),dtype=np.uint8)),('scores',np.empty((0,),dtype=np.float32)))]",
+            "        response=InferResponse(request.id,request.process_token,outputs,request.inference_token)",
+            "    print(json.dumps(response.to_dict()),flush=True)",
+        ]
+    )
     process._worker_commands["onnx"] = (sys.executable, ("-u", "-c", script))
     process._stop_timeout_ms = 50
     controller._services = services
     monkeypatch.setattr(controller, "_confirm_close_with_unsaved_changes", lambda: True)
     controller._wire_application_shutdown()
     controller.show()
-    client.select_model(ResolvedModelSpec(
-        model_id="test",
-        variant_id="default",
-        architecture_id="sam2",
-        adapter_id="onnxruntime",
-        resolved_artifacts=ResolvedArtifactBundle("test", (
-            ResolvedArtifact("encoder", "encoder", str(tmp_path / "encoder")),
-        )),
-        runtime=WorkerRuntimeSpec(),
-    ))
+    client.select_model(
+        ResolvedModelSpec(
+            model_id="test",
+            variant_id="default",
+            architecture_id="sam2",
+            adapter_id="onnxruntime",
+            resolved_artifacts=ResolvedArtifactBundle(
+                "test",
+                (ResolvedArtifact("encoder", "encoder", str(tmp_path / "encoder")),),
+            ),
+            runtime=WorkerRuntimeSpec(),
+        )
+    )
     try:
         if phase == "busy":
             qtbot.waitUntil(lambda: process.state == "ready")
@@ -527,7 +622,9 @@ def test_accepted_close_waits_for_inference_process(monkeypatch, qtbot, tmp_path
             client.predict(FileInput.from_path(image), {})
         qtbot.waitUntil(lambda: process.state == phase)
         active = process._active
-        output_directory = active.output_directory if isinstance(active, InferRequest) else None
+        output_directory = (
+            active.output_directory if isinstance(active, InferRequest) else None
+        )
         assert not controller.close()
         assert controller.isVisible() and not controller.isEnabled()
         qtbot.waitUntil(lambda: not controller.isVisible())
@@ -542,7 +639,9 @@ def test_accepted_close_waits_for_inference_process(monkeypatch, qtbot, tmp_path
         QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
 
 
-def test_settings_save_failure_blocks_shutdown_and_can_be_retried(monkeypatch, qtbot) -> None:
+def test_settings_save_failure_blocks_shutdown_and_can_be_retried(
+    monkeypatch, qtbot
+) -> None:
     _ensure_qapplication()
     controller = MainWindowController(AppState())
     services = _FakeRuntimeServices()
@@ -555,13 +654,17 @@ def test_settings_save_failure_blocks_shutdown_and_can_be_retried(monkeypatch, q
     services.runtime_jobs.cancel_all = lambda: calls.append("cancel jobs")
     controller._services = services
     monkeypatch.setattr(controller, "_confirm_close_with_unsaved_changes", lambda: True)
-    monkeypatch.setattr(mw_module.QMessageBox, "critical", lambda *args: calls.append("save error"))
+    monkeypatch.setattr(
+        mw_module.QMessageBox, "critical", lambda *args: calls.append("save error")
+    )
     controller._wire_application_shutdown()
     controller.show()
     assert not controller.close()
     assert controller.isVisible() and controller.isEnabled()
     assert calls == ["save error"]
-    services.settings_controller.save_window_settings = lambda window: calls.append("save settings")
+    services.settings_controller.save_window_settings = lambda window: calls.append(
+        "save settings"
+    )
     assert not controller.close()
     qtbot.waitUntil(lambda: not controller.isVisible())
     assert calls == ["save error", "save settings", "cancel jobs"]
@@ -574,9 +677,17 @@ def test_successful_autosaves_do_not_prompt_on_close(monkeypatch) -> None:
     state = AppState()
     state.project.is_dirty = True
     controller = MainWindowController(state)
-    controller._annotation_workflow_controller = SimpleNamespace(has_pending_annotation_saves=False)
-    monkeypatch.setattr(controller.annotation_view_controller, "flush_brush_session", lambda: None)
-    monkeypatch.setattr(mw_module.QMessageBox, "warning", lambda *args: pytest.fail("Autosaved edits must not prompt"))
+    controller._annotation_workflow_controller = SimpleNamespace(
+        has_pending_annotation_saves=False
+    )
+    monkeypatch.setattr(
+        controller.annotation_view_controller, "flush_brush_session", lambda: None
+    )
+    monkeypatch.setattr(
+        mw_module.QMessageBox,
+        "warning",
+        lambda *args: pytest.fail("Autosaved edits must not prompt"),
+    )
     assert controller._confirm_close_with_unsaved_changes()
     controller.deleteLater()
     QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
@@ -597,14 +708,19 @@ def test_bind_and_wire_marks_controller_as_wired(monkeypatch) -> None:
     assert controller.is_wired is True
 
 
-def test_bind_and_wire_binds_media_list_to_app_state_workspace_dataset_view(monkeypatch) -> None:
+def test_bind_and_wire_binds_media_list_to_app_state_workspace_dataset_view(
+    monkeypatch,
+) -> None:
     controller = _new_controller()
     monkeypatch.setattr(mw_module, "ImportWizard", _FakeImportWizard)
     services = _FakeRuntimeServices()
 
     controller.bind_and_wire(services)
 
-    assert controller.ui.mediaDockWidget.media_list_view._workspace_dataset_view is app_state.workspace_dataset_view
+    assert (
+        controller.ui.mediaDockWidget.media_list_view._workspace_dataset_view
+        is app_state.workspace_dataset_view
+    )
 
 
 def test_change_class_button_tracks_annotation_selection(monkeypatch) -> None:
@@ -618,9 +734,7 @@ def test_change_class_button_tracks_annotation_selection(monkeypatch) -> None:
     assert button.isEnabled() is False
 
     annotations_table = controller.annotations_tableview_controller
-    annotations_table.set_annotations(
-        [("annotation-1", True, "1", "Cat", "bbox", "")]
-    )
+    annotations_table.set_annotations([("annotation-1", True, "1", "Cat", "bbox", "")])
     annotations_table.selectRow(0)
 
     assert annotations_table.selected_annotation_keys() == ["annotation-1"]
@@ -632,7 +746,9 @@ def test_change_class_button_tracks_annotation_selection(monkeypatch) -> None:
     assert button.isEnabled() is False
 
 
-def test_change_class_button_does_not_track_suppressed_restored_selection(monkeypatch) -> None:
+def test_change_class_button_does_not_track_suppressed_restored_selection(
+    monkeypatch,
+) -> None:
     controller = _new_controller()
     monkeypatch.setattr(mw_module, "ImportWizard", _FakeImportWizard)
     app_state.selection.selected_annotation_keys = []
@@ -713,7 +829,9 @@ def test_space_shortcut_toggles_selected_annotation_visibility_in_select_mode() 
     visibility_events: list[tuple[str, bool]] = []
     table = controller.annotations_tableview_controller
     table.annotation_table_model.annotationVisibilityChanged.connect(
-        lambda annotation_key, visible: visibility_events.append((annotation_key, visible))
+        lambda annotation_key, visible: visibility_events.append(
+            (annotation_key, visible)
+        )
     )
     table.annotation_table_model.set_rows(
         [
@@ -723,7 +841,9 @@ def test_space_shortcut_toggles_selected_annotation_visibility_in_select_mode() 
     table.apply_click_selection("id:1", Qt.KeyboardModifier.NoModifier)
 
     workflow = SimpleNamespace(commit_calls=0)
-    workflow.commit_sam_preview_annotations = lambda: setattr(workflow, "commit_calls", workflow.commit_calls + 1)
+    workflow.commit_sam_preview_annotations = lambda: setattr(
+        workflow, "commit_calls", workflow.commit_calls + 1
+    )
 
     controller._handle_space_shortcut(workflow)
 
@@ -743,14 +863,18 @@ def test_space_shortcut_falls_back_to_sam_commit_when_not_toggling_visibility() 
     )
 
     workflow = SimpleNamespace(commit_calls=0)
-    workflow.commit_sam_preview_annotations = lambda: setattr(workflow, "commit_calls", workflow.commit_calls + 1)
+    workflow.commit_sam_preview_annotations = lambda: setattr(
+        workflow, "commit_calls", workflow.commit_calls + 1
+    )
 
     controller._handle_space_shortcut(workflow)
 
     assert workflow.commit_calls == 1
 
 
-def test_on_delete_selected_image_pushes_undoable_command_and_refreshes(monkeypatch) -> None:
+def test_on_delete_selected_image_pushes_undoable_command_and_refreshes(
+    monkeypatch,
+) -> None:
     controller = _new_controller()
     monkeypatch.setattr(mw_module, "ImportWizard", _FakeImportWizard)
     services = _FakeRuntimeServices()
@@ -762,12 +886,16 @@ def test_on_delete_selected_image_pushes_undoable_command_and_refreshes(monkeypa
     app_state.project.selected_image_annotations = [{"id": 1}]
 
     remove_calls: list[str] = []
-    controller.ui.mediaDockWidget.media_list_view.remove_image_path = lambda value: remove_calls.append(value) or True
+    controller.ui.mediaDockWidget.media_list_view.remove_image_path = lambda value: (
+        remove_calls.append(value) or True
+    )
 
     captured: dict[str, object] = {}
 
     class _FakeDeleteProjectImageCommand:
-        def __init__(self, *, project: object, image_path: str, on_after_apply: object) -> None:
+        def __init__(
+            self, *, project: object, image_path: str, on_after_apply: object
+        ) -> None:
             captured["project"] = project
             captured["image_path"] = image_path
             captured["on_after_apply"] = on_after_apply
@@ -781,7 +909,9 @@ def test_on_delete_selected_image_pushes_undoable_command_and_refreshes(monkeypa
             callback("redo")
 
     services.undo_manager.push_command = _push_command
-    monkeypatch.setattr(mw_module, "DeleteProjectImageCommand", _FakeDeleteProjectImageCommand)
+    monkeypatch.setattr(
+        mw_module, "DeleteProjectImageCommand", _FakeDeleteProjectImageCommand
+    )
 
     baseline_refresh_calls = services.refresh_calls
     controller.on_deleteSelectedImage("/tmp/frame-1.png")

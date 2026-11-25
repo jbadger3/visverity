@@ -72,7 +72,9 @@ def test_polygon_command_does_not_merge_when_annotation_key_differs() -> None:
     assert command_a.mergeWith(command_b) is False
 
 
-def test_replace_image_annotations_command_redo_undo_use_callback_signature_without_window() -> None:
+def test_replace_image_annotations_command_redo_undo_use_callback_signature_without_window() -> (
+    None
+):
     calls: list[tuple[list[dict[str, Any]], list[str]]] = []
 
     command = ReplaceImageAnnotationsCommand(
@@ -80,7 +82,9 @@ def test_replace_image_annotations_command_redo_undo_use_callback_signature_with
         new_annotations=[{"id": 1}, {"id": 2}],
         old_selected_keys=["id:1"],
         new_selected_keys=["id:2"],
-        on_apply=lambda annotations, selected_keys: calls.append((annotations, selected_keys)) or True,
+        on_apply=lambda annotations, selected_keys: (
+            calls.append((annotations, selected_keys)) or True
+        ),
         description="Replace",
     )
 
@@ -90,14 +94,18 @@ def test_replace_image_annotations_command_redo_undo_use_callback_signature_with
     assert calls == [([{"id": 1}, {"id": 2}], ["id:2"]), ([{"id": 1}], ["id:1"])]
 
 
-def test_delete_image_annotations_command_redo_undo_use_callback_signature_without_window() -> None:
+def test_delete_image_annotations_command_redo_undo_use_callback_signature_without_window() -> (
+    None
+):
     calls: list[tuple[list[tuple[int, dict[str, Any]]], list[str], bool]] = []
 
     command = DeleteImageAnnotationsCommand(
         removed_entries=[(3, {"id": 4}), (1, {"id": 2})],
         old_selected_keys=["id:4"],
         new_selected_keys=[],
-        on_apply=lambda entries, selected_keys, restore: calls.append((entries, selected_keys, restore)) or True,
+        on_apply=lambda entries, selected_keys, restore: (
+            calls.append((entries, selected_keys, restore)) or True
+        ),
         description="Delete",
     )
 

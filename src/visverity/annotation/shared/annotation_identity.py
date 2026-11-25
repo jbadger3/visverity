@@ -23,7 +23,9 @@ def _annotation_id_value(annotation: Annotation, fallback: int) -> str:
     return str(fallback)
 
 
-def annotation_visibility_key(annotation: Annotation | Mapping[str, Any], fallback: int) -> str:
+def annotation_visibility_key(
+    annotation: Annotation | Mapping[str, Any], fallback: int
+) -> str:
     raw_value = _raw_annotation_id(annotation)
     if isinstance(annotation, Annotation):
         return f"id:{annotation.id}"

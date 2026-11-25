@@ -8,7 +8,9 @@ from pycocotools import mask as coco_mask
 from PySide6.QtCore import QObject, QPointF, Qt
 from PySide6.QtGui import QUndoStack
 
-from visverity.annotation.shared.annotation_view_controller import AnnotationViewController
+from visverity.annotation.shared.annotation_view_controller import (
+    AnnotationViewController,
+)
 from visverity.annotation.shared.transform_utils import mask_array_to_coco_rle
 from visverity.annotation.tool_handlers import BBoxModeHandler, BrushModeHandler
 from visverity.services.undo.undo_commands import UpdateAnnotationMaskCommand
@@ -99,14 +101,21 @@ def _brush_stroke_context():
             "size": list(segmentation.size),
             "counts": segmentation.counts,
         }
-        stored["mask"] = np.array(coco_mask.decode(rle_payload), dtype=np.uint8, copy=True)
+        stored["mask"] = np.array(
+            coco_mask.decode(rle_payload), dtype=np.uint8, copy=True
+        )
         return True
 
     def commit(key, before, after):
         commits.append((key, np.array(before, copy=True), np.array(after, copy=True)))
-        stack.push(UpdateAnnotationMaskCommand(
-            key, mask_array_to_coco_rle(before), mask_array_to_coco_rle(after), apply,
-        ))
+        stack.push(
+            UpdateAnnotationMaskCommand(
+                key,
+                mask_array_to_coco_rle(before),
+                mask_array_to_coco_rle(after),
+                apply,
+            )
+        )
         return key
 
     view = SimpleNamespace(
@@ -125,7 +134,8 @@ def _brush_stroke_context():
     )
     controller = AnnotationViewController(_DummyAnnotationView())
     controller.set_mask_edit_handlers(
-        can_edit_mask=lambda: True, can_create_mask=lambda: True,
+        can_edit_mask=lambda: True,
+        can_create_mask=lambda: True,
         on_request_apply_mask_brush=commit,
     )
     return BrushModeHandler(controller), view, stored, stack, commits
@@ -133,7 +143,9 @@ def _brush_stroke_context():
 
 def _brush_event(x, y, button=Qt.MouseButton.LeftButton):
     return SimpleNamespace(
-        button=lambda: button, position=lambda: QPointF(x, y), accept=lambda: None,
+        button=lambda: button,
+        position=lambda: QPointF(x, y),
+        accept=lambda: None,
     )
 
 
@@ -174,7 +186,9 @@ def test_brush_noop_and_nonleft_releases_do_not_record_commands(qapp) -> None:
     event = _brush_event(8, 8)
     handler.on_mouse_release(view, event)
     handler.on_mouse_press(view, event)
-    assert not handler.on_mouse_release(view, _brush_event(8, 8, Qt.MouseButton.RightButton))
+    assert not handler.on_mouse_release(
+        view, _brush_event(8, 8, Qt.MouseButton.RightButton)
+    )
     assert handler.is_drag_active()
     handler.on_mouse_release(view, event)
     assert stack.count() == 0
@@ -211,7 +225,8 @@ def test_new_brush_mask_release_does_not_duplicate_initial_creation(qapp) -> Non
         return "id:2"
 
     handler._owner.set_mask_edit_handlers(
-        can_edit_mask=lambda: True, can_create_mask=lambda: True,
+        can_edit_mask=lambda: True,
+        can_create_mask=lambda: True,
         on_request_apply_mask_brush=create_or_edit,
     )
     first = _brush_event(8, 8)

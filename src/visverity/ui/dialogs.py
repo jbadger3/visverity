@@ -39,7 +39,9 @@ class OxenUserConfigInputDialog(QDialog):
 
     def _validate_and_accept(self) -> None:
         if not all((self.name, self.email)):
-            QMessageBox.warning(self, "Configure Oxen User", "Name and email are required.")
+            QMessageBox.warning(
+                self, "Configure Oxen User", "Name and email are required."
+            )
             return
         self.accept()
 

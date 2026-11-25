@@ -1,7 +1,18 @@
 from __future__ import annotations
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QApplication, QComboBox, QGroupBox, QLabel, QLineEdit, QMainWindow, QRadioButton, QToolButton, QVBoxLayout, QWidget
+from PySide6.QtWidgets import (
+    QApplication,
+    QComboBox,
+    QGroupBox,
+    QLabel,
+    QLineEdit,
+    QMainWindow,
+    QRadioButton,
+    QToolButton,
+    QVBoxLayout,
+    QWidget,
+)
 
 from visverity.sam.sam_manager import SAM_MODELS_BY_SELECTION
 from visverity.state.app_state import AppState
@@ -28,7 +39,8 @@ def _pick_non_sam3_and_sam3_models() -> tuple[tuple[str, str], tuple[str, str]]:
 
 def _combo_index_for_selection(combo: QComboBox, selection: tuple[str, str]) -> int:
     return next(
-        index for index in range(combo.count())
+        index
+        for index in range(combo.count())
         if combo.itemData(index) == selection[0]
         and combo.itemData(index, SamDockController.MODEL_VARIANT_ROLE) == selection[1]
     )
@@ -85,18 +97,26 @@ def test_sam_model_dropdown_updates_state_and_emits_model_change() -> None:
     model_combo = window.findChild(QComboBox, "samModelComboBox")
     assert model_combo is not None
     assert model_combo.currentData() == initial_model[0]
-    assert model_combo.currentData(SamDockController.MODEL_VARIANT_ROLE) == initial_model[1]
+    assert (
+        model_combo.currentData(SamDockController.MODEL_VARIANT_ROLE)
+        == initial_model[1]
+    )
 
     model_combo.setItemText(model_combo.currentIndex(), "Renamed model label")
     assert model_combo.currentData() == initial_model[0]
     assert (app_state.sam.sam_model_id, app_state.sam.sam_variant_id) == initial_model
     assert saved_models == []
 
-    model_combo.setCurrentIndex(_combo_index_for_selection(model_combo, alternate_model))
+    model_combo.setCurrentIndex(
+        _combo_index_for_selection(model_combo, alternate_model)
+    )
     model_combo.activated.emit(model_combo.currentIndex())
 
     assert model_combo.currentData() == alternate_model[0]
-    assert model_combo.currentData(SamDockController.MODEL_VARIANT_ROLE) == alternate_model[1]
+    assert (
+        model_combo.currentData(SamDockController.MODEL_VARIANT_ROLE)
+        == alternate_model[1]
+    )
     assert (app_state.sam.sam_model_id, app_state.sam.sam_variant_id) == alternate_model
     assert saved_models == [alternate_model[0]]
 

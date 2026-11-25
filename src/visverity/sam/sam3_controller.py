@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Any
 
 from PIL.Image import Resampling
-from PIL import Image  
+from PIL import Image
 import numpy as np
 
 from visverity.app_support.runtime.onnx_runtime import preload_onnx_runtime_libraries
@@ -97,6 +97,7 @@ class SAM3Controller(SamController):
             Path(__file__).resolve().parent / "bpe_simple_vocab_16e6.txt.gz",
             context_length=self._LANGUAGE_TOKEN_LENGTH,
         )
+
     @property
     def current_image_path(self) -> str | None:
         """Get the current image path used for inference, if any."""
@@ -128,7 +129,9 @@ class SAM3Controller(SamController):
 
         available_providers = set(ort.get_available_providers())
         preferred = ["CUDAExecutionProvider", "CPUExecutionProvider"]
-        configured_providers = [provider for provider in preferred if provider in available_providers]
+        configured_providers = [
+            provider for provider in preferred if provider in available_providers
+        ]
         if not configured_providers:
             configured_providers = ["CPUExecutionProvider"]
 
@@ -141,7 +144,10 @@ class SAM3Controller(SamController):
                 return _create_with_providers(configured_providers)
             except Exception as exc:
                 if configured_providers != ["CPUExecutionProvider"]:
-                    _logger.warning("SAM3 GPU session initialization failed; retrying on CPU", exc_info=True)
+                    _logger.warning(
+                        "SAM3 GPU session initialization failed; retrying on CPU",
+                        exc_info=True,
+                    )
                     try:
                         return _create_with_providers(["CPUExecutionProvider"])
                     except Exception as cpu_exc:
@@ -156,9 +162,15 @@ class SAM3Controller(SamController):
                 ) from exc
 
         try:
-            self.image_encoder_model = _create_session(self.image_encoder_checkpoint_path, "image encoder")
-            self.language_encoder_model = _create_session(self.language_encoder_checkpoint_path, "language encoder")
-            self.decoder_model = _create_session(self.decoder_checkpoint_path, "decoder")
+            self.image_encoder_model = _create_session(
+                self.image_encoder_checkpoint_path, "image encoder"
+            )
+            self.language_encoder_model = _create_session(
+                self.language_encoder_checkpoint_path, "language encoder"
+            )
+            self.decoder_model = _create_session(
+                self.decoder_checkpoint_path, "decoder"
+            )
             self.model = self.decoder_model
             self._image_encoder_outputs = None
             self._log_model_signatures()
@@ -184,8 +196,12 @@ class SAM3Controller(SamController):
         if callable(close_fn):
             try:
                 close_fn()
-            except Exception as exc:
-                _logger.warning("SAM3 session close failed", exc_info=True, extra={"fields": {"session": label}})
+            except Exception:
+                _logger.warning(
+                    "SAM3 session close failed",
+                    exc_info=True,
+                    extra={"fields": {"session": label}},
+                )
 
     def teardown(self) -> None:
         """Best-effort release of ORT sessions and cached arrays."""
@@ -221,7 +237,9 @@ class SAM3Controller(SamController):
             f"point=({float(point[0]):.3f},{float(point[1]):.3f}) label={label!r}"
         )
 
-    def add_box_prompt(self, box: tuple[float, float, float, float], label: str | None = None) -> None:
+    def add_box_prompt(
+        self, box: tuple[float, float, float, float], label: str | None = None
+    ) -> None:
         normalized_label = "neg" if str(label or "").strip().lower() == "neg" else "pos"
         normalized_box = (float(box[0]), float(box[1]), float(box[2]), float(box[3]))
         self.box_prompts.append((normalized_box, normalized_label))
@@ -269,10 +287,16 @@ class SAM3Controller(SamController):
                     _format_ort_tensor_info(value_info)
                     for value_info in model.get_outputs()
                 ]
-                _logger.debug(f"{label} inputs: {'; '.join(inputs) if inputs else '<none>'}")
-                _logger.debug(f"{label} outputs: {'; '.join(outputs) if outputs else '<none>'}")
+                _logger.debug(
+                    f"{label} inputs: {'; '.join(inputs) if inputs else '<none>'}"
+                )
+                _logger.debug(
+                    f"{label} outputs: {'; '.join(outputs) if outputs else '<none>'}"
+                )
             except Exception as exc:
-                _logger.debug(f"Failed to read {label} signature: {type(exc).__name__}: {exc}")
+                _logger.debug(
+                    f"Failed to read {label} signature: {type(exc).__name__}: {exc}"
+                )
 
         _emit_signature(self.image_encoder_model, "sam3_image_encoder_mixed")
         _emit_signature(self.language_encoder_model, "sam3_text_encoder_mixed")
@@ -312,15 +336,21 @@ class SAM3Controller(SamController):
         )
 
         try:
-             
-            
             pil_img = Image.fromarray(image_array.astype(np.uint8))
             pil_img.resize
             pil_img = pil_img.resize((resized_w, resized_h), Resampling.BILINEAR)
             resized = np.asarray(pil_img, dtype=np.uint8)
         except ImportError:
-            h_idx = np.linspace(0, image_array.shape[0] - 1, resized_h).round().astype(np.int32)
-            w_idx = np.linspace(0, image_array.shape[1] - 1, resized_w).round().astype(np.int32)
+            h_idx = (
+                np.linspace(0, image_array.shape[0] - 1, resized_h)
+                .round()
+                .astype(np.int32)
+            )
+            w_idx = (
+                np.linspace(0, image_array.shape[1] - 1, resized_w)
+                .round()
+                .astype(np.int32)
+            )
             resized = image_array[np.ix_(h_idx, w_idx)].astype(np.uint8)
 
         letterboxed = np.zeros((encoder_size, encoder_size, 3), dtype=np.uint8)
@@ -331,9 +361,13 @@ class SAM3Controller(SamController):
         _logger.debug(_describe_debug_value("image_encoder_input", encoder_input))
 
         try:
-            image_encoder_outputs_raw = self.image_encoder_model.run(None, {"images": encoder_input})
+            image_encoder_outputs_raw = self.image_encoder_model.run(
+                None, {"images": encoder_input}
+            )
         except Exception as exc:
-            _logger.debug(f"_run_image_encoder ONNX Runtime exception {type(exc).__name__}: {exc}")
+            _logger.debug(
+                f"_run_image_encoder ONNX Runtime exception {type(exc).__name__}: {exc}"
+            )
             raise RuntimeError(
                 "SAM3 image encoder inference failed while running ONNX Runtime.\n"
                 f"checkpoint={self.image_encoder_checkpoint_path}\n"
@@ -361,7 +395,9 @@ class SAM3Controller(SamController):
         if not text:
             text = "visual"
 
-        token_array = self._language_tokenizer(text, context_length=self._LANGUAGE_TOKEN_LENGTH)
+        token_array = self._language_tokenizer(
+            text, context_length=self._LANGUAGE_TOKEN_LENGTH
+        )
         input_ids = np.asarray(token_array, dtype=np.int64)
         if input_ids.shape == (self._LANGUAGE_TOKEN_LENGTH,):
             input_ids = input_ids.reshape(1, self._LANGUAGE_TOKEN_LENGTH)
@@ -392,14 +428,17 @@ class SAM3Controller(SamController):
                 },
             )
         except Exception as exc:
-            _logger.debug(f"_run_language_encoder ONNX Runtime exception {type(exc).__name__}: {exc}")
+            _logger.debug(
+                f"_run_language_encoder ONNX Runtime exception {type(exc).__name__}: {exc}"
+            )
             raise RuntimeError(
                 "SAM3 language encoder inference failed while running ONNX Runtime.\n"
                 f"checkpoint={self.language_encoder_checkpoint_path}\n"
                 f"error={type(exc).__name__}: {exc}"
             ) from exc
         language_output_names = [
-            output_meta.name for output_meta in self.language_encoder_model.get_outputs()
+            output_meta.name
+            for output_meta in self.language_encoder_model.get_outputs()
         ]
         language_outputs = {
             name: language_outputs_raw[index]
@@ -450,7 +489,11 @@ class SAM3Controller(SamController):
         image_width = int(self.current_image.shape[1])
 
         box_prompt_items = self.box_prompts
-        if max_boxes is not None and max_boxes > 0 and len(box_prompt_items) > max_boxes:
+        if (
+            max_boxes is not None
+            and max_boxes > 0
+            and len(box_prompt_items) > max_boxes
+        ):
             box_prompt_items = box_prompt_items[-max_boxes:]
 
         if box_prompt_items:
@@ -462,7 +505,9 @@ class SAM3Controller(SamController):
                 )
                 for prompt, _label in box_prompt_items
             ]
-            box_labels_list = [0 if label == "neg" else 1 for _prompt, label in box_prompt_items]
+            box_labels_list = [
+                0 if label == "neg" else 1 for _prompt, label in box_prompt_items
+            ]
             if max_boxes is not None and len(self.box_prompts) > len(box_prompt_items):
                 _logger.debug(
                     "decoder_prompt_capped "
@@ -473,8 +518,12 @@ class SAM3Controller(SamController):
             box_labels_list = []
 
         if box_prompt_items:
-            input_boxes = np.asarray(box_coords_list, dtype=np.float32).reshape(1, -1, 4)
-            input_boxes_labels = np.asarray(box_labels_list, dtype=np.int64).reshape(1, -1)
+            input_boxes = np.asarray(box_coords_list, dtype=np.float32).reshape(
+                1, -1, 4
+            )
+            input_boxes_labels = np.asarray(box_labels_list, dtype=np.int64).reshape(
+                1, -1
+            )
         else:
             # Provide a single no-box token for dynamic-N models when no box prompts are active.
             input_boxes = np.zeros((1, 1, 4), dtype=np.float32)
@@ -482,7 +531,9 @@ class SAM3Controller(SamController):
             _logger.debug("decoder_prompt_no_boxes using_no_box_token")
 
         _logger.debug(_describe_debug_value("decoder_input_boxes", input_boxes))
-        _logger.debug(_describe_debug_value("decoder_input_boxes_labels", input_boxes_labels))
+        _logger.debug(
+            _describe_debug_value("decoder_input_boxes_labels", input_boxes_labels)
+        )
         return (input_boxes, input_boxes_labels)
 
     def _run_decoder(
@@ -527,7 +578,10 @@ class SAM3Controller(SamController):
                 "text_features": ("text_features", np.float32),
                 "text_mask": ("text_mask", bool),
             }
-            for decoder_name, (language_name, cast_dtype) in language_input_mapping.items():
+            for decoder_name, (
+                language_name,
+                cast_dtype,
+            ) in language_input_mapping.items():
                 if decoder_name not in decoder_input_names:
                     continue
                 if language_name not in language_outputs:
@@ -535,7 +589,9 @@ class SAM3Controller(SamController):
                         "Missing required SAM3 language encoder output "
                         f"'{language_name}' for decoder input '{decoder_name}'"
                     )
-                decoder_inputs[decoder_name] = np.asarray(language_outputs[language_name], dtype=cast_dtype)
+                decoder_inputs[decoder_name] = np.asarray(
+                    language_outputs[language_name], dtype=cast_dtype
+                )
 
             decoder_inputs = {
                 key: value
@@ -543,7 +599,9 @@ class SAM3Controller(SamController):
                 if key in decoder_input_names
             }
 
-            missing_decoder_inputs = sorted(decoder_input_names - set(decoder_inputs.keys()))
+            missing_decoder_inputs = sorted(
+                decoder_input_names - set(decoder_inputs.keys())
+            )
             if missing_decoder_inputs:
                 raise RuntimeError(
                     "Missing SAM3 decoder inputs: "
@@ -566,7 +624,9 @@ class SAM3Controller(SamController):
         try:
             decoder_outputs_raw = self.decoder_model.run(None, decoder_inputs)
         except Exception as exc:
-            _logger.debug(f"_run_decoder ONNX Runtime exception {type(exc).__name__}: {exc}")
+            _logger.debug(
+                f"_run_decoder ONNX Runtime exception {type(exc).__name__}: {exc}"
+            )
             raise RuntimeError(
                 "SAM3 decoder inference failed while running ONNX Runtime.\n"
                 f"checkpoint={self.decoder_checkpoint_path}\n"
@@ -725,7 +785,7 @@ class SAM3Controller(SamController):
 
         try:
             from PIL import Image as _PILImage  # type: ignore[import-not-found]
-    
+
             resized = np.empty((masks_array.shape[0], out_h, out_w), dtype=np.float32)
             for index, mask in enumerate(masks_array):
                 pil_mask = _PILImage.fromarray(mask.astype(np.float32), mode="F")
@@ -744,7 +804,7 @@ class SAM3Controller(SamController):
         prediction: Any,
     ) -> tuple[np.ndarray | None, np.ndarray | None]:
         """Controller-owned SAM3 postprocessing and mask extraction."""
-        #TODO Clean this function up...many of these checks are redundant or unnecessary.
+        # TODO Clean this function up...many of these checks are redundant or unnecessary.
         if not isinstance(prediction, dict):
             return (None, None)
 
@@ -755,17 +815,21 @@ class SAM3Controller(SamController):
         if pred_masks_raw is None:
             return (None, None)
 
-        pred_masks = self._ensure_batch_first(np.asarray(pred_masks_raw), expected_ndim=4)
+        pred_masks = self._ensure_batch_first(
+            np.asarray(pred_masks_raw), expected_ndim=4
+        )
         if pred_masks.ndim != 4 or pred_masks.shape[0] == 0:
             return (None, None)
 
         pred_masks = np.asarray(pred_masks[0], dtype=np.float32)
-        query_count = int(pred_masks.shape[0]) # From DETR style model is always 200?
+        query_count = int(pred_masks.shape[0])  # From DETR style model is always 200?
         if query_count <= 0:
             return (None, None)
 
         if pred_logits_raw is not None:
-            pred_logits = self._ensure_batch_first(np.asarray(pred_logits_raw), expected_ndim=2)
+            pred_logits = self._ensure_batch_first(
+                np.asarray(pred_logits_raw), expected_ndim=2
+            )
             if pred_logits.ndim == 2 and pred_logits.shape[0] > 0:
                 pred_logits = np.asarray(pred_logits[0], dtype=np.float32).reshape(-1)
             else:
@@ -782,7 +846,9 @@ class SAM3Controller(SamController):
 
         presence_score = 1.0
         if presence_logits_raw is not None:
-            presence_values = np.asarray(presence_logits_raw, dtype=np.float32).reshape(-1)
+            presence_values = np.asarray(presence_logits_raw, dtype=np.float32).reshape(
+                -1
+            )
             if presence_values.size > 0:
                 presence_score = float(self._sigmoid(presence_values[0]))
 
@@ -804,7 +870,11 @@ class SAM3Controller(SamController):
     def predict(self) -> Any:
         if self.current_image is None:
             raise RuntimeError("No current image has been set")
-        if self.image_encoder_model is None or self.language_encoder_model is None or self.decoder_model is None:
+        if (
+            self.image_encoder_model is None
+            or self.language_encoder_model is None
+            or self.decoder_model is None
+        ):
             raise RuntimeError("SAM3 ONNX sessions are not initialized")
 
         if not self.box_prompts and not (self.text_prompt or "").strip():
@@ -859,14 +929,22 @@ class SAM3Controller(SamController):
     def get_prediction_outputs(self, prediction: Any) -> dict[str, np.ndarray]:
         masks, scores = self.extract_masks_from_prediction(prediction)
         outputs = {
-            "masks": np.asarray(masks if masks is not None else np.empty((0, 1, 1), dtype=np.uint8)),
-            "scores": np.asarray(scores if scores is not None else np.empty((0,), dtype=np.float32)),
+            "masks": np.asarray(
+                masks if masks is not None else np.empty((0, 1, 1), dtype=np.uint8)
+            ),
+            "scores": np.asarray(
+                scores if scores is not None else np.empty((0,), dtype=np.float32)
+            ),
         }
-        raw_outputs = prediction.get("outputs", {}) if isinstance(prediction, dict) else {}
+        raw_outputs = (
+            prediction.get("outputs", {}) if isinstance(prediction, dict) else {}
+        )
         if isinstance(raw_outputs, dict):
-            outputs.update({
-                f"decoder:{name}": np.asarray(value)
-                for name, value in raw_outputs.items()
-                if isinstance(value, np.ndarray)
-            })
+            outputs.update(
+                {
+                    f"decoder:{name}": np.asarray(value)
+                    for name, value in raw_outputs.items()
+                    if isinstance(value, np.ndarray)
+                }
+            )
         return outputs

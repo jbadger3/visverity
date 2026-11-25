@@ -46,8 +46,7 @@ def _describe_array_min_max(name: str, value: Any) -> str:
         return f"{name}_min_max=empty"
 
     return (
-        f"{name}_min={float(np.min(array)):.6f} "
-        f"{name}_max={float(np.max(array)):.6f}"
+        f"{name}_min={float(np.min(array)):.6f} {name}_max={float(np.max(array)):.6f}"
     )
 
 
@@ -67,14 +66,17 @@ def _looks_like_score_tensor(value: Any) -> bool:
     return array.ndim <= 2
 
 
-
 class SAM2Controller(SamController):
     _IMAGENET_MEAN = np.array([0.485, 0.456, 0.406], dtype=np.float32)
     _IMAGENET_STD = np.array([0.229, 0.224, 0.225], dtype=np.float32)
 
     def __init__(
-        self, config: str, encoder_checkpoint_path: Path, decoder_checkpoint_path: Path,
-        *, runtime_path: Path | None = None,
+        self,
+        config: str,
+        encoder_checkpoint_path: Path,
+        decoder_checkpoint_path: Path,
+        *,
+        runtime_path: Path | None = None,
     ) -> None:
         self.config = config
         self.encoder_checkpoint_path = encoder_checkpoint_path
@@ -121,7 +123,11 @@ class SAM2Controller(SamController):
 
         available_providers = set(ort.get_available_providers())
         preferred_providers = ["CUDAExecutionProvider", "CPUExecutionProvider"]
-        configured_providers = [provider for provider in preferred_providers if provider in available_providers]
+        configured_providers = [
+            provider
+            for provider in preferred_providers
+            if provider in available_providers
+        ]
         if not configured_providers:
             configured_providers = ["CPUExecutionProvider"]
 
@@ -129,10 +135,15 @@ class SAM2Controller(SamController):
             try:
                 # Preload GPU support libraries before provider initialization.
                 preload_onnx_runtime_libraries(ort, self.runtime_path)
-                return ort.InferenceSession(str(checkpoint_path), providers=configured_providers)
+                return ort.InferenceSession(
+                    str(checkpoint_path), providers=configured_providers
+                )
             except Exception as exc:
                 if configured_providers != ["CPUExecutionProvider"]:
-                    _logger.warning("SAM2 GPU session initialization failed; retrying on CPU", exc_info=True)
+                    _logger.warning(
+                        "SAM2 GPU session initialization failed; retrying on CPU",
+                        exc_info=True,
+                    )
                     try:
                         return ort.InferenceSession(
                             str(checkpoint_path),
@@ -151,8 +162,12 @@ class SAM2Controller(SamController):
                 ) from exc
 
         try:
-            self.encoder_model = _create_session(self.encoder_checkpoint_path, "encoder")
-            self.decoder_model = _create_session(self.decoder_checkpoint_path, "decoder")
+            self.encoder_model = _create_session(
+                self.encoder_checkpoint_path, "encoder"
+            )
+            self.decoder_model = _create_session(
+                self.decoder_checkpoint_path, "decoder"
+            )
             self.model = self.decoder_model
             self._encoder_outputs = None
         except Exception:
@@ -172,8 +187,12 @@ class SAM2Controller(SamController):
         if callable(close_fn):
             try:
                 close_fn()
-            except Exception as exc:
-                _logger.warning("SAM2 session close failed", exc_info=True, extra={"fields": {"session": label}})
+            except Exception:
+                _logger.warning(
+                    "SAM2 session close failed",
+                    exc_info=True,
+                    extra={"fields": {"session": label}},
+                )
 
     def teardown(self) -> None:
         """Best-effort release of ORT sessions and cached arrays."""
@@ -220,7 +239,6 @@ class SAM2Controller(SamController):
     def set_text_prompt(self, prompt: str) -> None:
         # SAM2 ONNX runtime path currently ignores text prompts.
         del prompt
-    
 
     def set_current_image(self, image_path: str) -> None:
         if self._current_image_path == image_path:
@@ -279,13 +297,23 @@ class SAM2Controller(SamController):
         # Resize with aspect-ratio preservation and letterbox pad to encoder square.
         try:
             from PIL import Image as _PILImage  # type: ignore[import-not-found]
+
             pil_img = _PILImage.fromarray(image_array.astype(np.uint8))
-            pil_img = pil_img.resize((resized_w, resized_h), _PILImage.BILINEAR)
+            resampling: Any = getattr(_PILImage, "Resampling", _PILImage)
+            pil_img = pil_img.resize((resized_w, resized_h), resampling.BILINEAR)
             resized = np.asarray(pil_img, dtype=np.float32)
         except ImportError:
             # Fallback: nearest-neighbour resize via numpy slicing.
-            h_idx = np.linspace(0, image_array.shape[0] - 1, resized_h).round().astype(np.int32)
-            w_idx = np.linspace(0, image_array.shape[1] - 1, resized_w).round().astype(np.int32)
+            h_idx = (
+                np.linspace(0, image_array.shape[0] - 1, resized_h)
+                .round()
+                .astype(np.int32)
+            )
+            w_idx = (
+                np.linspace(0, image_array.shape[1] - 1, resized_w)
+                .round()
+                .astype(np.int32)
+            )
             resized = image_array[np.ix_(h_idx, w_idx)].astype(np.float32)
 
         letterboxed = np.zeros((encoder_size, encoder_size, 3), dtype=np.float32)
@@ -300,13 +328,17 @@ class SAM2Controller(SamController):
         try:
             encoder_outputs_raw = self.encoder_model.run(None, {"image": encoder_input})
         except Exception as exc:
-            _logger.debug(f"_run_encoder ONNX Runtime exception {type(exc).__name__}: {exc}")
+            _logger.debug(
+                f"_run_encoder ONNX Runtime exception {type(exc).__name__}: {exc}"
+            )
             raise RuntimeError(
                 "SAM2 encoder inference failed while running ONNX Runtime.\n"
                 f"checkpoint={self.encoder_checkpoint_path}\n"
                 f"error={type(exc).__name__}: {exc}"
             ) from exc
-        encoder_output_names = [output_meta.name for output_meta in self.encoder_model.get_outputs()]
+        encoder_output_names = [
+            output_meta.name for output_meta in self.encoder_model.get_outputs()
+        ]
         encoder_outputs = {
             name: encoder_outputs_raw[index]
             for index, name in enumerate(encoder_output_names)
@@ -315,7 +347,8 @@ class SAM2Controller(SamController):
         _logger.debug(
             "encoder_outputs "
             + ", ".join(
-                _describe_debug_value(name, value) for name, value in encoder_outputs.items()
+                _describe_debug_value(name, value)
+                for name, value in encoder_outputs.items()
             )
         )
         return encoder_outputs
@@ -333,7 +366,11 @@ class SAM2Controller(SamController):
 
         available_providers = set(ort.get_available_providers())
         preferred_providers = ["CUDAExecutionProvider", "CPUExecutionProvider"]
-        configured_providers = [provider for provider in preferred_providers if provider in available_providers]
+        configured_providers = [
+            provider
+            for provider in preferred_providers
+            if provider in available_providers
+        ]
         if not configured_providers:
             configured_providers = ["CPUExecutionProvider"]
 
@@ -400,7 +437,9 @@ class SAM2Controller(SamController):
             "suggested_encoder_to_decoder_mapping": suggested_mapping,
         }
 
-    def _build_decoder_inputs(self, encoder_outputs: dict[str, np.ndarray]) -> dict[str, np.ndarray]:
+    def _build_decoder_inputs(
+        self, encoder_outputs: dict[str, np.ndarray]
+    ) -> dict[str, np.ndarray]:
         if self.decoder_model is None:
             raise RuntimeError("Decoder ONNX model has not been initialized")
 
@@ -447,7 +486,8 @@ class SAM2Controller(SamController):
             "decoder_inputs "
             f"point_count={point_coords.shape[1]} box_count={len(self.box_prompts)} "
             + ", ".join(
-                _describe_debug_value(name, value) for name, value in decoder_inputs.items()
+                _describe_debug_value(name, value)
+                for name, value in decoder_inputs.items()
             )
         )
         return decoder_inputs
@@ -472,7 +512,9 @@ class SAM2Controller(SamController):
             for name, value in output_by_name.items()
         ]
         for name, normalized_name, value in normalized_items:
-            if any(token in normalized_name for token in fuzzy_tokens) and predicate(value):
+            if any(token in normalized_name for token in fuzzy_tokens) and predicate(
+                value
+            ):
                 _logger.debug(f"_select_decoder_output fuzzy name={name!r}")
                 return value
 
@@ -484,7 +526,9 @@ class SAM2Controller(SamController):
         if fallback_index is not None and len(session_outputs) > fallback_index:
             value = session_outputs[fallback_index]
             if predicate(value):
-                _logger.debug(f"_select_decoder_output positional fallback index={fallback_index}")
+                _logger.debug(
+                    f"_select_decoder_output positional fallback index={fallback_index}"
+                )
                 return value
 
         _logger.debug(
@@ -501,7 +545,9 @@ class SAM2Controller(SamController):
             raise RuntimeError("No current image has been set")
 
         if not self.point_prompts and not self.box_prompts:
-            raise ValueError("At least one point or box prompt is required for inference")
+            raise ValueError(
+                "At least one point or box prompt is required for inference"
+            )
 
         try:
             _logger.debug(
@@ -516,7 +562,9 @@ class SAM2Controller(SamController):
             inputs = self._build_decoder_inputs(encoder_outputs)
             session_outputs = self.decoder_model.run(None, inputs)
             _logger.debug(_describe_debug_value("session_outputs", session_outputs))
-            output_names = [output_meta.name for output_meta in self.decoder_model.get_outputs()]
+            output_names = [
+                output_meta.name for output_meta in self.decoder_model.get_outputs()
+            ]
             _logger.debug(f"decoder_output_names={output_names!r}")
 
             output_by_name = {
@@ -527,7 +575,8 @@ class SAM2Controller(SamController):
             _logger.debug(
                 "output_by_name "
                 + ", ".join(
-                    _describe_debug_value(name, value) for name, value in output_by_name.items()
+                    _describe_debug_value(name, value)
+                    for name, value in output_by_name.items()
                 )
             )
 
@@ -545,7 +594,12 @@ class SAM2Controller(SamController):
             scores = self._select_decoder_output(
                 output_by_name=output_by_name,
                 session_outputs=session_outputs,
-                exact_names=("iou_predictions", "iou_prediction", "scores", "object_scores"),
+                exact_names=(
+                    "iou_predictions",
+                    "iou_prediction",
+                    "scores",
+                    "object_scores",
+                ),
                 fuzzy_tokens=("iou", "score"),
                 predicate=_looks_like_score_tensor,
                 fallback_index=1,
@@ -579,25 +633,35 @@ class SAM2Controller(SamController):
                 "scores": scores_array,
                 "outputs": output_by_name,
             }
-        except Exception as exc:
+        except Exception:
             raise
 
     def get_prediction_outputs(self, prediction: Any) -> dict[str, np.ndarray]:
         masks, scores = self.extract_masks_from_prediction(prediction)
         outputs = {
-            "masks": np.asarray(masks if masks is not None else np.empty((0, 1, 1), dtype=np.uint8)),
-            "scores": np.asarray(scores if scores is not None else np.empty((0,), dtype=np.float32)),
+            "masks": np.asarray(
+                masks if masks is not None else np.empty((0, 1, 1), dtype=np.uint8)
+            ),
+            "scores": np.asarray(
+                scores if scores is not None else np.empty((0,), dtype=np.float32)
+            ),
         }
-        raw_outputs = prediction.get("outputs", {}) if isinstance(prediction, dict) else {}
+        raw_outputs = (
+            prediction.get("outputs", {}) if isinstance(prediction, dict) else {}
+        )
         if isinstance(raw_outputs, dict):
-            outputs.update({
-                f"decoder:{name}": np.asarray(value)
-                for name, value in raw_outputs.items()
-                if isinstance(value, np.ndarray)
-            })
+            outputs.update(
+                {
+                    f"decoder:{name}": np.asarray(value)
+                    for name, value in raw_outputs.items()
+                    if isinstance(value, np.ndarray)
+                }
+            )
         return outputs
 
-    def extract_masks_from_prediction(self, prediction: Any) -> tuple[np.ndarray | None, np.ndarray | None]:
+    def extract_masks_from_prediction(
+        self, prediction: Any
+    ) -> tuple[np.ndarray | None, np.ndarray | None]:
         """Extract preview masks and optional scores from a SAM2 prediction payload."""
         masks: Any = None
         scores: Any = None
@@ -624,12 +688,20 @@ class SAM2Controller(SamController):
         _logger.debug(_describe_debug_value("masks_array", masks_array))
         if masks_array.ndim == 4 and masks_array.shape[1] == 1:
             masks_array = masks_array[:, 0]
-            _logger.debug(_describe_debug_value("masks_array_channel_squeezed", masks_array))
+            _logger.debug(
+                _describe_debug_value("masks_array_channel_squeezed", masks_array)
+            )
         if masks_array.ndim == 2:
-            masks_array = masks_array.reshape(1, masks_array.shape[0], masks_array.shape[1])
-            _logger.debug(_describe_debug_value("masks_array_single_expanded", masks_array))
+            masks_array = masks_array.reshape(
+                1, masks_array.shape[0], masks_array.shape[1]
+            )
+            _logger.debug(
+                _describe_debug_value("masks_array_single_expanded", masks_array)
+            )
         if masks_array.ndim != 3:
-            _logger.debug(f"extract_masks_from_prediction unsupported_ndim={masks_array.ndim}")
+            _logger.debug(
+                f"extract_masks_from_prediction unsupported_ndim={masks_array.ndim}"
+            )
             return (None, None)
 
         masks_result = np.array(masks_array > 0, dtype=np.uint8, copy=True)
@@ -705,11 +777,13 @@ class SAM2Controller(SamController):
         # Resize each mask candidate back to original image dimensions.
         try:
             from PIL import Image as _PILImage  # type: ignore[import-not-found]
+
             batch, candidates = masks_cropped.shape[:2]
             crop_h = masks_cropped.shape[2]
             crop_w = masks_cropped.shape[3]
             is_upscale = out_h > crop_h or out_w > crop_w
-            resample_filter = _PILImage.LANCZOS if is_upscale else _PILImage.BILINEAR
+            resampling: Any = getattr(_PILImage, "Resampling", _PILImage)
+            resample_filter = resampling.LANCZOS if is_upscale else resampling.BILINEAR
             _logger.debug(
                 "_resize_masks_to_original resample "
                 f"is_upscale={is_upscale} filter={'LANCZOS' if is_upscale else 'BILINEAR'} "
@@ -718,7 +792,9 @@ class SAM2Controller(SamController):
             resized = np.empty((batch, candidates, out_h, out_w), dtype=np.float32)
             for b in range(batch):
                 for c in range(candidates):
-                    pil_mask = _PILImage.fromarray(masks_cropped[b, c].astype(np.float32), mode="F")
+                    pil_mask = _PILImage.fromarray(
+                        masks_cropped[b, c].astype(np.float32), mode="F"
+                    )
                     pil_mask = pil_mask.resize((out_w, out_h), resample_filter)
                     resized[b, c] = np.asarray(pil_mask)
             return resized

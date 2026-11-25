@@ -34,8 +34,7 @@ class UIExtensionAPI(Protocol):
         on_triggered: Callable[[], None],
         enabled: bool = True,
         visible: bool = True,
-    ) -> None:
-        ...
+    ) -> None: ...
 
     def override_menu_action(
         self,
@@ -45,8 +44,7 @@ class UIExtensionAPI(Protocol):
         text: str | None = None,
         enabled: bool | None = None,
         visible: bool | None = None,
-    ) -> None:
-        ...
+    ) -> None: ...
 
 
 class ExtensionAppStateAPI(Protocol):
@@ -64,8 +62,9 @@ class ExtensionAppStateAPI(Protocol):
         """Return the path to the currently selected image, or None if no image is selected."""
         ...
 
-    def subscribe_to_selectedImagePathChanged(self, callback: Callable[[Path], None]) -> None:
-        ...
+    def subscribe_to_selectedImagePathChanged(
+        self, callback: Callable[[Path], None]
+    ) -> None: ...
 
     def override_workspace_dataset_view(
         self,
@@ -123,6 +122,7 @@ class ExtensionAppStateAPI(Protocol):
         """Delete one or more annotations for a media item or selected item."""
         ...
 
+
 class ExtensionDiagnosticsAPI(Protocol):
     """Local diagnostics access; registering a sink does not authorize remote uploads."""
 
@@ -132,13 +132,13 @@ class ExtensionDiagnosticsAPI(Protocol):
         ...
 
     @property
-    def log_directory(self) -> Path:
-        ...
+    def log_directory(self) -> Path: ...
 
-    def set_level(self, level: str, *, component: str | None = None) -> None:
-        ...
+    def set_level(self, level: str, *, component: str | None = None) -> None: ...
 
-    def register_sink(self, sink: Callable[[Mapping[str, Any]], None]) -> Callable[[], None]:
+    def register_sink(
+        self, sink: Callable[[Mapping[str, Any]], None]
+    ) -> Callable[[], None]:
         """Receive immutable sanitized events on the logging thread; return cleanup.
 
         Sinks must return promptly, must not update Qt widgets directly, and are
@@ -146,11 +146,15 @@ class ExtensionDiagnosticsAPI(Protocol):
         """
         ...
 
-    def register_provider(self, name: str, provider: Callable[[], dict[str, Any]]) -> Callable[[], None]:
+    def register_provider(
+        self, name: str, provider: Callable[[], dict[str, Any]]
+    ) -> Callable[[], None]:
         """Register a local, prompt scalar-only diagnostic contribution; return cleanup."""
         ...
 
-    def export_bundle(self, destination: Path, *, include_crashes: bool = False) -> Path:
+    def export_bundle(
+        self, destination: Path, *, include_crashes: bool = False
+    ) -> Path:
         """Export local sanitized diagnostics after explicit user approval; never upload."""
         ...
 
@@ -158,21 +162,21 @@ class ExtensionDiagnosticsAPI(Protocol):
 class ExtensionServicesAPI(Protocol):
     """Restricted access to a small safe subset of services."""
 
-    def for_extension(self, extension_id: str, *, version: str = "unknown") -> ExtensionServicesAPI:
+    def for_extension(
+        self, extension_id: str, *, version: str = "unknown"
+    ) -> ExtensionServicesAPI:
         """Create an identity-bound service scope for ExtensionHost."""
         ...
 
     @property
-    def diagnostics(self) -> ExtensionDiagnosticsAPI:
-        ...
+    def diagnostics(self) -> ExtensionDiagnosticsAPI: ...
 
-    def run_analysis(self, data_path: str) -> dict[str, object]:
-        ...
-    
+    def run_analysis(self, data_path: str) -> dict[str, object]: ...
+
     def main_window(self) -> QMainWindow:
         """Return the main window controller."""
         ...
-    
+
     def replace_image_annotations(self, new_annotations: list[Annotation]) -> None:
         """Replace the current image annotations with the provided list of annotations. Undoable operation under the hood."""
         ...
@@ -206,6 +210,7 @@ class ExtensionServicesAPI(Protocol):
         """Set the visibility of a specific annotation for the current image."""
         ...
 
+
 @dataclass(slots=True)
 class ExtensionContext:
     """Guarded dependencies provided to extensions at startup."""
@@ -221,5 +226,4 @@ class VisVerityExtension(Protocol):
     extension_id: str
     display_name: str
 
-    def initialize(self, context: ExtensionContext) -> None:
-        ...
+    def initialize(self, context: ExtensionContext) -> None: ...

@@ -9,7 +9,9 @@ from visverity.annotation.shared.tool_mode_handler import ToolModeHandler
 
 _logger = logging.getLogger(__name__)
 if TYPE_CHECKING:
-    from visverity.annotation.shared.annotation_view_controller import AnnotationViewController
+    from visverity.annotation.shared.annotation_view_controller import (
+        AnnotationViewController,
+    )
 
 
 class SelectModeHandler(ToolModeHandler):
@@ -22,7 +24,10 @@ class SelectModeHandler(ToolModeHandler):
 
         view._suppress_select_release_once = False
         modifiers = event.modifiers()
-        has_multi = bool(modifiers & (Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.ShiftModifier))
+        has_multi = bool(
+            modifiers
+            & (Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.ShiftModifier)
+        )
         if has_multi:
             return False
 
@@ -38,7 +43,9 @@ class SelectModeHandler(ToolModeHandler):
             event.accept()
             return True
         if not view._is_selectable_annotation_item(clicked_item):
-            _logger.debug("mousePressEvent(select) non-selectable child -> select owning annotation")
+            _logger.debug(
+                "mousePressEvent(select) non-selectable child -> select owning annotation"
+            )
             self._owner.request_overlay_selection(clicked_key, modifiers)
             view._suppress_select_release_once = True
             event.accept()

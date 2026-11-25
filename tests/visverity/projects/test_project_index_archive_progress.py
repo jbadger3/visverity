@@ -21,10 +21,16 @@ def test_archive_reports_progress_per_table_and_row_chunks(tmp_path: Path) -> No
     project = _project(tmp_path)
     events: list[tuple[int, int, str]] = []
 
-    project.archive_project_index(progress=lambda done, total, message: events.append((done, total, message)))
+    project.archive_project_index(
+        progress=lambda done, total, message: events.append((done, total, message))
+    )
 
     assert events[0][:2] == (0, len(TABLE_NAMES))
-    assert events[-1] == (len(TABLE_NAMES), len(TABLE_NAMES), "Project index export complete")
+    assert events[-1] == (
+        len(TABLE_NAMES),
+        len(TABLE_NAMES),
+        "Project index export complete",
+    )
     assert any("media: 1/1 rows" in message for _done, _total, message in events)
     assert (project.metadata_dir / "media.csv").exists()
 
@@ -35,7 +41,9 @@ def test_worker_exports_index_and_emits_progress_then_finished(tmp_path: Path) -
     worker = ProjectIndexArchiveWorker(project)
     progress: list[tuple[int, int, str]] = []
     finished: list[dict] = []
-    worker.progress.connect(lambda done, total, message: progress.append((done, total, message)))
+    worker.progress.connect(
+        lambda done, total, message: progress.append((done, total, message))
+    )
     worker.finished.connect(finished.append)
 
     worker.run()

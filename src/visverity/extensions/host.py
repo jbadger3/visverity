@@ -2,14 +2,19 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field, replace
 
-from visverity.extensions.extension_protocols import ExtensionContext, VisVerityExtension
+from visverity.extensions.extension_protocols import (
+    ExtensionContext,
+    VisVerityExtension,
+)
 
 
 @dataclass(slots=True)
 class ExtensionHost:
     """Registers and initializes optional extensions in a deterministic order."""
 
-    _extensions: list[VisVerityExtension] = field(default_factory=list, init=False, repr=False)
+    _extensions: list[VisVerityExtension] = field(
+        default_factory=list, init=False, repr=False
+    )
     _initialized: bool = field(default=False, init=False, repr=False)
 
     def register(self, extension: VisVerityExtension) -> None:
@@ -33,9 +38,15 @@ class ExtensionHost:
 
         self._initialized = True
         for extension in self._extensions:
-            extension.initialize(replace(context, services=context.services.for_extension(
-                extension.extension_id, version=getattr(extension, "version", "unknown"),
-            )))
+            extension.initialize(
+                replace(
+                    context,
+                    services=context.services.for_extension(
+                        extension.extension_id,
+                        version=getattr(extension, "version", "unknown"),
+                    ),
+                )
+            )
 
     @property
     def extensions(self) -> tuple[VisVerityExtension, ...]:

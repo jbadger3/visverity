@@ -5,11 +5,17 @@ from pathlib import Path
 from PySide6.QtWidgets import QDialog, QFileDialog, QMenu, QMessageBox
 from PySide6.QtCore import QObject, Signal
 
-from visverity.dataset.empty_workspace_dataset_provider import EmptyWorkspaceDatasetProvider
+from visverity.dataset.empty_workspace_dataset_provider import (
+    EmptyWorkspaceDatasetProvider,
+)
 from visverity.dataset.empty_workspace_dataset_writer import EmptyWorkspaceDatasetWriter
 from visverity.oxen.oxen_exceptions import OxenNoUserConfiguredError
-from visverity.dataset.project_workspace_dataset_provider import ProjectWorkspaceDatasetProvider
-from visverity.dataset.project_workspace_dataset_writer import ProjectWorkspaceDatasetWriter
+from visverity.dataset.project_workspace_dataset_provider import (
+    ProjectWorkspaceDatasetProvider,
+)
+from visverity.dataset.project_workspace_dataset_writer import (
+    ProjectWorkspaceDatasetWriter,
+)
 from visverity.services.app_services import AppServices
 from visverity.projects.project import Project
 from visverity.projects.recent_projects_controller import RecentProjectsController
@@ -17,7 +23,7 @@ from visverity.ui.dialogs import NewProjectDialog, OxenUserConfigInputDialog
 
 
 class ProjectController(QObject):
-    activeProjectChanged = Signal(object) # Project | None
+    activeProjectChanged = Signal(object)  # Project | None
     """Coordinates project lifecycle actions for the main window."""
 
     def __init__(self, services: AppServices) -> None:
@@ -33,7 +39,8 @@ class ProjectController(QObject):
         self._ensure_project_idle()
         self._begin_lifecycle()
         self._services.oxen_manager.open(
-            project.path, on_finished=lambda payload: self._activate_project(project),
+            project.path,
+            on_finished=lambda payload: self._activate_project(project),
             on_failed=self._lifecycle_failed,
         )
 
@@ -61,7 +68,6 @@ class ProjectController(QObject):
         app_state.project.annotation_visibility = {}
         services.annotation_sync.clear_annotation_render_cache()
         app_state.project.is_dirty = False
-        
 
         index = project.get_index()
         counts = index.counts_by_status()
@@ -117,7 +123,7 @@ class ProjectController(QObject):
         self._ensure_project_idle()
         services = self._services
         window = services.window
-        recent_projects = services.recent_projects
+        _recent_projects = services.recent_projects
 
         project_path = Path(project_path)
         is_legacy_project = project_path.suffix == ".slproj" and project_path.is_dir()
@@ -142,7 +148,9 @@ class ProjectController(QObject):
                 project = Project.open(project_path)
                 migrated = False
         except OSError as exc:
-            QMessageBox.critical(window, "Open Project", f"Unable to open project:\n{exc}")
+            QMessageBox.critical(
+                window, "Open Project", f"Unable to open project:\n{exc}"
+            )
             return
 
         if not project.is_project_folder:
@@ -179,7 +187,7 @@ class ProjectController(QObject):
         self._ensure_project_idle()
         services = self._services
         window = services.window
-        recent_projects = services.recent_projects
+        _recent_projects = services.recent_projects
 
         if not self.require_oxen_user_configured():
             QMessageBox.warning(
@@ -208,7 +216,9 @@ class ProjectController(QObject):
             if not self.require_oxen_user_configured(project):
                 return
         except OSError as exc:
-            QMessageBox.critical(window, "New Project", f"Unable to create project:\n{exc}")
+            QMessageBox.critical(
+                window, "New Project", f"Unable to create project:\n{exc}"
+            )
             return
 
         self._begin_lifecycle()
@@ -216,13 +226,21 @@ class ProjectController(QObject):
 
     def _create_initial_oxen_commit(self, project: Project) -> None:
         """Init the Oxen repo and commit .oxenignore so the branch exists before further add/commit calls."""
-        commands = iter([
-            ("init", {"path": str(project.path)}),
-            *[("add", {"path": str(path)}) for path in (
-                project.oxenignore_path, project.metadata_dir, project.annotations_dir, project.media_dir,
-            )],
-            ("commit", {"message": "Initial project commit."}),
-        ])
+        commands = iter(
+            [
+                ("init", {"path": str(project.path)}),
+                *[
+                    ("add", {"path": str(path)})
+                    for path in (
+                        project.oxenignore_path,
+                        project.metadata_dir,
+                        project.annotations_dir,
+                        project.media_dir,
+                    )
+                ],
+                ("commit", {"message": "Initial project commit."}),
+            ]
+        )
 
         def advance(payload):
             command = next(commands, None)
@@ -230,7 +248,9 @@ class ProjectController(QObject):
                 self._activate_project(project)
             else:
                 action, data = command
-                self._services.oxen_manager.request(action, data, on_finished=advance, on_failed=self._lifecycle_failed)
+                self._services.oxen_manager.request(
+                    action, data, on_finished=advance, on_failed=self._lifecycle_failed
+                )
 
         advance({})
 
@@ -247,7 +267,8 @@ class ProjectController(QObject):
 
         self._begin_lifecycle()
         services.oxen_manager.close(
-            on_finished=lambda payload: self._project_closed(project.path), on_failed=self._lifecycle_failed,
+            on_finished=lambda payload: self._project_closed(project.path),
+            on_failed=self._lifecycle_failed,
         )
 
     def _project_closed(self, closed_project_path: Path) -> None:
@@ -287,7 +308,9 @@ class ProjectController(QObject):
                 self._project_closed(project.path)
             else:
                 self._end_lifecycle()
-            QMessageBox.warning(self._services.window, "Project Repository Operation Failed", message)
+            QMessageBox.warning(
+                self._services.window, "Project Repository Operation Failed", message
+            )
 
         manager = self._services.oxen_manager
         if manager.repository_ready:
@@ -302,7 +325,9 @@ class ProjectController(QObject):
         if jobs is not None and jobs.active_jobs():
             raise RuntimeError("Wait for background jobs before changing projects.")
         if getattr(self._services.window, "project_operation_active", False) is True:
-            raise RuntimeError("Wait for the current repository operation to finish before changing projects.")
+            raise RuntimeError(
+                "Wait for the current repository operation to finish before changing projects."
+            )
 
     def require_oxen_user_configured(self, project: Project | None = None) -> bool:
         """
@@ -324,9 +349,15 @@ class ProjectController(QObject):
 
         index = project.get_index()
         try:
-            if index.find_user_by_identity(user_id=user.user_id, name=user.name, email=user.email) is None:
-                index.upsert_user(user_id=user.user_id, name=user.name, email=user.email)
+            if (
+                index.find_user_by_identity(
+                    user_id=user.user_id, name=user.name, email=user.email
+                )
+                is None
+            ):
+                index.upsert_user(
+                    user_id=user.user_id, name=user.name, email=user.email
+                )
         finally:
             index.close()
         return True
-

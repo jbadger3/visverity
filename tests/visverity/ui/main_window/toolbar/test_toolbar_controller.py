@@ -11,7 +11,7 @@ from visverity.state.tool_state import ToolState
 
 
 def test_external_size_changes_update_toolbar_controls_without_feedback() -> None:
-    app = QApplication.instance() or QApplication([])
+    _app = QApplication.instance() or QApplication([])
     state = ToolState()
     controller = ToolbarController()
     brush_action = QAction(controller)
@@ -27,9 +27,13 @@ def test_external_size_changes_update_toolbar_controls_without_feedback() -> Non
     state.eraser_size_px = 70
 
     assert emitted == [55]
-    assert sorted(slider.value() for slider in controller.findChildren(QSlider)) == [55, 70]
+    assert sorted(slider.value() for slider in controller.findChildren(QSlider)) == [
+        55,
+        70,
+    ]
     assert {label.text() for label in controller.findChildren(QLabel)} >= {
-        "Diameter: 55px", "Diameter: 70px",
+        "Diameter: 55px",
+        "Diameter: 70px",
     }
     assert brush_action.toolTip() == "Brush (B) - Diameter: 55px"
     assert eraser_action.statusTip() == "Eraser (E) - Diameter: 70px"
@@ -95,7 +99,9 @@ def test_apply_eraser_size_updates_state_and_ui() -> None:
     app_state.tool.eraserSizeChanged.connect(state_emitted.append)
     eraser_action = SimpleNamespace()
     eraser_action.setToolTip = lambda value: setattr(eraser_action, "tooltip", value)
-    eraser_action.setStatusTip = lambda value: setattr(eraser_action, "status_tip", value)
+    eraser_action.setStatusTip = lambda value: setattr(
+        eraser_action, "status_tip", value
+    )
     eraser_size_label = SimpleNamespace()
     eraser_size_label.setText = lambda value: setattr(eraser_size_label, "text", value)
 

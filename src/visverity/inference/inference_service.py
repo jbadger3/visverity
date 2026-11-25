@@ -7,7 +7,11 @@ from typing import TYPE_CHECKING, Any, Callable, Literal
 from PySide6.QtCore import QObject, QThread, Qt, Signal
 
 from visverity.inference.backend_ids import BackendId, SUPPORTED_BACKEND_IDS
-from visverity.inference.inference_model_spec import ModelCatalogEntry, ModelVariantSpec, ResolvedModelSpec
+from visverity.inference.inference_model_spec import (
+    ModelCatalogEntry,
+    ModelVariantSpec,
+    ResolvedModelSpec,
+)
 from visverity.inference.inference_process_manager import InferenceProcessManager
 from visverity.inference.protocol import FileInput
 
@@ -69,7 +73,9 @@ class InferenceClient(QObject):
         takeover: bool = False,
     ) -> ModelSelection:
         self._check_open()
-        return self._service._select_model(self, model_spec, display_name=display_name, takeover=takeover)
+        return self._service._select_model(
+            self, model_spec, display_name=display_name, takeover=takeover
+        )
 
     def predict(self, media: FileInput, prompts: dict[str, Any] | None = None) -> int:
         self._check_open()
@@ -88,7 +94,9 @@ class InferenceClient(QObject):
         return self.owns_session and self._service._process_manager.has_inference_work
 
     def can_select_model(self) -> bool:
-        return not self.owns_session or self._service._process_manager.can_select_model()
+        return (
+            not self.owns_session or self._service._process_manager.can_select_model()
+        )
 
     def release(self) -> None:
         self._check_open()
@@ -125,9 +133,15 @@ class InferenceService(QObject):
         self._catalogs: dict[str, tuple[ModelCatalogEntry, ...]] = {}
         self._process_manager.sessionReady.connect(self._session_ready)
         self._process_manager.sessionFailed.connect(self._queue_session_failure)
-        self._sessionFailurePending.connect(self._session_failed, Qt.ConnectionType.QueuedConnection)
-        self._process_manager.resultReady.connect(self._result_ready, Qt.ConnectionType.QueuedConnection)
-        self._process_manager.requestFailed.connect(self._request_failed, Qt.ConnectionType.QueuedConnection)
+        self._sessionFailurePending.connect(
+            self._session_failed, Qt.ConnectionType.QueuedConnection
+        )
+        self._process_manager.resultReady.connect(
+            self._result_ready, Qt.ConnectionType.QueuedConnection
+        )
+        self._process_manager.requestFailed.connect(
+            self._request_failed, Qt.ConnectionType.QueuedConnection
+        )
         self._process_manager.outputReceived.connect(self._log_worker_output)
 
     @property
@@ -194,7 +208,11 @@ class InferenceService(QObject):
             self._requests.clear()
         self._owner = owner
         self._requested_model = model_spec
-        model_name = display_name or (current_name if loaded == model_spec else None) or model_spec.model_id
+        model_name = (
+            display_name
+            or (current_name if loaded == model_spec else None)
+            or model_spec.model_id
+        )
         self._model_labels = [(model_spec, model_name)]
         if loaded is not None and loaded != model_spec and current_name is not None:
             self._model_labels.append((loaded, current_name))
@@ -205,9 +223,15 @@ class InferenceService(QObject):
             owner.sessionReady.emit(model_spec.model_id, model_spec.variant_id)
         return ModelSelection("ready" if ready else "loading", model_name)
 
-    def _predict(self, owner: InferenceClient, media: FileInput, prompts: dict[str, Any] | None) -> int:
+    def _predict(
+        self, owner: InferenceClient, media: FileInput, prompts: dict[str, Any] | None
+    ) -> int:
         manager = self._process_manager
-        if owner is not self._owner or self._requested_model is None or manager.loaded_model_spec != self._requested_model:
+        if (
+            owner is not self._owner
+            or self._requested_model is None
+            or manager.loaded_model_spec != self._requested_model
+        ):
             raise RuntimeError("This inference client does not own a loaded model")
         request_id = manager.predict(media, prompts)
         self._requests.add(request_id)
@@ -228,7 +252,10 @@ class InferenceService(QObject):
         self._requests.clear()
 
     def _session_ready(self, model_id: str, variant_id: str) -> None:
-        if self._owner is not None and self._process_manager.loaded_model_spec == self._requested_model:
+        if (
+            self._owner is not None
+            and self._process_manager.loaded_model_spec == self._requested_model
+        ):
             self._owner.sessionReady.emit(model_id, variant_id)
 
     def _queue_session_failure(self, message: str) -> None:
@@ -282,10 +309,14 @@ class InferenceService(QObject):
         except KeyError as exc:
             raise KeyError(f"Unknown inference backend: {backend_id}") from exc
 
-    def register_catalog(self, backend_id: BackendId, models: tuple[ModelCatalogEntry, ...]) -> None:
+    def register_catalog(
+        self, backend_id: BackendId, models: tuple[ModelCatalogEntry, ...]
+    ) -> None:
         self.get_backend(backend_id)
         if backend_id in self._catalogs:
-            raise ValueError(f"Model catalog is already registered for backend: {backend_id}")
+            raise ValueError(
+                f"Model catalog is already registered for backend: {backend_id}"
+            )
 
         model_ids = [model.model_id for model in models]
         if len(set(model_ids)) != len(model_ids):
@@ -298,48 +329,62 @@ class InferenceService(QObject):
 
         self._catalogs[backend_id] = tuple(models)
 
-    def models_for_task(self, backend_id: BackendId, task_id: str) -> tuple[ModelCatalogEntry, ...]:
+    def models_for_task(
+        self, backend_id: BackendId, task_id: str
+    ) -> tuple[ModelCatalogEntry, ...]:
         self.get_backend(backend_id)
         if not task_id.strip():
             raise ValueError("Task ID must not be empty")
         try:
             catalog = self._catalogs[backend_id]
         except KeyError as exc:
-            raise KeyError(f"No model catalog is registered for backend: {backend_id}") from exc
+            raise KeyError(
+                f"No model catalog is registered for backend: {backend_id}"
+            ) from exc
 
         available: list[ModelCatalogEntry] = []
         for model in catalog:
             if task_id not in model.task_ids:
                 continue
             variants = tuple(
-                variant for variant in model.variants
+                variant
+                for variant in model.variants
                 if variant.backend_id == backend_id
             )
             if variants:
                 available.append(
-                    model if variants == model.variants else replace(model, variants=variants)
+                    model
+                    if variants == model.variants
+                    else replace(model, variants=variants)
                 )
         return tuple(available)
 
-    def models_for_achitecture_id(self, backend_id: BackendId, architecture_id: str) -> tuple[ModelCatalogEntry, ...]:
+    def models_for_achitecture_id(
+        self, backend_id: BackendId, architecture_id: str
+    ) -> tuple[ModelCatalogEntry, ...]:
         self.get_backend(backend_id)
         if not architecture_id.strip():
             raise ValueError("Architecture ID must not be empty")
         try:
             catalog = self._catalogs[backend_id]
         except KeyError as exc:
-            raise KeyError(f"No model catalog is registered for backend: {backend_id}") from exc
+            raise KeyError(
+                f"No model catalog is registered for backend: {backend_id}"
+            ) from exc
 
         available: list[ModelCatalogEntry] = []
         for model in catalog:
             if model.architecture_id != architecture_id:
                 continue
             variants = tuple(
-                variant for variant in model.variants
+                variant
+                for variant in model.variants
                 if variant.backend_id == backend_id
             )
             if variants:
                 available.append(
-                    model if variants == model.variants else replace(model, variants=variants)
+                    model
+                    if variants == model.variants
+                    else replace(model, variants=variants)
                 )
         return tuple(available)

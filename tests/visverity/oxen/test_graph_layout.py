@@ -5,7 +5,9 @@ from visverity.oxen.oxen_manager import CommitRecord
 
 
 def _c(commit_id: str, *parents: str) -> CommitRecord:
-    return CommitRecord(commit_id, tuple(parents), commit_id, "a", "a@example.com", None)
+    return CommitRecord(
+        commit_id, tuple(parents), commit_id, "a", "a@example.com", None
+    )
 
 
 def _pairs(segments) -> set[tuple[int, int]]:
@@ -30,7 +32,9 @@ def test_linear_history_stays_in_one_lane() -> None:
 
 def test_branch_that_forks_from_main_joins_back_at_the_fork_point() -> None:
     # main: m3 -> c2; feat: f1 -> c2
-    rows = compute_graph_layout([_c("m3", "c2"), _c("f1", "c2"), _c("c2", "c1"), _c("c1")])
+    rows = compute_graph_layout(
+        [_c("m3", "c2"), _c("f1", "c2"), _c("c2", "c1"), _c("c1")]
+    )
     m3, f1, c2, c1 = rows
 
     assert (m3.lane, f1.lane, c2.lane, c1.lane) == (0, 1, 0, 0)

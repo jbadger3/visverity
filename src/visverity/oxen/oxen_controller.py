@@ -5,7 +5,16 @@ from typing import Any, Callable, Generator, Mapping, Sequence
 from time import perf_counter
 
 from PySide6.QtCore import QEvent, QObject, QPoint, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QBrush, QColor, QCursor, QFont, QIcon, QPalette, QStandardItem, QStandardItemModel
+from PySide6.QtGui import (
+    QBrush,
+    QColor,
+    QCursor,
+    QFont,
+    QIcon,
+    QPalette,
+    QStandardItem,
+    QStandardItemModel,
+)
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QHeaderView,
@@ -20,8 +29,17 @@ from PySide6.QtWidgets import (
 
 from visverity.oxen.discard_reconciler import DiscardJob, classify_repo_path
 from visverity.oxen.graph_layout import GraphRow
-from visverity.oxen.history_graph import GRAPH_ROLE, HEAD_ROLE, HistoryGraphDelegate, build_history_model
-from visverity.oxen.oxen_manager import PROTECTED_BRANCH, BranchRecord, OxenStatusSnapshot
+from visverity.oxen.history_graph import (
+    GRAPH_ROLE,
+    HEAD_ROLE,
+    HistoryGraphDelegate,
+    build_history_model,
+)
+from visverity.oxen.oxen_manager import (
+    PROTECTED_BRANCH,
+    BranchRecord,
+    OxenStatusSnapshot,
+)
 from visverity.oxen.ui_oxen_widget import Ui_OxenController
 from visverity.projects.project import Project
 from visverity.resources.icon_utils import load_themed_icon
@@ -55,10 +73,10 @@ def _group_for_path(path: str) -> tuple[str, str]:
     normalized = path.replace("\\", "/")
     for prefix in ("media/",):
         if normalized.startswith(prefix):
-            return "Media", normalized[len(prefix):]
+            return "Media", normalized[len(prefix) :]
     for prefix in ("annotations/", "annotation/"):
         if normalized.startswith(prefix):
-            name = normalized[len(prefix):]
+            name = normalized[len(prefix) :]
             if name.endswith(".jsonl"):
                 name = name[: -len(".jsonl")]
             return "Annotations", name
@@ -132,30 +150,45 @@ class OxenController(QWidget):
         self._history_delegate = HistoryGraphDelegate(history)
         self._checkout_buttons: list[tuple[QToolButton, QStandardItem]] = []
         branches_tree = self.ui.branchesTreeView
-        self._bind_disclosure(self.ui.historyToggleToolButton, self.ui.historyContainer, history)
-        self._bind_disclosure(self.ui.branchesToggleToolButton, self.ui.branchesContainer, branches_tree)
+        self._bind_disclosure(
+            self.ui.historyToggleToolButton, self.ui.historyContainer, history
+        )
+        self._bind_disclosure(
+            self.ui.branchesToggleToolButton, self.ui.branchesContainer, branches_tree
+        )
         branches_tree.setRootIsDecorated(False)
-        branches_tree.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        branches_tree.setSelectionBehavior(
+            QAbstractItemView.SelectionBehavior.SelectRows
+        )
         branches_tree.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         history.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         history.customContextMenuRequested.connect(self._on_history_context_menu)
         branches_tree.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         branches_tree.customContextMenuRequested.connect(self._on_branches_context_menu)
         # Widths survive model swaps, which reset the header's sections.
-        self._history_column_widths = list(defaults.OXEN_HISTORY_COLUMN_WIDTHS)
+        self._history_column_widths: list[int] = list(
+            defaults.OXEN_HISTORY_COLUMN_WIDTHS
+        )
         history.header().sectionResized.connect(self._on_history_section_resized)
         history.setItemDelegateForColumn(0, self._history_delegate)
 
     @staticmethod
-    def _bind_disclosure(button: QToolButton, container: QWidget, content: QWidget) -> None:
+    def _bind_disclosure(
+        button: QToolButton, container: QWidget, content: QWidget
+    ) -> None:
         """Make the button show or hide content; collapsed, the container shrinks to its header row."""
 
         def apply(expanded: bool) -> None:
-            button.setArrowType(Qt.ArrowType.DownArrow if expanded else Qt.ArrowType.RightArrow)
+            button.setArrowType(
+                Qt.ArrowType.DownArrow if expanded else Qt.ArrowType.RightArrow
+            )
             content.setVisible(expanded)
             layout = container.layout()
+            assert layout is not None
             layout.activate()
-            container.setMaximumHeight(QWIDGETSIZE_MAX if expanded else layout.minimumSize().height())
+            container.setMaximumHeight(
+                QWIDGETSIZE_MAX if expanded else layout.minimumSize().height()
+            )
 
         button.toggled.connect(apply)
         apply(False)
@@ -189,7 +222,9 @@ class OxenController(QWidget):
             spec = index.data(STATUS_ACTION_ROLE)
             if spec is not None and tree.indexWidget(index) is None:
                 staged, path, letter, group = spec
-                buttons = self._make_row_buttons(tree, self._button_actions(staged, path, letter, group))
+                buttons = self._make_row_buttons(
+                    tree, self._button_actions(staged, path, letter, group)
+                )
                 tree.setIndexWidget(index, buttons)
                 model = tree.model()
                 if isinstance(model, QStandardItemModel):
@@ -204,7 +239,9 @@ class OxenController(QWidget):
                 and hovered.parent() == index.parent()
                 and hovered.row() == index.row()
             )
-            is_selected = selection is not None and selection.isRowSelected(index.row(), index.parent())
+            is_selected = selection is not None and selection.isRowSelected(
+                index.row(), index.parent()
+            )
             buttons.setVisible(is_hovered or is_selected)
 
     def bind_and_wire(self, services: AppServices, app_state: AppState) -> None:
@@ -213,18 +250,27 @@ class OxenController(QWidget):
         if self._wired:
             return
         self.ui.commitPushButton.clicked.connect(self._on_commit_clicked)
-        self.ui.refreshToolButton.clicked.connect(lambda: self._request_refresh(include_history=True))
-        services.working_tree_monitor.workingTreeChanged.connect(self._on_working_tree_changed)
+        self.ui.refreshToolButton.clicked.connect(
+            lambda: self._request_refresh(include_history=True)
+        )
+        services.working_tree_monitor.workingTreeChanged.connect(
+            self._on_working_tree_changed
+        )
         self.ui.returnToBranchButton.clicked.connect(self._on_return_to_branch_clicked)
         self.ui.abortMergeButton.clicked.connect(self._on_abort_merge_clicked)
         self.ui.newBranchToolButton.clicked.connect(self._on_new_branch_clicked)
         services.oxen_manager.oxenSnapshotChanged.connect(self._on_snapshot_changed)
-        services.project_controller.activeProjectChanged.connect(self._on_active_project_changed)
+        services.project_controller.activeProjectChanged.connect(
+            self._on_active_project_changed
+        )
         self._wired = True
 
     def showEvent(self, event):
         super().showEvent(event)
-        if self._app_state is not None and self._app_state.project.current_project is not None:
+        if (
+            self._app_state is not None
+            and self._app_state.project.current_project is not None
+        ):
             self._set_refresh_busy(True)
         QTimer.singleShot(0, self._refresh_snapshot)
 
@@ -255,7 +301,11 @@ class OxenController(QWidget):
         if self._refresh_job_id is not None or self._status_render_active:
             return
         jobs = self._services.runtime_jobs
-        conflicts = [job for job in jobs.active_jobs() if job.category == "import" or job.category.startswith("oxen_")]
+        conflicts = [
+            job
+            for job in jobs.active_jobs()
+            if job.category == "import" or job.category.startswith("oxen_")
+        ]
         if self._project_operation_active or conflicts:
             self._refresh_retry.start()
             return
@@ -267,9 +317,14 @@ class OxenController(QWidget):
         self._refresh_message.hide()
         try:
             self._refresh_job_id = self._services.oxen_manager.request(
-                "refresh", {"include_history": include_history},
-                on_finished=lambda payload: self._refresh_finished(project, generation, payload),
-                on_failed=lambda message: self._refresh_failed(project, generation, message),
+                "refresh",
+                {"include_history": include_history},
+                on_finished=lambda payload: self._refresh_finished(
+                    project, generation, payload
+                ),
+                on_failed=lambda message: self._refresh_failed(
+                    project, generation, message
+                ),
             )
         except Exception as exc:
             self._refresh_failed(project, generation, str(exc))
@@ -278,13 +333,23 @@ class OxenController(QWidget):
         if self._refresh_pending:
             self._request_refresh(include_history=self._refresh_pending_history)
 
-    def _refresh_finished(self, project: Project, generation: int, payload: dict[str, Any]) -> None:
-        if self._app_state is not None and self._app_state.project.current_project is project and generation == self._refresh_generation:
+    def _refresh_finished(
+        self, project: Project, generation: int, payload: dict[str, Any]
+    ) -> None:
+        if (
+            self._app_state is not None
+            and self._app_state.project.current_project is project
+            and generation == self._refresh_generation
+        ):
             snapshot = payload["snapshot"]
             if "history" in payload:
                 self._history_stale = False
                 self._history_commit_id = snapshot.commit_id
-                self._apply_history(payload["history"], payload["branches"], payload.get("detached_origin"))
+                self._apply_history(
+                    payload["history"],
+                    payload["branches"],
+                    payload.get("detached_origin"),
+                )
             self._on_snapshot_changed(snapshot)
             self._stale = False
         self._refresh_job_id = None
@@ -295,14 +360,24 @@ class OxenController(QWidget):
     def _refresh_failed(self, project: Project, generation: int, message: str) -> None:
         self._refresh_job_id = None
         self._set_refresh_busy(self._refresh_pending)
-        if self._app_state is not None and self._app_state.project.current_project is project and generation == self._refresh_generation:
-            self._refresh_message.setText(f"Repository refresh failed: {message}. Use Refresh to retry.")
+        if (
+            self._app_state is not None
+            and self._app_state.project.current_project is project
+            and generation == self._refresh_generation
+        ):
+            self._refresh_message.setText(
+                f"Repository refresh failed: {message}. Use Refresh to retry."
+            )
             self._refresh_message.show()
         if self._refresh_pending:
             self._refresh_retry.start(0)
 
     def _on_working_tree_changed(self) -> None:
-        project = self._app_state.project.current_project if self._app_state is not None else None
+        project = (
+            self._app_state.project.current_project
+            if self._app_state is not None
+            else None
+        )
         if project is None:
             self._refresh_retry.stop()
             self._set_refresh_busy(False)
@@ -321,7 +396,11 @@ class OxenController(QWidget):
         self._last_snapshot = None
         self._pending_snapshot = None
         self._discard_buttons = []
-        for tree in (self.ui.statusTreeView, self.ui.historyTreeView, self.ui.branchesTreeView):
+        for tree in (
+            self.ui.statusTreeView,
+            self.ui.historyTreeView,
+            self.ui.branchesTreeView,
+        ):
             previous = tree.model()
             tree.setModel(None)
             if previous is not None and previous.parent() is self:
@@ -345,7 +424,9 @@ class OxenController(QWidget):
         if not message or project is None:
             return
         if self._last_snapshot is None or not self._last_snapshot.staged:
-            QMessageBox.information(self, "Commit", "Stage at least one change before committing.")
+            QMessageBox.information(
+                self, "Commit", "Stage at least one change before committing."
+            )
             return
         self.commitRequested.emit(message)
 
@@ -358,7 +439,13 @@ class OxenController(QWidget):
         has_staged = snapshot is not None and bool(snapshot.staged)
         has_message = bool(self.ui.messageLineEdit.text().strip())
         merging = snapshot is not None and snapshot.merge_in_progress
-        self.ui.commitPushButton.setEnabled(has_staged and has_message and not merging and not self._commit_in_flight and not self._project_operation_active)
+        self.ui.commitPushButton.setEnabled(
+            has_staged
+            and has_message
+            and not merging
+            and not self._commit_in_flight
+            and not self._project_operation_active
+        )
         if not has_staged:
             tip = "Stage changes to commit them"
         elif not has_message:
@@ -403,20 +490,28 @@ class OxenController(QWidget):
         except StopIteration:
             self._status_steps = None
             self._status_render_active = False
-            self._set_refresh_busy(self._refresh_pending or self._refresh_job_id is not None)
+            self._set_refresh_busy(
+                self._refresh_pending or self._refresh_job_id is not None
+            )
             if self._refresh_pending:
                 self._refresh_retry.start(0)
         except Exception as exc:
             self._cancel_status_render()
-            self._refresh_message.setText(f"Repository view update failed: {exc}. Use Refresh to retry.")
+            self._refresh_message.setText(
+                f"Repository view update failed: {exc}. Use Refresh to retry."
+            )
             self._refresh_message.show()
-            self._set_refresh_busy(self._refresh_pending or self._refresh_job_id is not None)
+            self._set_refresh_busy(
+                self._refresh_pending or self._refresh_job_id is not None
+            )
             if self._refresh_pending:
                 self._refresh_retry.start(0)
         else:
             self._status_render_timer.start(0)
 
-    def _status_model_steps(self, snapshot: OxenStatusSnapshot) -> Generator[None, None, None]:
+    def _status_model_steps(
+        self, snapshot: OxenStatusSnapshot
+    ) -> Generator[None, None, None]:
         self.ui.mergeBanner.setVisible(snapshot.merge_in_progress)
         self._last_snapshot = snapshot
         self._update_commit_enabled()
@@ -432,10 +527,18 @@ class OxenController(QWidget):
             ("Staged Changes", snapshot.staged, True),
             ("Changes", snapshot.unstaged, False),
         ):
-            changes = tuple((path, letter) for path, letter in changes if not _is_metadata_path(path))
+            changes = tuple(
+                (path, letter)
+                for path, letter in changes
+                if not _is_metadata_path(path)
+            )
             if not changes:
                 continue
-            groups: dict[str, list[tuple[str, str, str]]] = {"Media": [], "Annotations": [], "Other": []}
+            groups: dict[str, list[tuple[str, str, str]]] = {
+                "Media": [],
+                "Annotations": [],
+                "Other": [],
+            }
             for path, letter in changes:
                 group, display = _group_for_path(str(path))
                 groups[group].append((display, letter, str(path)))
@@ -458,7 +561,9 @@ class OxenController(QWidget):
                 group_buttons.setEditable(False)
                 group_spacer = QStandardItem()
                 group_spacer.setEditable(False)
-                for row_index, (display, letter, path) in enumerate(sorted(rows), start=1):
+                for row_index, (display, letter, path) in enumerate(
+                    sorted(rows), start=1
+                ):
                     name_item = QStandardItem(display)
                     name_item.setEditable(False)
                     buttons_item = QStandardItem()
@@ -509,7 +614,9 @@ class OxenController(QWidget):
                 self._discard_buttons.append((buttons, item))
         selection = tree.selectionModel()
         if selection is not None:
-            selection.selectionChanged.connect(lambda *_: self._update_row_button_visibility())
+            selection.selectionChanged.connect(
+                lambda *_: self._update_row_button_visibility()
+            )
         self._update_row_button_visibility()
         self._refresh_history()
 
@@ -525,10 +632,14 @@ class OxenController(QWidget):
                 ("+", "Stage All Changes", self._on_stage_all_clicked),
             ]
         if staged:
-            return [("\u2212", "Unstage Changes", lambda: self._on_unstage_clicked(path))]
+            return [
+                ("\u2212", "Unstage Changes", lambda: self._on_unstage_clicked(path))
+            ]
         actions: list[tuple[str, str, Callable[[], None]]] = []
         if group != "Other":
-            actions.append(("🢱", "Discard Changes", lambda: self._on_discard_clicked(path, letter)))
+            actions.append(
+                ("🢱", "Discard Changes", lambda: self._on_discard_clicked(path, letter))
+            )
         actions.append(("+", "Stage Changes", lambda: self._on_stage_clicked(path)))
         return actions
 
@@ -550,11 +661,15 @@ class OxenController(QWidget):
             button.setToolTip(tooltip)
             button.installEventFilter(self)
             # Deferred so the tree rebuild triggered by the action does not delete the button mid-click.
-            button.clicked.connect(lambda _checked=False, cb=callback: QTimer.singleShot(0, cb))
+            button.clicked.connect(
+                lambda _checked=False, cb=callback: QTimer.singleShot(0, cb)
+            )
             layout.addWidget(button)
         return container
 
-    def _run_manager_action(self, action: str, data: dict | None = None, *, reload=False) -> None:
+    def _run_manager_action(
+        self, action: str, data: dict | None = None, *, reload=False
+    ) -> None:
         if not self._working_tree_mutation_available():
             return
         window = self._require_services().window
@@ -572,7 +687,9 @@ class OxenController(QWidget):
             QMessageBox.warning(self, "Repository Operation Failed", message)
             self._refresh_snapshot()
 
-        self._require_services().oxen_manager.request(action, data, on_finished=finish, on_failed=fail)
+        self._require_services().oxen_manager.request(
+            action, data, on_finished=finish, on_failed=fail
+        )
 
     def _on_stage_clicked(self, path: str) -> None:
         if _is_metadata_path(path):
@@ -601,7 +718,10 @@ class OxenController(QWidget):
             self._run_manager_action("unstage", {"paths": paths})
 
     def _refresh_history(self) -> None:
-        if self._last_snapshot is not None and self._history_commit_id != self._last_snapshot.commit_id:
+        if (
+            self._last_snapshot is not None
+            and self._history_commit_id != self._last_snapshot.commit_id
+        ):
             self._history_stale = True
         if self._history_stale:
             self._request_refresh(include_history=True)
@@ -609,8 +729,12 @@ class OxenController(QWidget):
     def _apply_history(self, history_view, branches, origin) -> None:
         commits = history_view.commits
         self._populate_branches(branches)
-        self._update_detached_banner(history_view.is_detached, history_view.head_id, branches, origin=origin)
-        model, lane_count = build_history_model(commits, branches, self, head_id=history_view.head_id)
+        self._update_detached_banner(
+            history_view.is_detached, history_view.head_id, branches, origin=origin
+        )
+        model, lane_count = build_history_model(
+            commits, branches, self, head_id=history_view.head_id
+        )
         self._history_delegate.set_lane_count(lane_count)
         history = self.ui.historyTreeView
         header = history.header()
@@ -624,20 +748,35 @@ class OxenController(QWidget):
         finally:
             header.blockSignals(False)
 
-    def _update_detached_banner(self, detached: bool, head_id: str | None, branches: Sequence[BranchRecord], *, origin: Any = _ORIGIN_UNSET) -> None:
+    def _update_detached_banner(
+        self,
+        detached: bool,
+        head_id: str | None,
+        branches: Sequence[BranchRecord],
+        *,
+        origin: Any = _ORIGIN_UNSET,
+    ) -> None:
         self.ui.detachedBanner.setVisible(detached)
         if not detached:
             self._return_branch = None
             return
         names = [branch.name for branch in branches]
         if origin is _ORIGIN_UNSET:
-            origin = self._require_services().oxen_manager.last_refresh.get("detached_origin")
+            origin = self._require_services().oxen_manager.last_refresh.get(
+                "detached_origin"
+            )
         # The origin is unknown after a restart, so fall back to main.
-        self._return_branch = origin if origin in names else ("main" if "main" in names else None)
+        self._return_branch = (
+            origin if origin in names else ("main" if "main" in names else None)
+        )
         self.ui.detachedLabel.setText(f"HEAD detached at {(head_id or '')[:7]}")
         button = self.ui.returnToBranchButton
         button.setEnabled(self._return_branch is not None)
-        button.setText(f"Return to {self._return_branch}" if self._return_branch else "Return to branch")
+        button.setText(
+            f"Return to {self._return_branch}"
+            if self._return_branch
+            else "Return to branch"
+        )
 
     def _working_tree_mutation_available(self) -> bool:
         if self._project_operation_active or self._refresh_job_id is not None:
@@ -647,7 +786,11 @@ class OxenController(QWidget):
             return False
         runtime_jobs = getattr(self._require_services(), "runtime_jobs", None)
         if runtime_jobs is not None and runtime_jobs.active_jobs():
-            QMessageBox.information(self, "Repository Busy", "Wait for background tasks to finish before changing the working tree.")
+            QMessageBox.information(
+                self,
+                "Repository Busy",
+                "Wait for background tasks to finish before changing the working tree.",
+            )
             return False
         return True
 
@@ -709,17 +852,23 @@ class OxenController(QWidget):
             button.setToolTip(f"Checkout branch '{branch.name}'")
             button.setVisible(False)
             button.clicked.connect(
-                lambda _checked=False, n=branch.name: QTimer.singleShot(0, lambda: self._on_checkout_clicked(n))
+                lambda _checked=False, n=branch.name: QTimer.singleShot(
+                    0, lambda: self._on_checkout_clicked(n)
+                )
             )
             tree.setIndexWidget(button_item.index(), button)
             self._checkout_buttons.append((button, button_item))
         selection = tree.selectionModel()
         if selection is not None:
-            selection.selectionChanged.connect(lambda *_: self._update_checkout_visibility())
+            selection.selectionChanged.connect(
+                lambda *_: self._update_checkout_visibility()
+            )
         self._update_checkout_visibility()
 
     def _themed_icon(self, path: str) -> QIcon:
-        return load_themed_icon(path, self.palette().color(QPalette.ColorRole.WindowText), QSize(16, 16))
+        return load_themed_icon(
+            path, self.palette().color(QPalette.ColorRole.WindowText), QSize(16, 16)
+        )
 
     def _on_history_context_menu(self, pos: QPoint) -> None:
         tree = self.ui.historyTreeView
@@ -728,8 +877,12 @@ class OxenController(QWidget):
         if not isinstance(row, GraphRow):
             return
         menu = QMenu(tree)
-        action = menu.addAction(self._themed_icon(":/icons/push-pin.svg"), "Checkout commit (detached HEAD)")
-        action.setEnabled(not index.siblingAtColumn(0).data(HEAD_ROLE))  # Already the checked-out commit.
+        action = menu.addAction(
+            self._themed_icon(":/icons/push-pin.svg"), "Checkout commit (detached HEAD)"
+        )
+        action.setEnabled(
+            not index.siblingAtColumn(0).data(HEAD_ROLE)
+        )  # Already the checked-out commit.
         if menu.exec(tree.viewport().mapToGlobal(pos)) is action:
             self._on_checkout_commit_requested(row.commit_id)
 
@@ -744,9 +897,15 @@ class OxenController(QWidget):
             return
         name = str(index.data(BRANCH_NAME_ROLE))
         menu = QMenu(tree)
-        checkout_action = menu.addAction(self._themed_icon(":/icons/git-branch.svg"), "Checkout branch")
-        action = menu.addAction(self._themed_icon(":/icons/git-merge.svg"), "Merge into current branch...")
-        delete_action = menu.addAction(self._themed_icon(":/icons/trash.svg"), "Delete branch...")
+        checkout_action = menu.addAction(
+            self._themed_icon(":/icons/git-branch.svg"), "Checkout branch"
+        )
+        action = menu.addAction(
+            self._themed_icon(":/icons/git-merge.svg"), "Merge into current branch..."
+        )
+        delete_action = menu.addAction(
+            self._themed_icon(":/icons/trash.svg"), "Delete branch..."
+        )
         delete_action.setEnabled(name != PROTECTED_BRANCH)
         chosen = menu.exec(tree.viewport().mapToGlobal(pos))
         if chosen is checkout_action:
@@ -766,12 +925,20 @@ class OxenController(QWidget):
             if manager.active_repo_path != repository_path:
                 return
             if not payload["value"]:
-                QMessageBox.warning(self, "Delete Branch", f"'{name}' has unmerged commits. Merge it first, or keep the branch.")
+                QMessageBox.warning(
+                    self,
+                    "Delete Branch",
+                    f"'{name}' has unmerged commits. Merge it first, or keep the branch.",
+                )
                 return
-            QTimer.singleShot(0, lambda: self._confirm_delete_branch(name, repository_path))
+            QTimer.singleShot(
+                0, lambda: self._confirm_delete_branch(name, repository_path)
+            )
 
         manager.request(
-            "is_branch_merged", {"name": name}, on_finished=checked,
+            "is_branch_merged",
+            {"name": name},
+            on_finished=checked,
             on_failed=self._show_repository_error,
         )
 
@@ -795,7 +962,9 @@ class OxenController(QWidget):
     def _on_merge_requested(self, name: str) -> None:
         if self._refresh_job_id is not None:
             return
-        current = self._last_snapshot.branch_name if self._last_snapshot is not None else None
+        current = (
+            self._last_snapshot.branch_name if self._last_snapshot is not None else None
+        )
         target = f"'{current}'" if current else "the current branch"
         answer = QMessageBox.question(
             self,
@@ -811,7 +980,9 @@ class OxenController(QWidget):
     def _update_checkout_visibility(self) -> None:
         selection = self.ui.branchesTreeView.selectionModel()
         for button, item in self._checkout_buttons:
-            button.setVisible(selection is not None and selection.isRowSelected(item.row()))
+            button.setVisible(
+                selection is not None and selection.isRowSelected(item.row())
+            )
 
     def _on_new_branch_clicked(self) -> None:
         if not self._working_tree_mutation_available():
@@ -848,8 +1019,12 @@ class OxenController(QWidget):
         }
 
     def apply_view_settings(self, settings: Mapping[str, Any]) -> None:
-        self.ui.historyToggleToolButton.setChecked(bool(settings.get("graph_expanded", defaults.OXEN_GRAPH_EXPANDED)))
-        self.ui.branchesToggleToolButton.setChecked(bool(settings.get("branches_expanded", defaults.OXEN_BRANCHES_EXPANDED)))
+        self.ui.historyToggleToolButton.setChecked(
+            bool(settings.get("graph_expanded", defaults.OXEN_GRAPH_EXPANDED))
+        )
+        self.ui.branchesToggleToolButton.setChecked(
+            bool(settings.get("branches_expanded", defaults.OXEN_BRANCHES_EXPANDED))
+        )
         widths = self._parse_column_widths(settings.get("history_column_widths"))
         if widths is None:
             return
@@ -866,7 +1041,9 @@ class OxenController(QWidget):
             widths = [int(part) for part in parts]
         except (TypeError, ValueError):
             return None
-        if len(widths) != len(self._history_column_widths) or any(width <= 0 for width in widths):
+        if len(widths) != len(self._history_column_widths) or any(
+            width <= 0 for width in widths
+        ):
             return None
         return widths
 
@@ -889,11 +1066,23 @@ class OxenController(QWidget):
         if snapshot is None or project is None:
             return
         # Same scope as the per-file discard button: other files are left alone.
-        changes = [(path, letter) for path, letter in snapshot.unstaged if not _is_metadata_path(path)]
-        items = [(path, letter) for path, letter in changes if classify_repo_path(path) != "other"]
+        changes = [
+            (path, letter)
+            for path, letter in snapshot.unstaged
+            if not _is_metadata_path(path)
+        ]
+        items = [
+            (path, letter)
+            for path, letter in changes
+            if classify_repo_path(path) != "other"
+        ]
         skipped = len(changes) - len(items)
         if not items:
-            QMessageBox.information(self, "Discard All Changes", "There are no media or annotation changes to discard.")
+            QMessageBox.information(
+                self,
+                "Discard All Changes",
+                "There are no media or annotation changes to discard.",
+            )
             return
         untracked = sum(1 for _path, letter in items if letter == "U")
         text = f"Discard all {len(items)} unstaged media and annotation changes?\n\n"
@@ -935,11 +1124,15 @@ class OxenController(QWidget):
             self._refresh_snapshot()
 
         services.runtime_jobs.submit_worker(
-            worker=DiscardJob(services.oxen_manager, project, items), category="oxen_discard",
-            on_finished=finished, on_failed=failed,
+            worker=DiscardJob(services.oxen_manager, project, items),
+            category="oxen_discard",
+            on_finished=finished,
+            on_failed=failed,
         )
 
-    def _confirm_discard(self, project: Project, path: str, letter: str, display: str) -> bool:
+    def _confirm_discard(
+        self, project: Project, path: str, letter: str, display: str
+    ) -> bool:
         kind = classify_repo_path(path)
         if letter in ("A", "U") and kind == "media":
             text = (

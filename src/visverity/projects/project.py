@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
 import os
 import logging
 from pathlib import Path
@@ -14,11 +13,13 @@ from visverity.annotation.codecs import annotation_from_json, annotation_to_json
 from visverity.annotation.types import Annotation
 from visverity.projects.project_index import ProjectIndex
 
-#MIGRATE
-import sqlite3, shutil
+# MIGRATE
+import sqlite3
+import shutil
 from visverity.projects.project_index import MediaRecord
 
 _logger = logging.getLogger(__name__)
+
 
 @dataclass(slots=True)
 class AnnotationLoadResult:
@@ -99,7 +100,7 @@ class Project:
         # temp code for legacy .slproj support
         if (self.path.suffix == ".slproj") and self.path.is_dir():
             return True
-        ## 
+        ##
         return (
             (self.path / ".oxen").is_dir()
             and self.annotations_dir.is_dir()
@@ -137,7 +138,9 @@ class Project:
             return False
         if self.media_dir.exists():
             # Both exist; leave the legacy folder alone for manual inspection.
-            _logger.info("Both legacy images/ and media/ folders exist. Skipping migration.")
+            _logger.info(
+                "Both legacy images/ and media/ folders exist. Skipping migration."
+            )
             return False
 
         _logger.info("Migrating legacy images/ folder to media/...")
@@ -164,7 +167,8 @@ class Project:
             index.close()
 
         self.classes = [
-            {"id": record.id, "name": record.name, "color": record.color} for record in records
+            {"id": record.id, "name": record.name, "color": record.color}
+            for record in records
         ]
         return self.classes
 
@@ -213,7 +217,11 @@ class Project:
 
             try:
                 rel_within_media = abs_image.relative_to(abs_media)
-                return self.annotations_dir / rel_within_media.parent / f"{path_obj.name}.jsonl"
+                return (
+                    self.annotations_dir
+                    / rel_within_media.parent
+                    / f"{path_obj.name}.jsonl"
+                )
             except ValueError:
                 pass
 
@@ -224,17 +232,36 @@ class Project:
 
             try:
                 rel_project = abs_image.relative_to(abs_project)
-                if len(rel_project.parts) > 1 and rel_project.parts[0] in ("media", "images"):
+                if len(rel_project.parts) > 1 and rel_project.parts[0] in (
+                    "media",
+                    "images",
+                ):
                     rel_within_media = Path(*rel_project.parts[1:])
-                    return self.annotations_dir / rel_within_media.parent / f"{path_obj.name}.jsonl"
+                    return (
+                        self.annotations_dir
+                        / rel_within_media.parent
+                        / f"{path_obj.name}.jsonl"
+                    )
                 elif len(rel_project.parts) > 0:
-                    return self.annotations_dir / rel_project.parent / f"{path_obj.name}.jsonl"
+                    return (
+                        self.annotations_dir
+                        / rel_project.parent
+                        / f"{path_obj.name}.jsonl"
+                    )
             except ValueError:
                 pass
 
-            if not path_obj.is_absolute() and len(path_obj.parts) > 1 and path_obj.parts[0] in ("media", "images"):
+            if (
+                not path_obj.is_absolute()
+                and len(path_obj.parts) > 1
+                and path_obj.parts[0] in ("media", "images")
+            ):
                 rel_within_media = Path(*path_obj.parts[1:])
-                return self.annotations_dir / rel_within_media.parent / f"{path_obj.name}.jsonl"
+                return (
+                    self.annotations_dir
+                    / rel_within_media.parent
+                    / f"{path_obj.name}.jsonl"
+                )
         except Exception:
             pass
 
@@ -266,15 +293,21 @@ class Project:
                 error=f"Unable to load annotations: {annotation_path} ({exc})",
             )
 
-        return AnnotationLoadResult(annotation_path=annotation_path, annotations=annotations)
+        return AnnotationLoadResult(
+            annotation_path=annotation_path, annotations=annotations
+        )
 
-    def save_annotations(self, annotation_path: Path, annotations: list[Annotation]) -> SaveResult:
+    def save_annotations(
+        self, annotation_path: Path, annotations: list[Annotation]
+    ) -> SaveResult:
         """Write the JSONL annotation payload for a given annotation path."""
         try:
             annotation_path.parent.mkdir(parents=True, exist_ok=True)
             with open(annotation_path, "w", encoding="utf-8") as handle:
                 for annotation in annotations:
-                    handle.write(orjson.dumps(annotation_to_json(annotation)).decode("utf-8"))
+                    handle.write(
+                        orjson.dumps(annotation_to_json(annotation)).decode("utf-8")
+                    )
                     handle.write("\n")
         except (OSError, ValueError, TypeError) as exc:
             _logger.exception("Annotation save failed")
@@ -315,7 +348,7 @@ class Project:
 
         # Current annotation IO uses image filename + ".jsonl"; also clean legacy stem path.
         path = self.annotation_path_for_image(normalized_path)
-       
+
         try:
             path.unlink(missing_ok=True)
         except OSError:
@@ -358,19 +391,45 @@ class Project:
         try:
             old_index = sqlite3.connect(old_index_path)
             old_index.row_factory = sqlite3.Row
-            columns = {str(row[1]) for row in old_index.execute("PRAGMA table_info(assets)")}
+            columns = {
+                str(row[1]) for row in old_index.execute("PRAGMA table_info(assets)")
+            }
             if "id" not in columns:
                 raise ValueError("Legacy assets table is missing required id column")
             for row in old_index.execute("SELECT * FROM assets ORDER BY id ASC"):
                 asset = dict(row)
                 asset_id = int(asset["id"])
-                rel_path = self._normalize_legacy_media_path(asset.get("rel_path"), asset.get("storage_mode"), asset.get("source_path"), asset_id)
+                rel_path = self._normalize_legacy_media_path(
+                    asset.get("rel_path"),
+                    asset.get("storage_mode"),
+                    asset.get("source_path"),
+                    asset_id,
+                )
                 annotations = self._load_legacy_annotations(rel_path)
-                record = MediaRecord(id=asset_id, rel_path=rel_path, width=int(asset["width"]) if asset.get("width") is not None else None, height=int(asset["height"]) if asset.get("height") is not None else None, media_type="image", annotation_status="done" if annotations else "unstarted", object_count=len(annotations), updated_at=str(asset.get("discovered_at") or ""))
+                record = MediaRecord(
+                    id=asset_id,
+                    rel_path=rel_path,
+                    width=int(asset["width"])
+                    if asset.get("width") is not None
+                    else None,
+                    height=int(asset["height"])
+                    if asset.get("height") is not None
+                    else None,
+                    media_type="image",
+                    annotation_status="done" if annotations else "unstarted",
+                    object_count=len(annotations),
+                    updated_at=str(asset.get("discovered_at") or ""),
+                )
                 index.restore_media(record, discovered_at=asset.get("discovered_at"))
                 self._write_migrated_annotations(rel_path, annotations)
                 self._store_legacy_class_counts(index, asset_id, annotations)
-                index.set_annotation_state(asset_id, status=record.annotation_status, has_annotations=bool(annotations), object_count=len(annotations), updated_at=record.updated_at or None)
+                index.set_annotation_state(
+                    asset_id,
+                    status=record.annotation_status,
+                    has_annotations=bool(annotations),
+                    object_count=len(annotations),
+                    updated_at=record.updated_at or None,
+                )
             index.archive(export_dir=self.metadata_dir)
             old_index.close()
             old_index = None
@@ -398,10 +457,14 @@ class Project:
                 raise ValueError(f"Legacy asset {asset_id} has no source_path")
             source = Path(source_path)
             if not source.exists():
-                raise FileNotFoundError(f"Legacy asset {asset_id} source is missing: {source}")
+                raise FileNotFoundError(
+                    f"Legacy asset {asset_id} source is missing: {source}"
+                )
             destination = self.media_dir / source.name
             if destination.exists() and destination.resolve() != source.resolve():
-                destination = self.media_dir / f"{source.stem}-{asset_id}{source.suffix}"
+                destination = (
+                    self.media_dir / f"{source.stem}-{asset_id}{source.suffix}"
+                )
             destination.parent.mkdir(parents=True, exist_ok=True)
             if not destination.exists():
                 shutil.copy2(source, destination)
@@ -409,7 +472,7 @@ class Project:
         if not rel_path:
             raise ValueError(f"Legacy asset {asset_id} has no rel_path")
         if rel_path.startswith("images/"):
-            return f"{self.media_dir.name}/{rel_path[len('images/'):]}"
+            return f"{self.media_dir.name}/{rel_path[len('images/') :]}"
         return rel_path
 
     def _load_legacy_annotations(self, media_rel_path: str) -> list[dict[str, Any]]:
@@ -419,12 +482,16 @@ class Project:
         try:
             payload = orjson.loads(legacy_path.read_bytes())
         except (OSError, orjson.JSONDecodeError) as exc:
-            raise ValueError(f"Unable to read legacy annotations: {legacy_path}") from exc
+            raise ValueError(
+                f"Unable to read legacy annotations: {legacy_path}"
+            ) from exc
         if not isinstance(payload, list):
             raise ValueError(f"Legacy annotations must be a list: {legacy_path}")
         return [entry for entry in payload if isinstance(entry, dict)]
 
-    def _write_migrated_annotations(self, media_rel_path: str, annotations: list[dict[str, Any]]) -> None:
+    def _write_migrated_annotations(
+        self, media_rel_path: str, annotations: list[dict[str, Any]]
+    ) -> None:
         legacy_path = self.annotations_dir / f"{Path(media_rel_path).name}.json"
         if not legacy_path.exists():
             return
@@ -436,7 +503,9 @@ class Project:
                 handle.write("\n")
 
     @staticmethod
-    def _store_legacy_class_counts(index: ProjectIndex, media_id: int, annotations: list[dict[str, Any]]) -> None:
+    def _store_legacy_class_counts(
+        index: ProjectIndex, media_id: int, annotations: list[dict[str, Any]]
+    ) -> None:
         counts: dict[int, int] = {}
         for annotation in annotations:
             class_value = annotation.get("category_id", annotation.get("class_id"))
@@ -446,8 +515,15 @@ class Project:
             counts[class_id] = counts.get(class_id, 0) + 1
         connection = index._get_connection()
         for class_id, count in counts.items():
-            if connection.execute("SELECT 1 FROM classes WHERE id = ?", (class_id,)).fetchone() is None:
-                index.upsert_class(class_id=class_id, name=f"Legacy class {class_id}", color=None)
+            if (
+                connection.execute(
+                    "SELECT 1 FROM classes WHERE id = ?", (class_id,)
+                ).fetchone()
+                is None
+            ):
+                index.upsert_class(
+                    class_id=class_id, name=f"Legacy class {class_id}", color=None
+                )
             connection.execute(
                 "INSERT OR REPLACE INTO media_class_counts(media_id, class_id, count) VALUES (?, ?, ?)",
                 (media_id, class_id, count),
@@ -519,16 +595,18 @@ class Project:
 
         index = self.get_index()
         try:
-            index.archive(export_dir=metadata_dir, chunk_size=chunk_size, progress=progress)
+            index.archive(
+                export_dir=metadata_dir, chunk_size=chunk_size, progress=progress
+            )
         finally:
             index.close()
 
     def rehydrate_project_index(self, metadata_dir: Path | None = None) -> None:
         """Rehydrates the project index from the specified path.
-        
+
         Args:
             metadata_dir: Directory containing the exported project index tables.
-        
+
         """
         if metadata_dir is None:
             metadata_dir = self.metadata_dir

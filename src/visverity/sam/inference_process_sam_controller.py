@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from typing import Any
 
+import numpy as np
+
 from visverity.sam.sam_controller import SamController
 
 
@@ -38,7 +40,9 @@ class InferenceProcessSamController(SamController):
     def add_point_prompt(self, point: tuple[float, float], label: str) -> None:
         self._points.append([*point, label])
 
-    def add_box_prompt(self, box: tuple[float, float, float, float], label: str | None = None) -> None:
+    def add_box_prompt(
+        self, box: tuple[float, float, float, float], label: str | None = None
+    ) -> None:
         if self.architecture_id == "sam2":
             self._boxes.clear()
         self._boxes.append([*box, label or "pos"])
@@ -57,4 +61,7 @@ class InferenceProcessSamController(SamController):
         }
 
     def predict(self) -> Any:
+        raise RuntimeError("Process inference must be submitted asynchronously")
+
+    def get_prediction_outputs(self, prediction: Any) -> dict[str, np.ndarray]:
         raise RuntimeError("Process inference must be submitted asynchronously")

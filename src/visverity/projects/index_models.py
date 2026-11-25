@@ -8,6 +8,7 @@ from typing import Any
 
 import orjson
 
+
 @dataclass(slots=True)
 class MediaRecord:
     id: int
@@ -66,17 +67,29 @@ class MediaRecord:
             id=resolved_id,
             rel_path=payload.get("rel_path"),
             width=int(payload["width"]) if payload.get("width") is not None else None,
-            height=int(payload["height"]) if payload.get("height") is not None else None,
+            height=int(payload["height"])
+            if payload.get("height") is not None
+            else None,
             media_type=str(payload.get("media_type", "image")),
             annotation_status=str(payload.get("annotation_status", "unstarted")),
-            current_run_id=int(payload["current_run_id"]) if payload.get("current_run_id") is not None else None,
+            current_run_id=int(payload["current_run_id"])
+            if payload.get("current_run_id") is not None
+            else None,
             annotator_id=str(payload.get("annotator_id", "local_user")),
             object_count=object_count,
             is_deleted=bool(payload.get("is_deleted", False)),
-            deleted_at=str(payload["deleted_at"]) if payload.get("deleted_at") is not None else None,
-            deleted_in_run_id=int(payload["deleted_in_run_id"]) if payload.get("deleted_in_run_id") is not None else None,
-            deleted_commit_hash=str(payload["deleted_commit_hash"]) if payload.get("deleted_commit_hash") is not None else None,
-            deletion_reason=str(payload["deletion_reason"]) if payload.get("deletion_reason") is not None else None,
+            deleted_at=str(payload["deleted_at"])
+            if payload.get("deleted_at") is not None
+            else None,
+            deleted_in_run_id=int(payload["deleted_in_run_id"])
+            if payload.get("deleted_in_run_id") is not None
+            else None,
+            deleted_commit_hash=str(payload["deleted_commit_hash"])
+            if payload.get("deleted_commit_hash") is not None
+            else None,
+            deletion_reason=str(payload["deletion_reason"])
+            if payload.get("deletion_reason") is not None
+            else None,
             updated_at=str(payload.get("updated_at", "")),
         )
 
@@ -85,10 +98,21 @@ class MediaRecord:
         if row is None:
             return None
         return cls(
-            int(row[0]), row[1], int(row[2]) if row[2] is not None else None,
-            int(row[3]) if row[3] is not None else None, str(row[4]),
-            str(row[5]), row[6], str(row[7]), int(row[8]), bool(row[9]),
-            row[10], row[11], row[12], row[13], str(row[14]),
+            int(row[0]),
+            row[1],
+            int(row[2]) if row[2] is not None else None,
+            int(row[3]) if row[3] is not None else None,
+            str(row[4]),
+            str(row[5]),
+            row[6],
+            str(row[7]),
+            int(row[8]),
+            bool(row[9]),
+            row[10],
+            row[11],
+            row[12],
+            row[13],
+            str(row[14]),
         )
 
 
@@ -130,6 +154,7 @@ class TagRecord:
             int(row[0]), str(row[1]), str(row[2]) if row[2] is not None else None
         )
 
+
 @dataclass(slots=True)
 class MediaTagRecord:
     media_id: int
@@ -141,6 +166,7 @@ class MediaTagRecord:
             return None
         return cls(int(row[0]), int(row[1]))
 
+
 @dataclass(slots=True)
 class ClassRecord:
     id: int
@@ -150,19 +176,32 @@ class ClassRecord:
 
     def to_dict(self, existing: dict[str, Any] | None = None) -> dict[str, Any]:
         payload = dict(existing or {})
-        payload.update({"id": self.id, "name": self.name, "color": self.color, "sort_order": self.sort_order})
+        payload.update(
+            {
+                "id": self.id,
+                "name": self.name,
+                "color": self.color,
+                "sort_order": self.sort_order,
+            }
+        )
         return payload
 
     @classmethod
     def from_dict(cls, class_id: int | None, payload: dict[str, Any]) -> ClassRecord:
         resolved_id = class_id if class_id is not None else int(payload["id"])
-        return cls(resolved_id, str(payload.get("name", f"Class {resolved_id}")), str(payload["color"]) if payload.get("color") is not None else None, int(payload.get("sort_order", 0)))
+        return cls(
+            resolved_id,
+            str(payload.get("name", f"Class {resolved_id}")),
+            str(payload["color"]) if payload.get("color") is not None else None,
+            int(payload.get("sort_order", 0)),
+        )
 
     @classmethod
     def from_row(cls, row: sqlite3.Row | None) -> ClassRecord | None:
         if row is None:
             return None
         return cls(int(row[0]), str(row[1]), row[2], int(row[3]))
+
 
 @dataclass(slots=True)
 class AnnotationRunRecord:
@@ -177,9 +216,8 @@ class AnnotationRunRecord:
     def from_row(cls, row: sqlite3.Row | None) -> AnnotationRunRecord | None:
         if row is None:
             return None
-        return cls(
-            int(row[0]), str(row[1]), str(row[2]), row[3], str(row[4]), row[5]
-        )
+        return cls(int(row[0]), str(row[1]), str(row[2]), row[3], str(row[4]), row[5])
+
 
 @dataclass(slots=True)
 class MediaClassCountRecord:
@@ -192,6 +230,7 @@ class MediaClassCountRecord:
         if row is None:
             return None
         return cls(int(row[0]), int(row[1]), int(row[2]))
+
 
 @dataclass(slots=True)
 class DatasetTraceabilityLogRecord:
@@ -219,6 +258,7 @@ class DatasetTraceabilityLogRecord:
             str(row[7]),
         )
 
+
 @dataclass(slots=True)
 class DatasetSplitRecord:
     media_id: int
@@ -230,6 +270,7 @@ class DatasetSplitRecord:
         if row is None:
             return None
         return cls(int(row[0]), str(row[1]), str(row[2]))
+
 
 @dataclass(slots=True)
 class DatasetSummaryStatsRecord:
@@ -258,5 +299,5 @@ class DatasetSummaryStatsRecord:
             int(row[6]),
             int(row[7]),
             int(row[8]),
-            str(row[9])
+            str(row[9]),
         )

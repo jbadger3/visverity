@@ -60,7 +60,9 @@ def test_apply_sam_model_rejects_display_label_as_id() -> None:
     state = AppState()
     state.sam.sam_model_id = SAM2_1
     state.sam.sam_variant_id = SAM2_1_TINY
-    assert not controller.apply_sam_model(sam_state=state.sam, model_id="SAM3.0 (1.8 GB)")
+    assert not controller.apply_sam_model(
+        sam_state=state.sam, model_id="SAM3.0 (1.8 GB)"
+    )
     assert state.sam.sam_model_id == SAM2_1
     assert state.sam.sam_variant_id == SAM2_1_TINY
 
@@ -114,7 +116,9 @@ def test_ensure_sam_tool_ready_uses_manager_when_available() -> None:
     controller = _new_controller()
     host_window = QMainWindow()
     calls: list[object] = []
-    manager = SimpleNamespace(ensure_selected_model_ready=lambda window: calls.append(window) or True)
+    manager = SimpleNamespace(
+        ensure_selected_model_ready=lambda window: calls.append(window) or True
+    )
 
     can_activate = controller.ensure_sam_tool_ready(
         host_window=host_window,

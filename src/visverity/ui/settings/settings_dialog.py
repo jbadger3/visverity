@@ -2,13 +2,25 @@ from __future__ import annotations
 
 from pathlib import Path
 from datetime import datetime
+from typing import cast
 from PySide6.QtCore import QSignalBlocker, Qt, Signal, Slot, QUrl
 from PySide6.QtGui import QColor, QImage, QPixmap, QDesktopServices
-from PySide6.QtWidgets import QDialog, QStyle, QToolButton, QWidget, QFileDialog, QMessageBox
+from PySide6.QtWidgets import (
+    QDialog,
+    QStyle,
+    QToolButton,
+    QWidget,
+    QFileDialog,
+    QMessageBox,
+    QRadioButton,
+)
 
-from visverity.inference.backend_ids import ONNX_BACKEND_ID, TORCH_BACKEND_ID
+from visverity.inference.backend_ids import BackendId, ONNX_BACKEND_ID, TORCH_BACKEND_ID
 from visverity.app_support.logging_runtime import get_logging_runtime
-from visverity.app_support.diagnostics_export import export_diagnostics, sanitize_support_text
+from visverity.app_support.diagnostics_export import (
+    export_diagnostics,
+    sanitize_support_text,
+)
 from visverity.services.runtime_jobs import BaseWorker, RuntimeJobsService
 from visverity.annotation.shared.class_colors import palette_colors
 from visverity.services.settings.settings_controller import SettingsController
@@ -44,38 +56,99 @@ class SettingsDialog(QDialog):
         self.ui = Ui_SettingsDialog()
         self.ui.setupUi(self)
         self.ui.mapClassesToPaletteButton.setEnabled(can_map_classes)
-        self.ui.mapClassesToPaletteButton.clicked.connect(self.mapClassesToPaletteRequested.emit)
+        self.ui.mapClassesToPaletteButton.clicked.connect(
+            self.mapClassesToPaletteRequested.emit
+        )
         self.ui.settingsSplitter.setStretchFactor(0, 0)
         self.ui.settingsSplitter.setStretchFactor(1, 1)
         self.ui.settingsSplitter.setSizes([190, 570])
 
         root = self.ui.categoryTree.topLevelItem(0)
-        root.child(0).setData(0, Qt.ItemDataRole.UserRole, "displayPage")
-        root.child(1).setData(0, Qt.ItemDataRole.UserRole, "toolsPage")
-        self.ui.categoryTree.topLevelItem(1).setData(0, Qt.ItemDataRole.UserRole, "backendPage")
-        self.ui.categoryTree.topLevelItem(2).child(0).setData(0, Qt.ItemDataRole.UserRole, "oxenUserPage")
-        self.ui.categoryTree.topLevelItem(3).setData(0, Qt.ItemDataRole.UserRole, "diagnosticsPage")
+        backend = self.ui.categoryTree.topLevelItem(1)
+        oxen = self.ui.categoryTree.topLevelItem(2)
+        diagnostics = self.ui.categoryTree.topLevelItem(3)
+        assert root is not None and backend is not None and oxen is not None
+        assert diagnostics is not None
+        display = root.child(0)
+        tools = root.child(1)
+        oxen_user = oxen.child(0)
+        assert display is not None and tools is not None and oxen_user is not None
+        display.setData(0, Qt.ItemDataRole.UserRole, "displayPage")
+        tools.setData(0, Qt.ItemDataRole.UserRole, "toolsPage")
+        backend.setData(0, Qt.ItemDataRole.UserRole, "backendPage")
+        oxen_user.setData(0, Qt.ItemDataRole.UserRole, "oxenUserPage")
+        diagnostics.setData(0, Qt.ItemDataRole.UserRole, "diagnosticsPage")
         self.ui.categoryTree.expandAll()
         self.ui.categoryTree.currentItemChanged.connect(self._select_category)
-        self.ui.categoryTree.setCurrentItem(root.child(0))
+        self.ui.categoryTree.setCurrentItem(display)
 
         reset_specs = (
-            (self.ui.resetClassNamesButton, viewport_state, "show_class_names", defaults.SHOW_CLASS_NAMES, "class names"),
-            (self.ui.resetAnnotationIdsButton, viewport_state, "show_annotation_ids", defaults.SHOW_ANNOTATION_IDS, "annotation IDs"),
-            (self.ui.resetOpacityButton, viewport_state, "marker_opacity", defaults.MARKER_OPACITY, "marker opacity"),
-            (self.ui.resetBboxBorderWidthButton, viewport_state, "bbox_border_width", defaults.BBOX_BORDER_WIDTH, "bounding-box border width"),
-            (self.ui.resetMaskBordersButton, viewport_state, "show_mask_borders", defaults.SHOW_MASK_BORDERS, "mask borders"),
-            (self.ui.resetMaskBorderWidthButton, viewport_state, "mask_border_width", defaults.MASK_BORDER_WIDTH, "mask border width"),
-            (self.ui.resetBrushSizeButton, tool_state, "brush_size_px", defaults.BRUSH_SIZE, "brush size"),
-            (self.ui.resetEraserSizeButton, tool_state, "eraser_size_px", defaults.ERASER_SIZE, "eraser size"),
+            (
+                self.ui.resetClassNamesButton,
+                viewport_state,
+                "show_class_names",
+                defaults.SHOW_CLASS_NAMES,
+                "class names",
+            ),
+            (
+                self.ui.resetAnnotationIdsButton,
+                viewport_state,
+                "show_annotation_ids",
+                defaults.SHOW_ANNOTATION_IDS,
+                "annotation IDs",
+            ),
+            (
+                self.ui.resetOpacityButton,
+                viewport_state,
+                "marker_opacity",
+                defaults.MARKER_OPACITY,
+                "marker opacity",
+            ),
+            (
+                self.ui.resetBboxBorderWidthButton,
+                viewport_state,
+                "bbox_border_width",
+                defaults.BBOX_BORDER_WIDTH,
+                "bounding-box border width",
+            ),
+            (
+                self.ui.resetMaskBordersButton,
+                viewport_state,
+                "show_mask_borders",
+                defaults.SHOW_MASK_BORDERS,
+                "mask borders",
+            ),
+            (
+                self.ui.resetMaskBorderWidthButton,
+                viewport_state,
+                "mask_border_width",
+                defaults.MASK_BORDER_WIDTH,
+                "mask border width",
+            ),
+            (
+                self.ui.resetBrushSizeButton,
+                tool_state,
+                "brush_size_px",
+                defaults.BRUSH_SIZE,
+                "brush size",
+            ),
+            (
+                self.ui.resetEraserSizeButton,
+                tool_state,
+                "eraser_size_px",
+                defaults.ERASER_SIZE,
+                "eraser size",
+            ),
         )
         for button, state, attribute, value, label in reset_specs:
             self._configure_reset_button(button, label, value)
             button.clicked.connect(
-                lambda checked=False, state=state, attribute=attribute, value=value: setattr(state, attribute, value)
+                lambda checked=False, state=state, attribute=attribute, value=value: (
+                    setattr(state, attribute, value)
+                )
             )
 
-        self._backend_buttons = {
+        self._backend_buttons: dict[BackendId, QRadioButton] = {
             ONNX_BACKEND_ID: self.ui.onnxRadioButton,
             TORCH_BACKEND_ID: self.ui.pytorchRadioButton,
         }
@@ -102,7 +175,8 @@ class SettingsDialog(QDialog):
             preview_width = len(colors) * 2
             preview_height = 30
             image = image.scaled(
-                round(preview_width * ratio), round(preview_height * ratio),
+                round(preview_width * ratio),
+                round(preview_height * ratio),
                 Qt.AspectRatioMode.IgnoreAspectRatio,
                 Qt.TransformationMode.FastTransformation,
             )
@@ -110,20 +184,34 @@ class SettingsDialog(QDialog):
             preview.setPixmap(QPixmap.fromImage(image))
             preview.setFixedSize(preview_width, preview_height)
             preview.setStyleSheet("padding: 0; border: 0; border-radius: 0;")
-            preview.setAccessibleName(f"{self._palette_buttons[value].text()} color palette preview")
+            preview.setAccessibleName(
+                f"{self._palette_buttons[value].text()} color palette preview"
+            )
         self._configure_reset_button(
-            self.ui.resetBackendButton, "backend", defaults.BACKEND,
+            self.ui.resetBackendButton,
+            "backend",
+            defaults.BACKEND,
         )
         self._configure_reset_button(
-            self.ui.resetPaletteButton, "color palette", defaults.COLOR_PALETTE,
+            self.ui.resetPaletteButton,
+            "color palette",
+            defaults.COLOR_PALETTE,
         )
         self._sync_backend()
         self._sync_palette()
         viewport_state.colorPaletteChanged.connect(self._sync_palette)
-        for value, button in self._backend_buttons.items():
-            button.toggled.connect(lambda checked, value=value: self._set_backend(value) if checked else None)
+        for backend_id, button in self._backend_buttons.items():
+            button.toggled.connect(
+                lambda checked, backend_id=backend_id: (
+                    self._set_backend(cast(BackendId, backend_id)) if checked else None
+                )
+            )
         for value, button in self._palette_buttons.items():
-            button.toggled.connect(lambda checked, value=value: self._set_palette(value) if checked else None)
+            button.toggled.connect(
+                lambda checked, value=value: (
+                    self._set_palette(value) if checked else None
+                )
+            )
         self.ui.resetBackendButton.clicked.connect(
             lambda: self._set_backend(defaults.BACKEND)
         )
@@ -150,19 +238,38 @@ class SettingsDialog(QDialog):
         tool_state.brushSizeChanged.connect(self._sync_tools)
         tool_state.eraserSizeChanged.connect(self._sync_tools)
         self.ui.buttonBox.rejected.connect(self.reject)
-        self._configure_reset_button(self.ui.resetDebugLoggingButton, "debug logging", defaults.DEBUG_LOGGING)
-        debug_enabled = (self._logging_runtime.level == "DEBUG" if self._logging_runtime is not None
-                         else self._settings_controller.get_debug_logging())
+        self._configure_reset_button(
+            self.ui.resetDebugLoggingButton, "debug logging", defaults.DEBUG_LOGGING
+        )
+        debug_enabled = (
+            self._logging_runtime.level == "DEBUG"
+            if self._logging_runtime is not None
+            else self._settings_controller.get_debug_logging()
+        )
         self.ui.debugLoggingCheckBox.setChecked(debug_enabled)
-        self.ui.resetDebugLoggingButton.setEnabled(debug_enabled != defaults.DEBUG_LOGGING)
+        self.ui.resetDebugLoggingButton.setEnabled(
+            debug_enabled != defaults.DEBUG_LOGGING
+        )
         self.ui.debugLoggingCheckBox.toggled.connect(self._set_debug_logging)
-        self.ui.resetDebugLoggingButton.clicked.connect(lambda: self.ui.debugLoggingCheckBox.setChecked(defaults.DEBUG_LOGGING))
-        self.ui.includeCrashTracesCheckBox.setChecked(defaults.DIAGNOSTICS_INCLUDE_CRASHES)
-        self.ui.openLogsButton.setIcon(self.style().standardIcon(QStyle.StandardPixmap.SP_DirOpenIcon))
-        self.ui.exportDiagnosticsButton.setIcon(self.style().standardIcon(QStyle.StandardPixmap.SP_DialogSaveButton))
+        self.ui.resetDebugLoggingButton.clicked.connect(
+            lambda: self.ui.debugLoggingCheckBox.setChecked(defaults.DEBUG_LOGGING)
+        )
+        self.ui.includeCrashTracesCheckBox.setChecked(
+            defaults.DIAGNOSTICS_INCLUDE_CRASHES
+        )
+        self.ui.openLogsButton.setIcon(
+            self.style().standardIcon(QStyle.StandardPixmap.SP_DirOpenIcon)
+        )
+        self.ui.exportDiagnosticsButton.setIcon(
+            self.style().standardIcon(QStyle.StandardPixmap.SP_DialogSaveButton)
+        )
         self.ui.openLogsButton.setEnabled(self._logging_runtime is not None)
-        self.ui.exportDiagnosticsButton.setEnabled(self._logging_runtime is not None and runtime_jobs is not None)
-        self.ui.includeCrashTracesCheckBox.setEnabled(self.ui.exportDiagnosticsButton.isEnabled())
+        self.ui.exportDiagnosticsButton.setEnabled(
+            self._logging_runtime is not None and runtime_jobs is not None
+        )
+        self.ui.includeCrashTracesCheckBox.setEnabled(
+            self.ui.exportDiagnosticsButton.isEnabled()
+        )
         self.ui.openLogsButton.clicked.connect(self._open_logs)
         self.ui.exportDiagnosticsButton.clicked.connect(self._export_diagnostics)
 
@@ -190,31 +297,60 @@ class SettingsDialog(QDialog):
         if runtime is None or jobs is None or self._exporting:
             return
         filename, _selected_filter = QFileDialog.getSaveFileName(
-            self, "Export Diagnostics", f"VisVerity-diagnostics-{datetime.now():%Y%m%d-%H%M%S}.zip", "ZIP archives (*.zip)",
+            self,
+            "Export Diagnostics",
+            f"VisVerity-diagnostics-{datetime.now():%Y%m%d-%H%M%S}.zip",
+            "ZIP archives (*.zip)",
         )
         if not filename:
             return
         include_crashes = self.ui.includeCrashTracesCheckBox.isChecked()
-        if include_crashes and QMessageBox.question(
-            self, "Include Crash Traces", "Include sanitized native stack traces? Review the archive before sharing.",
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, QMessageBox.StandardButton.No,
-        ) != QMessageBox.StandardButton.Yes:
+        if (
+            include_crashes
+            and QMessageBox.question(
+                self,
+                "Include Crash Traces",
+                "Include sanitized native stack traces? Review the archive before sharing.",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No,
+            )
+            != QMessageBox.StandardButton.Yes
+        ):
             return
         destination = Path(filename)
         if destination.suffix.lower() != ".zip":
             destination = destination.with_suffix(".zip")
-            if destination.exists() and QMessageBox.question(
-                self, "Replace Diagnostics Archive", "Replace the existing diagnostics archive?",
-                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, QMessageBox.StandardButton.No,
-            ) != QMessageBox.StandardButton.Yes:
+            if (
+                destination.exists()
+                and QMessageBox.question(
+                    self,
+                    "Replace Diagnostics Archive",
+                    "Replace the existing diagnostics archive?",
+                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                    QMessageBox.StandardButton.No,
+                )
+                != QMessageBox.StandardButton.Yes
+            ):
                 return
-        worker = BaseWorker(cancelable=False, task=lambda _progress: {
-            "path": str(export_diagnostics(runtime, destination, include_crashes=include_crashes)),
-        })
+        worker = BaseWorker(
+            cancelable=False,
+            task=lambda _progress: {
+                "path": str(
+                    export_diagnostics(
+                        runtime, destination, include_crashes=include_crashes
+                    )
+                ),
+            },
+        )
         self._set_exporting(True)
         self.ui.diagnosticsStatusLabel.setText("Exporting...")
         try:
-            jobs.submit_worker(worker=worker, category="diagnostics_export", on_finished=self._export_finished, on_failed=self._export_failed)
+            jobs.submit_worker(
+                worker=worker,
+                category="diagnostics_export",
+                on_finished=self._export_finished,
+                on_failed=self._export_failed,
+            )
         except Exception as exc:
             self._export_failed(str(exc))
 
@@ -231,7 +367,9 @@ class SettingsDialog(QDialog):
     def _export_failed(self, message: str) -> None:
         self._set_exporting(False)
         self.ui.diagnosticsStatusLabel.setText("Export failed")
-        QMessageBox.warning(self, "Unable to Export Diagnostics", sanitize_support_text(message))
+        QMessageBox.warning(
+            self, "Unable to Export Diagnostics", sanitize_support_text(message)
+        )
 
     def reject(self) -> None:
         if not self._exporting:
@@ -243,13 +381,17 @@ class SettingsDialog(QDialog):
         else:
             super().closeEvent(event)
 
-    def _configure_reset_button(self, button: QToolButton, label: str, value: object) -> None:
-        button.setIcon(self.style().standardIcon(QStyle.StandardPixmap.SP_DialogResetButton))
+    def _configure_reset_button(
+        self, button: QToolButton, label: str, value: object
+    ) -> None:
+        button.setIcon(
+            self.style().standardIcon(QStyle.StandardPixmap.SP_DialogResetButton)
+        )
         text = f"Reset {label} to default ({value})"
         button.setToolTip(text)
         button.setAccessibleName(text)
 
-    def _set_backend(self, value: str) -> None:
+    def _set_backend(self, value: BackendId) -> None:
         try:
             self._settings_controller.set_backend(value)
         except PermissionError as exc:
@@ -280,7 +422,9 @@ class SettingsDialog(QDialog):
         if item is None:
             return
         if item.childCount():
-            self.ui.categoryTree.setCurrentItem(item.child(0))
+            child = item.child(0)
+            if child is not None:
+                self.ui.categoryTree.setCurrentItem(child)
             return
         page = self.findChild(QWidget, item.data(0, Qt.ItemDataRole.UserRole))
         if page is not None:
@@ -335,12 +479,24 @@ class SettingsDialog(QDialog):
             self.ui.bboxBorderWidthSpinBox.setValue(state.bbox_border_width)
         with QSignalBlocker(self.ui.maskBorderWidthSpinBox):
             self.ui.maskBorderWidthSpinBox.setValue(state.mask_border_width)
-        self.ui.resetClassNamesButton.setEnabled(state.show_class_names != defaults.SHOW_CLASS_NAMES)
-        self.ui.resetAnnotationIdsButton.setEnabled(state.show_annotation_ids != defaults.SHOW_ANNOTATION_IDS)
-        self.ui.resetOpacityButton.setEnabled(state.marker_opacity != defaults.MARKER_OPACITY)
-        self.ui.resetBboxBorderWidthButton.setEnabled(state.bbox_border_width != defaults.BBOX_BORDER_WIDTH)
-        self.ui.resetMaskBordersButton.setEnabled(state.show_mask_borders != defaults.SHOW_MASK_BORDERS)
-        self.ui.resetMaskBorderWidthButton.setEnabled(state.mask_border_width != defaults.MASK_BORDER_WIDTH)
+        self.ui.resetClassNamesButton.setEnabled(
+            state.show_class_names != defaults.SHOW_CLASS_NAMES
+        )
+        self.ui.resetAnnotationIdsButton.setEnabled(
+            state.show_annotation_ids != defaults.SHOW_ANNOTATION_IDS
+        )
+        self.ui.resetOpacityButton.setEnabled(
+            state.marker_opacity != defaults.MARKER_OPACITY
+        )
+        self.ui.resetBboxBorderWidthButton.setEnabled(
+            state.bbox_border_width != defaults.BBOX_BORDER_WIDTH
+        )
+        self.ui.resetMaskBordersButton.setEnabled(
+            state.show_mask_borders != defaults.SHOW_MASK_BORDERS
+        )
+        self.ui.resetMaskBorderWidthButton.setEnabled(
+            state.mask_border_width != defaults.MASK_BORDER_WIDTH
+        )
 
     @Slot()
     def _sync_tools(self) -> None:
@@ -349,5 +505,9 @@ class SettingsDialog(QDialog):
             self.ui.brushSizeSpinBox.setValue(state.brush_size_px)
         with QSignalBlocker(self.ui.eraserSizeSpinBox):
             self.ui.eraserSizeSpinBox.setValue(state.eraser_size_px)
-        self.ui.resetBrushSizeButton.setEnabled(state.brush_size_px != defaults.BRUSH_SIZE)
-        self.ui.resetEraserSizeButton.setEnabled(state.eraser_size_px != defaults.ERASER_SIZE)
+        self.ui.resetBrushSizeButton.setEnabled(
+            state.brush_size_px != defaults.BRUSH_SIZE
+        )
+        self.ui.resetEraserSizeButton.setEnabled(
+            state.eraser_size_px != defaults.ERASER_SIZE
+        )

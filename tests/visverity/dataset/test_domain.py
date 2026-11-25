@@ -50,7 +50,9 @@ def test_dataset_media_item_value_equality() -> None:
 
 
 def test_annotations_snapshot_copies_mutable_inputs() -> None:
-    image_info = MediaRecord(id=99, rel_path=None, width=1280, height=None, media_type="image")
+    image_info = MediaRecord(
+        id=99, rel_path=None, width=1280, height=None, media_type="image"
+    )
     annotation = BBoxAnnotation(id=1, class_id=2, bbox=(0.0, 0.0, 1.0, 1.0))
     annotations = [annotation]
 
@@ -65,7 +67,9 @@ def test_annotations_snapshot_copies_mutable_inputs() -> None:
 
     annotations.clear()
 
-    assert snapshot.image_info == MediaRecord(id=99, rel_path=None, width=1280, height=None, media_type="image")
+    assert snapshot.image_info == MediaRecord(
+        id=99, rel_path=None, width=1280, height=None, media_type="image"
+    )
     assert snapshot.annotations == (annotation,)
 
 
@@ -90,7 +94,9 @@ def test_dataset_query_from_ids_dedupes_preserving_order() -> None:
 
 
 def test_dataset_query_normalizes_text_and_multi_values() -> None:
-    query = DatasetQuery(search_text="  cat  ", tags=(" a ", "a", ""), class_names=("car", "cat", "car"))
+    query = DatasetQuery(
+        search_text="  cat  ", tags=(" a ", "a", ""), class_names=("car", "cat", "car")
+    )
 
     assert query.search_text == "cat"
     assert query.tags == ("a",)
@@ -111,7 +117,10 @@ def test_dataset_query_relevance_sort_requires_search_text() -> None:
     with pytest.raises(ValueError):
         DatasetQuery(sort_key=SortKey.RELEVANCE)
 
-    assert DatasetQuery(search_text="a", sort_key=SortKey.RELEVANCE).sort_key is SortKey.RELEVANCE
+    assert (
+        DatasetQuery(search_text="a", sort_key=SortKey.RELEVANCE).sort_key
+        is SortKey.RELEVANCE
+    )
 
 
 def test_dataset_query_is_frozen() -> None:

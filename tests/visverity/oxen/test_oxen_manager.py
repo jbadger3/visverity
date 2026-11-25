@@ -1,9 +1,7 @@
 import pytest
-from pathlib import Path
 
-from PySide6.QtCore import QCoreApplication
 
-from visverity.oxen.oxen_manager import OxenManager, OxenStatusSnapshot
+from visverity.oxen.oxen_manager import OxenManager
 
 
 def test_shared_types_import_without_qt_or_native_oxen():
@@ -11,13 +9,19 @@ def test_shared_types_import_without_qt_or_native_oxen():
     import sys
 
     result = subprocess.run(
-        [sys.executable, "-c", "\n".join([
-            "import sys",
-            "from visverity.oxen.oxen_types import OxenStatusSnapshot",
-            "assert 'oxen' not in sys.modules",
-            "assert not any(name.startswith('PySide6') for name in sys.modules)",
-            "assert OxenStatusSnapshot().is_repo_clean",
-        ])],
+        [
+            sys.executable,
+            "-c",
+            "\n".join(
+                [
+                    "import sys",
+                    "from visverity.oxen.oxen_types import OxenStatusSnapshot",
+                    "assert 'oxen' not in sys.modules",
+                    "assert not any(name.startswith('PySide6') for name in sys.modules)",
+                    "assert OxenStatusSnapshot().is_repo_clean",
+                ]
+            ),
+        ],
         capture_output=True,
         text=True,
         timeout=30,
@@ -32,9 +36,15 @@ def test_local_configuration_methods_remain_synchronous(monkeypatch, tmp_path):
     (tmp_path / "user_config.toml").write_text("configured")
     monkeypatch.setattr(module.oxen.util, "get_oxen_config_dir", lambda: str(tmp_path))
     monkeypatch.setattr(module.oxen, "is_configured", lambda: True)
-    monkeypatch.setattr(module, "current_user", lambda: SimpleNamespace(name="User", email="user@example.com"))
+    monkeypatch.setattr(
+        module,
+        "current_user",
+        lambda: SimpleNamespace(name="User", email="user@example.com"),
+    )
     configured = []
-    monkeypatch.setattr(module, "config_user", lambda name, email: configured.append((name, email)))
+    monkeypatch.setattr(
+        module, "config_user", lambda name, email: configured.append((name, email))
+    )
     manager = OxenManager()
     assert manager.oxen_configured() is True
     assert manager.get_current_user().email == "user@example.com"
@@ -49,14 +59,20 @@ def test_missing_local_user_raises_without_starting_worker(monkeypatch, tmp_path
     from visverity.oxen.oxen_exceptions import OxenNoUserConfiguredError
 
     monkeypatch.setattr(module.oxen.util, "get_oxen_config_dir", lambda: str(tmp_path))
-    monkeypatch.setattr(module, "current_user", lambda: pytest.fail("Missing config must not reach native Oxen"))
+    monkeypatch.setattr(
+        module,
+        "current_user",
+        lambda: pytest.fail("Missing config must not reach native Oxen"),
+    )
     manager = OxenManager()
     with pytest.raises(OxenNoUserConfiguredError):
         manager.get_current_user()
     assert not manager.worker_running
 
 
-def test_existing_user_configuration_errors_are_not_treated_as_missing(monkeypatch, tmp_path):
+def test_existing_user_configuration_errors_are_not_treated_as_missing(
+    monkeypatch, tmp_path
+):
     from visverity.oxen import oxen_manager as module
 
     (tmp_path / "user_config.toml").write_text("configured")
@@ -114,12 +130,17 @@ assert controller.require_oxen_user_configured()
 assert Dialog.calls == 1
 """
     env = dict(
-        os.environ, HOME=str(tmp_path), USERPROFILE=str(tmp_path),
+        os.environ,
+        HOME=str(tmp_path),
+        USERPROFILE=str(tmp_path),
         XDG_CONFIG_HOME=str(tmp_path / ".config"),
     )
     result = subprocess.run(
         [sys.executable, "-c", script, str(tmp_path)],
-        env=env, capture_output=True, text=True, timeout=30,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=30,
     )
     assert result.returncode == 0, result.stderr
     assert "panicked" not in result.stderr

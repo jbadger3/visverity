@@ -66,7 +66,9 @@ def test_media_record_to_dict_merges_unknown_fields() -> None:
     assert payload["has_annotations"] is False
 
 
-def test_media_record_from_row_converts_sqlite_values(database: sqlite3.Connection) -> None:
+def test_media_record_from_row_converts_sqlite_values(
+    database: sqlite3.Connection,
+) -> None:
     row = database.execute(
         """
         SELECT 7, 'media/frame.png', 1920, 1080, 'image', 'review', 2,
@@ -99,14 +101,18 @@ def test_class_record_round_trips_through_json() -> None:
     assert ClassRecord.from_dict(99, payload).id == 99
 
 
-def test_class_record_from_row_converts_sqlite_values(database: sqlite3.Connection) -> None:
+def test_class_record_from_row_converts_sqlite_values(
+    database: sqlite3.Connection,
+) -> None:
     row = database.execute("SELECT 12, 'vehicle', '#ff0000', 2").fetchone()
 
     assert ClassRecord.from_row(row) == ClassRecord(12, "vehicle", "#ff0000", 2)
     assert ClassRecord.from_row(None) is None
 
 
-def test_tag_record_from_row_converts_sqlite_values(database: sqlite3.Connection) -> None:
+def test_tag_record_from_row_converts_sqlite_values(
+    database: sqlite3.Connection,
+) -> None:
     row = database.execute("SELECT 3, 'vehicle', '#00ff00'").fetchone()
 
     assert TagRecord.from_row(row) == TagRecord(3, "vehicle", "#00ff00")
@@ -119,14 +125,18 @@ def test_tag_record_from_row_allows_null_color(database: sqlite3.Connection) -> 
     assert TagRecord.from_row(row) == TagRecord(3, "vehicle", None)
 
 
-def test_media_tag_record_from_row_converts_sqlite_values(database: sqlite3.Connection) -> None:
+def test_media_tag_record_from_row_converts_sqlite_values(
+    database: sqlite3.Connection,
+) -> None:
     row = database.execute("SELECT 7, 3").fetchone()
 
     assert MediaTagRecord.from_row(row) == MediaTagRecord(7, 3)
     assert MediaTagRecord.from_row(None) is None
 
 
-def test_annotation_run_record_from_row_converts_sqlite_values(database: sqlite3.Connection) -> None:
+def test_annotation_run_record_from_row_converts_sqlite_values(
+    database: sqlite3.Connection,
+) -> None:
     row = database.execute(
         "SELECT 5, 'QA pass', 'completed', 'commit-5', "
         "'2026-09-18T10:00:00+00:00', '2026-09-18T11:00:00+00:00'"
@@ -143,7 +153,9 @@ def test_annotation_run_record_from_row_converts_sqlite_values(database: sqlite3
     assert AnnotationRunRecord.from_row(None) is None
 
 
-def test_annotation_run_record_from_row_allows_active_run(database: sqlite3.Connection) -> None:
+def test_annotation_run_record_from_row_allows_active_run(
+    database: sqlite3.Connection,
+) -> None:
     row = database.execute(
         "SELECT 5, 'QA pass', 'active', NULL, '2026-09-18T10:00:00+00:00', NULL"
     ).fetchone()
@@ -153,7 +165,9 @@ def test_annotation_run_record_from_row_allows_active_run(database: sqlite3.Conn
     )
 
 
-def test_media_class_count_record_from_row_converts_sqlite_values(database: sqlite3.Connection) -> None:
+def test_media_class_count_record_from_row_converts_sqlite_values(
+    database: sqlite3.Connection,
+) -> None:
     row = database.execute("SELECT 7, 3, 12").fetchone()
 
     assert MediaClassCountRecord.from_row(row) == MediaClassCountRecord(7, 3, 12)
@@ -199,8 +213,12 @@ def test_dataset_traceability_log_record_from_row_allows_null_summary(
     assert record.entry_hash == "entry-hash"
 
 
-def test_dataset_split_record_from_row_converts_sqlite_values(database: sqlite3.Connection) -> None:
-    row = database.execute("SELECT 7, 'validation', '2026-09-18T10:00:00+00:00'").fetchone()
+def test_dataset_split_record_from_row_converts_sqlite_values(
+    database: sqlite3.Connection,
+) -> None:
+    row = database.execute(
+        "SELECT 7, 'validation', '2026-09-18T10:00:00+00:00'"
+    ).fetchone()
 
     assert DatasetSplitRecord.from_row(row) == DatasetSplitRecord(
         7, "validation", "2026-09-18T10:00:00+00:00"
@@ -211,7 +229,9 @@ def test_dataset_split_record_from_row_converts_sqlite_values(database: sqlite3.
 def test_dataset_summary_stats_record_from_row_converts_sqlite_values(
     database: sqlite3.Connection,
 ) -> None:
-    row = database.execute("SELECT 1, 20, 18, 42, 3, 4, 2, 8, 3, '2026-09-18T10:00:00+00:00'").fetchone()
+    row = database.execute(
+        "SELECT 1, 20, 18, 42, 3, 4, 2, 8, 3, '2026-09-18T10:00:00+00:00'"
+    ).fetchone()
 
     assert DatasetSummaryStatsRecord.from_row(row) == DatasetSummaryStatsRecord(
         1, 20, 18, 42, 3, 4, 2, 8, 3, "2026-09-18T10:00:00+00:00"
@@ -225,7 +245,9 @@ def test_jsonl_payload_can_contain_each_index_model() -> None:
         ClassRecord(1, "car", None, 0),
     ]
 
-    jsonl = "\n".join(orjson.dumps(record.to_dict()).decode("utf-8") for record in records)
+    jsonl = "\n".join(
+        orjson.dumps(record.to_dict()).decode("utf-8") for record in records
+    )
 
     assert [orjson.loads(line)["id"] for line in jsonl.splitlines()[:1]] == [1]
     assert orjson.loads(jsonl.splitlines()[1])["name"] == "car"

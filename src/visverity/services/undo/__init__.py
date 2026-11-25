@@ -13,3 +13,17 @@ from visverity.services.undo.undo_commands import (
     UpdateAnnotationPolygonCommand,
     VisverityCommand,
 )
+
+__all__ = [
+    "UndoManager",
+    "AddClassCommand",
+    "DeleteImageAnnotationsCommand",
+    "MacroCommand",
+    "PropertyChangeCommand",
+    "RemoveClassCommand",
+    "ReplaceImageAnnotationsCommand",
+    "UpdateAnnotationBBoxCommand",
+    "UpdateAnnotationMaskCommand",
+    "UpdateAnnotationPolygonCommand",
+    "VisverityCommand",
+]

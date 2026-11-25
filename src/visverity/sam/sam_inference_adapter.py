@@ -19,10 +19,14 @@ class SamInferenceAdapter:
 
     def initialize(self) -> None:
         if not self._controller.init_model():
-            raise InferenceProtocolError("Model initialization did not produce a ready predictor")
+            raise InferenceProtocolError(
+                "Model initialization did not produce a ready predictor"
+            )
 
     def predict(
-        self, media: FileInput, prompts: Mapping[str, object] | None,
+        self,
+        media: FileInput,
+        prompts: Mapping[str, object] | None,
     ) -> Mapping[str, np.ndarray]:
         snapshot = SAMPromptSnapshot.from_dict(dict(prompts or {}))
         controller = self._controller

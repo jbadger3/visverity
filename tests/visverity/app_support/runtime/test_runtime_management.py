@@ -19,8 +19,12 @@ from visverity.app_support.runtime.runtime_management import (
 def setup_runtime(tmp_path, monkeypatch, request):
     monkeypatch.setattr(runtime_management.paths, "get_app_data_dir", lambda: tmp_path)
     profile = RuntimeProfile(
-        backend=request.param, profile_id="test-runtime", build="cpu", device="cpu",
-        packages=("test-runtime-package==1.0",), versions=(("test-runtime-package", "1.0"),),
+        backend=request.param,
+        profile_id="test-runtime",
+        build="cpu",
+        device="cpu",
+        packages=("test-runtime-package==1.0",),
+        versions=(("test-runtime-package", "1.0"),),
         index_url="https://pypi.org/simple",
     )
     installs = []
@@ -29,7 +33,9 @@ def setup_runtime(tmp_path, monkeypatch, request):
         installs.append((target, packages, kwargs))
         (target / "installed.txt").write_text("installed")
 
-    monkeypatch.setattr(runtime_management, "install_python_packages_to_target", install)
+    monkeypatch.setattr(
+        runtime_management, "install_python_packages_to_target", install
+    )
     return profile, installs
 
 
@@ -64,7 +70,9 @@ def test_runtime_profile_id_is_uniform_and_configuration_sensitive() -> None:
     assert build_runtime_profile_id(**changed) != profile_id
 
 
-def test_stages_and_reuses_runtime_without_probe_process(setup_runtime, monkeypatch) -> None:
+def test_stages_and_reuses_runtime_without_probe_process(
+    setup_runtime, monkeypatch
+) -> None:
     profile, installs = setup_runtime
 
     def unexpected_process(*args, **kwargs):
@@ -88,8 +96,12 @@ def test_stages_and_reuses_runtime_without_probe_process(setup_runtime, monkeypa
     assert not list((target.parents[1] / "staging").glob(f"{profile.backend}-*"))
 
 
-@pytest.mark.parametrize("error", [RuntimeError("pip failed"), InstallCanceled("cancelled")])
-def test_failed_install_is_not_published_and_can_be_retried(setup_runtime, monkeypatch, error) -> None:
+@pytest.mark.parametrize(
+    "error", [RuntimeError("pip failed"), InstallCanceled("cancelled")]
+)
+def test_failed_install_is_not_published_and_can_be_retried(
+    setup_runtime, monkeypatch, error
+) -> None:
     profile, installs = setup_runtime
     original = runtime_management.install_python_packages_to_target
 
@@ -99,10 +111,14 @@ def test_failed_install_is_not_published_and_can_be_retried(setup_runtime, monke
     monkeypatch.setattr(runtime_management, "install_python_packages_to_target", fail)
     with pytest.raises(type(error)):
         runtime_management.prepare_runtime(profile)
-    target = runtime_management.paths.get_runtime_profile_dir(profile.backend, profile=profile.profile_id)
+    target = runtime_management.paths.get_runtime_profile_dir(
+        profile.backend, profile=profile.profile_id
+    )
     assert not (target / "runtime.json").exists()
     assert not list(target.iterdir())
-    monkeypatch.setattr(runtime_management, "install_python_packages_to_target", original)
+    monkeypatch.setattr(
+        runtime_management, "install_python_packages_to_target", original
+    )
     assert (runtime_management.prepare_runtime(profile) / "runtime.json").exists()
 
 
@@ -122,8 +138,10 @@ def test_obsolete_profile_fields_are_not_silently_ignored(setup_runtime) -> None
 
 def test_lock_prevents_concurrent_install(setup_runtime) -> None:
     profile, installs = setup_runtime
-    target = runtime_management.paths.get_runtime_profile_dir(profile.backend, profile=profile.profile_id)
-    packages_target = target / "packages"
+    target = runtime_management.paths.get_runtime_profile_dir(
+        profile.backend, profile=profile.profile_id
+    )
+    _packages_target = target / "packages"
     lock = QLockFile(str(target.parent / f".{profile.profile_id}.lock"))
     assert lock.tryLock(0)
     try:
@@ -157,7 +175,9 @@ def test_check_missing_runtime_never_installs(setup_runtime) -> None:
     assert installs == []
 
 
-def test_manifest_write_failure_removes_unready_runtime(setup_runtime, monkeypatch) -> None:
+def test_manifest_write_failure_removes_unready_runtime(
+    setup_runtime, monkeypatch
+) -> None:
     profile, installs = setup_runtime
     original = Path.write_text
 
@@ -169,14 +189,20 @@ def test_manifest_write_failure_removes_unready_runtime(setup_runtime, monkeypat
     monkeypatch.setattr(Path, "write_text", write)
     with pytest.raises(OSError, match="manifest write"):
         runtime_management.prepare_runtime(profile)
-    target = runtime_management.paths.get_runtime_profile_dir(profile.backend, profile=profile.profile_id)
+    target = runtime_management.paths.get_runtime_profile_dir(
+        profile.backend, profile=profile.profile_id
+    )
     assert not list(target.iterdir())
 
 
 @pytest.mark.parametrize("phase", ["after_install", "after_publish"])
-def test_cancellation_never_leaves_a_ready_installation(setup_runtime, monkeypatch, phase) -> None:
+def test_cancellation_never_leaves_a_ready_installation(
+    setup_runtime, monkeypatch, phase
+) -> None:
     profile, installs = setup_runtime
-    target = runtime_management.paths.get_runtime_profile_dir(profile.backend, profile=profile.profile_id)
+    target = runtime_management.paths.get_runtime_profile_dir(
+        profile.backend, profile=profile.profile_id
+    )
     packages_target = target / "packages"
     cancelled = False
     original_install = runtime_management.install_python_packages_to_target
@@ -195,11 +221,17 @@ def test_cancellation_never_leaves_a_ready_installation(setup_runtime, monkeypat
             cancelled = True
         return result
 
-    monkeypatch.setattr(runtime_management, "install_python_packages_to_target", install)
+    monkeypatch.setattr(
+        runtime_management, "install_python_packages_to_target", install
+    )
     monkeypatch.setattr(Path, "replace", replace)
     with pytest.raises(InstallCanceled):
         runtime_management.prepare_runtime(profile, should_cancel=lambda: cancelled)
     assert len(installs) == 1
     assert not (target / "runtime.json").exists()
-    assert not list(runtime_management.paths.get_runtime_profile_dir(profile.backend, profile=profile.profile_id).iterdir())
+    assert not list(
+        runtime_management.paths.get_runtime_profile_dir(
+            profile.backend, profile=profile.profile_id
+        ).iterdir()
+    )
     assert not list((target.parents[1] / "staging").glob(f"{profile.backend}-*"))

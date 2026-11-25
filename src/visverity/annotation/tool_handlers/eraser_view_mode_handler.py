@@ -10,7 +10,9 @@ from PySide6.QtCore import Qt
 from visverity.annotation.shared.tool_mode_handler import ToolModeHandler
 
 if TYPE_CHECKING:
-    from visverity.annotation.shared.annotation_view_controller import AnnotationViewController
+    from visverity.annotation.shared.annotation_view_controller import (
+        AnnotationViewController,
+    )
 
 
 class EraserModeHandler(ToolModeHandler):
@@ -29,7 +31,9 @@ class EraserModeHandler(ToolModeHandler):
         self._before_mask = None
         self._work_mask = None
 
-    def _erase_mask_at(self, view: Any, annotation_key: str, scene_pos: QPointF, *, render: bool = True) -> bool:
+    def _erase_mask_at(
+        self, view: Any, annotation_key: str, scene_pos: QPointF, *, render: bool = True
+    ) -> bool:
         mask_array = self._work_mask
         if mask_array is None or mask_array.ndim != 2:
             return False
@@ -68,7 +72,9 @@ class EraserModeHandler(ToolModeHandler):
             view.viewport().update()
         return True
 
-    def _erase_mask_stroke(self, view: Any, annotation_key: str, start_pos: QPointF, end_pos: QPointF) -> bool:
+    def _erase_mask_stroke(
+        self, view: Any, annotation_key: str, start_pos: QPointF, end_pos: QPointF
+    ) -> bool:
         radius = view._tool_radius_px(view._eraser_size_px)
         step = max(1.0, radius * 0.5)
 
@@ -116,7 +122,9 @@ class EraserModeHandler(ToolModeHandler):
             event.accept()
             return True
 
-        source_mask = view._mask_with_origin_to_canvas(source_mask, view.overlay_renderer.mask_overlay_origin(key))
+        source_mask = view._mask_with_origin_to_canvas(
+            source_mask, view.overlay_renderer.mask_overlay_origin(key)
+        )
 
         self._drag_active = True
         self._drag_key = key
@@ -133,7 +141,9 @@ class EraserModeHandler(ToolModeHandler):
             return False
 
         scene_pos = view.mapToScene(event.position().toPoint())
-        start_pos = self._last_scene_pos if self._last_scene_pos is not None else scene_pos
+        start_pos = (
+            self._last_scene_pos if self._last_scene_pos is not None else scene_pos
+        )
         self._erase_mask_stroke(view, self._drag_key, start_pos, scene_pos)
         self._last_scene_pos = scene_pos
         event.accept()

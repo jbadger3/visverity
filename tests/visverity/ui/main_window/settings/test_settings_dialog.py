@@ -12,22 +12,28 @@ from visverity.services.settings.settings_controller import SettingsController
 import visverity.services.settings.settings_controller as settings_module
 from visverity.state.app_state import AppState
 from visverity.ui.settings.settings_dialog import SettingsDialog
-from visverity.app_support.logging_runtime import LoggingConfig, configure_logging, shutdown_logging
+from visverity.app_support.logging_runtime import (
+    LoggingConfig,
+    configure_logging,
+    shutdown_logging,
+)
 from visverity.services.runtime_jobs import RuntimeJobsService
 import visverity.ui.settings.settings_dialog as dialog_module
 
 
 @pytest.fixture
 def preferences(monkeypatch):
-    app = QApplication.instance() or QApplication([])
+    _app = QApplication.instance() or QApplication([])
     state = AppState()
     saved: list[tuple[str, object]] = []
     monkeypatch.setattr(
-        SettingsController, "get_setting",
+        SettingsController,
+        "get_setting",
         lambda self, key, default=None: dict(saved).get(key, default),
     )
     monkeypatch.setattr(
-        SettingsController, "save_setting",
+        SettingsController,
+        "save_setting",
         lambda self, key, value: saved.append((key, value)),
     )
     settings = SettingsController(pytorch_available=True)
@@ -56,11 +62,15 @@ def test_stub_defaults_and_new_category_navigation(preferences) -> None:
     assert saved == []
 
 
-def test_base_pytorch_choice_shows_pro_message_without_saving(preferences, monkeypatch) -> None:
+def test_base_pytorch_choice_shows_pro_message_without_saving(
+    preferences, monkeypatch
+) -> None:
     state, dialog, saved = preferences
     messages = []
     dialog._settings_controller.pytorch_available = False
-    monkeypatch.setattr(dialog_module.QMessageBox, "information", lambda *args: messages.append(args))
+    monkeypatch.setattr(
+        dialog_module.QMessageBox, "information", lambda *args: messages.append(args)
+    )
     dialog.ui.pytorchRadioButton.setChecked(True)
     assert len(messages) == 1
     assert "VisVerity Pro" in messages[0][2]
@@ -81,23 +91,39 @@ def test_diagnostics_navigation_debug_persistence_and_reset(preferences):
     assert not dialog.ui.includeCrashTracesCheckBox.isChecked()
 
 
-def test_diagnostics_actions_cancel_and_tracked_export(preferences, tmp_path, monkeypatch):
+def test_diagnostics_actions_cancel_and_tracked_export(
+    preferences, tmp_path, monkeypatch
+):
     state, _dialog, _saved = preferences
     runtime = configure_logging(LoggingConfig(tmp_path / "logs"))
+
     class Jobs:
         def submit_worker(self, **kwargs):
             self.submitted = kwargs
+
     jobs = Jobs()
-    dialog = SettingsDialog(tool_state=state.tool, viewport_state=state.viewport, runtime_jobs=jobs)
+    dialog = SettingsDialog(
+        tool_state=state.tool, viewport_state=state.viewport, runtime_jobs=jobs
+    )
     opened = []
-    monkeypatch.setattr(dialog_module.QDesktopServices, "openUrl", lambda url: opened.append(url.toLocalFile()) or True)
-    monkeypatch.setattr(dialog_module.QFileDialog, "getSaveFileName", lambda *args: ("", ""))
+    monkeypatch.setattr(
+        dialog_module.QDesktopServices,
+        "openUrl",
+        lambda url: opened.append(url.toLocalFile()) or True,
+    )
+    monkeypatch.setattr(
+        dialog_module.QFileDialog, "getSaveFileName", lambda *args: ("", "")
+    )
     try:
         dialog.ui.openLogsButton.click()
         assert opened == [str(runtime.config.log_dir)]
         dialog.ui.exportDiagnosticsButton.click()
         assert not hasattr(jobs, "submitted")
-        monkeypatch.setattr(dialog_module.QFileDialog, "getSaveFileName", lambda *args: (str(tmp_path / "report.zip"), ""))
+        monkeypatch.setattr(
+            dialog_module.QFileDialog,
+            "getSaveFileName",
+            lambda *args: (str(tmp_path / "report.zip"), ""),
+        )
         dialog.ui.exportDiagnosticsButton.click()
         assert dialog._exporting
         assert not jobs.submitted["worker"].cancelable
@@ -115,19 +141,36 @@ def test_diagnostics_actions_cancel_and_tracked_export(preferences, tmp_path, mo
         shutdown_logging()
 
 
-def test_diagnostics_crash_confirmation_failure_and_live_debug(preferences, tmp_path, monkeypatch):
+def test_diagnostics_crash_confirmation_failure_and_live_debug(
+    preferences, tmp_path, monkeypatch
+):
     state, _dialog, saved = preferences
     runtime = configure_logging(LoggingConfig(tmp_path / "logs"))
+
     class Jobs:
         submitted = None
+
         def submit_worker(self, **kwargs):
             self.submitted = kwargs
+
     jobs = Jobs()
-    dialog = SettingsDialog(tool_state=state.tool, viewport_state=state.viewport, runtime_jobs=jobs)
+    dialog = SettingsDialog(
+        tool_state=state.tool, viewport_state=state.viewport, runtime_jobs=jobs
+    )
     warnings = []
-    monkeypatch.setattr(dialog_module.QFileDialog, "getSaveFileName", lambda *args: (str(tmp_path / "report.zip"), ""))
-    monkeypatch.setattr(dialog_module.QMessageBox, "question", lambda *args: dialog_module.QMessageBox.StandardButton.No)
-    monkeypatch.setattr(dialog_module.QMessageBox, "warning", lambda *args: warnings.append(args))
+    monkeypatch.setattr(
+        dialog_module.QFileDialog,
+        "getSaveFileName",
+        lambda *args: (str(tmp_path / "report.zip"), ""),
+    )
+    monkeypatch.setattr(
+        dialog_module.QMessageBox,
+        "question",
+        lambda *args: dialog_module.QMessageBox.StandardButton.No,
+    )
+    monkeypatch.setattr(
+        dialog_module.QMessageBox, "warning", lambda *args: warnings.append(args)
+    )
     try:
         dialog.ui.debugLoggingCheckBox.setChecked(True)
         assert runtime.level == "DEBUG"
@@ -135,7 +178,11 @@ def test_diagnostics_crash_confirmation_failure_and_live_debug(preferences, tmp_
         dialog.ui.includeCrashTracesCheckBox.setChecked(True)
         dialog.ui.exportDiagnosticsButton.click()
         assert jobs.submitted is None
-        monkeypatch.setattr(dialog_module.QMessageBox, "question", lambda *args: dialog_module.QMessageBox.StandardButton.Yes)
+        monkeypatch.setattr(
+            dialog_module.QMessageBox,
+            "question",
+            lambda *args: dialog_module.QMessageBox.StandardButton.Yes,
+        )
         dialog.ui.exportDiagnosticsButton.click()
         jobs.submitted["on_failed"]("disk error token=secret")
         assert not dialog._exporting
@@ -146,21 +193,36 @@ def test_diagnostics_crash_confirmation_failure_and_live_debug(preferences, tmp_
         shutdown_logging()
 
 
-def test_real_diagnostics_export_uses_tracked_background_job(preferences, tmp_path, monkeypatch):
+def test_real_diagnostics_export_uses_tracked_background_job(
+    preferences, tmp_path, monkeypatch
+):
     from PySide6.QtCore import QEventLoop, QThread, QTimer
+
     state, _dialog, _saved = preferences
     runtime = configure_logging(LoggingConfig(tmp_path / "logs"))
     jobs = RuntimeJobsService()
     loop = QEventLoop()
     provider_threads = []
-    runtime.register_provider("visverity.pro", "thread", lambda: provider_threads.append(QThread.currentThread()) or {"version": "1.0"})
-    dialog = SettingsDialog(tool_state=state.tool, viewport_state=state.viewport, runtime_jobs=jobs)
+    runtime.register_provider(
+        "visverity.pro",
+        "thread",
+        lambda: provider_threads.append(QThread.currentThread()) or {"version": "1.0"},
+    )
+    dialog = SettingsDialog(
+        tool_state=state.tool, viewport_state=state.viewport, runtime_jobs=jobs
+    )
     original_finished = dialog._export_finished
+
     def finished(payload):
         original_finished(payload)
         loop.quit()
+
     dialog._export_finished = finished
-    monkeypatch.setattr(dialog_module.QFileDialog, "getSaveFileName", lambda *args: (str(tmp_path / "real.zip"), ""))
+    monkeypatch.setattr(
+        dialog_module.QFileDialog,
+        "getSaveFileName",
+        lambda *args: (str(tmp_path / "real.zip"), ""),
+    )
     timeout = QTimer()
     timeout.setSingleShot(True)
     timeout.timeout.connect(loop.quit)
@@ -173,21 +235,28 @@ def test_real_diagnostics_export_uses_tracked_background_job(preferences, tmp_pa
         assert not dialog._exporting
         assert jobs.active_jobs() == []
         assert (tmp_path / "real.zip").exists()
-        assert provider_threads and provider_threads[0] != QApplication.instance().thread()
+        assert (
+            provider_threads and provider_threads[0] != QApplication.instance().thread()
+        )
     finally:
         timeout.stop()
         dialog.deleteLater()
         shutdown_logging()
 
 
-@pytest.mark.parametrize("control,value,key", [
-    ("pytorchRadioButton", "torch", "backend/engine"),
-    ("glasbeyCoolRadioButton", "glasbey-cool", "display/color_palette"),
-    ("glasbeyWarmRadioButton", "glasbey-warm", "display/color_palette"),
-    ("glasbeyDarkRadioButton", "glasbey-dark", "display/color_palette"),
-    ("glasbeyLightRadioButton", "glasbey-light", "display/color_palette"),
-])
-def test_choices_save_without_unrelated_runtime_changes(preferences, control, value, key) -> None:
+@pytest.mark.parametrize(
+    "control,value,key",
+    [
+        ("pytorchRadioButton", "torch", "backend/engine"),
+        ("glasbeyCoolRadioButton", "glasbey-cool", "display/color_palette"),
+        ("glasbeyWarmRadioButton", "glasbey-warm", "display/color_palette"),
+        ("glasbeyDarkRadioButton", "glasbey-dark", "display/color_palette"),
+        ("glasbeyLightRadioButton", "glasbey-light", "display/color_palette"),
+    ],
+)
+def test_choices_save_without_unrelated_runtime_changes(
+    preferences, control, value, key
+) -> None:
     state, dialog, saved = preferences
     sam_model_id = state.sam.sam_model_id
     getattr(dialog.ui, control).setChecked(True)
@@ -217,7 +286,10 @@ def test_stub_choices_restore_and_reset_independently(preferences) -> None:
     reopened.ui.resetPaletteButton.click()
     assert reopened.ui.glasbeyRadioButton.isChecked()
     assert state.viewport.color_palette == "glasbey"
-    assert saved[-2:] == [("backend/engine", "onnx"), ("display/color_palette", "glasbey")]
+    assert saved[-2:] == [
+        ("backend/engine", "onnx"),
+        ("display/color_palette", "glasbey"),
+    ]
     reopened.deleteLater()
 
 
@@ -266,10 +338,14 @@ def test_map_classes_button_is_disabled_without_classes(preferences) -> None:
 def test_map_classes_button_emits_request_only_when_clicked(preferences) -> None:
     state, dialog, saved = preferences
     enabled_dialog = SettingsDialog(
-        tool_state=state.tool, viewport_state=state.viewport, can_map_classes=True,
+        tool_state=state.tool,
+        viewport_state=state.viewport,
+        can_map_classes=True,
     )
     requests = []
-    enabled_dialog.mapClassesToPaletteRequested.connect(lambda: requests.append(state.viewport.color_palette))
+    enabled_dialog.mapClassesToPaletteRequested.connect(
+        lambda: requests.append(state.viewport.color_palette)
+    )
     enabled_dialog.ui.glasbeyCoolRadioButton.setChecked(True)
     assert requests == []
     enabled_dialog.ui.mapClassesToPaletteButton.click()
@@ -278,19 +354,27 @@ def test_map_classes_button_emits_request_only_when_clicked(preferences) -> None
     enabled_dialog.deleteLater()
 
 
-@pytest.mark.parametrize("control,method,value,key", [
-    ("showClassNamesCheckBox", "setChecked", False, "display/show_class_names"),
-    ("showAnnotationIdsCheckBox", "setChecked", True, "display/show_annotation_ids"),
-    ("showMaskBordersCheckBox", "setChecked", False, "display/show_mask_borders"),
-    ("markerOpacitySlider", "setValue", 35, "display/marker_opacity"),
-    ("markerOpacitySpinBox", "setValue", 42, "display/marker_opacity"),
-    ("bboxBorderWidthSpinBox", "setValue", 0.5, "display/bbox_border_width"),
-    ("bboxBorderWidthSpinBox", "setValue", 4.0, "display/bbox_border_width"),
-    ("maskBorderWidthSpinBox", "setValue", 1.0, "display/mask_border_width"),
-    ("maskBorderWidthSpinBox", "setValue", 8.0, "display/mask_border_width"),
-    ("brushSizeSpinBox", "setValue", 120, "tools/brush_size"),
-    ("eraserSizeSpinBox", "setValue", 1, "tools/eraser_size"),
-])
+@pytest.mark.parametrize(
+    "control,method,value,key",
+    [
+        ("showClassNamesCheckBox", "setChecked", False, "display/show_class_names"),
+        (
+            "showAnnotationIdsCheckBox",
+            "setChecked",
+            True,
+            "display/show_annotation_ids",
+        ),
+        ("showMaskBordersCheckBox", "setChecked", False, "display/show_mask_borders"),
+        ("markerOpacitySlider", "setValue", 35, "display/marker_opacity"),
+        ("markerOpacitySpinBox", "setValue", 42, "display/marker_opacity"),
+        ("bboxBorderWidthSpinBox", "setValue", 0.5, "display/bbox_border_width"),
+        ("bboxBorderWidthSpinBox", "setValue", 4.0, "display/bbox_border_width"),
+        ("maskBorderWidthSpinBox", "setValue", 1.0, "display/mask_border_width"),
+        ("maskBorderWidthSpinBox", "setValue", 8.0, "display/mask_border_width"),
+        ("brushSizeSpinBox", "setValue", 120, "tools/brush_size"),
+        ("eraserSizeSpinBox", "setValue", 1, "tools/eraser_size"),
+    ],
+)
 def test_edits_save_once_immediately(preferences, control, method, value, key) -> None:
     state, dialog, saved = preferences
     getattr(getattr(dialog.ui, control), method)(value)
@@ -312,7 +396,10 @@ def test_bbox_border_width_changes_sync_reset_and_reopen(preferences) -> None:
     assert state.viewport.bbox_border_width == 2.0
     assert dialog.ui.bboxBorderWidthSpinBox.value() == 2.0
     assert not reopened.ui.resetBboxBorderWidthButton.isEnabled()
-    assert saved == [("display/bbox_border_width", 3.5), ("display/bbox_border_width", 2.0)]
+    assert saved == [
+        ("display/bbox_border_width", 3.5),
+        ("display/bbox_border_width", 2.0),
+    ]
     reopened.deleteLater()
 
 
@@ -325,7 +412,10 @@ def test_mask_border_width_changes_sync_reopen_and_reset(preferences) -> None:
     reopened.ui.resetMaskBorderWidthButton.click()
     assert state.viewport.mask_border_width == 4.0
     assert dialog.ui.maskBorderWidthSpinBox.value() == 4.0
-    assert saved == [("display/mask_border_width", 3.5), ("display/mask_border_width", 4.0)]
+    assert saved == [
+        ("display/mask_border_width", 3.5),
+        ("display/mask_border_width", 4.0),
+    ]
     reopened.deleteLater()
 
 
@@ -339,7 +429,10 @@ def test_mask_border_changes_sync_reopen_and_reset(preferences) -> None:
     reopened.ui.resetMaskBordersButton.click()
     assert state.viewport.show_mask_borders
     assert dialog.ui.showMaskBordersCheckBox.isChecked()
-    assert saved == [("display/show_mask_borders", False), ("display/show_mask_borders", True)]
+    assert saved == [
+        ("display/show_mask_borders", False),
+        ("display/show_mask_borders", True),
+    ]
     reopened.deleteLater()
 
 
@@ -430,16 +523,21 @@ def test_close_paths_keep_immediately_saved_changes(preferences, close_method) -
 def test_preferences_restore_from_isolated_settings_file(monkeypatch, tmp_path) -> None:
     from visverity.ui.main_window.main_window_controller import MainWindowController
 
-    app = QApplication.instance() or QApplication([])
+    _app = QApplication.instance() or QApplication([])
     settings_path = str(tmp_path / "preferences.ini")
     monkeypatch.setattr(
-        settings_module, "QSettings",
+        settings_module,
+        "QSettings",
         lambda: QSettings(settings_path, QSettings.Format.IniFormat),
     )
     state = AppState()
     settings = SettingsController(pytorch_available=True)
     settings.wire_display_settings_bindings(state)
-    dialog = SettingsDialog(tool_state=state.tool, viewport_state=state.viewport, settings_controller=settings)
+    dialog = SettingsDialog(
+        tool_state=state.tool,
+        viewport_state=state.viewport,
+        settings_controller=settings,
+    )
     dialog.ui.showClassNamesCheckBox.setChecked(False)
     dialog.ui.showAnnotationIdsCheckBox.setChecked(True)
     dialog.ui.markerOpacitySpinBox.setValue(45)
@@ -478,14 +576,22 @@ def test_resized_dialog_keeps_controls_visible(preferences, size) -> None:
     dialog.show()
     QApplication.processEvents()
     for category in range(2):
-        dialog.ui.categoryTree.setCurrentItem(dialog.ui.categoryTree.topLevelItem(0).child(category))
+        dialog.ui.categoryTree.setCurrentItem(
+            dialog.ui.categoryTree.topLevelItem(0).child(category)
+        )
         QApplication.processEvents()
         assert dialog.ui.settingsPages.currentWidget().width() > 250
         controls = (
-            [dialog.ui.markerOpacitySpinBox, dialog.ui.resetOpacityButton,
-             dialog.ui.bboxBorderWidthSpinBox, dialog.ui.resetBboxBorderWidthButton,
-             dialog.ui.maskBorderWidthSpinBox, dialog.ui.resetMaskBorderWidthButton]
-            if category == 0 else [dialog.ui.brushSizeSpinBox, dialog.ui.eraserSizeSpinBox]
+            [
+                dialog.ui.markerOpacitySpinBox,
+                dialog.ui.resetOpacityButton,
+                dialog.ui.bboxBorderWidthSpinBox,
+                dialog.ui.resetBboxBorderWidthButton,
+                dialog.ui.maskBorderWidthSpinBox,
+                dialog.ui.resetMaskBorderWidthButton,
+            ]
+            if category == 0
+            else [dialog.ui.brushSizeSpinBox, dialog.ui.eraserSizeSpinBox]
         )
         for control in controls:
             assert control.isVisible()
@@ -500,13 +606,21 @@ def test_palette_previews_show_every_color_without_gaps(preferences) -> None:
     for palette_name, preview in dialog._palette_previews.items():
         image = preview.pixmap().toImage()
         ratio = preview.devicePixelRatioF()
-        assert (image.width(), image.height()) == (round(512 * ratio), round(30 * ratio))
+        assert (image.width(), image.height()) == (
+            round(512 * ratio),
+            round(30 * ratio),
+        )
         assert preview.size() == image.deviceIndependentSize().toSize()
         assert preview.accessibleName()
         for index, color_hex in enumerate(palette_colors(palette_name)):
             for height in range(image.height()):
                 for offset in range(round(2 * ratio)):
-                    assert image.pixelColor(round(index * 2 * ratio) + offset, height).name().upper() == color_hex
+                    assert (
+                        image.pixelColor(round(index * 2 * ratio) + offset, height)
+                        .name()
+                        .upper()
+                        == color_hex
+                    )
     assert saved == []
 
 
@@ -524,7 +638,9 @@ def test_external_palette_changes_sync_without_duplicate_saves(preferences) -> N
 
 
 @pytest.mark.parametrize("theme", ["light", "dark"])
-def test_themed_previews_render_every_stripe_without_padding(preferences, theme) -> None:
+def test_themed_previews_render_every_stripe_without_padding(
+    preferences, theme
+) -> None:
     state, dialog, saved = preferences
     app = QApplication.instance()
     previous_stylesheet = app.styleSheet()
@@ -543,7 +659,12 @@ def test_themed_previews_render_every_stripe_without_padding(preferences, theme)
             for index, color_hex in enumerate(palette_colors(palette_name)):
                 for height in (0, image.height() - 1):
                     for offset in range(round(2 * ratio)):
-                        assert image.pixelColor(round(index * 2 * ratio) + offset, height).name().upper() == color_hex
+                        assert (
+                            image.pixelColor(round(index * 2 * ratio) + offset, height)
+                            .name()
+                            .upper()
+                            == color_hex
+                        )
     finally:
         dialog.close()
         app.setStyleSheet(previous_stylesheet)

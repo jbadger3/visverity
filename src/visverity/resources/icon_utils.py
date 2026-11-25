@@ -12,9 +12,9 @@ def load_themed_icon(path: str, color: QColor, size: QSize) -> QIcon:
     svg_data = source_file.readAll()
     color_hex = color.name().encode()
     svg_data.replace(b'fill="#000000"', b'fill="' + color_hex + b'"')
-    svg_data.replace(b'fill:#000000', b'fill:' + color_hex)
+    svg_data.replace(b"fill:#000000", b"fill:" + color_hex)
     svg_data.replace(b'stroke="#000000"', b'stroke="' + color_hex + b'"')
-    svg_data.replace(b'stroke:#000000', b'stroke:' + color_hex)
+    svg_data.replace(b"stroke:#000000", b"stroke:" + color_hex)
 
     root_end = svg_data.indexOf(b">")
     root_tag = svg_data.left(root_end)

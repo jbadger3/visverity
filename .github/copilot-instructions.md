@@ -1,6 +1,6 @@
 # Copilot Instructions for VisVerity
 
-VisVerity is a cross-platform desktop computer vision labeling tool (Python >= 3.10, PySide6, ONNX Runtime, pycocotools, polars, orjson).
+VisVerity is a cross-platform desktop computer vision labeling tool (Python >= 3.12, PySide6, ONNX Runtime, pycocotools, polars, orjson).
 
 ## Layout
 
@@ -17,20 +17,22 @@ VisVerity is a cross-platform desktop computer vision labeling tool (Python >= 3
 
 ## Commands
 
-- Install (editable): `python -m pip install -e .`
-- Run: `visverity` or `python -m visverity` (add `--debug-trace` or `VISVERITY_DEBUG_TRACE=1` for trace logging)
-- Test: `python -m pytest`
-- Format: `black .`
+- Install (editable): `uv sync --locked --extra dev --python 3.12`
+- Run: `uv run --no-sync visverity` (add `--debug-trace` or `VISVERITY_DEBUG_TRACE=1` for trace logging)
+- Test: `uv run --no-sync python -m pytest`
+- Lint: `uv run --no-sync ruff check`
+- Format: `uv run --no-sync ruff format`
+- Type-check: `uv run --no-sync pyright`
 - Regenerate resources after editing `resources.qrc` or icons:
-  `pyside6-rcc src/visverity/resources/resources.qrc -o src/visverity/resources/resources_rc.py`
+  `uv run --no-sync pyside6-rcc src/visverity/resources/resources.qrc -o src/visverity/resources/resources_rc.py`
 - Regenerate main window after editing the `.ui`:
-  `pyside6-uic src/visverity/ui/main_window/main_window.ui -o src/visverity/ui/main_window/main_window.py`
+  `uv run --no-sync pyside6-uic src/visverity/ui/main_window/main_window.ui -o src/visverity/ui/main_window/ui_main_window.py`
 
-Do not hand-edit generated files (`resources_rc.py`, `main_window.py`); change the source and regenerate.
+Do not hand-edit generated files (`resources_rc.py`, `ui_main_window.py`); change the source and regenerate.
 
 ## Code style
 
-- Format with Black.
+- Format with Ruff.
 - Type hints on all function signatures, attributes, and non-obvious variables. Code is type-checked in VS Code (pydantic-aware); keep it clean under pyright (tests are excluded).
 - Google-style docstrings (`Args:`, `Returns:`, `Raises:`) for public modules, classes, and functions.
 - Prefer `orjson` for JSON and `polars` for tabular data, consistent with existing dependencies.
@@ -46,10 +48,10 @@ Do not hand-edit generated files (`resources_rc.py`, `main_window.py`); change t
 ## Testing
 
 - Add or update pytest tests in `tests/` for behavior changes.
-- Run `python -m pytest` before finishing.
+- Run `uv run --no-sync python -m pytest` before finishing.
 
 ## Housekeeping
 
 - Add notable changes under "Unreleased" in `CHANGELOG.md`.
 - Update `README.md` when user-facing behavior or setup changes.
-- Packaging uses Briefcase (`[tool.briefcase]` in `pyproject.toml`); platform-specific ONNX runtime packages are intentionally different per OS (macOS `onnxruntime`, Windows `onnxruntime-directml`, default `onnxruntime-gpu`). Keep dependency lists in `project.dependencies` and `tool.briefcase` in sync where appropriate.
+- Packaging uses Briefcase (`[tool.briefcase]` in `pyproject.toml`); platform-specific ONNX runtime packages differ per OS (macOS `onnxruntime`, Windows `onnxruntime-directml`; Linux GPU runtime is managed separately). Keep dependency lists in `project.dependencies` and `tool.briefcase` in sync where appropriate.

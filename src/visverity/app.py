@@ -22,9 +22,12 @@ from visverity.extensions.api.ui import QtUIExtensionAPI
 from visverity.resources import toolbar_icons as main_window_toolbar_module
 from visverity.projects.recent_projects_controller import RecentProjectsController
 import visverity.resources.resources_rc  # noqa: F401  registers bundled Qt resources
-from visverity.state.app_state import AppState, app_state
+from visverity.state.app_state import app_state
 from visverity.app_support.logging_runtime import (
-    LoggingConfig, configure_logging, parse_logging_arguments, shutdown_logging,
+    LoggingConfig,
+    configure_logging,
+    parse_logging_arguments,
+    shutdown_logging,
 )
 from visverity.app_support.paths import get_app_data_dir
 from visverity.app_support.crash_capture import CrashCapture
@@ -57,20 +60,23 @@ def setup_app() -> QCoreApplication:
     app.setStyleSheet(qdarktheme.load_stylesheet(theme))
     app.setPalette(qdarktheme.load_palette(theme))
 
-
-    #Update qdarktheme styling so that unfocused selected items still appear highlighted
+    # Update qdarktheme styling so that unfocused selected items still appear highlighted
     palette = app.palette()
-    
-   
-    active_accent = palette.color(palette.ColorGroup.Active, QPalette.ColorRole.Highlight)
-    r, g, b, _ = active_accent.getRgb() # type: ignore
-    
- 
-    white_text = palette.color(palette.ColorGroup.Active, QPalette.ColorRole.HighlightedText).name()
-    
+
+    active_accent = palette.color(
+        palette.ColorGroup.Active, QPalette.ColorRole.Highlight
+    )
+    r, g, b, _ = active_accent.getRgb()  # type: ignore
+
+    white_text = palette.color(
+        palette.ColorGroup.Active, QPalette.ColorRole.HighlightedText
+    ).name()
+
     # Grab the precise text color the theme uses for standard non-selected elements
     # This automatically provides the correct matching "Gray" for the active theme mode
-    matching_gray_text = palette.color(palette.ColorGroup.Active, QPalette.ColorRole.Text).name()
+    matching_gray_text = palette.color(
+        palette.ColorGroup.Active, QPalette.ColorRole.Text
+    ).name()
 
     # Create the multi-component separate styling maps
     custom_qss = f"""
@@ -95,14 +101,17 @@ def setup_app() -> QCoreApplication:
     }}
     """
 
-    # Append styling    
+    # Append styling
     app.setStyleSheet(app.styleSheet() + custom_qss)
 
     return app
 
+
 def main(
-    extension_host: ExtensionHost | None = None, display_name: str = "VisVerity",
-    *, logging_config: LoggingConfig | None = None,
+    extension_host: ExtensionHost | None = None,
+    display_name: str = "VisVerity",
+    *,
+    logging_config: LoggingConfig | None = None,
 ) -> int:
     explicit_level = "VISVERITY_LOG_LEVEL" in os.environ or any(
         arg == "--log-level" or arg.startswith("--log-level=") for arg in sys.argv
@@ -112,7 +121,10 @@ def main(
     QCoreApplication.setApplicationName("VisVerity")
     if not explicit_level and SettingsController().get_debug_logging():
         level = "DEBUG"
-    runtime = configure_logging(logging_config or LoggingConfig(get_app_data_dir() / "logs", level=level, console=console))
+    runtime = configure_logging(
+        logging_config
+        or LoggingConfig(get_app_data_dir() / "logs", level=level, console=console)
+    )
     capture = CrashCapture(runtime)
     try:
         capture.install()
@@ -130,7 +142,9 @@ def main(
         shutdown_logging()
 
 
-def _run_app(app: QCoreApplication, extension_host: ExtensionHost | None, display_name: str) -> int:
+def _run_app(
+    app: QCoreApplication, extension_host: ExtensionHost | None, display_name: str
+) -> int:
 
     recent_projects = RecentProjectsController()
 

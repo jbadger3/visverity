@@ -27,10 +27,14 @@ def index(tmp_path: Path, initialized_index_path: Path):
     idx.close()
 
 
-def _add_media(index: ProjectIndex, rel_path: str, *, status: str = "unstarted", objects: int = 0) -> int:
+def _add_media(
+    index: ProjectIndex, rel_path: str, *, status: str = "unstarted", objects: int = 0
+) -> int:
     media_id = index.upsert_media(rel_path=rel_path, width=10, height=10)
     if status != "unstarted" or objects:
-        index.set_annotation_state(media_id, status=status, has_annotations=objects > 0, object_count=objects)
+        index.set_annotation_state(
+            media_id, status=status, has_annotations=objects > 0, object_count=objects
+        )
     return media_id
 
 
@@ -38,15 +42,20 @@ def _tag(index: ProjectIndex, media_id: int, tag: str) -> None:
     conn = index._get_connection()
     conn.execute("INSERT OR IGNORE INTO tags(name) VALUES (?)", (tag,))
     tag_id = conn.execute("SELECT id FROM tags WHERE name = ?", (tag,)).fetchone()[0]
-    conn.execute("INSERT INTO media_tags(media_id, tag_id) VALUES (?, ?)", (media_id, tag_id))
+    conn.execute(
+        "INSERT INTO media_tags(media_id, tag_id) VALUES (?, ?)", (media_id, tag_id)
+    )
 
 
 def _class(index: ProjectIndex, media_id: int, name: str, count: int = 1) -> None:
     conn = index._get_connection()
     conn.execute("INSERT OR IGNORE INTO classes(name) VALUES (?)", (name,))
-    class_id = conn.execute("SELECT id FROM classes WHERE name = ?", (name,)).fetchone()[0]
+    class_id = conn.execute(
+        "SELECT id FROM classes WHERE name = ?", (name,)
+    ).fetchone()[0]
     conn.execute(
-        "INSERT INTO media_class_counts(media_id, class_id, count) VALUES (?, ?, ?)", (media_id, class_id, count)
+        "INSERT INTO media_class_counts(media_id, class_id, count) VALUES (?, ?, ?)",
+        (media_id, class_id, count),
     )
 
 
@@ -66,7 +75,10 @@ def test_empty_query_returns_all_active_media_in_id_order(index: ProjectIndex) -
 def test_replace_classes_commits_once(index: ProjectIndex) -> None:
     statements = []
     index._get_connection().set_trace_callback(statements.append)
-    classes = [{"id": class_id, "name": f"Class {class_id}", "color": "#123456"} for class_id in range(1, 257)]
+    classes = [
+        {"id": class_id, "name": f"Class {class_id}", "color": "#123456"}
+        for class_id in range(1, 257)
+    ]
 
     index.replace_classes(classes)
 
@@ -80,10 +92,12 @@ def test_replace_classes_rolls_back_partial_updates(index: ProjectIndex) -> None
     original = index.list_classes()
 
     with pytest.raises(ValueError):
-        index.replace_classes([
-            {"id": 1, "name": "Changed", "color": "#654321"},
-            {"id": "invalid", "name": "Invalid"},
-        ])
+        index.replace_classes(
+            [
+                {"id": 1, "name": "Changed", "color": "#654321"},
+                {"id": "invalid", "name": "Invalid"},
+            ]
+        )
 
     assert index.list_classes() == original
     assert not index._get_connection().in_transaction
@@ -104,10 +118,12 @@ def test_replace_classes_respects_outer_transaction(index: ProjectIndex) -> None
 
 
 def test_update_class_colors_only_changes_class_rows(index: ProjectIndex) -> None:
-    index.replace_classes([
-        {"id": 1, "name": "Person", "color": "#123456", "extra": "retained"},
-        {"id": 2, "name": "Car", "color": "#654321"},
-    ])
+    index.replace_classes(
+        [
+            {"id": 1, "name": "Person", "color": "#123456", "extra": "retained"},
+            {"id": 2, "name": "Car", "color": "#654321"},
+        ]
+    )
     media_id = _add_media(index, "media/a.png")
     index.replace_media_class_counts(media_id, {1: 1, 2: 1}, object_count=2)
     connection = index._get_connection()
@@ -120,7 +136,8 @@ def test_update_class_colors_only_changes_class_rows(index: ProjectIndex) -> Non
     assert connection.total_changes - before == 2
     assert statements.count("COMMIT") == 1
     assert [(entry.name, entry.color) for entry in index.list_classes()] == [
-        ("Person", "#FF0000"), ("Car", "#00FF00"),
+        ("Person", "#FF0000"),
+        ("Car", "#00FF00"),
     ]
     payload = connection.execute(
         "SELECT json_extract(jsondata, '$.color'), json_extract(jsondata, '$.extra') FROM classes WHERE id = 1"
@@ -137,7 +154,9 @@ def test_update_class_colors_only_changes_class_rows(index: ProjectIndex) -> Non
 def test_paging_has_no_gaps_or_duplicates(index: ProjectIndex) -> None:
     ids = [_add_media(index, f"media/{i:02d}.png") for i in range(7)]
 
-    pages = [_ids(index, DatasetQuery(), limit=3, offset=offset) for offset in (0, 3, 6)]
+    pages = [
+        _ids(index, DatasetQuery(), limit=3, offset=offset) for offset in (0, 3, 6)
+    ]
 
     assert [i for page in pages for i in page] == ids
 
@@ -191,7 +210,9 @@ def test_search_matches_substrings_and_short_tokens(index: ProjectIndex) -> None
     assert index.count_media(DatasetQuery(search_text="750")) == 1
 
 
-def test_search_matches_class_names_and_tracks_count_changes(index: ProjectIndex) -> None:
+def test_search_matches_class_names_and_tracks_count_changes(
+    index: ProjectIndex,
+) -> None:
     a = _add_media(index, "media/a.png")
     b = _add_media(index, "media/b.png")
     index.replace_classes([{"id": 1, "name": "person"}, {"id": 2, "name": "bicycle"}])
@@ -207,7 +228,9 @@ def test_search_matches_class_names_and_tracks_count_changes(index: ProjectIndex
     assert index.get_media(a).object_count == 1
 
 
-def test_class_rename_and_class_save_refresh_search_without_losing_counts(index: ProjectIndex) -> None:
+def test_class_rename_and_class_save_refresh_search_without_losing_counts(
+    index: ProjectIndex,
+) -> None:
     a = _add_media(index, "media/a.png")
     index.replace_classes([{"id": 1, "name": "person"}])
     index.replace_media_class_counts(a, {1: 1}, object_count=1)
@@ -219,7 +242,9 @@ def test_class_rename_and_class_save_refresh_search_without_losing_counts(index:
     assert _ids(index, DatasetQuery(class_names=("pedestrian",))) == [a]
 
 
-def test_unknown_class_ids_are_skipped_when_replacing_counts(index: ProjectIndex) -> None:
+def test_unknown_class_ids_are_skipped_when_replacing_counts(
+    index: ProjectIndex,
+) -> None:
     a = _add_media(index, "media/a.png")
 
     index.replace_media_class_counts(a, {99: 2}, object_count=2)
@@ -241,7 +266,9 @@ def test_search_combines_with_filters(index: ProjectIndex) -> None:
     assert _ids(index, DatasetQuery(search_text="car", statuses=("done",))) == [done]
 
 
-@pytest.mark.parametrize("text", ['"', "*", "-", "AND", "a:b", "foo\"bar", "((", "NEAR("])
+@pytest.mark.parametrize(
+    "text", ['"', "*", "-", "AND", "a:b", 'foo"bar', "((", "NEAR("]
+)
 def test_hostile_search_text_does_not_raise(index: ProjectIndex, text: str) -> None:
     _add_media(index, "media/a.png")
 
@@ -273,7 +300,10 @@ def test_sort_by_filename_and_object_count(index: ProjectIndex) -> None:
     a = _add_media(index, "y/a.png", objects=5, status="done")
 
     assert _ids(index, DatasetQuery(sort_key=SortKey.FILENAME)) == [a, b]
-    assert _ids(index, DatasetQuery(sort_key=SortKey.OBJECT_COUNT, sort_direction=SortDirection.DESC)) == [a, b]
+    assert _ids(
+        index,
+        DatasetQuery(sort_key=SortKey.OBJECT_COUNT, sort_direction=SortDirection.DESC),
+    ) == [a, b]
 
 
 def test_relevance_sort_ranks_better_matches_first(index: ProjectIndex) -> None:
@@ -282,5 +312,7 @@ def test_relevance_sort_ranks_better_matches_first(index: ProjectIndex) -> None:
     _tag(index, strong, "cat")
 
     assert _ids(index, DatasetQuery(search_text="cat"))[0] == strong
-    assert _ids(index, DatasetQuery(search_text="cat", sort_key=SortKey.RELEVANCE)) == [strong]
+    assert _ids(index, DatasetQuery(search_text="cat", sort_key=SortKey.RELEVANCE)) == [
+        strong
+    ]
     assert weak not in _ids(index, DatasetQuery(search_text="cat"))

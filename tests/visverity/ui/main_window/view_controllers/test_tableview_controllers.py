@@ -7,14 +7,22 @@ from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import QAbstractItemView
 
-from visverity.dataset.project_workspace_dataset_provider import ProjectWorkspaceDatasetProvider
+from visverity.dataset.project_workspace_dataset_provider import (
+    ProjectWorkspaceDatasetProvider,
+)
 from visverity.dataset.workspace_dataset_view import WorkspaceDatasetView
 from visverity.annotation.shared.class_colors import palette_colors
 import visverity.ui.main_window.view_controllers.classes_tableview_controller as class_controller_module
 from visverity.state.app_state import AppState
-from visverity.ui.main_window.view_controllers.annotation_tableview_controller import AnnotationTableViewController
-from visverity.ui.main_window.view_controllers.classes_tableview_controller import ClassesTableViewController
-from visverity.ui.main_window.view_controllers.media_listview_controller import MediaListViewController
+from visverity.ui.main_window.view_controllers.annotation_tableview_controller import (
+    AnnotationTableViewController,
+)
+from visverity.ui.main_window.view_controllers.classes_tableview_controller import (
+    ClassesTableViewController,
+)
+from visverity.ui.main_window.view_controllers.media_listview_controller import (
+    MediaListViewController,
+)
 
 
 def _ensure_app() -> None:
@@ -55,7 +63,9 @@ def test_media_listview_controller_sets_project_and_updates_selection_state() ->
             return self._index
 
     project = _FakeProject()
-    data_view = WorkspaceDatasetView(provider=ProjectWorkspaceDatasetProvider(project=project))
+    data_view = WorkspaceDatasetView(
+        provider=ProjectWorkspaceDatasetProvider(project=project)
+    )
     state = AppState()
     controller = MediaListViewController(workspace_dataset_view=data_view)
     controller.selectedImageChanged.connect(
@@ -72,7 +82,9 @@ def test_media_listview_controller_sets_project_and_updates_selection_state() ->
     assert state.selection.selected_image_path is None
 
 
-def test_class_tableview_controller_sets_rows_and_updates_callbacks(monkeypatch) -> None:
+def test_class_tableview_controller_sets_rows_and_updates_callbacks(
+    monkeypatch,
+) -> None:
     _ensure_app()
 
     visibility_events: list[tuple[int, bool]] = []
@@ -120,17 +132,27 @@ def test_class_tableview_controller_sets_rows_and_updates_callbacks(monkeypatch)
     assert initial_colors == ["#00ff00"]
 
 
-def test_class_table_defaults_follow_palette_without_recoloring_rows(monkeypatch) -> None:
+def test_class_table_defaults_follow_palette_without_recoloring_rows(
+    monkeypatch,
+) -> None:
     _ensure_app()
     controller = ClassesTableViewController()
     controller.set_color_palette("glasbey-cool")
     controller.set_classes([{"id": 2, "name": "New"}], {}, {})
     item = controller.class_table_model.item(0, 3)
-    assert item.data(class_controller_module.CLASS_COLOR_ROLE) == palette_colors("glasbey-cool")[1]
+    assert (
+        item.data(class_controller_module.CLASS_COLOR_ROLE)
+        == palette_colors("glasbey-cool")[1]
+    )
     controller.set_color_palette("glasbey-warm")
-    assert item.data(class_controller_module.CLASS_COLOR_ROLE) == palette_colors("glasbey-cool")[1]
+    assert (
+        item.data(class_controller_module.CLASS_COLOR_ROLE)
+        == palette_colors("glasbey-cool")[1]
+    )
     original = item.data(class_controller_module.CLASS_COLOR_ROLE)
-    monkeypatch.setattr(class_controller_module.QColorDialog, "getColor", lambda *args: QColor())
+    monkeypatch.setattr(
+        class_controller_module.QColorDialog, "getColor", lambda *args: QColor()
+    )
     controller._on_index_double_clicked(controller._proxy_model.index(0, 3))
     assert item.data(class_controller_module.CLASS_COLOR_ROLE) == original
 
@@ -140,7 +162,8 @@ def test_class_color_updates_preserve_rows_selection_and_visibility() -> None:
     controller = ClassesTableViewController()
     controller.set_classes(
         [{"id": 1, "name": "First"}, {"id": 3, "name": "Third"}],
-        {1: True, 3: False}, {1: "#123456", 3: "#654321"},
+        {1: True, 3: False},
+        {1: "#123456", 3: "#654321"},
     )
     controller.select_class_id(3)
     color_events = []
@@ -150,9 +173,15 @@ def test_class_color_updates_preserve_rows_selection_and_visibility() -> None:
     controller.update_class_colors({1: "#FF0000", 3: "#00FF00"})
 
     assert controller.selected_class_id() == 3
-    assert [controller.class_table_model.item(row, 3) for row in range(2)] == original_items
-    assert [item.data(class_controller_module.CLASS_COLOR_ROLE) for item in original_items] == ["#FF0000", "#00FF00"]
-    assert controller.class_table_model.item(1, 0).checkState() == Qt.CheckState.Unchecked
+    assert [
+        controller.class_table_model.item(row, 3) for row in range(2)
+    ] == original_items
+    assert [
+        item.data(class_controller_module.CLASS_COLOR_ROLE) for item in original_items
+    ] == ["#FF0000", "#00FF00"]
+    assert (
+        controller.class_table_model.item(1, 0).checkState() == Qt.CheckState.Unchecked
+    )
     assert color_events == []
 
 
@@ -163,7 +192,9 @@ def test_annotation_tableview_controller_updates_visibility_and_selection() -> N
     selection_events: list[list[str]] = []
     controller = AnnotationTableViewController()
     controller.annotation_table_model.annotationVisibilityChanged.connect(
-        lambda annotation_key, visible: visibility_events.append((annotation_key, visible))
+        lambda annotation_key, visible: visibility_events.append(
+            (annotation_key, visible)
+        )
     )
     controller.selectedAnnotationsChanged.connect(selection_events.append)
 
@@ -190,7 +221,9 @@ def test_annotation_tableview_controller_scrolls_selected_row_to_top() -> None:
             super().__init__()
             self.scroll_calls: list[tuple[object, QAbstractItemView.ScrollHint]] = []
 
-        def scrollTo(self, index, hint=QAbstractItemView.ScrollHint.EnsureVisible) -> None:  # type: ignore[override]
+        def scrollTo(
+            self, index, hint=QAbstractItemView.ScrollHint.EnsureVisible
+        ) -> None:  # type: ignore[override]
             self.scroll_calls.append((index, hint))
 
     table_view = _RecordingAnnotationTable()
@@ -209,7 +242,3 @@ def test_annotation_tableview_controller_scrolls_selected_row_to_top() -> None:
     scrolled_index, scroll_hint = table_view.scroll_calls[0]
     assert scroll_hint == QAbstractItemView.ScrollHint.PositionAtTop
     assert scrolled_index.isValid()
-
-
-
-

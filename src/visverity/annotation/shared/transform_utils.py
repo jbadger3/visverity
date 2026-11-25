@@ -13,7 +13,6 @@ from visverity.annotation.types import (
     KeypointVisibility,
     MaskAnnotation,
     Point,
-    Polygon,
     PolygonAnnotation,
     RLEMask,
 )
@@ -29,13 +28,21 @@ from visverity.annotation.shared.annotation_modalities import (
 
 # Annotation transform code
 
+
 def annotation_class_id(annotation: Annotation) -> int | None:
     class_id = getattr(annotation, "class_id", None)
-    return class_id if isinstance(class_id, int) and not isinstance(class_id, bool) else None
+    return (
+        class_id
+        if isinstance(class_id, int) and not isinstance(class_id, bool)
+        else None
+    )
 
 
 def annotation_bbox(annotation: Annotation) -> BBox | None:
-    if isinstance(annotation, (BBoxAnnotation, MaskAnnotation, PolygonAnnotation, KeypointsAnnotation)):
+    if isinstance(
+        annotation,
+        (BBoxAnnotation, MaskAnnotation, PolygonAnnotation, KeypointsAnnotation),
+    ):
         return annotation.bbox
     return None
 
@@ -47,7 +54,10 @@ def annotation_segmentation_center(annotation: Annotation) -> Point | None:
     polygon = annotation.segmentation[0]
     if not polygon:
         return None
-    return (sum(point[0] for point in polygon) / len(polygon), sum(point[1] for point in polygon) / len(polygon))
+    return (
+        sum(point[0] for point in polygon) / len(polygon),
+        sum(point[1] for point in polygon) / len(polygon),
+    )
 
 
 def annotation_segmentation_polygons(annotation: Annotation) -> list[list[Point]]:
@@ -69,7 +79,10 @@ def annotation_segmentation_mask_anchor(annotation: Annotation) -> Point | None:
         return None
     if bbox is None or len(bbox) != 4:
         return None
-    return (float(bbox[0]) + float(bbox[2]) / 2.0, float(bbox[1]) + float(bbox[3]) / 2.0)
+    return (
+        float(bbox[0]) + float(bbox[2]) / 2.0,
+        float(bbox[1]) + float(bbox[3]) / 2.0,
+    )
 
 
 def annotation_segmentation_mask_array(annotation: Annotation) -> np.ndarray | None:
@@ -104,7 +117,9 @@ def annotation_segmentation_cropped_mask(
     max_y = int(ys.max())
     min_x = int(xs.min())
     max_x = int(xs.max())
-    cropped = np.array(full_mask[min_y : max_y + 1, min_x : max_x + 1], dtype=np.uint8, copy=True)
+    cropped = np.array(
+        full_mask[min_y : max_y + 1, min_x : max_x + 1], dtype=np.uint8, copy=True
+    )
     return (cropped, (float(min_x), float(min_y)))
 
 
@@ -115,10 +130,14 @@ def mask_array_to_coco_rle(mask_array: np.ndarray) -> RLEMask:
     if isinstance(counts, bytes):
         encoded["counts"] = counts.decode("utf-8")
     size = encoded.get("size", [int(mask_uint8.shape[0]), int(mask_uint8.shape[1])])
-    return RLEMask(size=(int(size[0]), int(size[1])), counts=str(encoded.get("counts", "")))
+    return RLEMask(
+        size=(int(size[0]), int(size[1])), counts=str(encoded.get("counts", ""))
+    )
 
 
-def annotation_mask_pixel_anchor(mask_array: np.ndarray | None) -> tuple[float, float] | None:
+def annotation_mask_pixel_anchor(
+    mask_array: np.ndarray | None,
+) -> tuple[float, float] | None:
     """Return an anchor guaranteed to lie on a foreground mask pixel when possible."""
     if not isinstance(mask_array, np.ndarray) or mask_array.ndim != 2:
         return None
@@ -129,7 +148,9 @@ def annotation_mask_pixel_anchor(mask_array: np.ndarray | None) -> tuple[float, 
 
     centroid_x = float(np.mean(xs))
     centroid_y = float(np.mean(ys))
-    distances = (xs.astype(np.float64) - centroid_x) ** 2 + (ys.astype(np.float64) - centroid_y) ** 2
+    distances = (xs.astype(np.float64) - centroid_x) ** 2 + (
+        ys.astype(np.float64) - centroid_y
+    ) ** 2
     nearest_index = int(np.argmin(distances))
     return (float(xs[nearest_index]), float(ys[nearest_index]))
 
@@ -139,9 +160,9 @@ def annotation_keypoints_anchor(annotation: Annotation) -> Point | None:
     if not isinstance(annotation, KeypointsAnnotation):
         return None
     for keypoint in annotation.keypoints:
-        if (
-            keypoint.point is not None
-            and keypoint.visibility in (KeypointVisibility.LABELED_NOT_VISIBLE, KeypointVisibility.VISIBLE)
+        if keypoint.point is not None and keypoint.visibility in (
+            KeypointVisibility.LABELED_NOT_VISIBLE,
+            KeypointVisibility.VISIBLE,
         ):
             return keypoint.point
     return None
@@ -149,11 +170,16 @@ def annotation_keypoints_anchor(annotation: Annotation) -> Point | None:
 
 # Annotation projection
 
+
 def build_annotation_render_entry(
     annotation: Annotation,
     index: int,
 ) -> dict[str, Any]:
-    segmentation = _rle_mask_payload(annotation.segmentation) if isinstance(annotation, MaskAnnotation) else None
+    segmentation = (
+        _rle_mask_payload(annotation.segmentation)
+        if isinstance(annotation, MaskAnnotation)
+        else None
+    )
     cropped_mask = annotation_segmentation_cropped_mask(annotation)
     mask_array = cropped_mask[0] if isinstance(cropped_mask, tuple) else None
     mask_origin = cropped_mask[1] if isinstance(cropped_mask, tuple) else None
@@ -203,6 +229,7 @@ def build_annotation_render_cache_from_annotations(
 
 # Annotation geometry
 
+
 def polygon_area(points: list[tuple[float, float]]) -> float:
     if len(points) < 3:
         return 0.0
@@ -213,7 +240,9 @@ def polygon_area(points: list[tuple[float, float]]) -> float:
     return abs(area2) * 0.5
 
 
-def polygon_bbox(polygons: list[list[tuple[float, float]]]) -> tuple[float, float, float, float] | None:
+def polygon_bbox(
+    polygons: list[list[tuple[float, float]]],
+) -> tuple[float, float, float, float] | None:
     xs: list[float] = []
     ys: list[float] = []
     for polygon in polygons:

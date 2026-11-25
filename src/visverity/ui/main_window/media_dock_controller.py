@@ -2,16 +2,25 @@ from __future__ import annotations
 
 from typing import Any
 
-from PySide6.QtCore import QSize, Qt
+from PySide6.QtCore import QSize
 from PySide6.QtGui import QPalette
-from PySide6.QtWidgets import QDockWidget, QHBoxLayout, QLabel, QTabBar, QTabWidget, QWidget
+from PySide6.QtWidgets import (
+    QDockWidget,
+    QHBoxLayout,
+    QLabel,
+    QTabBar,
+    QTabWidget,
+    QWidget,
+)
 
 from visverity.oxen.oxen_controller import OxenController
 from visverity.resources.icon_utils import load_themed_icon
 from visverity.services.app_services import AppServices
 from visverity.state.app_state import AppState
 from visverity.ui.busy_indicator import BusyIndicator as _TabSpinner
-from visverity.ui.main_window.view_controllers.media_view_widget_controller import MediaViewWidgetController
+from visverity.ui.main_window.view_controllers.media_view_widget_controller import (
+    MediaViewWidgetController,
+)
 
 FILES_TAB_INDEX = 0
 OXEN_TAB_INDEX = 1
@@ -47,7 +56,9 @@ class MediaDockController(QDockWidget):
         tab_widget.setTabsClosable(False)
         tab_widget.setMovable(False)
 
-        media_view_widget_controller = self.findChild(MediaViewWidgetController, "mediaViewWidgetController")
+        media_view_widget_controller = self.findChild(
+            MediaViewWidgetController, "mediaViewWidgetController"
+        )
         if media_view_widget_controller is None:
             raise RuntimeError("mediaViewWidgetController not found in UI")
         self._media_view_widget_controller = media_view_widget_controller
@@ -98,12 +109,16 @@ class MediaDockController(QDockWidget):
                 layout.addWidget(self._oxen_spinner)
                 tab_bar.setTabButton(index, QTabBar.ButtonPosition.RightSide, container)
             else:
-                tab_bar.setTabButton(index, QTabBar.ButtonPosition.RightSide, icon_label)
+                tab_bar.setTabButton(
+                    index, QTabBar.ButtonPosition.RightSide, icon_label
+                )
 
     def _on_current_tab_changed(self, index: int) -> None:
         previous_index = self._current_tab_index
         if previous_index is not None and previous_index != index:
-            self._tab_view_states[previous_index] = self._page_for_tab(previous_index).capture_view_state()
+            self._tab_view_states[previous_index] = self._page_for_tab(
+                previous_index
+            ).capture_view_state()
 
         page = self._page_for_tab(index)
         page.restore_view_state(self._tab_view_states.get(index, {}))
@@ -128,4 +143,3 @@ class MediaDockController(QDockWidget):
     def oxen_controller(self) -> OxenController:
         self._wire_ui()
         return self._oxen_controller
-

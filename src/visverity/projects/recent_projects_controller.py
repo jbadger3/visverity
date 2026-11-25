@@ -33,7 +33,9 @@ class RecentProjectsController:
 
     def get_recent_projects(self) -> list[Path]:
         """Return valid recent VisVerity project folders in most-recent-first order."""
-        raw_value = self._settings.value(self.SETTINGS_KEY, list(defaults.RECENT_PROJECTS))
+        raw_value = self._settings.value(
+            self.SETTINGS_KEY, list(defaults.RECENT_PROJECTS)
+        )
 
         if isinstance(raw_value, str):
             raw_paths = [raw_value]

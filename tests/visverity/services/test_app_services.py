@@ -49,16 +49,19 @@ def _reset_appservices_singleton() -> Iterator[None]:
     AppServices._initialized = False
 
 
-def _new_services(window: Any | None = None, state: AppState | None = None) -> AppServices:
+def _new_services(
+    window: Any | None = None, state: AppState | None = None
+) -> AppServices:
     resolved_window = window or _FakeWindow()
     resolved_app_state = state or AppState()
     return AppServices(
-        resolved_window, # type: ignore
+        resolved_window,  # type: ignore
         resolved_app_state,
         recent_projects=SimpleNamespace(),  # type: ignore
         undo_manager=_FakeUndoManager(main_window=resolved_window),  # type: ignore
         sam_manager=_FakeSAMManager(resolved_app_state, parent=resolved_window),  # type: ignore
-    ) 
+    )
+
 
 def test_constructor_stores_core_services(monkeypatch) -> None:
     window = _FakeWindow()

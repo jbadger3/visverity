@@ -15,7 +15,13 @@ ERASER_SIZE = 24
 
 BACKENDS = SUPPORTED_BACKEND_IDS
 BACKEND = ONNX_BACKEND_ID
-COLOR_PALETTES = ("glasbey", "glasbey-cool", "glasbey-warm", "glasbey-dark", "glasbey-light")
+COLOR_PALETTES = (
+    "glasbey",
+    "glasbey-cool",
+    "glasbey-warm",
+    "glasbey-dark",
+    "glasbey-light",
+)
 COLOR_PALETTE = "glasbey"
 
 SAM_MODEL = ""

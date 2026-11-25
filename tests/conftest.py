@@ -3,13 +3,17 @@ import pytest
 
 def pytest_addoption(parser):
     parser.addoption(
-        "--run-large-data", action="store_true", default=False,
+        "--run-large-data",
+        action="store_true",
+        default=False,
         help="run tests that exercise large datasets",
     )
 
 
 def pytest_configure(config):
-    config.addinivalue_line("markers", "large_data: exercise large datasets (opt in with --run-large-data)")
+    config.addinivalue_line(
+        "markers", "large_data: exercise large datasets (opt in with --run-large-data)"
+    )
 
 
 def pytest_collection_modifyitems(config, items):

@@ -212,7 +212,9 @@ def test_normalize_decoder_masks_to_original_keeps_original_shape() -> None:
     assert bool(normalized[0, 15, 35]) is True
 
 
-def test_normalize_decoder_masks_to_original_handles_letterboxed_encoder_shape() -> None:
+def test_normalize_decoder_masks_to_original_handles_letterboxed_encoder_shape() -> (
+    None
+):
     controller = _make_controller()
     controller.current_image = np.zeros((100, 200, 3), dtype=np.uint8)
 
@@ -287,9 +289,23 @@ def test_predict_skips_runtime_when_no_box_or_text_prompts(monkeypatch) -> None:
     controller.language_encoder_model = object()
     controller.decoder_model = object()
 
-    monkeypatch.setattr(controller, "_run_image_encoder", lambda: (_ for _ in ()).throw(RuntimeError("encoder should not run")))
-    monkeypatch.setattr(controller, "_run_language_encoder", lambda: (_ for _ in ()).throw(RuntimeError("text encoder should not run")))
-    monkeypatch.setattr(controller, "_run_decoder", lambda _img, _txt: (_ for _ in ()).throw(RuntimeError("decoder should not run")))
+    monkeypatch.setattr(
+        controller,
+        "_run_image_encoder",
+        lambda: (_ for _ in ()).throw(RuntimeError("encoder should not run")),
+    )
+    monkeypatch.setattr(
+        controller,
+        "_run_language_encoder",
+        lambda: (_ for _ in ()).throw(RuntimeError("text encoder should not run")),
+    )
+    monkeypatch.setattr(
+        controller,
+        "_run_decoder",
+        lambda _img, _txt: (_ for _ in ()).throw(
+            RuntimeError("decoder should not run")
+        ),
+    )
 
     prediction = controller.predict()
 
@@ -298,4 +314,6 @@ def test_predict_skips_runtime_when_no_box_or_text_prompts(monkeypatch) -> None:
     assert np.asarray(prediction["pred_boxes"]).shape == (1, 0, 4)
     assert np.asarray(prediction["pred_logits"]).shape == (1, 0)
     outputs = controller.get_prediction_outputs(prediction)
-    assert {"masks", "scores", "decoder:pred_masks", "decoder:pred_boxes"} <= set(outputs)
+    assert {"masks", "scores", "decoder:pred_masks", "decoder:pred_boxes"} <= set(
+        outputs
+    )

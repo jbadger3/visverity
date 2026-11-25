@@ -11,7 +11,9 @@ from visverity.oxen.oxen_manager import CommitRecord
 class GraphSegment(NamedTuple):
     from_lane: int
     to_lane: int
-    color: int  # index into the delegate's palette; stable for the life of a lane's line
+    color: (
+        int  # index into the delegate's palette; stable for the life of a lane's line
+    )
 
 
 @dataclass(frozen=True)
@@ -45,7 +47,9 @@ def compute_graph_layout(commits: Sequence[CommitRecord]) -> list[GraphRow]:
         return len(lanes) - 1
 
     for commit in commits:
-        arriving = [index for index, waiting in enumerate(lanes) if waiting == commit.id]
+        arriving = [
+            index for index, waiting in enumerate(lanes) if waiting == commit.id
+        ]
         passthrough = tuple(
             GraphSegment(index, index, colors[index])
             for index, waiting in enumerate(lanes)

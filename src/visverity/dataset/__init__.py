@@ -7,10 +7,16 @@ from .domain import (
     SortDirection,
     SortKey,
 )
-from visverity.dataset.empty_workspace_dataset_provider import EmptyWorkspaceDatasetProvider
+from visverity.dataset.empty_workspace_dataset_provider import (
+    EmptyWorkspaceDatasetProvider,
+)
 from visverity.dataset.empty_workspace_dataset_writer import EmptyWorkspaceDatasetWriter
-from visverity.dataset.project_workspace_dataset_provider import ProjectWorkspaceDatasetProvider
-from visverity.dataset.project_workspace_dataset_writer import ProjectWorkspaceDatasetWriter
+from visverity.dataset.project_workspace_dataset_provider import (
+    ProjectWorkspaceDatasetProvider,
+)
+from visverity.dataset.project_workspace_dataset_writer import (
+    ProjectWorkspaceDatasetWriter,
+)
 from visverity.dataset.workspace_dataset_protocols import (
     WorkspaceDatasetProvider,
     WorkspaceDatasetWriter,

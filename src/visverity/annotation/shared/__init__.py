@@ -6,8 +6,8 @@ from visverity.annotation.tool_handlers import PanZoomModeHandler
 from visverity.annotation.tool_handlers import SelectModeHandler
 
 __all__ = [
-	"AnnotationViewController",
-	"PanZoomModeHandler",
-	"SelectModeHandler",
-	"ToolModeHandler",
+    "AnnotationViewController",
+    "PanZoomModeHandler",
+    "SelectModeHandler",
+    "ToolModeHandler",
 ]

@@ -1,13 +1,16 @@
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
+from typing import Any, cast
 
 from PySide6.QtCore import QPointF, QRectF, Qt
-from PySide6.QtGui import QBrush, QColor, QPen, QPolygonF
+from PySide6.QtGui import QBrush, QColor, QPen, QPolygon, QPolygonF
 from PySide6.QtWidgets import QGraphicsItem, QGraphicsPolygonItem, QGraphicsRectItem
 
 from visverity.annotation.types import PolygonAnnotation
-from visverity.ui.main_window.annotation_view.label_primitives.item_utils import without_qt_selected_style
+from visverity.ui.main_window.annotation_view.label_primitives.item_utils import (
+    without_qt_selected_style,
+)
 
 
 class PolygonQGraphicItem(QGraphicsPolygonItem):
@@ -41,7 +44,10 @@ class PolygonQGraphicItem(QGraphicsPolygonItem):
         annotation_key: str,
         interactive: bool,
         on_selected: Callable[[str | None, Qt.KeyboardModifier], None] | None,
-        on_changed: Callable[[list[tuple[float, float]], list[tuple[float, float]]], None] | None,
+        on_changed: Callable[
+            [list[tuple[float, float]], list[tuple[float, float]]], None
+        ]
+        | None,
         scene_bounds: QRectF,
         parent: QGraphicsItem | None = None,
     ) -> None:
@@ -59,8 +65,7 @@ class PolygonQGraphicItem(QGraphicsPolygonItem):
 
     def _polygon_points(self) -> list[tuple[float, float]]:
         return [
-            (float(point.x()), float(point.y()))
-            for point in self.polygon()
+            (float(point.x()), float(point.y())) for point in cast(Any, self.polygon())
         ]
 
     def _layout_handles(self) -> None:
@@ -69,7 +74,7 @@ class PolygonQGraphicItem(QGraphicsPolygonItem):
             self._vertex_handles.append(handle)
         while len(self._vertex_handles) > self.polygon().count():
             handle = self._vertex_handles.pop()
-            handle.setParentItem(None)
+            cast(Any, handle).setParentItem(None)
             handle.scene().removeItem(handle) if handle.scene() is not None else None
 
         hs = self.HANDLE_SIZE
@@ -79,7 +84,9 @@ class PolygonQGraphicItem(QGraphicsPolygonItem):
             handle.setRect(point.x() - half, point.y() - half, hs, hs)
             handle.setVisible(self._interactive and self.isSelected())
 
-    def setPolygon(self, polygon: QPolygonF) -> None:
+    def setPolygon(
+        self, polygon: QPolygonF | Sequence[QPointF] | QPolygon | QRectF
+    ) -> None:
         super().setPolygon(polygon)
         self._layout_handles()
 
@@ -105,7 +112,7 @@ class PolygonQGraphicItem(QGraphicsPolygonItem):
         )
 
         polygon = QPolygonF(self.polygon())
-        polygon[index] = QPointF(clamped_x, clamped_y)
+        cast(Any, polygon)[index] = QPointF(clamped_x, clamped_y)
         super().setPolygon(polygon)
         self._layout_handles()
 

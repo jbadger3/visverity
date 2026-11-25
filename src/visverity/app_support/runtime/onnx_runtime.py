@@ -21,7 +21,9 @@ ONNXRUNTIME_GPU_VERSION = "1.21.0"
 def onnx_runtime_profile() -> RuntimeProfile:
     """Returns the runtime profile for ONNX runtime with CUDA support on Linux."""
     if platform.system().lower() != "linux":
-        raise RuntimeError("Managed ONNX runtime installation is supported only on Linux")
+        raise RuntimeError(
+            "Managed ONNX runtime installation is supported only on Linux"
+        )
     packages = (
         f"onnxruntime-gpu=={ONNXRUNTIME_GPU_VERSION}",
         "nvidia_cuda_runtime_cu12",
@@ -33,13 +35,24 @@ def onnx_runtime_profile() -> RuntimeProfile:
     system = platform.system().lower()
     machine = platform.machine().lower()
     profile_id = build_runtime_profile_id(
-        backend=ONNX_BACKEND_ID, system=system, machine=machine,
-        python_tag=sys.implementation.cache_tag, build=build, device=device,
-        packages=packages, versions=versions, index_url=index_url,
+        backend=ONNX_BACKEND_ID,
+        system=system,
+        machine=machine,
+        python_tag=sys.implementation.cache_tag,
+        build=build,
+        device=device,
+        packages=packages,
+        versions=versions,
+        index_url=index_url,
     )
     return RuntimeProfile(
-        backend=ONNX_BACKEND_ID, profile_id=profile_id, build=build, device=device,
-        packages=packages, versions=versions, index_url=index_url,
+        backend=ONNX_BACKEND_ID,
+        profile_id=profile_id,
+        build=build,
+        device=device,
+        packages=packages,
+        versions=versions,
+        index_url=index_url,
     )
 
 
@@ -79,8 +92,10 @@ def prepare_onnx_runtime(
             f"could not be detected (detected: {detected})."
         )
     target = prepare_runtime(
-        onnx_runtime_profile(), should_cancel=should_cancel,
-        on_status=on_status, on_output_line=on_output_line,
+        onnx_runtime_profile(),
+        should_cancel=should_cancel,
+        on_status=on_status,
+        on_output_line=on_output_line,
     )
     return target
 
@@ -102,12 +117,26 @@ def preload_onnx_runtime_libraries(ort: Any, runtime_path: Path | None) -> None:
     """
     preload = getattr(ort, "preload_dlls", None)
     if not callable(preload):
-        raise RuntimeError(f"onnxruntime-gpu=={ONNXRUNTIME_GPU_VERSION} is required (missing preload_dlls)")
+        raise RuntimeError(
+            f"onnxruntime-gpu=={ONNXRUNTIME_GPU_VERSION} is required (missing preload_dlls)"
+        )
     if sys.platform.lower() != "linux":
         preload()
         return
     if runtime_path is None:
-        raise RuntimeError("Linux ONNX CUDA preloading requires a selected runtime path")
+        raise RuntimeError(
+            "Linux ONNX CUDA preloading requires a selected runtime path"
+        )
     packages_path = runtime_path / "packages"
-    preload(cuda=True, cudnn=False, msvc=False, directory=str(packages_path / "nvidia" / "cuda_runtime" / "lib"))
-    preload(cuda=False, cudnn=True, msvc=False, directory=str(packages_path / "nvidia" / "cudnn" / "lib"))
+    preload(
+        cuda=True,
+        cudnn=False,
+        msvc=False,
+        directory=str(packages_path / "nvidia" / "cuda_runtime" / "lib"),
+    )
+    preload(
+        cuda=False,
+        cudnn=True,
+        msvc=False,
+        directory=str(packages_path / "nvidia" / "cudnn" / "lib"),
+    )

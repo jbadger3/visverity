@@ -12,7 +12,10 @@ from typing import Any, Callable
 from PySide6.QtCore import QLockFile
 
 from visverity.app_support import paths
-from visverity.app_support.runtime.install_python_packages import InstallCanceled, install_python_packages_to_target
+from visverity.app_support.runtime.install_python_packages import (
+    InstallCanceled,
+    install_python_packages_to_target,
+)
 from visverity.inference.backend_ids import BackendId
 
 
@@ -68,6 +71,7 @@ class RuntimeProfile:
         index_url: The primary index URL for package installation.
         extra_index_urls: Additional index URLs for package installation.
     """
+
     backend: BackendId
     profile_id: str
     build: str
@@ -79,9 +83,12 @@ class RuntimeProfile:
 
     def to_dict(self) -> dict[str, Any]:
         result = {
-            "backend": self.backend, "profile_id": self.profile_id,
-            "build": self.build, "device": self.device,
-            "packages": list(self.packages), "versions": dict(self.versions),
+            "backend": self.backend,
+            "profile_id": self.profile_id,
+            "build": self.build,
+            "device": self.device,
+            "packages": list(self.packages),
+            "versions": dict(self.versions),
             "index_url": self.index_url,
         }
         if self.extra_index_urls:
@@ -103,8 +110,12 @@ def prepare_runtime(
     allow_install: bool = True,
 ) -> Path:
     _check_cancelled(should_cancel)
-    profile_dir = paths.get_runtime_profile_dir(profile.backend, profile=profile.profile_id)
-    packages_dir = paths.get_runtime_packages_dir(profile.backend, profile=profile.profile_id)
+    profile_dir = paths.get_runtime_profile_dir(
+        profile.backend, profile=profile.profile_id
+    )
+    packages_dir = paths.get_runtime_packages_dir(
+        profile.backend, profile=profile.profile_id
+    )
     lock = QLockFile(str(profile_dir.parent / f".{profile.profile_id}.lock"))
     lock.setStaleLockTime(0)
     if not lock.tryLock(0):
@@ -120,37 +131,66 @@ def prepare_runtime(
             try:
                 manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
             except (OSError, ValueError) as exc:
-                raise RuntimeError(f"Invalid runtime manifest. Remove {profile_dir} and retry.") from exc
-            saved_profile = manifest.get("profile") if isinstance(manifest, dict) else None
-            if not isinstance(manifest, dict) or manifest.get("schema") != 1 or saved_profile != profile.to_dict():
-                raise RuntimeError(f"Runtime profile mismatch. Remove {profile_dir} and retry.")
+                raise RuntimeError(
+                    f"Invalid runtime manifest. Remove {profile_dir} and retry."
+                ) from exc
+            saved_profile = (
+                manifest.get("profile") if isinstance(manifest, dict) else None
+            )
+            if (
+                not isinstance(manifest, dict)
+                or manifest.get("schema") != 1
+                or saved_profile != profile.to_dict()
+            ):
+                raise RuntimeError(
+                    f"Runtime profile mismatch. Remove {profile_dir} and retry."
+                )
             if not packages_dir.is_dir():
-                raise RuntimeError(f"Runtime packages are missing. Remove {profile_dir} and retry.")
+                raise RuntimeError(
+                    f"Runtime packages are missing. Remove {profile_dir} and retry."
+                )
             status("Using the installed runtime; it will be loaded by its worker")
             _check_cancelled(should_cancel)
             return profile_dir
         if any(profile_dir.iterdir()):
-            raise RuntimeError(f"Incomplete runtime installation. Remove {profile_dir} and retry.")
+            raise RuntimeError(
+                f"Incomplete runtime installation. Remove {profile_dir} and retry."
+            )
         if not allow_install:
-            raise RuntimeError("This runtime has not been prepared. Run preparation without --check to install it.")
+            raise RuntimeError(
+                "This runtime has not been prepared. Run preparation without --check to install it."
+            )
         staging_root = paths.get_runtime_dir(profile.backend).parent / "staging"
         staging_root.mkdir(parents=True, exist_ok=True)
-        with tempfile.TemporaryDirectory(prefix=f"{profile.backend}-", dir=staging_root) as staging:
+        with tempfile.TemporaryDirectory(
+            prefix=f"{profile.backend}-", dir=staging_root
+        ) as staging:
             packages = Path(staging) / "packages"
             packages.mkdir()
             status(f"Installing {', '.join(profile.packages)}")
             install_python_packages_to_target(
-                packages, list(profile.packages), index_url=profile.index_url,
+                packages,
+                list(profile.packages),
+                index_url=profile.index_url,
                 extra_index_urls=list(profile.extra_index_urls),
-                only_binary=True, should_cancel=should_cancel, on_output_line=on_output_line,
+                only_binary=True,
+                should_cancel=should_cancel,
+                on_output_line=on_output_line,
             )
             _check_cancelled(should_cancel)
             packages.replace(packages_dir)
             try:
                 _check_cancelled(should_cancel)
-                manifest_path.write_text(json.dumps({
-                    "schema": 1, "profile": profile.to_dict(),
-                }, indent=2), encoding="utf-8")
+                manifest_path.write_text(
+                    json.dumps(
+                        {
+                            "schema": 1,
+                            "profile": profile.to_dict(),
+                        },
+                        indent=2,
+                    ),
+                    encoding="utf-8",
+                )
             except BaseException:
                 shutil.rmtree(profile_dir)
                 raise

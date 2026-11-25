@@ -3,7 +3,16 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any, Callable, ClassVar
 
 from PySide6.QtGui import QAction, QActionGroup
-from PySide6.QtWidgets import QLabel, QMenu, QSlider, QToolBar, QToolButton, QVBoxLayout, QWidget, QWidgetAction
+from PySide6.QtWidgets import (
+    QLabel,
+    QMenu,
+    QSlider,
+    QToolBar,
+    QToolButton,
+    QVBoxLayout,
+    QWidget,
+    QWidgetAction,
+)
 from PySide6.QtCore import QSignalBlocker, Qt, Slot
 
 if TYPE_CHECKING:
@@ -54,7 +63,7 @@ class ToolbarController(QToolBar):
         if tool_state is None:
             raise RuntimeError("ToolbarController tool state is not bound")
         return tool_state
-    
+
     def _wire(self):
         """"""
         self._wire_eraser_size_selector()
@@ -89,14 +98,17 @@ class ToolbarController(QToolBar):
             if action.objectName() == action_name:
                 return action
         return None
-        
+
     def _wire_brush_size_selector(self):
         """"""
         tool_state = self._require_tool_state()
         brush_action = self._action_by_name("actionModeBrush")
         if brush_action is None:
             return
-        current_size = max(ToolbarController.TOOL_SIZE_MIN, min(ToolbarController.TOOL_SIZE_MAX, int(tool_state.brush_size_px)))
+        current_size = max(
+            ToolbarController.TOOL_SIZE_MIN,
+            min(ToolbarController.TOOL_SIZE_MAX, int(tool_state.brush_size_px)),
+        )
         tool_state.brush_size_px = current_size
 
         menu = QMenu(self)
@@ -109,7 +121,9 @@ class ToolbarController(QToolBar):
         label = QLabel("Brush Size", row)
         brush_size_label = QLabel(row)
         slider = QSlider(Qt.Orientation.Horizontal, row)
-        slider.setRange(ToolbarController.TOOL_SIZE_MIN, ToolbarController.TOOL_SIZE_MAX)
+        slider.setRange(
+            ToolbarController.TOOL_SIZE_MIN, ToolbarController.TOOL_SIZE_MAX
+        )
         slider.setSingleStep(1)
         slider.setPageStep(8)
         slider.setValue(current_size)
@@ -146,7 +160,10 @@ class ToolbarController(QToolBar):
         eraser_action = self._action_by_name("actionModeEraser")
         if eraser_action is None:
             return
-        current_size = max(ToolbarController.TOOL_SIZE_MIN, min(ToolbarController.TOOL_SIZE_MAX, int(tool_state.eraser_size_px)))
+        current_size = max(
+            ToolbarController.TOOL_SIZE_MIN,
+            min(ToolbarController.TOOL_SIZE_MAX, int(tool_state.eraser_size_px)),
+        )
         tool_state.eraser_size_px = current_size
 
         menu = QMenu(self)
@@ -159,7 +176,9 @@ class ToolbarController(QToolBar):
         label = QLabel("Eraser Size", row)
         eraser_size_label = QLabel(row)
         slider = QSlider(Qt.Orientation.Horizontal, row)
-        slider.setRange(ToolbarController.TOOL_SIZE_MIN, ToolbarController.TOOL_SIZE_MAX)
+        slider.setRange(
+            ToolbarController.TOOL_SIZE_MIN, ToolbarController.TOOL_SIZE_MAX
+        )
         slider.setSingleStep(1)
         slider.setPageStep(8)
         slider.setValue(current_size)
@@ -189,7 +208,7 @@ class ToolbarController(QToolBar):
         if isinstance(button, QToolButton):
             button.setMenu(menu)
             button.setPopupMode(QToolButton.ToolButtonPopupMode.MenuButtonPopup)
-    
+
     @property
     def selected_tool(self) -> str | None:
         return self._selected_tool

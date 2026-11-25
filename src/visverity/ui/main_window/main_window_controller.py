@@ -1,19 +1,30 @@
 from __future__ import annotations
 import logging
 
-_logger = logging.getLogger(__name__)
 from pathlib import Path
 from time import perf_counter
 from typing import TYPE_CHECKING, Any
 
 from PySide6.QtCore import QEvent, QObject, QTimer, Qt
 from PySide6.QtGui import QAction, QActionGroup, QKeySequence, QShortcut
-from PySide6.QtWidgets import QApplication, QDockWidget, QMainWindow, QMenu, QMessageBox, QToolBar, QWidget
+from PySide6.QtWidgets import (
+    QApplication,
+    QDockWidget,
+    QMainWindow,
+    QMenu,
+    QMessageBox,
+    QToolBar,
+    QWidget,
+)
 
 
-from visverity.annotation.annotation_workflow_controller import AnnotationWorkflowController
+from visverity.annotation.annotation_workflow_controller import (
+    AnnotationWorkflowController,
+)
 from visverity.ui.main_window.classes_dock_controller import ClassesDockController
-from visverity.annotation.shared.annotation_view_controller import AnnotationViewController
+from visverity.annotation.shared.annotation_view_controller import (
+    AnnotationViewController,
+)
 from visverity.exporters.export_wizard import run_export_wizard
 from visverity.importers.import_wizard import ImportWizard
 from visverity.projects.project import Project
@@ -23,15 +34,21 @@ from visverity.services.runtime_jobs import BaseWorker
 from visverity.state.app_state import AppState
 from visverity.services.undo.undo_commands import DeleteProjectImageCommand
 from visverity.ui.main_window.ui_main_window import Ui_MainWindow
-from visverity.ui.main_window.annotation_view.annotation_view_keyfilter import AnnotationViewKeyFilter
+from visverity.ui.main_window.annotation_view.annotation_view_keyfilter import (
+    AnnotationViewKeyFilter,
+)
 from visverity.ui.main_window.sam_dock_controller import SamDockController
 from visverity.ui.main_window.sam_tableview_controller import SamTableViewController
 from visverity.ui.main_window.toolbar_controller import ToolbarController
 from visverity.ui.settings.settings_dialog import SettingsDialog
-from visverity.ui.main_window.view_controllers.annotation_tableview_controller import AnnotationTableViewController
+from visverity.ui.main_window.view_controllers.annotation_tableview_controller import (
+    AnnotationTableViewController,
+)
 
 if TYPE_CHECKING:
     from visverity.services.app_services import AppServices
+
+_logger = logging.getLogger(__name__)
 
 
 class MainWindowController(QMainWindow):
@@ -49,7 +66,7 @@ class MainWindowController(QMainWindow):
         self._app_state = app_state
         self.ui = Ui_MainWindow()
         self.ui.setupUi(self)
-        #ensure proper application display name
+        # ensure proper application display name
         self.setWindowTitle(self._app_state.display_name)
         self._wired = False
         self._services: AppServices | None = None
@@ -60,10 +77,16 @@ class MainWindowController(QMainWindow):
         self._operation_generation = 0
         self._locked_widgets: list[tuple[QWidget, bool]] = []
         self._locked_actions: list[tuple[QAction, bool]] = []
-        
-        self._annotation_view_controller = AnnotationViewController(self.ui.annotationView)
-        self.ui.mediaDockWidget.media_list_view.deleteSelectedImage.connect(self.on_deleteSelectedImage)
-        self.ui.mediaDockWidget.media_list_view.selectedImageChanged.connect(lambda path: setattr(self._app_state.selection, 'selected_image_path', path))
+
+        self._annotation_view_controller = AnnotationViewController(
+            self.ui.annotationView
+        )
+        self.ui.mediaDockWidget.media_list_view.deleteSelectedImage.connect(
+            self.on_deleteSelectedImage
+        )
+        self.ui.mediaDockWidget.media_list_view.selectedImageChanged.connect(
+            lambda path: setattr(self._app_state.selection, "selected_image_path", path)
+        )
 
     @property
     def toolbar_controller(self) -> ToolbarController:
@@ -92,7 +115,6 @@ class MainWindowController(QMainWindow):
             raise RuntimeError("Annotation workflow controller is not initialized")
         return controller
 
-
     @property
     def is_wired(self) -> bool:
         return self._wired
@@ -100,22 +122,30 @@ class MainWindowController(QMainWindow):
     @property
     def project_operation_active(self) -> bool:
         return self._project_operation_active
-    
-
 
     def _wire_menu_actions(self) -> None:
-        #File menu
+        # File menu
         menu_file = self.ui.menuFile
-        self.ui.actionNew.triggered.connect(self._require_services().project_controller.create_new_project)
-        self.ui.actionOpen.triggered.connect(self._require_services().project_controller.open_project)
+        self.ui.actionNew.triggered.connect(
+            self._require_services().project_controller.create_new_project
+        )
+        self.ui.actionOpen.triggered.connect(
+            self._require_services().project_controller.open_project
+        )
         open_recent_placeholder = self.ui.actionOpen_Recent
         menu_open_recent = QMenu("Open Recent", self)
         menu_file.insertMenu(open_recent_placeholder, menu_open_recent)
         menu_file.removeAction(open_recent_placeholder)
         menu_open_recent.aboutToShow.connect(
-            lambda: self._require_services().project_controller.populate_open_recent_menu(menu_open_recent)
+            lambda: (
+                self._require_services().project_controller.populate_open_recent_menu(
+                    menu_open_recent
+                )
+            )
         )
-        self.ui.actionClose_project.triggered.connect(self._require_services().project_controller.close_active_project)
+        self.ui.actionClose_project.triggered.connect(
+            self._require_services().project_controller.close_active_project
+        )
         self.ui.actionImport.triggered.connect(self.show_import_wizard_dialog)
         self.ui.actionSettings.triggered.connect(self.show_settings_dialog)
         self.ui.actionExport.triggered.connect(
@@ -128,11 +158,12 @@ class MainWindowController(QMainWindow):
         app = QApplication.instance()
         if app is not None:
             self.ui.actionQuit.triggered.connect(self.close)
-        #Edit menu
+        # Edit menu
         undo_action = self.ui.actionUndo
         redo_action = self.ui.actionRedo
         self.ui.actionUndo.triggered.connect(self._require_services().undo_manager.undo)
         self.ui.actionRedo.triggered.connect(self._require_services().undo_manager.redo)
+
         def _safe_set_enabled(action: QAction | None, enabled: bool) -> None:
             if action is None:
                 return
@@ -141,7 +172,7 @@ class MainWindowController(QMainWindow):
             except RuntimeError:
                 # Action C++ object may already be destroyed during shutdown.
                 return
-        
+
         # Update enabled states based on undo stack
         self._require_services().undo_manager.undo_stack.canUndoChanged.connect(
             lambda can, action=undo_action: _safe_set_enabled(action, can)
@@ -165,7 +196,9 @@ class MainWindowController(QMainWindow):
             ),
             parent=self,
         )
-        dialog.mapClassesToPaletteRequested.connect(self.classes_dock_controller.map_classes_to_palette)
+        dialog.mapClassesToPaletteRequested.connect(
+            self.classes_dock_controller.map_classes_to_palette
+        )
         try:
             dialog.exec()
         finally:
@@ -201,12 +234,14 @@ class MainWindowController(QMainWindow):
             if selected_action_name is None and action.isChecked():
                 selected_action_name = action_name
             action.triggered.connect(
-                lambda checked, a=action, m=mode_name: self.toolbar_controller.on_mode_change_triggered(
-                    action_group=action_group,
-                    action=a,
-                    mode_name=m,
-                    checked=checked,
-                    can_activate_mode=_can_activate_mode,
+                lambda checked, a=action, m=mode_name: (
+                    self.toolbar_controller.on_mode_change_triggered(
+                        action_group=action_group,
+                        action=a,
+                        mode_name=m,
+                        checked=checked,
+                        can_activate_mode=_can_activate_mode,
+                    )
                 )
             )
 
@@ -219,22 +254,28 @@ class MainWindowController(QMainWindow):
         self.toolbar_controller.initialize_default_mode(
             selected_action_name=selected_action_name,
         )
-    
-    def _wire_sam_commit_shortcuts(self, workflow_controller: AnnotationWorkflowController) -> None:
+
+    def _wire_sam_commit_shortcuts(
+        self, workflow_controller: AnnotationWorkflowController
+    ) -> None:
         space_shortcut = QShortcut(QKeySequence(Qt.Key.Key_Space), self)
         space_shortcut.setContext(Qt.ShortcutContext.WindowShortcut)
         space_shortcut.activated.connect(
             lambda: self._handle_space_shortcut(workflow_controller)
         )
 
-    def _handle_space_shortcut(self, workflow_controller: AnnotationWorkflowController) -> None:
+    def _handle_space_shortcut(
+        self, workflow_controller: AnnotationWorkflowController
+    ) -> None:
         if self._app_state.tool.current_tool_mode == "select":
             toggled_visibility = self.annotations_tableview_controller.toggle_selected_annotations_visibility()
             if toggled_visibility:
                 return
         workflow_controller.commit_sam_preview_annotations()
 
-    def _wire_annotation_delete_shortcuts(self, workflow_controller: AnnotationWorkflowController) -> None:
+    def _wire_annotation_delete_shortcuts(
+        self, workflow_controller: AnnotationWorkflowController
+    ) -> None:
         annotation_shortcut_hosts = (
             self.ui.annotationView,
             self.ui.annotationsTableViewController,
@@ -243,54 +284,86 @@ class MainWindowController(QMainWindow):
         for host in annotation_shortcut_hosts:
             delete_shortcut = QShortcut(QKeySequence(Qt.Key.Key_Delete), host)
             delete_shortcut.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
-            delete_shortcut.activated.connect(workflow_controller.delete_selected_annotations)
+            delete_shortcut.activated.connect(
+                workflow_controller.delete_selected_annotations
+            )
 
             backspace_shortcut = QShortcut(QKeySequence(Qt.Key.Key_Backspace), host)
             backspace_shortcut.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
-            backspace_shortcut.activated.connect(workflow_controller.delete_selected_annotations)
+            backspace_shortcut.activated.connect(
+                workflow_controller.delete_selected_annotations
+            )
 
     def _wire_annotation_view_controller(self) -> None:
         # Route tool/sam state updates through controller so it drives view presentation.
-        self._app_state.tool.brushSizeChanged.connect(self._annotation_view_controller.set_brush_size)
-        self._app_state.tool.eraserSizeChanged.connect(self._annotation_view_controller.set_eraser_size)
-        self._app_state.viewport.bboxBorderWidthChanged.connect(self._annotation_view_controller.set_bbox_border_width)
-        self._app_state.viewport.showMaskBordersChanged.connect(self._annotation_view_controller.set_show_mask_borders)
-        self._app_state.viewport.maskBorderWidthChanged.connect(self._annotation_view_controller.set_mask_border_width)
-        self._app_state.sam.inputModeChanged.connect(self._annotation_view_controller.set_sam_input_mode)
-        self._app_state.sam.pointLabelChanged.connect(self._annotation_view_controller.set_sam_point_label)
+        self._app_state.tool.brushSizeChanged.connect(
+            self._annotation_view_controller.set_brush_size
+        )
+        self._app_state.tool.eraserSizeChanged.connect(
+            self._annotation_view_controller.set_eraser_size
+        )
+        self._app_state.viewport.bboxBorderWidthChanged.connect(
+            self._annotation_view_controller.set_bbox_border_width
+        )
+        self._app_state.viewport.showMaskBordersChanged.connect(
+            self._annotation_view_controller.set_show_mask_borders
+        )
+        self._app_state.viewport.maskBorderWidthChanged.connect(
+            self._annotation_view_controller.set_mask_border_width
+        )
+        self._app_state.sam.inputModeChanged.connect(
+            self._annotation_view_controller.set_sam_input_mode
+        )
+        self._app_state.sam.pointLabelChanged.connect(
+            self._annotation_view_controller.set_sam_point_label
+        )
 
         # Push current state into the view once after wiring so restored settings apply
         # even if state values were set before these signal connections were established.
-        self._annotation_view_controller.set_brush_size(self._app_state.tool.brush_size_px)
-        self._annotation_view_controller.set_eraser_size(self._app_state.tool.eraser_size_px)
-        self._annotation_view_controller.set_bbox_border_width(self._app_state.viewport.bbox_border_width)
-        self._annotation_view_controller.set_show_mask_borders(self._app_state.viewport.show_mask_borders)
-        self._annotation_view_controller.set_mask_border_width(self._app_state.viewport.mask_border_width)
-        self._annotation_view_controller.set_sam_input_mode(self._app_state.sam.sam_input_mode)
-        self._annotation_view_controller.set_sam_point_label(self._app_state.sam.sam_point_label)
-
-
+        self._annotation_view_controller.set_brush_size(
+            self._app_state.tool.brush_size_px
+        )
+        self._annotation_view_controller.set_eraser_size(
+            self._app_state.tool.eraser_size_px
+        )
+        self._annotation_view_controller.set_bbox_border_width(
+            self._app_state.viewport.bbox_border_width
+        )
+        self._annotation_view_controller.set_show_mask_borders(
+            self._app_state.viewport.show_mask_borders
+        )
+        self._annotation_view_controller.set_mask_border_width(
+            self._app_state.viewport.mask_border_width
+        )
+        self._annotation_view_controller.set_sam_input_mode(
+            self._app_state.sam.sam_input_mode
+        )
+        self._annotation_view_controller.set_sam_point_label(
+            self._app_state.sam.sam_point_label
+        )
 
     def _wire_annotation_overlay_refresh_triggering_signals(self) -> None:
         # Refresh overlays when selected image or SAM preview/prompt state changes.
         # Annotation selection changes already trigger refresh through AnnotationSyncService.
         services = self._require_services()
-        refresh_annotation_visibility = services.annotation_sync.refresh_annotation_visibility
+        refresh_annotation_visibility = (
+            services.annotation_sync.refresh_annotation_visibility
+        )
         request_overlay_refresh = services.annotation_sync.request_overlay_refresh
         self._app_state.viewport.bboxBorderWidthChanged.connect(request_overlay_refresh)
         self._app_state.viewport.showMaskBordersChanged.connect(request_overlay_refresh)
         self._app_state.viewport.maskBorderWidthChanged.connect(request_overlay_refresh)
-        self._app_state.selection.selectedImagePathChanged.connect(refresh_annotation_visibility)
+        self._app_state.selection.selectedImagePathChanged.connect(
+            refresh_annotation_visibility
+        )
         self._app_state.sam.pointPromptsChanged.connect(request_overlay_refresh)
         self._app_state.sam.boxPromptChanged.connect(request_overlay_refresh)
         self._app_state.sam.currentMasksChanged.connect(request_overlay_refresh)
         self._app_state.sam.currentScoresChanged.connect(request_overlay_refresh)
         self._app_state.sam.reviewSelectionChanged.connect(request_overlay_refresh)
-        self._app_state.sam.reviewActiveMaskIndexChanged.connect(request_overlay_refresh)
-
-
-    
-
+        self._app_state.sam.reviewActiveMaskIndexChanged.connect(
+            request_overlay_refresh
+        )
 
     def _wire_connections_with_runtime_dependencies(self) -> None:
         """Mark the controller as wired.
@@ -313,7 +386,7 @@ class MainWindowController(QMainWindow):
         self._app_state.selection.selectedImagePathChanged.connect(
             self._handle_selected_image_path_changed
         )
-        
+
         self._require_services().project_controller.activeProjectChanged.connect(
             self._handle_active_project_changed
         )
@@ -336,8 +409,12 @@ class MainWindowController(QMainWindow):
 
         if isinstance(services.sam_manager, SAMManager):
             self.sam_dock_controller.set_model_manager(services.sam_manager)
-        self.ui.mediaDockWidget.bind_and_wire(services=services, app_state=self._app_state)
-        self.ui.mediaDockWidget.media_view_widget_controller.set_workspace_dataset_view(self._app_state.workspace_dataset_view)
+        self.ui.mediaDockWidget.bind_and_wire(
+            services=services, app_state=self._app_state
+        )
+        self.ui.mediaDockWidget.media_view_widget_controller.set_workspace_dataset_view(
+            self._app_state.workspace_dataset_view
+        )
         self.classes_dock_controller.bind_and_wire(
             app_state=self._app_state,
             services=services,
@@ -349,18 +426,30 @@ class MainWindowController(QMainWindow):
         self._import_wizard.importCompleted.connect(self._handle_import_payload)
         self._import_wizard.importFailed.connect(self._handle_import_failure)
         self._wire_working_tree_monitor(services)
-        self.ui.mediaDockWidget.oxen_controller.changesDiscarded.connect(self._handle_changes_discarded)
-        self.ui.mediaDockWidget.oxen_controller.branchChanged.connect(self._handle_branch_changed)
-        self.ui.mediaDockWidget.oxen_controller.checkoutRequested.connect(self._start_checkout)
-        self.ui.mediaDockWidget.oxen_controller.commitRequested.connect(self._start_commit)
-        self._annotation_workflow_controller = self.create_annotation_workflow_controller(services)
+        self.ui.mediaDockWidget.oxen_controller.changesDiscarded.connect(
+            self._handle_changes_discarded
+        )
+        self.ui.mediaDockWidget.oxen_controller.branchChanged.connect(
+            self._handle_branch_changed
+        )
+        self.ui.mediaDockWidget.oxen_controller.checkoutRequested.connect(
+            self._start_checkout
+        )
+        self.ui.mediaDockWidget.oxen_controller.commitRequested.connect(
+            self._start_commit
+        )
+        self._annotation_workflow_controller = (
+            self.create_annotation_workflow_controller(services)
+        )
         self._wire_connections_with_runtime_dependencies()
         services.settings_controller.wire_display_settings_bindings(self._app_state)
 
     def _wire_working_tree_monitor(self, services: AppServices) -> None:
         monitor = services.working_tree_monitor
         # Undo, redo and every command push (annotation edits, image deletes) change project files.
-        services.undo_manager.undo_stack.indexChanged.connect(lambda _index: monitor.notify())
+        services.undo_manager.undo_stack.indexChanged.connect(
+            lambda _index: monitor.notify()
+        )
         self._app_state.workspace_dataset_view.writeCompleted.connect(monitor.notify)
 
         wizard = self._require_import_wizard()
@@ -381,7 +470,11 @@ class MainWindowController(QMainWindow):
         try:
             self.annotation_view_controller.flush_brush_session()
         except Exception as exc:
-            QMessageBox.critical(self, "Unable to Save", f"Unable to finish the current brush edit:\n{exc}")
+            QMessageBox.critical(
+                self,
+                "Unable to Save",
+                f"Unable to finish the current brush edit:\n{exc}",
+            )
             return False
         if not workflow.has_pending_annotation_saves:
             return True
@@ -389,7 +482,9 @@ class MainWindowController(QMainWindow):
             self,
             "Unsaved Annotation Changes",
             "Some annotation changes have not been saved. Save them before closing?",
-            QMessageBox.StandardButton.Save | QMessageBox.StandardButton.Discard | QMessageBox.StandardButton.Cancel,
+            QMessageBox.StandardButton.Save
+            | QMessageBox.StandardButton.Discard
+            | QMessageBox.StandardButton.Cancel,
             QMessageBox.StandardButton.Cancel,
         )
         if choice == QMessageBox.StandardButton.Cancel:
@@ -400,7 +495,11 @@ class MainWindowController(QMainWindow):
             return False
         errors = workflow.save_pending_annotation_changes()
         if errors:
-            QMessageBox.critical(self, "Unable to Save", "The application will remain open.\n\n" + "\n".join(errors))
+            QMessageBox.critical(
+                self,
+                "Unable to Save",
+                "The application will remain open.\n\n" + "\n".join(errors),
+            )
             return False
         return not workflow.has_pending_annotation_saves
 
@@ -415,7 +514,11 @@ class MainWindowController(QMainWindow):
             self.close()
 
         def drain_shutdown():
-            if services.runtime_jobs.active_jobs() or services.oxen_manager.busy or services.inference_service.shutdown_pending:
+            if (
+                services.runtime_jobs.active_jobs()
+                or services.oxen_manager.busy
+                or services.inference_service.shutdown_pending
+            ):
                 return
             if not services.oxen_manager.worker_running:
                 finish_close()
@@ -425,7 +528,9 @@ class MainWindowController(QMainWindow):
         drain = QTimer(self)
         drain.setInterval(25)
         drain.timeout.connect(drain_shutdown)
-        services.oxen_manager.workerStopped.connect(lambda: drain_shutdown() if state["closing"] else None)
+        services.oxen_manager.workerStopped.connect(
+            lambda: drain_shutdown() if state["closing"] else None
+        )
 
         def _save_ui_settings() -> None:
             if state["saved"]:
@@ -447,7 +552,11 @@ class MainWindowController(QMainWindow):
 
         class _WindowClosePersistenceFilter(QObject):
             def eventFilter(self, watched: QObject, event: QEvent) -> bool:
-                if watched is app and event.type() == QEvent.Type.Quit and not state["ready"]:
+                if (
+                    watched is app
+                    and event.type() == QEvent.Type.Quit
+                    and not state["ready"]
+                ):
                     if not state["closing"] and not state["checking"]:
                         QTimer.singleShot(0, self_window.close)
                     return True
@@ -462,7 +571,11 @@ class MainWindowController(QMainWindow):
                                 return True
                             _save_ui_settings()
                         except Exception as exc:
-                            QMessageBox.critical(self_window, "Unable to Close", f"The application will remain open.\n{exc}")
+                            QMessageBox.critical(
+                                self_window,
+                                "Unable to Close",
+                                f"The application will remain open.\n{exc}",
+                            )
                             return True
                         finally:
                             state["checking"] = False
@@ -488,15 +601,16 @@ class MainWindowController(QMainWindow):
             self._close_persistence_filter = close_filter
         except Exception:
             pass
-        
+
         if app is not None:
             app.installEventFilter(close_filter)
             app.aboutToQuit.connect(_save_ui_settings)
-            app.aboutToQuit.connect(services.annotation_sync.shutdown_annotation_cache_jobs)
+            app.aboutToQuit.connect(
+                services.annotation_sync.shutdown_annotation_cache_jobs
+            )
             app.aboutToQuit.connect(services.shutdown_runtime_jobs)
             app.aboutToQuit.connect(services.sam_manager.shutdown)
             app.aboutToQuit.connect(services.inference_service.shutdown)
-
 
     def create_annotation_workflow_controller(
         self,
@@ -515,7 +629,7 @@ class MainWindowController(QMainWindow):
         )
         self._annotation_workflow_controller = controller
         self._wire_annotation_view_key_filter(controller)
-       
+
         self._wire_sam_commit_shortcuts(controller)
         self._wire_annotation_delete_shortcuts(controller)
         self.ui.samDockController.bind_and_wire(self._app_state.sam)
@@ -543,7 +657,9 @@ class MainWindowController(QMainWindow):
         self,
         workflow_controller: AnnotationWorkflowController,
     ) -> None:
-        sam_table_controller = self.findChild(SamTableViewController, "samTableViewController")
+        sam_table_controller = self.findChild(
+            SamTableViewController, "samTableViewController"
+        )
         if sam_table_controller is None:
             return
         sam_table_controller.wire_review_table(
@@ -560,7 +676,9 @@ class MainWindowController(QMainWindow):
 
     def _handle_active_project_changed(self, project: Project | None) -> None:
         if project is not None:
-            self.classes_dock_controller.set_classes_in_state(project.classes, persist=False)
+            self.classes_dock_controller.set_classes_in_state(
+                project.classes, persist=False
+            )
             self.annotations_tableview_controller.clear()
         else:
             self.classes_dock_controller.set_classes_in_state([], persist=False)
@@ -573,11 +691,13 @@ class MainWindowController(QMainWindow):
         annotation_key: str | None,
         modifiers: Qt.KeyboardModifier,
     ) -> None:
-        services = self._require_services()
+        _services = self._require_services()
         _logger.debug(
             f"_on_overlay_annotation_clicked key={annotation_key!s} modifiers={modifiers!s}"
         )
-        self.annotations_tableview_controller.apply_click_selection(annotation_key, modifiers)
+        self.annotations_tableview_controller.apply_click_selection(
+            annotation_key, modifiers
+        )
         _logger.debug("_on_overlay_annotation_clicked apply_click_selection done")
 
     def _handle_selected_annotations_changed(self, annotation_keys: list[str]) -> None:
@@ -589,22 +709,27 @@ class MainWindowController(QMainWindow):
 
         previous_keys = self._app_state.selection.selected_annotation_keys
         if previous_keys == annotation_keys:
-            _logger.debug("_handle_selected_annotations_changed no-op (selection unchanged)")
+            _logger.debug(
+                "_handle_selected_annotations_changed no-op (selection unchanged)"
+            )
             _logger.debug("_handle_selected_annotations_changed end")
             return
 
-        
         if (
             self._app_state.tool.current_tool_mode == "brush"
             and self.annotation_view_controller.is_brush_drag_active()
         ):
-            _logger.debug("_on_annotation_selected skipping brush flush during active brush drag")
+            _logger.debug(
+                "_on_annotation_selected skipping brush flush during active brush drag"
+            )
         else:
-            _logger.debug("_on_annotation_selected flushing brush session due to selection change")
+            _logger.debug(
+                "_on_annotation_selected flushing brush session due to selection change"
+            )
             self.annotation_view_controller.flush_brush_session()
 
         self._app_state.selection.selected_annotation_keys = annotation_keys
-  
+
         self._require_services().annotation_sync.refresh_annotation_visibility()
         _logger.debug(
             "_on_annotation_selected applied state "
@@ -647,11 +772,20 @@ class MainWindowController(QMainWindow):
         self._app_state.workspace_dataset_view.set_suspended(active)
         if active:
             services.working_tree_monitor.hold()
-            self._locked_actions = [(action, action.isEnabled()) for action in self.findChildren(QAction)]
+            self._locked_actions = [
+                (action, action.isEnabled()) for action in self.findChildren(QAction)
+            ]
             for action, enabled in self._locked_actions:
                 action.setEnabled(False)
-            widgets = [self.centralWidget(), self.menuBar(), *self.findChildren(QDockWidget), *self.findChildren(QToolBar)]
-            self._locked_widgets = [(widget, widget.isEnabled()) for widget in widgets if widget is not None]
+            widgets = [
+                self.centralWidget(),
+                self.menuBar(),
+                *self.findChildren(QDockWidget),
+                *self.findChildren(QToolBar),
+            ]
+            self._locked_widgets = [
+                (widget, widget.isEnabled()) for widget in widgets if widget is not None
+            ]
             for widget, enabled in self._locked_widgets:
                 widget.setEnabled(False)
         else:
@@ -670,13 +804,21 @@ class MainWindowController(QMainWindow):
             return
         services = self._require_services()
         if not services.oxen_manager.repository_ready:
-            QMessageBox.warning(self, "Repository Unavailable", "Reopen the project before committing. Inspect history before retrying an interrupted commit.")
+            QMessageBox.warning(
+                self,
+                "Repository Unavailable",
+                "Reopen the project before committing. Inspect history before retrying an interrupted commit.",
+            )
             return
         project = self._app_state.project.current_project
         if project is None:
             return
         if services.runtime_jobs.active_jobs():
-            QMessageBox.information(self, "Commit", "Wait for the current background tasks to finish before committing.")
+            QMessageBox.information(
+                self,
+                "Commit",
+                "Wait for the current background tasks to finish before committing.",
+            )
             return
         self.annotation_view_controller.flush_brush_session()
         services.ui_state.image_update_generation += 1
@@ -684,12 +826,23 @@ class MainWindowController(QMainWindow):
         generation = self._operation_generation
         self.ui.mediaDockWidget.oxen_controller._set_commit_in_flight(True)
         self._set_project_operation_active(True)
-        state = {"phase": "preflight", "staging_started": False, "commit_started": False, "terminal": False}
+        state = {
+            "phase": "preflight",
+            "staging_started": False,
+            "commit_started": False,
+            "terminal": False,
+        }
         try:
             operation = services.runtime_jobs.begin_operation(
-                window=self, category="oxen_commit", title="Commit",
-                on_finished=lambda payload: self._commit_finished(project, generation, payload),
-                on_failed=lambda error: self._commit_failed(project, generation, state, error),
+                window=self,
+                category="oxen_commit",
+                title="Commit",
+                on_finished=lambda payload: self._commit_finished(
+                    project, generation, payload
+                ),
+                on_failed=lambda error: self._commit_failed(
+                    project, generation, state, error
+                ),
             )
         except Exception as exc:
             self._commit_failed(project, generation, state, str(exc))
@@ -703,7 +856,9 @@ class MainWindowController(QMainWindow):
         def complete(refresh_error=""):
             if not state["terminal"]:
                 state["terminal"] = True
-                operation.finished.emit({"message": message, "refresh_error": refresh_error})
+                operation.finished.emit(
+                    {"message": message, "refresh_error": refresh_error}
+                )
 
         def refreshed(payload):
             services.oxen_manager.oxenSnapshotChanged.emit(payload["snapshot"])
@@ -713,7 +868,10 @@ class MainWindowController(QMainWindow):
             state["phase"] = "refresh"
             operation.progress.emit(0, 0, "Refreshing repository...")
             services.oxen_manager.request(
-                "refresh", {"include_history": True}, on_finished=refreshed, on_failed=complete,
+                "refresh",
+                {"include_history": True},
+                on_finished=refreshed,
+                on_failed=complete,
             )
 
         def staged(payload):
@@ -721,7 +879,10 @@ class MainWindowController(QMainWindow):
             state["commit_started"] = True
             operation.progress.emit(0, 0, "Committing staged changes...")
             services.oxen_manager.request(
-                "commit", {"message": message}, on_finished=committed, on_failed=fail,
+                "commit",
+                {"message": message},
+                on_finished=committed,
+                on_failed=fail,
                 on_output=lambda text: operation.output.emit("stderr", text),
             )
 
@@ -730,19 +891,31 @@ class MainWindowController(QMainWindow):
             state["staging_started"] = True
             operation.progress.emit(0, 0, "Staging project metadata...")
             services.oxen_manager.request(
-                "add", {"path": str(project.metadata_dir)}, on_finished=staged, on_failed=fail,
+                "add",
+                {"path": str(project.metadata_dir)},
+                on_finished=staged,
+                on_failed=fail,
                 on_output=lambda text: operation.output.emit("stderr", text),
             )
 
         def checked(payload):
             state["phase"] = "export"
             operation.progress.emit(0, 0, "Exporting project index...")
-            operation.run_local(ProjectIndexArchiveWorker(project), on_finished=exported, on_failed=fail)
+            operation.run_local(
+                ProjectIndexArchiveWorker(project), on_finished=exported, on_failed=fail
+            )
 
         operation.progress.emit(0, 0, "Checking repository...")
-        services.oxen_manager.request("ensure_no_merge", {"action": "committing"}, on_finished=checked, on_failed=fail)
+        services.oxen_manager.request(
+            "ensure_no_merge",
+            {"action": "committing"},
+            on_finished=checked,
+            on_failed=fail,
+        )
 
-    def _commit_finished(self, project: Project, generation: int, payload: dict[str, Any]) -> None:
+    def _commit_finished(
+        self, project: Project, generation: int, payload: dict[str, Any]
+    ) -> None:
         if generation != self._operation_generation:
             return
         controller = self.ui.mediaDockWidget.oxen_controller
@@ -755,9 +928,15 @@ class MainWindowController(QMainWindow):
         message = str(payload.get("message", ""))
         self.statusBar().showMessage(f"Committed: {message}", 7000)
         if payload.get("refresh_error"):
-            QMessageBox.warning(self, "Commit Completed", f"The commit succeeded, but the repository view could not be refreshed. Do not repeat the commit; refresh the view instead.\n\n{payload['refresh_error']}")
+            QMessageBox.warning(
+                self,
+                "Commit Completed",
+                f"The commit succeeded, but the repository view could not be refreshed. Do not repeat the commit; refresh the view instead.\n\n{payload['refresh_error']}",
+            )
 
-    def _commit_failed(self, project: Project, generation: int, state: dict, message: str) -> None:
+    def _commit_failed(
+        self, project: Project, generation: int, state: dict, message: str
+    ) -> None:
         if generation != self._operation_generation:
             return
         self.ui.mediaDockWidget.oxen_controller._set_commit_in_flight(False)
@@ -779,13 +958,21 @@ class MainWindowController(QMainWindow):
             return
         services = self._require_services()
         if not services.oxen_manager.repository_ready:
-            QMessageBox.warning(self, "Repository Unavailable", "Reopen the project before switching revisions.")
+            QMessageBox.warning(
+                self,
+                "Repository Unavailable",
+                "Reopen the project before switching revisions.",
+            )
             return
         project = self._app_state.project.current_project
         if project is None:
             return
         if services.runtime_jobs.active_jobs():
-            QMessageBox.information(self, "Switch Revision", "Wait for the current background tasks to finish before switching revisions.")
+            QMessageBox.information(
+                self,
+                "Switch Revision",
+                "Wait for the current background tasks to finish before switching revisions.",
+            )
             return
         self.annotation_view_controller.flush_brush_session()
         services.ui_state.image_update_generation += 1
@@ -793,16 +980,28 @@ class MainWindowController(QMainWindow):
         self._set_project_operation_active(True)
         self._submit_checkout(project, target, detached, self._operation_generation)
 
-    def _submit_checkout(self, project: Project, target: str | None, detached: bool, generation: int) -> None:
+    def _submit_checkout(
+        self, project: Project, target: str | None, detached: bool, generation: int
+    ) -> None:
         services = self._require_services()
         started = perf_counter()
         checkout_started: float | None = None
-        state = {"requires_recovery": target is None, "checkout_completed": target is None, "terminal": False}
+        state = {
+            "requires_recovery": target is None,
+            "checkout_completed": target is None,
+            "terminal": False,
+        }
         try:
             operation = services.runtime_jobs.begin_operation(
-                window=self, category="oxen_checkout", title="Switch Revision",
-                on_finished=lambda payload: self._checkout_finished(project, generation),
-                on_failed=lambda message: self._checkout_failed(project, generation, state, message),
+                window=self,
+                category="oxen_checkout",
+                title="Switch Revision",
+                on_finished=lambda payload: self._checkout_finished(
+                    project, generation
+                ),
+                on_failed=lambda message: self._checkout_failed(
+                    project, generation, state, message
+                ),
             )
         except Exception as exc:
             self._checkout_failed(project, generation, state, str(exc))
@@ -810,12 +1009,17 @@ class MainWindowController(QMainWindow):
 
         def report(value: int, total: int, message: str) -> None:
             operation.progress.emit(value, total, message)
-            operation.output.emit("stdout", f"[{perf_counter() - started:.1f}s] {message}\n")
+            operation.output.emit(
+                "stdout", f"[{perf_counter() - started:.1f}s] {message}\n"
+            )
 
         def fail(message):
             if not state["terminal"]:
                 state["terminal"] = True
-                operation.output.emit("stderr", f"[{perf_counter() - started:.1f}s] Revision switch failed: {message}\n")
+                operation.output.emit(
+                    "stderr",
+                    f"[{perf_counter() - started:.1f}s] Revision switch failed: {message}\n",
+                )
                 operation.failed.emit(message)
 
         def complete(payload):
@@ -826,7 +1030,10 @@ class MainWindowController(QMainWindow):
         def rebuild(payload):
             state["checkout_completed"] = True
             if checkout_started is not None:
-                operation.output.emit("stdout", f"Oxen revision file restoration completed in {perf_counter() - checkout_started:.1f}s.\n")
+                operation.output.emit(
+                    "stdout",
+                    f"Oxen revision file restoration completed in {perf_counter() - checkout_started:.1f}s.\n",
+                )
             report(0, 0, "Rebuilding project index from metadata CSVs...")
 
             def rehydrate(progress):
@@ -835,20 +1042,35 @@ class MainWindowController(QMainWindow):
                 index.rehydrate(project.metadata_dir, progress=report)
                 project.annotations_dir.mkdir(exist_ok=True)
                 project.media_dir.mkdir(exist_ok=True)
-                report(0, 0, f"Project index rebuilt in {perf_counter() - rebuild_started:.1f}s. Reloading project views...")
+                report(
+                    0,
+                    0,
+                    f"Project index rebuilt in {perf_counter() - rebuild_started:.1f}s. Reloading project views...",
+                )
                 return {}
 
-            operation.run_local(BaseWorker(cancelable=False, task=rehydrate), on_finished=complete, on_failed=fail)
+            operation.run_local(
+                BaseWorker(cancelable=False, task=rehydrate),
+                on_finished=complete,
+                on_failed=fail,
+            )
 
         def checked(payload):
             nonlocal checkout_started
             state["requires_recovery"] = True
             checkout_started = perf_counter()
-            report(0, 0, "Restoring revision files with Oxen (media, annotations and metadata)...")
+            report(
+                0,
+                0,
+                "Restoring revision files with Oxen (media, annotations and metadata)...",
+            )
             action = "checkout_commit" if detached else "checkout_branch"
             data = {"commit_id": target} if detached else {"name": target}
             services.oxen_manager.request(
-                action, data, on_finished=rebuild, on_failed=fail,
+                action,
+                data,
+                on_finished=rebuild,
+                on_failed=fail,
                 on_output=lambda text: operation.output.emit("stderr", text),
             )
 
@@ -856,7 +1078,12 @@ class MainWindowController(QMainWindow):
             rebuild({})
         else:
             report(0, 0, "Checking working tree for uncommitted changes...")
-            services.oxen_manager.request("ensure_clean", {"action": "switching revisions"}, on_finished=checked, on_failed=fail)
+            services.oxen_manager.request(
+                "ensure_clean",
+                {"action": "switching revisions"},
+                on_finished=checked,
+                on_failed=fail,
+            )
 
     def _checkout_finished(self, project: Project, generation: int) -> None:
         if generation != self._operation_generation:
@@ -866,13 +1093,23 @@ class MainWindowController(QMainWindow):
             return
         try:
             self._reload_after_branch_change()
-            self.ui.mediaDockWidget.oxen_controller._request_refresh(include_history=True)
-            self.statusBar().showMessage("Revision switched and project index rebuilt.", 7000)
+            self.ui.mediaDockWidget.oxen_controller._request_refresh(
+                include_history=True
+            )
+            self.statusBar().showMessage(
+                "Revision switched and project index rebuilt.", 7000
+            )
         except Exception as exc:
             self._set_project_operation_active(True)
-            self._show_checkout_recovery(project, generation, f"The revision changed, but the views could not be reloaded:\n{exc}")
+            self._show_checkout_recovery(
+                project,
+                generation,
+                f"The revision changed, but the views could not be reloaded:\n{exc}",
+            )
 
-    def _checkout_failed(self, project: Project, generation: int, state: dict, message: str) -> None:
+    def _checkout_failed(
+        self, project: Project, generation: int, state: dict, message: str
+    ) -> None:
         if generation != self._operation_generation:
             return
         if self._app_state.project.current_project is not project:
@@ -882,13 +1119,23 @@ class MainWindowController(QMainWindow):
             self._set_project_operation_active(False)
             QMessageBox.warning(self, "Revision Switch Failed", message)
             return
-        prefix = "The revision switched, but its project index could not be rebuilt." if state["checkout_completed"] else "Checkout did not complete. The working tree may have changed."
+        prefix = (
+            "The revision switched, but its project index could not be rebuilt."
+            if state["checkout_completed"]
+            else "Checkout did not complete. The working tree may have changed."
+        )
         self._show_checkout_recovery(project, generation, f"{prefix}\n\n{message}")
 
-    def _show_checkout_recovery(self, project: Project, generation: int, message: str) -> None:
-        dialog = QMessageBox(QMessageBox.Icon.Warning, "Project Recovery Required", message, parent=self)
+    def _show_checkout_recovery(
+        self, project: Project, generation: int, message: str
+    ) -> None:
+        dialog = QMessageBox(
+            QMessageBox.Icon.Warning, "Project Recovery Required", message, parent=self
+        )
         retry = dialog.addButton("Retry Rebuild", QMessageBox.ButtonRole.AcceptRole)
-        close = dialog.addButton("Close Project", QMessageBox.ButtonRole.DestructiveRole)
+        close = dialog.addButton(
+            "Close Project", QMessageBox.ButtonRole.DestructiveRole
+        )
         dialog.setEscapeButton(close)
         dialog.exec()
         if dialog.clickedButton() is retry:
@@ -910,7 +1157,10 @@ class MainWindowController(QMainWindow):
         self.classes_dock_controller.set_classes_in_state(project.classes)
         self.ui.mediaDockWidget.media_view_widget_controller.set_project(project)
         # The path setter emits only on change, so an unchanged selection would keep the old branch's annotations.
-        if previous_image_path is not None and selection.selected_image_path == previous_image_path:
+        if (
+            previous_image_path is not None
+            and selection.selected_image_path == previous_image_path
+        ):
             if previous_image_path.exists():
                 self._handle_selected_image_path_changed(previous_image_path)
             else:
@@ -979,7 +1229,10 @@ class MainWindowController(QMainWindow):
 
     def _handle_import_payload(self, payload: dict[str, Any]) -> None:
         project = self._app_state.project.current_project
-        if project is None or (payload.get("project_path") and Path(payload["project_path"]) != project.path):
+        if project is None or (
+            payload.get("project_path")
+            and Path(payload["project_path"]) != project.path
+        ):
             return
         import_type = payload.get("import_type")
         if import_type == "raw_images":
@@ -1011,7 +1264,7 @@ class MainWindowController(QMainWindow):
 
         self.ui.mediaDockWidget.media_view_widget_controller.set_project(project)
         self._require_services().annotation_sync.refresh_annotation_visibility()
-    
+
     def _handle_coco_import_payload(self, payload: dict[str, Any]) -> None:
         project = self._app_state.project.current_project
         if project is None:
@@ -1019,7 +1272,9 @@ class MainWindowController(QMainWindow):
 
         imported_classes = payload.get("classes", [])
         if isinstance(imported_classes, list):
-            project.save_classes([item for item in imported_classes if isinstance(item, dict)])
+            project.save_classes(
+                [item for item in imported_classes if isinstance(item, dict)]
+            )
             self.classes_dock_controller.set_classes_in_state(project.classes)
 
         counts = payload.get("counts", {})
@@ -1058,7 +1313,9 @@ class MainWindowController(QMainWindow):
 
         def _refresh_after_delete(phase: str) -> None:
             if phase == "redo":
-                changed_selection = self.ui.mediaDockWidget.media_list_view.remove_image_path(path)
+                changed_selection = (
+                    self.ui.mediaDockWidget.media_list_view.remove_image_path(path)
+                )
                 selected_image_path = self._app_state.selection.selected_image_path
                 if (
                     not changed_selection

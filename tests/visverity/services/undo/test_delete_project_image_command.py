@@ -10,7 +10,9 @@ def _new_project(tmp_path: Path) -> Project:
     return Project.create(tmp_path / "demo.slproj")
 
 
-def test_delete_project_image_command_redo_undo_for_root_level_asset(tmp_path: Path) -> None:
+def test_delete_project_image_command_redo_undo_for_root_level_asset(
+    tmp_path: Path,
+) -> None:
     project = _new_project(tmp_path)
     image_path = (project.media_dir / "frame_a.png").resolve()
     image_path.write_bytes(b"img")
@@ -56,7 +58,9 @@ def test_delete_project_image_command_redo_undo_for_root_level_asset(tmp_path: P
     assert annotation_path.exists()
 
 
-def test_delete_project_image_command_redo_undo_for_copied_asset(tmp_path: Path) -> None:
+def test_delete_project_image_command_redo_undo_for_copied_asset(
+    tmp_path: Path,
+) -> None:
     project = _new_project(tmp_path)
     copied_rel = Path("media") / "sub" / "frame_b.jpg"
     copied_abs = (project.path / copied_rel).resolve()
@@ -77,7 +81,7 @@ def test_delete_project_image_command_redo_undo_for_copied_asset(tmp_path: Path)
 
     annotation_path = project.annotation_path_for_image(copied_abs)
     annotation_path.parent.mkdir(parents=True, exist_ok=True)
-    annotation_path.write_text('', encoding="utf-8")
+    annotation_path.write_text("", encoding="utf-8")
 
     command = DeleteProjectImageCommand(project=project, image_path=copied_abs)
     command.redo()

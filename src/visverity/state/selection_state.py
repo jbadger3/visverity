@@ -48,4 +48,3 @@ class SelectionState(QObject):
             return
         self._selected_annotation_keys = value
         self.selectedAnnotationKeysChanged.emit(value)
-       

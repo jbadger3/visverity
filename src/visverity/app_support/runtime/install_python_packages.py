@@ -49,7 +49,10 @@ def install_python_packages_to_target(
     """
     if not packages:
         return
-    _logger.info("Package installation started", extra={"fields": {"package_count": len(packages), "pre": pre}})
+    _logger.info(
+        "Package installation started",
+        extra={"fields": {"package_count": len(packages), "pre": pre}},
+    )
     command: list[str] = [
         sys.executable,
         "-m",
@@ -139,7 +142,11 @@ def install_python_packages_to_target(
                     stdout_chunks.append(line)
                 else:
                     stderr_chunks.append(line)
-                _logger.info("%s", sanitize_text(line.rstrip()), extra={"fields": {"stream": stream_name}})
+                _logger.info(
+                    "%s",
+                    sanitize_text(line.rstrip()),
+                    extra={"fields": {"stream": stream_name}},
+                )
 
                 if on_output_line is not None:
                     try:
@@ -172,7 +179,11 @@ def install_python_packages_to_target(
                         stdout_chunks.append(line)
                     else:
                         stderr_chunks.append(line)
-                    _logger.info("%s", sanitize_text(line.rstrip()), extra={"fields": {"stream": stream_name}})
+                    _logger.info(
+                        "%s",
+                        sanitize_text(line.rstrip()),
+                        extra={"fields": {"stream": stream_name}},
+                    )
 
                     if on_output_line is not None:
                         try:
@@ -183,10 +194,18 @@ def install_python_packages_to_target(
                 stdout = "".join(stdout_chunks)
                 stderr = "".join(stderr_chunks)
                 if return_code != 0:
-                    details = (stderr or "").strip() or (stdout or "").strip() or "Unknown pip failure"
-                    _logger.error("Package installation failed", extra={"fields": {"return_code": return_code}})
+                    details = (
+                        (stderr or "").strip()
+                        or (stdout or "").strip()
+                        or "Unknown pip failure"
+                    )
+                    _logger.error(
+                        "Package installation failed",
+                        extra={"fields": {"return_code": return_code}},
+                    )
                     raise RuntimeError(
-                        "Failed to install Python dependencies:\n" + sanitize_text(details)
+                        "Failed to install Python dependencies:\n"
+                        + sanitize_text(details)
                     )
                 _logger.info("Package installation completed")
                 return

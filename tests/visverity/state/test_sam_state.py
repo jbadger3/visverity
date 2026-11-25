@@ -4,6 +4,7 @@ import numpy as np
 
 from visverity.state.sam_state import SAMState
 
+
 def test_sam_state_initializes_with_expected_defaults() -> None:
     state = SAMState()
 
@@ -18,6 +19,7 @@ def test_sam_state_initializes_with_expected_defaults() -> None:
     assert state.sam_review_selection == []
     assert state.sam_review_active_mask_index is None
     assert state.sam_prompt == ""
+
 
 def test_sam_model_setter_emits_signal_and_changed() -> None:
     state = SAMState()
@@ -56,6 +58,7 @@ def test_sam_variant_setter_emits_signal_and_changed() -> None:
     assert emitted == ["tiny"]
     assert changed == ["sam_variant_id"]
 
+
 def test_sam_input_mode_setter_emits_signal_and_changed() -> None:
     state = SAMState()
     input_mode_changed_emitted = False
@@ -79,6 +82,7 @@ def test_sam_input_mode_setter_emits_signal_and_changed() -> None:
 
     assert input_mode_changed_emitted
     assert changed_emitted
+
 
 def test_sam_point_label_setter_emits_signal_and_changed() -> None:
     state = SAMState()
@@ -104,6 +108,7 @@ def test_sam_point_label_setter_emits_signal_and_changed() -> None:
     assert point_label_changed_emitted
     assert changed_emitted
 
+
 def test_sam_point_prompts_setter_emits_signal_and_changed() -> None:
     state = SAMState()
     point_prompts_changed_emitted = False
@@ -128,6 +133,7 @@ def test_sam_point_prompts_setter_emits_signal_and_changed() -> None:
     assert point_prompts_changed_emitted
     assert changed_emitted
 
+
 def test_sam_point_prompts_setter_overwrites_previous_points() -> None:
     state = SAMState()
     test_point_prompts_1 = [(10.0, 20.0, "pos")]
@@ -138,6 +144,7 @@ def test_sam_point_prompts_setter_overwrites_previous_points() -> None:
 
     state.sam_point_prompts = test_point_prompts_2
     assert state.sam_point_prompts == test_point_prompts_2
+
 
 def test_sam_box_prompt_setter_emits_signal_and_changed() -> None:
     state = SAMState()
@@ -163,6 +170,7 @@ def test_sam_box_prompt_setter_emits_signal_and_changed() -> None:
     assert box_prompt_changed_emitted
     assert changed_emitted
 
+
 def test_sam_box_prompt_setter_overwrites_previous_box() -> None:
     state = SAMState()
     test_box_prompt_1 = (10.0, 20.0, 30.0, 40.0)
@@ -173,6 +181,7 @@ def test_sam_box_prompt_setter_overwrites_previous_box() -> None:
 
     state.sam_box_prompt = test_box_prompt_2
     assert state.sam_box_prompt == test_box_prompt_2
+
 
 def test_sam_current_masks_setter_emits_signal_and_changed() -> None:
     state = SAMState()
@@ -198,6 +207,7 @@ def test_sam_current_masks_setter_emits_signal_and_changed() -> None:
     assert current_mask_changed_emitted
     assert changed_emitted
 
+
 def test_sam_current_masks_setter_overwrites_previous_mask() -> None:
     state = SAMState()
     test_mask_1 = np.array([[[0, 1], [1, 0]]], dtype=np.uint8)
@@ -208,6 +218,7 @@ def test_sam_current_masks_setter_overwrites_previous_mask() -> None:
 
     state.sam_current_masks = test_mask_2
     assert np.array_equal(state.sam_current_masks, test_mask_2)
+
 
 def test_sam_current_scores_setter_emits_signal_and_changed() -> None:
     state = SAMState()
@@ -315,6 +326,7 @@ def test_sam_review_active_mask_index_setter_normalizes_non_int_to_none() -> Non
     state.sam_review_active_mask_index = None
     assert state.sam_review_active_mask_index is None
 
+
 def test_sam_prompt_emits_signal_and_changed() -> None:
     state = SAMState()
     prompt_changed_emitted = False
@@ -338,6 +350,7 @@ def test_sam_prompt_emits_signal_and_changed() -> None:
 
     assert prompt_changed_emitted
     assert changed_emitted
+
 
 def test_sam_prompt_setter_overwrites_previous_prompt() -> None:
     state = SAMState()

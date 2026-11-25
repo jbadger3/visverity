@@ -33,7 +33,7 @@ def media_rel_path_for_annotation(annotation_rel_path: str) -> str:
     normalized = annotation_rel_path.replace("\\", "/")
     for prefix in _ANNOTATION_PREFIXES:
         if normalized.startswith(prefix):
-            normalized = normalized[len(prefix):]
+            normalized = normalized[len(prefix) :]
             break
     return _MEDIA_PREFIX + normalized[: -len(".jsonl")]
 
@@ -80,7 +80,9 @@ class DiscardReconciler:
             record = index.find_media_by_rel_path(result.rel_path)
             size = QImageReader(str(media_path)).size()
             if record is not None and size.isValid():
-                index.update_media_dimensions(record.id, width=size.width(), height=size.height())
+                index.update_media_dimensions(
+                    record.id, width=size.width(), height=size.height()
+                )
             return False
 
         # D: the file is back on disk, so the row must be visible again.
@@ -89,7 +91,9 @@ class DiscardReconciler:
         width = size.width() if size.isValid() else None
         height = size.height() if size.isValid() else None
         if record is None:
-            media_id = index.upsert_media(rel_path=result.rel_path, width=width, height=height)
+            media_id = index.upsert_media(
+                rel_path=result.rel_path, width=width, height=height
+            )
         else:
             media_id = record.id
             if record.is_deleted:
@@ -102,10 +106,16 @@ class DiscardReconciler:
         record = index.find_media_by_rel_path(media_rel_path)
         if record is None:
             return
-        self._apply_annotation_state(index, record.id, media_rel_path, restored=result.letter in ("M", "D"))
+        self._apply_annotation_state(
+            index, record.id, media_rel_path, restored=result.letter in ("M", "D")
+        )
 
-    def _apply_annotation_state(self, index: ProjectIndex, media_id: int, media_rel_path: str, *, restored: bool) -> None:
-        load = self._project.load_annotations_for_image(self._project.path / media_rel_path)
+    def _apply_annotation_state(
+        self, index: ProjectIndex, media_id: int, media_rel_path: str, *, restored: bool
+    ) -> None:
+        load = self._project.load_annotations_for_image(
+            self._project.path / media_rel_path
+        )
         annotations = load.annotations
         class_counts: dict[int, int] = {}
         for annotation in annotations:
@@ -121,10 +131,20 @@ class DiscardReconciler:
         else:
             status, run_id = "unstarted", None
 
-        index.replace_media_class_counts(media_id, class_counts, object_count=len(annotations))
-        index.set_annotation_state(media_id, status=status, has_annotations=bool(annotations), object_count=len(annotations), run_id=run_id)
+        index.replace_media_class_counts(
+            media_id, class_counts, object_count=len(annotations)
+        )
+        index.set_annotation_state(
+            media_id,
+            status=status,
+            has_annotations=bool(annotations),
+            object_count=len(annotations),
+            run_id=run_id,
+        )
 
-    def _committed_media_state(self, media_rel_path: str) -> tuple[str, int | None] | None:
+    def _committed_media_state(
+        self, media_rel_path: str
+    ) -> tuple[str, int | None] | None:
         """Annotation status and run id for a media item as committed in the metadata CSV."""
         if self._committed_states is None:
             self._committed_states = self._load_committed_states()
@@ -135,13 +155,23 @@ class DiscardReconciler:
         if not csv_path.exists():
             return {}
         frame = pl.read_csv(
-            csv_path, separator="|", has_header=True, infer_schema_length=0, null_values=["", "NULL", "null", "None"]
+            csv_path,
+            separator="|",
+            has_header=True,
+            infer_schema_length=0,
+            null_values=["", "NULL", "null", "None"],
         ).select(["rel_path", "annotation_status", "current_run_id"])
         states: dict[str, tuple[str, int | None] | None] = {}
         for rel_path, status, run_id in frame.iter_rows():
             # The first row for a path decides, matching how a filtered lookup behaves.
-            states.setdefault(rel_path, (status, int(run_id) if run_id is not None else None) if status in VALID_STATUSES else None)
+            states.setdefault(
+                rel_path,
+                (status, int(run_id) if run_id is not None else None)
+                if status in VALID_STATUSES
+                else None,
+            )
         return states
+
 
 class _ReconcileWorker(BaseWorker):
     def __init__(self, project, results):
@@ -163,25 +193,42 @@ class DiscardJob(SignalWorker):
         self._changed_files = False
 
     def run(self):
-        self._manager.request("discard_many", {"items": self._items}, on_finished=self._discarded, on_failed=self._fail)
+        self._manager.request(
+            "discard_many",
+            {"items": self._items},
+            on_finished=self._discarded,
+            on_failed=self._fail,
+        )
 
     def _discarded(self, payload):
         self._changed_files = True
         self._results = payload["items"]
-        self._manager.request("modified_paths", on_finished=self._metadata_checked, on_failed=self._fail)
+        self._manager.request(
+            "modified_paths", on_finished=self._metadata_checked, on_failed=self._fail
+        )
 
     def _metadata_checked(self, payload):
         if _MEDIA_CSV in payload["paths"]:
             self._manager.request(
-                "discard_changes", {"rel_path": _MEDIA_CSV, "letter": "M"},
-                on_finished=self._reconcile, on_failed=self._fail,
+                "discard_changes",
+                {"rel_path": _MEDIA_CSV, "letter": "M"},
+                on_finished=self._reconcile,
+                on_failed=self._fail,
             )
         else:
             self._reconcile({})
 
     def _reconcile(self, payload):
-        self.run_local(_ReconcileWorker(self._project, self._results), on_finished=self.finished.emit, on_failed=self._fail)
+        self.run_local(
+            _ReconcileWorker(self._project, self._results),
+            on_finished=self.finished.emit,
+            on_failed=self._fail,
+        )
 
     def _fail(self, message):
-        prefix = "Files changed, but project reconciliation did not finish.\n" if self._changed_files else "Discard may have partially changed files.\n"
+        prefix = (
+            "Files changed, but project reconciliation did not finish.\n"
+            if self._changed_files
+            else "Discard may have partially changed files.\n"
+        )
         self.failed.emit(prefix + message)

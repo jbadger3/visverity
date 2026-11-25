@@ -40,7 +40,9 @@ def test_run_worker_with_progress_delegates_to_runtime_jobs(monkeypatch) -> None
         calls.append(kwargs)
         return "job-123"
 
-    monkeypatch.setattr(services_module, "run_tracked_worker_with_progress", _fake_submit)
+    monkeypatch.setattr(
+        services_module, "run_tracked_worker_with_progress", _fake_submit
+    )
     app_services = SimpleNamespace(window=object(), runtime_jobs=object())
     facade = ServicesExtensionFacade(app_services)
     worker = object()

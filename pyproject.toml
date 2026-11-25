@@ -7,7 +7,7 @@ name = "visverity"
 version = "0.1.1"
 description = "Cross platform computer vision labeling tool"
 readme = "README.md"
-requires-python = ">=3.10"
+requires-python = ">=3.12"
 dependencies = [
     "PySide6-Essentials>=6.7",
     "pyqtdarktheme",
@@ -27,9 +27,10 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = [
-    "black",
+    "pyright>=1.1.407,<2",
     "pytest",
     "pytest-qt",
+    "ruff>=0.14,<1",
 ]
 build = [
     "briefcase>=0.3.26"
@@ -47,8 +48,30 @@ where = ["src"]
 [tool.setuptools.package-data]
 visverity = ["ui/*.ui", "resources/*.qrc", "resources/icons/*.svg", "resources/icon.svg", "resources/icon-*.png", "resources/icon.ico", "resources/icon.icns", "resources/resources_rc.py"]
 
+[tool.ruff]
+target-version = "py312"
+extend-exclude = [
+    "src/visverity/oxen/ui_oxen_widget.py",
+    "src/visverity/resources/resources_rc.py",
+    "src/visverity/ui/main_window/ui_main_window.py",
+    "src/visverity/ui/main_window/view_controllers/ui_media_view_widget.py",
+    "src/visverity/ui/settings/ui_settings_dialog.py",
+]
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F"]
+
 [tool.pyright]
-ignore = ["**/tests/**"]
+pythonVersion = "3.12"
+include = ["src/visverity"]
+ignore = [
+    "**/tests/**",
+    "src/visverity/oxen/ui_oxen_widget.py",
+    "src/visverity/resources/resources_rc.py",
+    "src/visverity/ui/main_window/ui_main_window.py",
+    "src/visverity/ui/main_window/view_controllers/ui_media_view_widget.py",
+    "src/visverity/ui/settings/ui_settings_dialog.py",
+]
 
 [tool.briefcase]
 project_name = "VisVerity"

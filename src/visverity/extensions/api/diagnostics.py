@@ -10,9 +10,15 @@ from visverity.extensions.extension_protocols import ExtensionDiagnosticsAPI
 
 
 class ExtensionLogger(logging.LoggerAdapter):
-    def process(self, msg: Any, kwargs: MutableMapping[str, Any]) -> tuple[Any, MutableMapping[str, Any]]:
+    def process(
+        self, msg: Any, kwargs: MutableMapping[str, Any]
+    ) -> tuple[Any, MutableMapping[str, Any]]:
         extra = kwargs.get("extra", {})
-        kwargs["extra"] = {"extension_id": self.extra["extension_id"], "fields": extra.get("fields", {})}
+        assert self.extra is not None
+        kwargs["extra"] = {
+            "extension_id": self.extra["extension_id"],
+            "fields": extra.get("fields", {}),
+        }
         return msg, kwargs
 
 
@@ -34,12 +40,23 @@ class DiagnosticsExtensionFacade(ExtensionDiagnosticsAPI):
     def set_level(self, level: str, *, component: str | None = None) -> None:
         get_logging_runtime().set_level(level, component=component)
 
-    def register_sink(self, sink: Callable[[Mapping[str, Any]], None]) -> Callable[[], None]:
+    def register_sink(
+        self, sink: Callable[[Mapping[str, Any]], None]
+    ) -> Callable[[], None]:
         return get_logging_runtime().register_sink(sink)
 
-    def register_provider(self, name: str, provider: Callable[[], dict[str, Any]]) -> Callable[[], None]:
-        return get_logging_runtime().register_provider(self.extension_id, name, provider)
+    def register_provider(
+        self, name: str, provider: Callable[[], dict[str, Any]]
+    ) -> Callable[[], None]:
+        return get_logging_runtime().register_provider(
+            self.extension_id, name, provider
+        )
 
-    def export_bundle(self, destination: Path, *, include_crashes: bool = False) -> Path:
+    def export_bundle(
+        self, destination: Path, *, include_crashes: bool = False
+    ) -> Path:
         from visverity.app_support.diagnostics_export import export_diagnostics
-        return export_diagnostics(get_logging_runtime(), destination, include_crashes=include_crashes)
+
+        return export_diagnostics(
+            get_logging_runtime(), destination, include_crashes=include_crashes
+        )

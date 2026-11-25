@@ -32,7 +32,7 @@ from visverity.inference.backend_ids import (
     TORCH_BACKEND_ID,
 )
 from visverity.sam.backend_provider import SamBackendProvider
-from visverity.sam.model_registry import MODEL_REGISTRY, SAM_LICENSE_POLICIES
+from visverity.sam.model_registry import SAM_LICENSE_POLICIES
 from visverity.sam.sam_controller import SamController
 from visverity.sam.inference_process_sam_controller import InferenceProcessSamController
 from visverity.sam.onnx_backend import create_onnx_backend
@@ -73,9 +73,14 @@ def _describe_debug_value(name: str, value: Any) -> str:
     return f"{name}={type(value).__name__} value={value!r}"
 
 
-def _model_loading_label(model_spec: ModelCatalogEntry, variant_spec: ModelVariantSpec) -> str:
+def _model_loading_label(
+    model_spec: ModelCatalogEntry, variant_spec: ModelVariantSpec
+) -> str:
     """Build a compact label for the model loading dialog."""
-    label = str(variant_spec.display_name or f"{model_spec.display_name} {variant_spec.variant_id}").strip()
+    label = str(
+        variant_spec.display_name
+        or f"{model_spec.display_name} {variant_spec.variant_id}"
+    ).strip()
     if "(" in label and label.endswith(")"):
         label = label.rsplit("(", 1)[0].strip()
     return label
@@ -96,7 +101,8 @@ class SAMManager(QObject):
         parent: QObject | None = None,
         *,
         inference_service: InferenceService | None = None,
-        set_runtime_sam_state: Callable[[QMainWindow, SamController | None, bool], None] | None = None,
+        set_runtime_sam_state: Callable[[QMainWindow, SamController | None, bool], None]
+        | None = None,
         runtime_jobs: RuntimeJobsService | None = None,
     ) -> None:
         """Initialize SAM manager.
@@ -108,7 +114,9 @@ class SAMManager(QObject):
         super().__init__(parent)
         self._app_state = app_state
         onnx_provider = create_onnx_backend()
-        self._backend_providers: dict[BackendId, SamBackendProvider] = {ONNX_BACKEND_ID: onnx_provider}
+        self._backend_providers: dict[BackendId, SamBackendProvider] = {
+            ONNX_BACKEND_ID: onnx_provider
+        }
         self._backend: BackendId = ONNX_BACKEND_ID
         self._model_specs = tuple(MODEL_REGISTRY)
         self._current_controller: SamController | None = None
@@ -125,12 +133,22 @@ class SAMManager(QObject):
         self.model_ready.connect(self._hide_loading_status)
         self.model_failed.connect(self._hide_loading_status)
         self.model_canceled.connect(self._hide_loading_status)
-        self._inference_service = inference_service if inference_service is not None else InferenceService(self)
+        self._inference_service = (
+            inference_service
+            if inference_service is not None
+            else InferenceService(self)
+        )
         self._owns_inference_service = inference_service is None
         self._inference_client = self._inference_service.create_client()
-        self._process_loading: tuple[
-            QMainWindow, InferenceProcessSamController, ModelCatalogEntry, ModelVariantSpec
-        ] | None = None
+        self._process_loading: (
+            tuple[
+                QMainWindow,
+                InferenceProcessSamController,
+                ModelCatalogEntry,
+                ModelVariantSpec,
+            ]
+            | None
+        ) = None
         self._process_epoch = 0
         self._process_target_model_id: str | None = None
         self._process_target_variant_id: str | None = None
@@ -140,13 +158,15 @@ class SAMManager(QObject):
         self._inference_client.sessionLost.connect(self._on_process_lost)
         self._inference_client.resultReady.connect(self._on_process_result)
         self._inference_client.requestFailed.connect(self._on_process_request_failed)
-        self._app_state.selection.selectedImagePathChanged.connect(self._invalidate_process_request)
+        self._app_state.selection.selectedImagePathChanged.connect(
+            self._invalidate_process_request
+        )
         self._wire()
 
     def _wire(self) -> None:
         # Listen for SAM prompt changes
         self._app_state.sam.promptChanged.connect(self.on_prompt_changed)
-        
+
     def _set_runtime_state(
         self,
         window: QMainWindow,
@@ -157,7 +177,9 @@ class SAMManager(QObject):
         if callback is not None:
             callback(window, controller, loading)
 
-    def _teardown_controller(self, controller: SamController | None, *, reason: str) -> None:
+    def _teardown_controller(
+        self, controller: SamController | None, *, reason: str
+    ) -> None:
         if controller is None:
             return
         teardown_fn = getattr(controller, "teardown", None)
@@ -188,8 +210,14 @@ class SAMManager(QObject):
     def model_specs(self) -> tuple[ModelCatalogEntry, ...]:
         return self._model_specs
 
-    def register_backend_provider(self, backend: BackendId, provider: SamBackendProvider) -> None:
-        if self._inference_client.owns_session or self._is_loading or self._current_controller is not None:
+    def register_backend_provider(
+        self, backend: BackendId, provider: SamBackendProvider
+    ) -> None:
+        if (
+            self._inference_client.owns_session
+            or self._is_loading
+            or self._current_controller is not None
+        ):
             raise RuntimeError("Register backend providers before loading a model")
         if backend not in SUPPORTED_BACKEND_IDS:
             raise ValueError(f"Unsupported backend: {backend}")
@@ -207,16 +235,26 @@ class SAMManager(QObject):
     def model_options(self) -> tuple[tuple[str, str], ...]:
         return (
             (SAM_MODEL_NO_SELECTION, ""),
-            *((spec.model_id, variant.variant_id) for spec in self._model_specs for variant in spec.variants),
+            *(
+                (spec.model_id, variant.variant_id)
+                for spec in self._model_specs
+                for variant in spec.variants
+            ),
         )
 
-    def set_backend(self, backend: BackendId, *, preserve_selection: bool = False) -> None:
+    def set_backend(
+        self, backend: BackendId, *, preserve_selection: bool = False
+    ) -> None:
         if backend == self._backend:
             return
         if backend not in self._backend_providers:
             if backend == TORCH_BACKEND_ID:
-                raise ValueError("The PyTorch backend is available only in VisVerity Pro")
-            raise ValueError(f"The {backend} backend is not available in this application")
+                raise ValueError(
+                    "The PyTorch backend is available only in VisVerity Pro"
+                )
+            raise ValueError(
+                f"The {backend} backend is not available in this application"
+            )
         if preserve_selection:
             self._set_active_backend(backend)
             return
@@ -224,14 +262,20 @@ class SAMManager(QObject):
         self._select_no_model()
         self._set_active_backend(backend)
 
-    def get_model_spec(self, model_id: str, variant_id: str | None = None) -> ModelCatalogEntry | None:
+    def get_model_spec(
+        self, model_id: str, variant_id: str | None = None
+    ) -> ModelCatalogEntry | None:
         matches = [spec for spec in self._model_specs if spec.model_id == model_id]
         if variant_id is None:
             return matches[0] if len(matches) == 1 else None
-        return next((
-            spec for spec in matches
-            if any(variant.variant_id == variant_id for variant in spec.variants)
-        ), None)
+        return next(
+            (
+                spec
+                for spec in matches
+                if any(variant.variant_id == variant_id for variant in spec.variants)
+            ),
+            None,
+        )
 
     def get_model_selection(
         self, model_id: str, variant_id: str
@@ -240,7 +284,9 @@ class SAMManager(QObject):
         if model_spec is None:
             return None
         variant_spec = next(
-            variant for variant in model_spec.variants if variant.variant_id == variant_id
+            variant
+            for variant in model_spec.variants
+            if variant.variant_id == variant_id
         )
         return model_spec, variant_spec
 
@@ -281,14 +327,17 @@ class SAMManager(QObject):
         if selection is None:
             if isinstance(window, QMainWindow):
                 QMessageBox.warning(
-                    window, "SAM", f"Unknown SAM model selection: {model_id} / {variant_id or ''}"
+                    window,
+                    "SAM",
+                    f"Unknown SAM model selection: {model_id} / {variant_id or ''}",
                 )
             return False
         model_spec, variant_spec = selection
 
         selection_ids = (model_spec.model_id, variant_spec.variant_id)
         if self._is_loading and selection_ids == (
-            self._process_target_model_id, self._process_target_variant_id
+            self._process_target_model_id,
+            self._process_target_variant_id,
         ):
             return True
 
@@ -317,15 +366,20 @@ class SAMManager(QObject):
         variant_id = self._app_state.sam.sam_variant_id
         selection = self.get_model_selection(model_id, variant_id)
         if model_id == SAM_MODEL_NO_SELECTION or selection is None:
-            QMessageBox.information(window, "SAM", "Select a SAM model before using the SAM tool.")
+            QMessageBox.information(
+                window, "SAM", "Select a SAM model before using the SAM tool."
+            )
             return False
 
         if self.is_loading():
-            window.statusBar().showMessage("SAM model is still loading, please wait...", 3000)
+            window.statusBar().showMessage(
+                "SAM model is still loading, please wait...", 3000
+            )
             return False
 
         if self.is_model_ready() and (
-            self._loaded_model_id, self._loaded_variant_id
+            self._loaded_model_id,
+            self._loaded_variant_id,
         ) == (model_id, variant_id):
             return True
 
@@ -415,11 +469,13 @@ class SAMManager(QObject):
         except Exception:
             return
 
-        self._run_prediction_with_current_state(controller, error_context="submit_text_prompt")
+        self._run_prediction_with_current_state(
+            controller, error_context="submit_text_prompt"
+        )
 
     def add_point_prompt(self, x: float, y: float, label: str) -> None:
         """Add a point prompt and run SAM inference, updating SAMState reactively.
-        
+
         Args:
             x: X coordinate of point.
             y: Y coordinate of point.
@@ -427,70 +483,75 @@ class SAMManager(QObject):
         """
         if self._app_state.selection.selected_image_path is None:
             return
-        
+
         if not self.is_model_ready():
             return
-        
+
         controller = self._current_controller
         if controller is None or controller.model is None:
             return
-        
+
         normalized_label = "neg" if label == "neg" else "pos"
         prompts = list(self._app_state.sam.sam_point_prompts or [])
         prompts.append((float(x), float(y), normalized_label))
-        
+
         try:
             controller.add_point_prompt((float(x), float(y)), normalized_label)
         except Exception:
             return
-        
+
         # Update SAMState to reflect new prompts (triggers signal)
         self._app_state.sam.sam_point_prompts = prompts
-        
-        # Prepare image and run inference
-        self._run_prediction_with_current_state(controller, error_context="add_point_prompt")
 
-    def add_box_prompt(self, x0: float, y0: float, x1: float, y1: float, label: str) -> None:
+        # Prepare image and run inference
+        self._run_prediction_with_current_state(
+            controller, error_context="add_point_prompt"
+        )
+
+    def add_box_prompt(
+        self, x0: float, y0: float, x1: float, y1: float, label: str
+    ) -> None:
         """Add a box prompt and run SAM inference, updating SAMState reactively.
-        
+
         Args:
             x0, y0, x1, y1: Coordinates of box.
             label: Box label ("pos" or "neg").
         """
         if self._app_state.selection.selected_image_path is None:
             return
-        
+
         if not self.is_model_ready():
             return
-        
+
         controller = self._current_controller
         if controller is None or controller.model is None:
             return
-        
+
         box_prompt = (float(x0), float(y0), float(x1), float(y1))
         normalized_label = "neg" if label == "neg" else "pos"
-        
+
         try:
             controller.add_box_prompt(box_prompt, normalized_label)
         except Exception:
             return
-        
+
         # Update SAMState to reflect new box prompt (triggers signal)
         self._app_state.sam.sam_box_prompt = box_prompt
-        
+
         # Prepare image and run inference
-        self._run_prediction_with_current_state(controller, error_context="add_box_prompt")
+        self._run_prediction_with_current_state(
+            controller, error_context="add_box_prompt"
+        )
 
     # Private methods
 
-
-
-    
-    def _run_prediction_with_current_state(self, controller: SamController, *, error_context: str) -> None:
+    def _run_prediction_with_current_state(
+        self, controller: SamController, *, error_context: str
+    ) -> None:
         selected_image_path = self._app_state.selection.selected_image_path
         if selected_image_path is None:
             return
-        
+
         try:
             controller.set_text_prompt(self._app_state.sam.sam_prompt)
             controller.set_current_image(str(selected_image_path))
@@ -502,13 +563,15 @@ class SAMManager(QObject):
                 return
             prediction = controller.predict()
         except Exception as e:
-            _logger.exception("SAM inference failed", extra={"fields": {"operation": error_context}})
+            _logger.exception(
+                "SAM inference failed", extra={"fields": {"operation": error_context}}
+            )
             QMessageBox.critical(None, "SAM Inference Error", str(e))
             return
 
         extract_masks_fn = getattr(controller, "extract_masks_from_prediction", None)
         if callable(extract_masks_fn):
-            masks_array, scores_array = extract_masks_fn(prediction) # type: ignore
+            masks_array, scores_array = extract_masks_fn(prediction)  # type: ignore
         else:
             masks_array, scores_array = self._extract_masks_from_prediction(prediction)
         if masks_array is None or masks_array.ndim != 3 or masks_array.shape[0] == 0:
@@ -521,7 +584,9 @@ class SAMManager(QObject):
         # Reset selection first so UI sync repopulates it from the latest rows.
         self._app_state.sam.sam_review_selection = []
         self._app_state.sam.sam_review_active_mask_index = None
-        self._app_state.sam.sam_current_masks = np.array(masks_array, dtype=np.uint8, copy=True)
+        self._app_state.sam.sam_current_masks = np.array(
+            masks_array, dtype=np.uint8, copy=True
+        )
         all_scores: list[float] = []
         if isinstance(scores_array, np.ndarray) and scores_array.size > 0:
             all_scores = [
@@ -545,13 +610,15 @@ class SAMManager(QObject):
         return score
 
     @staticmethod
-    def _extract_masks_from_prediction(prediction: Any) -> tuple[np.ndarray | None, np.ndarray | None]:
+    def _extract_masks_from_prediction(
+        prediction: Any,
+    ) -> tuple[np.ndarray | None, np.ndarray | None]:
         """Extract controller-selected preview masks and optional scores."""
         masks: Any = None
         scores: Any = None
-        
+
         _logger.debug(_describe_debug_value("prediction", prediction))
-        
+
         if isinstance(prediction, dict):
             masks = prediction.get("masks")
             scores = prediction.get("scores")
@@ -563,21 +630,29 @@ class SAMManager(QObject):
                 scores = prediction[1]
         else:
             masks = prediction
-        
+
         if masks is None:
             _logger.debug("_extract_masks_from_prediction masks=None")
             return (None, None)
-        
+
         masks_array = np.asarray(masks)
         _logger.debug(_describe_debug_value("masks_array", masks_array))
         if masks_array.ndim == 4 and masks_array.shape[1] == 1:
             masks_array = masks_array[:, 0]
-            _logger.debug(_describe_debug_value("masks_array_channel_squeezed", masks_array))
+            _logger.debug(
+                _describe_debug_value("masks_array_channel_squeezed", masks_array)
+            )
         if masks_array.ndim == 2:
-            masks_array = masks_array.reshape(1, masks_array.shape[0], masks_array.shape[1])
-            _logger.debug(_describe_debug_value("masks_array_single_expanded", masks_array))
+            masks_array = masks_array.reshape(
+                1, masks_array.shape[0], masks_array.shape[1]
+            )
+            _logger.debug(
+                _describe_debug_value("masks_array_single_expanded", masks_array)
+            )
         if masks_array.ndim != 3:
-            _logger.debug(f"_extract_masks_from_prediction unsupported_ndim={masks_array.ndim}")
+            _logger.debug(
+                f"_extract_masks_from_prediction unsupported_ndim={masks_array.ndim}"
+            )
             return (None, None)
 
         masks_result = np.array(masks_array > 0, dtype=np.uint8, copy=True)
@@ -650,10 +725,15 @@ class SAMManager(QObject):
         )
         return answer == QMessageBox.StandardButton.Yes
 
-    def _ensure_license_accepted(self, window: QMainWindow, model_spec: ModelCatalogEntry) -> bool:
+    def _ensure_license_accepted(
+        self, window: QMainWindow, model_spec: ModelCatalogEntry
+    ) -> bool:
         """Ensure required SAM model license has been accepted by user."""
         from PySide6.QtCore import QSettings
-        license_id = model_spec.license_info.license_id if model_spec.license_info else None
+
+        license_id = (
+            model_spec.license_info.license_id if model_spec.license_info else None
+        )
         policy = SAM_LICENSE_POLICIES.get(license_id or "")
         if policy is None:
             return True
@@ -680,11 +760,11 @@ class SAMManager(QObject):
         dialog = QMessageBox(window)
         dialog.setWindowTitle(f"{display_name} License")
         dialog.setIcon(QMessageBox.Icon.Information)
-        dialog.setText(
-            f"To use {display_name} you must first agree to its license."
-        )
+        dialog.setText(f"To use {display_name} you must first agree to its license.")
         dialog.setStandardButtons(QMessageBox.StandardButton.NoButton)
-        continue_button = dialog.addButton("Continue", QMessageBox.ButtonRole.AcceptRole)
+        continue_button = dialog.addButton(
+            "Continue", QMessageBox.ButtonRole.AcceptRole
+        )
         dialog.setDefaultButton(continue_button)
         dialog.exec()
 
@@ -715,7 +795,9 @@ class SAMManager(QObject):
             self._loading_spinner.setAccessibleName("Loading SAM model")
             self._loading_label = QLabel(self._loading_status)
             self._loading_label.setMinimumWidth(0)
-            self._loading_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+            self._loading_label.setSizePolicy(
+                QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred
+            )
             layout.addWidget(self._loading_spinner)
             layout.addWidget(self._loading_label, 1)
             window.statusBar().insertPermanentWidget(0, self._loading_status, 1)
@@ -742,7 +824,9 @@ class SAMManager(QObject):
         self._app_state.sam.sam_model_id = model_spec.model_id
         self._app_state.sam.sam_variant_id = variant_spec.variant_id
         display_name = variant_spec.display_name or model_spec.display_name
-        self._show_loading_status(window, _model_loading_label(model_spec, variant_spec))
+        self._show_loading_status(
+            window, _model_loading_label(model_spec, variant_spec)
+        )
         self.model_loading.emit(model_spec.model_id, variant_spec.variant_id)
 
         def finished(payload: dict[str, Any]) -> None:
@@ -761,9 +845,13 @@ class SAMManager(QObject):
                 resolved_artifacts = payload.get("resolved_artifacts")
                 runtime_spec = payload.get("runtime_spec")
                 if not isinstance(resolved_artifacts, ResolvedArtifactBundle):
-                    raise TypeError("Preparation worker returned invalid resolved artifacts")
+                    raise TypeError(
+                        "Preparation worker returned invalid resolved artifacts"
+                    )
                 if not isinstance(runtime_spec, WorkerRuntimeSpec):
-                    raise TypeError("Preparation worker returned an invalid runtime spec")
+                    raise TypeError(
+                        "Preparation worker returned an invalid runtime spec"
+                    )
                 controller = InferenceProcessSamController(model_spec.architecture_id)
                 self._process_loading = (window, controller, model_spec, variant_spec)
                 resolved_model = ResolvedModelSpec(
@@ -775,10 +863,13 @@ class SAMManager(QObject):
                     runtime=runtime_spec,
                 )
                 self._set_runtime_state(window, None, True)
-                selection = self._inference_client.select_model(resolved_model, display_name=display_name)
+                selection = self._inference_client.select_model(
+                    resolved_model, display_name=display_name
+                )
                 if selection.status == "owned":
                     answer = QMessageBox.question(
-                        window, "Change Inference Model",
+                        window,
+                        "Change Inference Model",
                         f"Take over the inference worker from {selection.model_name or 'the current model'}?",
                         QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
                         QMessageBox.StandardButton.No,
@@ -787,7 +878,9 @@ class SAMManager(QObject):
                         return
                     if answer == QMessageBox.StandardButton.Yes:
                         selection = self._inference_client.select_model(
-                            resolved_model, display_name=display_name, takeover=True,
+                            resolved_model,
+                            display_name=display_name,
+                            takeover=True,
                         )
                 if selection.status not in ("ready", "loading"):
                     if selection.status != "owned":
@@ -796,7 +889,9 @@ class SAMManager(QObject):
                             if selection.status == "busy"
                             else "Wait for the current model transition to finish."
                         )
-                        QMessageBox.information(window, "Inference Worker Busy", message)
+                        QMessageBox.information(
+                            window, "Inference Worker Busy", message
+                        )
                     if not self._shutting_down and epoch == self._process_epoch:
                         self._select_no_model(stop_process=False)
                         self._set_runtime_state(window, None, False)
@@ -826,7 +921,8 @@ class SAMManager(QObject):
             on_failed=failed,
             title="Preparing SAM Model",
             preparing_message=f"Preparing {display_name}",
-            canceling_message="Canceling model preparation...", show_output_panel=True,
+            canceling_message="Canceling model preparation...",
+            show_output_panel=True,
         )
         return True
 
@@ -846,7 +942,8 @@ class SAMManager(QObject):
             return
         loading = self._process_loading
         if loading is None or (loading[2].model_id, loading[3].variant_id) != (
-            model_id, variant_id
+            model_id,
+            variant_id,
         ):
             return
         window, controller, model_spec, variant_spec = loading
@@ -858,7 +955,9 @@ class SAMManager(QObject):
         self._is_loading = False
         self._set_runtime_state(window, controller, False)
         display_name = variant_spec.display_name or model_spec.display_name
-        window.statusBar().showMessage(f"SAM ready in inference process: {display_name}", 5000)
+        window.statusBar().showMessage(
+            f"SAM ready in inference process: {display_name}", 5000
+        )
         self._process_target_model_id = None
         self._process_target_variant_id = None
         self.model_ready.emit(model_spec.model_id, variant_spec.variant_id)
@@ -882,7 +981,8 @@ class SAMManager(QObject):
         if isinstance(window, QMainWindow):
             self._set_runtime_state(window, None, False)
             QMessageBox.critical(
-                window, "SAM Inference Process Error",
+                window,
+                "SAM Inference Process Error",
                 f"{message}\n\nUse the SAM tool to reload the selected model, or select another model. "
                 "Pending inference will not be replayed.",
             )
@@ -925,10 +1025,13 @@ class SAMManager(QObject):
         scores = []
         if isinstance(raw_scores, np.ndarray) and raw_scores.size == len(masks):
             scores = [
-                coerced for score in raw_scores.reshape(-1).tolist()
+                coerced
+                for score in raw_scores.reshape(-1).tolist()
                 if (coerced := self._coerce_sam_score(score)) is not None
             ]
         self._app_state.sam.sam_review_selection = []
         self._app_state.sam.sam_review_active_mask_index = None
         self._app_state.sam.sam_current_masks = masks if len(masks) else None
-        self._app_state.sam.sam_current_scores = scores if len(scores) == len(masks) else []
+        self._app_state.sam.sam_current_scores = (
+            scores if len(scores) == len(masks) else []
+        )

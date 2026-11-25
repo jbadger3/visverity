@@ -124,7 +124,10 @@ def test_pipe_is_read_in_background_and_unmanaged_eof_exits_normally() -> None:
     worker = InferenceProcessWorker(InputStream(), output)
     worker.run()
     assert readers == ["inference-control-reader"]
-    assert ReadyResponse.from_dict(decode_message(output.getvalue())).response_type == "ready"
+    assert (
+        ReadyResponse.from_dict(decode_message(output.getvalue())).response_type
+        == "ready"
+    )
     assert worker._input_buffer.empty()
 
 
@@ -140,7 +143,9 @@ def test_input_read_error_propagates_from_run() -> None:
 
 @pytest.mark.parametrize("family", ["sam2", "sam3"])
 @pytest.mark.parametrize("managed", [False, True])
-def test_onnx_worker_passes_selected_runtime_to_native_controller(monkeypatch, tmp_path, family, managed) -> None:
+def test_onnx_worker_passes_selected_runtime_to_native_controller(
+    monkeypatch, tmp_path, family, managed
+) -> None:
     from visverity.app_support import paths, pyenv
     from visverity.inference import inference_process_worker
     from visverity.sam import sam2_controller, sam3_controller
@@ -153,14 +158,28 @@ def test_onnx_worker_passes_selected_runtime_to_native_controller(monkeypatch, t
         monkeypatch.setattr(inference_process_worker.sys, "platform", "win32")
     artifact = tmp_path / "model.onnx"
     artifact.write_bytes(b"model")
-    roles = ("encoder", "decoder") if family == "sam2" else ("image_encoder", "text_encoder", "decoder")
+    roles = (
+        ("encoder", "decoder")
+        if family == "sam2"
+        else ("image_encoder", "text_encoder", "decoder")
+    )
     imports = []
     monkeypatch.setattr(pyenv, "ensure_path_visible_to_python", imports.append)
-    monkeypatch.setattr(paths, "get_runtime_profile_dir", lambda *args, **kwargs: pytest.fail("Must not use default runtime"))
+    monkeypatch.setattr(
+        paths,
+        "get_runtime_profile_dir",
+        lambda *args, **kwargs: pytest.fail("Must not use default runtime"),
+    )
     constructor = Mock()
-    monkeypatch.setattr(sam2_controller if family == "sam2" else sam3_controller, "SAM2Controller" if family == "sam2" else "SAM3Controller", constructor)
+    monkeypatch.setattr(
+        sam2_controller if family == "sam2" else sam3_controller,
+        "SAM2Controller" if family == "sam2" else "SAM3Controller",
+        constructor,
+    )
     request = load_request(
-        1, "worker-token", family,
+        1,
+        "worker-token",
+        family,
         {role: str(artifact) for role in roles},
         WorkerRuntimeSpec(runtime_path=str(runtime) if runtime is not None else None),
     )
@@ -176,21 +195,30 @@ def test_linux_onnx_worker_requires_selected_runtime(monkeypatch, tmp_path) -> N
     from visverity.inference import inference_process_worker
 
     monkeypatch.setattr(inference_process_worker.sys, "platform", "linux")
-    request = load_request(1, "worker-token", "sam2", {"encoder": str(tmp_path / "encoder")})
+    request = load_request(
+        1, "worker-token", "sam2", {"encoder": str(tmp_path / "encoder")}
+    )
     with pytest.raises(InferenceProtocolError, match="prepared runtime path"):
         inference_process_worker.build_adapter(request.model_spec)
 
 
 @pytest.mark.parametrize("adapter_id", ["transformers", "unknown"])
-def test_base_worker_rejects_other_adapters_before_runtime_setup(tmp_path, adapter_id) -> None:
+def test_base_worker_rejects_other_adapters_before_runtime_setup(
+    tmp_path, adapter_id
+) -> None:
     from visverity.inference.inference_process_worker import build_adapter
 
     request = load_request(
-        1, "worker-token", "sam2", {"encoder": str(tmp_path / "encoder")},
+        1,
+        "worker-token",
+        "sam2",
+        {"encoder": str(tmp_path / "encoder")},
         WorkerRuntimeSpec(runtime_path=str(tmp_path / "missing-runtime")),
         adapter_id=adapter_id,
     )
-    with pytest.raises(InferenceProtocolError, match=f"Unsupported adapter '{adapter_id}'"):
+    with pytest.raises(
+        InferenceProtocolError, match=f"Unsupported adapter '{adapter_id}'"
+    ):
         build_adapter(request.model_spec)
 
 
@@ -200,7 +228,10 @@ def test_onnx_worker_rejects_runtime_without_packages(tmp_path) -> None:
     runtime = tmp_path / "runtime"
     runtime.mkdir()
     request = load_request(
-        1, "worker-token", "sam2", {"encoder": str(tmp_path / "encoder")},
+        1,
+        "worker-token",
+        "sam2",
+        {"encoder": str(tmp_path / "encoder")},
         WorkerRuntimeSpec(runtime_path=str(runtime)),
     )
     with pytest.raises(InferenceProtocolError, match="packages directory"):
@@ -213,22 +244,32 @@ def test_onnx_worker_rejects_invalid_selected_runtime(tmp_path, relative) -> Non
 
     runtime_path = "relative-runtime" if relative else str(tmp_path / "missing-runtime")
     if relative:
-        with pytest.raises(InferenceProtocolError, match="Runtime path must be absolute"):
+        with pytest.raises(
+            InferenceProtocolError, match="Runtime path must be absolute"
+        ):
             WorkerRuntimeSpec(runtime_path=runtime_path)
         return
     request = load_request(
-        1, "worker-token", "sam2", {"encoder": str(tmp_path / "encoder")},
+        1,
+        "worker-token",
+        "sam2",
+        {"encoder": str(tmp_path / "encoder")},
         WorkerRuntimeSpec(runtime_path=runtime_path),
     )
     with pytest.raises(InferenceProtocolError, match="existing absolute directory"):
         build_adapter(request.model_spec)
 
 
-@pytest.mark.parametrize("final_prompts, expected_prompts", [
-    ({"points": [[3, 4, "neg"]]}, [((3, 4), "neg")]),
-    (None, []),
-])
-def test_worker_load_infer_cleanup_and_complete_prompt_snapshots(tmp_path, final_prompts, expected_prompts) -> None:
+@pytest.mark.parametrize(
+    "final_prompts, expected_prompts",
+    [
+        ({"points": [[3, 4, "neg"]]}, [((3, 4), "neg")]),
+        (None, []),
+    ],
+)
+def test_worker_load_infer_cleanup_and_complete_prompt_snapshots(
+    tmp_path, final_prompts, expected_prompts
+) -> None:
     path = tmp_path / "image.png"
     path.write_bytes(b"image")
     media = FileInput.from_path(path)
@@ -237,19 +278,26 @@ def test_worker_load_infer_cleanup_and_complete_prompt_snapshots(tmp_path, final
     requests = [
         load_request(1, "one", "sam2", {"encoder": str(tmp_path / "encoder")}, runtime),
         InferRequest(
-              id=2, process_token="one", media=media,
-              prompts={"points": [[1, 2, "pos"]]}, output_directory=str(tmp_path),
-              inference_token="inference-1",
+            id=2,
+            process_token="one",
+            media=media,
+            prompts={"points": [[1, 2, "pos"]]},
+            output_directory=str(tmp_path),
+            inference_token="inference-1",
         ),
         InferRequest(
-              id=3, process_token="one", media=media,
-              prompts=final_prompts, output_directory=str(tmp_path),
-              inference_token="inference-1",
+            id=3,
+            process_token="one",
+            media=media,
+            prompts=final_prompts,
+            output_directory=str(tmp_path),
+            inference_token="inference-1",
         ),
     ]
     output = io.BytesIO()
     worker = InferenceProcessWorker(
-        io.BytesIO(b"".join(encode_message(request.to_dict()) for request in requests)), output,
+        io.BytesIO(b"".join(encode_message(request.to_dict()) for request in requests)),
+        output,
         adapter_factory=lambda _model_spec: SamInferenceAdapter(controller),
         process_token="one",
     )
@@ -257,17 +305,34 @@ def test_worker_load_infer_cleanup_and_complete_prompt_snapshots(tmp_path, final
     try:
         assert not list(tmp_path.glob("output-*.bin"))
         worker.run()
-        messages = [response_from_dict(decode_message(line)) for line in output.getvalue().splitlines()]
+        messages = [
+            response_from_dict(decode_message(line))
+            for line in output.getvalue().splitlines()
+        ]
         assert [message.response_type for message in messages] == [
-            "ready", "load_result", "infer_result", "infer_result"
+            "ready",
+            "load_result",
+            "infer_result",
+            "infer_result",
         ]
         assert controller.prompts == expected_prompts
         assert isinstance(messages[1], LoadResponse)
-        assert isinstance(messages[2], InferResponse) and isinstance(messages[3], InferResponse)
+        assert isinstance(messages[2], InferResponse) and isinstance(
+            messages[3], InferResponse
+        )
         assert [output.name for output in messages[2].outputs] == ["masks", "scores"]
-        assert np.array_equal(messages[2].outputs[0].read(messages[2].outputs[0].to_dict()), np.ones((1, 2, 2)))
-        assert np.array_equal(messages[2].outputs[1].read(messages[2].outputs[1].to_dict()), np.array([0.8], dtype=np.float32))
-        assert np.array_equal(messages[3].outputs[0].read(messages[3].outputs[0].to_dict()), np.ones((1, 2, 2)))
+        assert np.array_equal(
+            messages[2].outputs[0].read(messages[2].outputs[0].to_dict()),
+            np.ones((1, 2, 2)),
+        )
+        assert np.array_equal(
+            messages[2].outputs[1].read(messages[2].outputs[1].to_dict()),
+            np.array([0.8], dtype=np.float32),
+        )
+        assert np.array_equal(
+            messages[3].outputs[0].read(messages[3].outputs[0].to_dict()),
+            np.ones((1, 2, 2)),
+        )
         for message in messages:
             if isinstance(message, InferResponse):
                 for output in message.outputs:
@@ -292,16 +357,24 @@ def test_worker_round_trips_non_sam_adapter_outputs(tmp_path) -> None:
     adapter.predict.return_value = {"boxes": boxes, "class_ids": class_ids}
     factory = Mock(return_value=adapter)
     worker = InferenceProcessWorker(
-        io.BytesIO(), io.BytesIO(), adapter_factory=factory, process_token="one",
+        io.BytesIO(),
+        io.BytesIO(),
+        adapter_factory=factory,
+        process_token="one",
     )
 
     worker.handle(load)
     factory.assert_called_once_with(load.model_spec)
     adapter.initialize.assert_called_once_with()
-    response = worker.handle(InferRequest(
-        id=2, process_token="one", media=media, output_directory=str(tmp_path),
-        inference_token=load.inference_token,
-    ))
+    response = worker.handle(
+        InferRequest(
+            id=2,
+            process_token="one",
+            media=media,
+            output_directory=str(tmp_path),
+            inference_token=load.inference_token,
+        )
+    )
     assert isinstance(response, InferResponse)
     try:
         adapter.predict.assert_called_once_with(media, None)
@@ -326,12 +399,16 @@ def test_worker_requires_the_loaded_inference_token(tmp_path) -> None:
         return SamInferenceAdapter(controller)
 
     worker = InferenceProcessWorker(
-        io.BytesIO(), io.BytesIO(),
+        io.BytesIO(),
+        io.BytesIO(),
         adapter_factory=create_adapter,
         process_token="one",
     )
     first = load_request(
-        1, "one", "sam2", {"encoder": str(tmp_path / "encoder")},
+        1,
+        "one",
+        "sam2",
+        {"encoder": str(tmp_path / "encoder")},
         inference_token="model-token-one",
     )
     loaded = worker.handle(first)
@@ -341,11 +418,15 @@ def test_worker_requires_the_loaded_inference_token(tmp_path) -> None:
     image = tmp_path / "image.png"
     image.write_bytes(b"image")
     stale_infer = InferRequest(
-        id=2, process_token="one", inference_token="wrong-token",
+        id=2,
+        process_token="one",
+        inference_token="wrong-token",
         media=FileInput.from_path(image),
         output_directory=str(tmp_path),
     )
-    with pytest.raises(InferenceProtocolError, match="does not match the loaded model token"):
+    with pytest.raises(
+        InferenceProtocolError, match="does not match the loaded model token"
+    ):
         worker.handle(stale_infer)
 
     with pytest.raises(InferenceProtocolError, match="loaded inference token"):
@@ -358,13 +439,18 @@ def test_worker_requires_the_loaded_inference_token(tmp_path) -> None:
     assert worker._inference_token is None
 
     second = load_request(
-        5, "one", "sam2", {"encoder": str(tmp_path / "encoder")},
+        5,
+        "one",
+        "sam2",
+        {"encoder": str(tmp_path / "encoder")},
         inference_token="model-token-two",
     )
     loaded = worker.handle(second)
     assert isinstance(loaded, LoadResponse)
     assert loaded.inference_token == second.inference_token
-    with pytest.raises(InferenceProtocolError, match="does not match the loaded model token"):
+    with pytest.raises(
+        InferenceProtocolError, match="does not match the loaded model token"
+    ):
         worker.handle(stale_infer)
     controllers[1].teardown()
     worker._adapter = None
@@ -372,13 +458,17 @@ def test_worker_requires_the_loaded_inference_token(tmp_path) -> None:
 
 def test_worker_rejects_unsupported_backend_without_loading(tmp_path) -> None:
     request = LoadModelRequest(
-        id=1, process_token="one",
+        id=1,
+        process_token="one",
         inference_token="torch-token",
         model_spec=ResolvedModelSpec(
-            model_id="torch-model", variant_id="tiny", architecture_id="sam2",
+            model_id="torch-model",
+            variant_id="tiny",
+            architecture_id="sam2",
             adapter_id="transformers",
             resolved_artifacts=ResolvedArtifactBundle(
-                "torch-model", (ResolvedArtifact("snapshot", "snapshot", str(tmp_path)),)
+                "torch-model",
+                (ResolvedArtifact("snapshot", "snapshot", str(tmp_path)),),
             ),
             runtime=WorkerRuntimeSpec("torch", str(tmp_path), "cpu"),
         ),
@@ -393,12 +483,17 @@ def test_worker_rejects_unsupported_backend_without_loading(tmp_path) -> None:
 
 
 @pytest.mark.parametrize("stage", ["construct", "initialize"])
-@pytest.mark.parametrize("error", [
-    ModuleNotFoundError("No module named 'torch'"),
-    OSError("Unable to load Torch native library"),
-    RuntimeError("CUDA device is unavailable; choose CPU explicitly"),
-])
-def test_worker_reports_runtime_load_errors_with_context(tmp_path, stage, error) -> None:
+@pytest.mark.parametrize(
+    "error",
+    [
+        ModuleNotFoundError("No module named 'torch'"),
+        OSError("Unable to load Torch native library"),
+        RuntimeError("CUDA device is unavailable; choose CPU explicitly"),
+    ],
+)
+def test_worker_reports_runtime_load_errors_with_context(
+    tmp_path, stage, error
+) -> None:
     class FailedPredictor(Predictor):
         def init_model(self):
             raise error
@@ -411,10 +506,13 @@ def test_worker_reports_runtime_load_errors_with_context(tmp_path, stage, error)
         return SamInferenceAdapter(controller)
 
     request = LoadModelRequest(
-        id=1, process_token="one",
+        id=1,
+        process_token="one",
         inference_token="torch-token",
         model_spec=ResolvedModelSpec(
-            model_id="test-torch", variant_id="tiny", architecture_id="sam2",
+            model_id="test-torch",
+            variant_id="tiny",
+            architecture_id="sam2",
             adapter_id="transformers",
             resolved_artifacts=ResolvedArtifactBundle(
                 "test-torch", (ResolvedArtifact("snapshot", "snapshot", str(tmp_path)),)
@@ -424,10 +522,14 @@ def test_worker_reports_runtime_load_errors_with_context(tmp_path, stage, error)
     )
     output = io.BytesIO()
     InferenceProcessWorker(
-        io.BytesIO(encode_message(request.to_dict())), output,
-        adapter_factory=factory, process_token="one",
+        io.BytesIO(encode_message(request.to_dict())),
+        output,
+        adapter_factory=factory,
+        process_token="one",
     ).run()
-    message = ErrorResponse.from_dict(decode_message(output.getvalue().splitlines()[-1]))
+    message = ErrorResponse.from_dict(
+        decode_message(output.getvalue().splitlines()[-1])
+    )
     assert message.id == 1 and message.process_token == "one"
     assert "test-torch" in message.error
     assert "cuda" in message.error
@@ -437,41 +539,60 @@ def test_worker_reports_runtime_load_errors_with_context(tmp_path, stage, error)
     assert controller.closed == (stage == "initialize")
 
 
-def test_parent_pipe_close_stops_busy_worker_and_removes_session_files(tmp_path) -> None:
+def test_parent_pipe_close_stops_busy_worker_and_removes_session_files(
+    tmp_path,
+) -> None:
     session_directory = tmp_path / "session"
     session_directory.mkdir()
     (session_directory / ".owner").write_text("test-process", encoding="ascii")
     marker = session_directory / "masks.bin"
     marker.write_bytes(b"output")
-    script = "\n".join([
-        "import sys, threading",
-        "from visverity.inference import inference_process_worker as worker",
-        "class Adapter:",
-        "    def initialize(self):",
-        "        print('BUSY', file=sys.stderr, flush=True)",
-        "        threading.Event().wait()",
-        "    def teardown(self): pass",
-        "worker.build_adapter = lambda model_spec: Adapter()",
-        "raise SystemExit(worker.main())",
-    ])
+    script = "\n".join(
+        [
+            "import sys, threading",
+            "from visverity.inference import inference_process_worker as worker",
+            "class Adapter:",
+            "    def initialize(self):",
+            "        print('BUSY', file=sys.stderr, flush=True)",
+            "        threading.Event().wait()",
+            "    def teardown(self): pass",
+            "worker.build_adapter = lambda model_spec: Adapter()",
+            "raise SystemExit(worker.main())",
+        ]
+    )
     environment = {
-        **os.environ, "VISVERITY_INFERENCE_SESSION_DIR": str(session_directory),
+        **os.environ,
+        "VISVERITY_INFERENCE_SESSION_DIR": str(session_directory),
         "VISVERITY_INFERENCE_PROCESS_TOKEN": "test-process",
     }
     process = subprocess.Popen(
-        [sys.executable, "-u", "-c", script], stdin=subprocess.PIPE,
-        stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=environment,
+        [sys.executable, "-u", "-c", script],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        env=environment,
     )
     try:
-        assert ReadyResponse.from_dict(json.loads(process.stdout.readline())).response_type == "ready"
+        assert (
+            ReadyResponse.from_dict(json.loads(process.stdout.readline())).response_type
+            == "ready"
+        )
         load_request = LoadModelRequest(
-            id=1, process_token="test-process",
+            id=1,
+            process_token="test-process",
             inference_token="test-inference-token",
             model_spec=ResolvedModelSpec(
-                model_id="test", variant_id="default", architecture_id="sam2",
+                model_id="test",
+                variant_id="default",
+                architecture_id="sam2",
                 adapter_id="onnxruntime",
                 resolved_artifacts=ResolvedArtifactBundle(
-                    "test", (ResolvedArtifact("encoder", "encoder", str(tmp_path / "encoder")),)
+                    "test",
+                    (
+                        ResolvedArtifact(
+                            "encoder", "encoder", str(tmp_path / "encoder")
+                        ),
+                    ),
                 ),
                 runtime=WorkerRuntimeSpec(),
             ),
@@ -495,5 +616,10 @@ def test_parent_cleanup_rejects_mismatched_directory_owner(tmp_path) -> None:
     marker = tmp_path / ".owner"
     marker.write_text("actual-owner", encoding="ascii")
     with pytest.raises(InferenceProtocolError, match="ownership"):
-        InferenceProcessWorker(io.BytesIO(), io.BytesIO(), session_directory=str(tmp_path), process_token="wrong-owner")
+        InferenceProcessWorker(
+            io.BytesIO(),
+            io.BytesIO(),
+            session_directory=str(tmp_path),
+            process_token="wrong-owner",
+        )
     assert marker.read_text() == "actual-owner"

@@ -5,7 +5,6 @@ import os
 import json
 import signal
 import subprocess
-from urllib.parse import urlparse
 from pathlib import Path
 
 import numpy as np
@@ -15,16 +14,10 @@ from PySide6.QtWidgets import QApplication
 
 from visverity.inference.inference_process_manager import InferenceProcessManager
 from visverity.inference.protocol import (
-    ErrorResponse,
     FileInput,
     InferRequest,
-    InferResponse,
     InferenceProtocolError,
-    LoadModelRequest,
-    LoadResponse,
-    ReadyResponse,
     WorkerRuntimeSpec,
-    request_from_dict,
 )
 from visverity.inference.inference_model_spec import (
     ResolvedArtifact,
@@ -67,37 +60,44 @@ def artifact_selection(
     runtime: WorkerRuntimeSpec | None = None,
 ) -> tuple:
     return (
-        model_id, variant_id, architecture_id,
-        ResolvedArtifactBundle("test-bundle", tuple(
-            ResolvedArtifact(artifact_id, artifact_id, path)
-            for artifact_id, path in artifact_paths.items()
-        )),
+        model_id,
+        variant_id,
+        architecture_id,
+        ResolvedArtifactBundle(
+            "test-bundle",
+            tuple(
+                ResolvedArtifact(artifact_id, artifact_id, path)
+                for artifact_id, path in artifact_paths.items()
+            ),
+        ),
         runtime or WorkerRuntimeSpec(),
         "onnxruntime",
     )
 
 
 def echo_script(infer_action: str = "pass", load_action: str = "pass") -> str:
-    return "\n".join([
-        "import json, sys, os",
-        "from visverity.inference.protocol import ErrorResponse, InferResponse, LoadModelRequest, LoadResponse, ReadyResponse, UnloadModelRequest, UnloadModelResponse, request_from_dict",
-        "token = os.environ.get('VISVERITY_INFERENCE_PROCESS_TOKEN', '')",
-        "print(json.dumps(ReadyResponse(process_token=token).to_dict()), flush=True)",
-        "for line in sys.stdin:",
-        "    request = request_from_dict(json.loads(line))",
-        "    if isinstance(request, LoadModelRequest):",
-        f"        {load_action}",
-        "        response = LoadResponse(request.id, request.process_token, request.inference_token)",
-        "    elif isinstance(request, UnloadModelRequest):",
-        "        response = UnloadModelResponse(request.id, request.process_token, request.inference_token)",
-        "    else:",
-        f"        {infer_action}",
-        "        import numpy as np",
-        "        from visverity.inference.shared_inference_output import SharedInferenceOutput",
-        "        outputs = [SharedInferenceOutput.from_dict(SharedInferenceOutput.write(SharedInferenceOutput(directory=request.output_directory, request_id=request.id, name=name).to_dict(), array)) for name, array in (('masks', np.ones((1,2,2),dtype=np.uint8)), ('scores', np.array([0.75],dtype=np.float32)))]",
-        "        response = InferResponse(request.id, request.process_token, outputs, request.inference_token)",
-        "    print(json.dumps(response.to_dict()),flush=True)",
-    ])
+    return "\n".join(
+        [
+            "import json, sys, os",
+            "from visverity.inference.protocol import ErrorResponse, InferResponse, LoadModelRequest, LoadResponse, ReadyResponse, UnloadModelRequest, UnloadModelResponse, request_from_dict",
+            "token = os.environ.get('VISVERITY_INFERENCE_PROCESS_TOKEN', '')",
+            "print(json.dumps(ReadyResponse(process_token=token).to_dict()), flush=True)",
+            "for line in sys.stdin:",
+            "    request = request_from_dict(json.loads(line))",
+            "    if isinstance(request, LoadModelRequest):",
+            f"        {load_action}",
+            "        response = LoadResponse(request.id, request.process_token, request.inference_token)",
+            "    elif isinstance(request, UnloadModelRequest):",
+            "        response = UnloadModelResponse(request.id, request.process_token, request.inference_token)",
+            "    else:",
+            f"        {infer_action}",
+            "        import numpy as np",
+            "        from visverity.inference.shared_inference_output import SharedInferenceOutput",
+            "        outputs = [SharedInferenceOutput.from_dict(SharedInferenceOutput.write(SharedInferenceOutput(directory=request.output_directory, request_id=request.id, name=name).to_dict(), array)) for name, array in (('masks', np.ones((1,2,2),dtype=np.uint8)), ('scores', np.array([0.75],dtype=np.float32)))]",
+            "        response = InferResponse(request.id, request.process_token, outputs, request.inference_token)",
+            "    print(json.dumps(response.to_dict()),flush=True)",
+        ]
+    )
 
 
 @pytest.fixture
@@ -108,9 +108,13 @@ def manager_factory():
     def create(script: str | None = None, **kwargs):
         kwargs.setdefault("switch_timeout_ms", 500)
         manager = InferenceProcessManager(
-            stop_timeout_ms=100, **kwargs,
+            stop_timeout_ms=100,
+            **kwargs,
         )
-        manager._worker_commands["onnx"] = (sys.executable, ("-u", "-c", script or echo_script()))
+        manager._worker_commands["onnx"] = (
+            sys.executable,
+            ("-u", "-c", script or echo_script()),
+        )
         managers.append(manager)
         return manager
 
@@ -136,7 +140,9 @@ def manager_factory():
         ("stopping", False),
     ],
 )
-def test_can_select_model_reflects_worker_transition_state(state: str, expected: bool) -> None:
+def test_can_select_model_reflects_worker_transition_state(
+    state: str, expected: bool
+) -> None:
     manager = InferenceProcessManager()
     manager._state = state
     assert manager.can_select_model() is expected
@@ -147,10 +153,13 @@ def test_can_select_model_reflects_worker_transition_state(state: str, expected:
 @pytest.fixture
 def session(tmp_path):
     return (
-        "test-sam2", "tiny", "sam2",
-        ResolvedArtifactBundle("test-bundle", (
-            ResolvedArtifact("encoder", "encoder", str(tmp_path / "encoder")),
-        )),
+        "test-sam2",
+        "tiny",
+        "sam2",
+        ResolvedArtifactBundle(
+            "test-bundle",
+            (ResolvedArtifact("encoder", "encoder", str(tmp_path / "encoder")),),
+        ),
         WorkerRuntimeSpec(),
         "onnxruntime",
     )
@@ -163,10 +172,14 @@ def media(tmp_path):
     return FileInput.from_path(path)
 
 
-def test_reuses_session_and_round_trips_shared_masks(manager_factory, session, media) -> None:
+def test_reuses_session_and_round_trips_shared_masks(
+    manager_factory, session, media
+) -> None:
     manager = manager_factory()
     ready, results = [], []
-    manager.sessionReady.connect(lambda model_id, variant_id: ready.append((model_id, variant_id)))
+    manager.sessionReady.connect(
+        lambda model_id, variant_id: ready.append((model_id, variant_id))
+    )
     manager.resultReady.connect(lambda *args: results.append(args))
     select_model(manager, session)
     select_model(manager, session)
@@ -182,7 +195,9 @@ def test_reuses_session_and_round_trips_shared_masks(manager_factory, session, m
     assert manager._active is None
 
 
-def test_worker_result_does_not_require_masks(manager_factory, session, media, qtbot) -> None:
+def test_worker_result_does_not_require_masks(
+    manager_factory, session, media, qtbot
+) -> None:
     script = echo_script().replace(
         "(('masks', np.ones((1,2,2),dtype=np.uint8)), ('scores', np.array([0.75],dtype=np.float32)))",
         "(('labels', np.array([7], dtype=np.int64)),)",
@@ -197,7 +212,9 @@ def test_worker_result_does_not_require_masks(manager_factory, session, media, q
     assert np.array_equal(delivered.args[1]["labels"], [7])
 
 
-def test_service_requires_explicit_takeover_and_reuses_loaded_model(qtbot, session) -> None:
+def test_service_requires_explicit_takeover_and_reuses_loaded_model(
+    qtbot, session
+) -> None:
     from visverity.inference.inference_service import InferenceService
 
     service = InferenceService()
@@ -206,7 +223,10 @@ def test_service_requires_explicit_takeover_and_reuses_loaded_model(qtbot, sessi
     first_owner, second_owner = service.create_client(), service.create_client()
     model = ResolvedModelSpec(*session)
     try:
-        assert first_owner.select_model(model, display_name="SAM Preview").status == "loading"
+        assert (
+            first_owner.select_model(model, display_name="SAM Preview").status
+            == "loading"
+        )
         assert second_owner.select_model(model, takeover=True).status == "transitioning"
         qtbot.waitUntil(lambda: manager.state == "ready")
         pid = manager.process_id
@@ -224,7 +244,9 @@ def test_service_requires_explicit_takeover_and_reuses_loaded_model(qtbot, sessi
         manager.shutdown()
 
 
-def test_service_refuses_takeover_while_cancelled_inference_still_runs(qtbot, session, media) -> None:
+def test_service_refuses_takeover_while_cancelled_inference_still_runs(
+    qtbot, session, media
+) -> None:
     from visverity.inference.inference_service import InferenceService, ModelSelection
 
     script = echo_script("sys.stdin.readline()")
@@ -239,7 +261,9 @@ def test_service_refuses_takeover_while_cancelled_inference_still_runs(qtbot, se
         request_id = first_owner.predict(media)
         first_owner.cancel(request_id)
 
-        assert second_owner.select_model(model, takeover=True) == ModelSelection("busy", "SAM Preview")
+        assert second_owner.select_model(model, takeover=True) == ModelSelection(
+            "busy", "SAM Preview"
+        )
         assert manager.state == "busy"
         assert manager._process is not None
         manager._process.write(b"continue\n")
@@ -249,7 +273,9 @@ def test_service_refuses_takeover_while_cancelled_inference_still_runs(qtbot, se
         manager.shutdown()
 
 
-def test_cancel_immediately_after_submit_keeps_worker(manager_factory, session, media) -> None:
+def test_cancel_immediately_after_submit_keeps_worker(
+    manager_factory, session, media
+) -> None:
     manager = manager_factory()
     failed, results = [], []
     manager.requestFailed.connect(lambda *args: failed.append(args))
@@ -287,10 +313,14 @@ def test_latest_pending_snapshot_wins(manager_factory, session, media) -> None:
     assert [item[0] for item in failed] == [first, second]
 
 
-def test_switch_reuses_compatible_worker_and_rejects_selection_during_transition(manager_factory, session) -> None:
+def test_switch_reuses_compatible_worker_and_rejects_selection_during_transition(
+    manager_factory, session
+) -> None:
     manager = manager_factory()
     ready, stopped = [], []
-    manager.sessionReady.connect(lambda model_id, variant_id: ready.append((model_id, variant_id)))
+    manager.sessionReady.connect(
+        lambda model_id, variant_id: ready.append((model_id, variant_id))
+    )
     manager.sessionStopped.connect(lambda: stopped.append(manager.process_id))
     select_model(manager, session)
     wait_until(lambda: manager.state == "ready")
@@ -308,12 +338,18 @@ def test_switch_reuses_compatible_worker_and_rejects_selection_during_transition
     assert manager._inference_token != previous_inference_token
 
 
-def test_switch_drains_and_discards_running_inference_before_reuse(manager_factory, session, media, tmp_path) -> None:
+def test_switch_drains_and_discards_running_inference_before_reuse(
+    manager_factory, session, media, tmp_path
+) -> None:
     release = tmp_path / "release-inference"
-    infer_action = f"while not os.path.exists({str(release)!r}): __import__('time').sleep(0.005)"
+    infer_action = (
+        f"while not os.path.exists({str(release)!r}): __import__('time').sleep(0.005)"
+    )
     manager = manager_factory(echo_script(infer_action))
     ready, results, failed = [], [], []
-    manager.sessionReady.connect(lambda model_id, variant_id: ready.append((model_id, variant_id)))
+    manager.sessionReady.connect(
+        lambda model_id, variant_id: ready.append((model_id, variant_id))
+    )
     manager.resultReady.connect(lambda *args: results.append(args))
     manager.requestFailed.connect(lambda *args: failed.append(args))
     select_model(manager, session)
@@ -337,11 +373,15 @@ def test_switch_drains_and_discards_running_inference_before_reuse(manager_facto
     assert any(failed_request_id == request_id for failed_request_id, _ in failed)
 
 
-def test_switch_force_stops_worker_when_inference_exceeds_deadline(manager_factory, session, media) -> None:
+def test_switch_force_stops_worker_when_inference_exceeds_deadline(
+    manager_factory, session, media
+) -> None:
     script = echo_script("__import__('threading').Event().wait()")
     manager = manager_factory(script, switch_timeout_ms=100)
     ready = []
-    manager.sessionReady.connect(lambda model_id, variant_id: ready.append((model_id, variant_id)))
+    manager.sessionReady.connect(
+        lambda model_id, variant_id: ready.append((model_id, variant_id))
+    )
     select_model(manager, session)
     wait_until(lambda: manager.state == "ready")
     old_process_id = manager.process_id
@@ -354,7 +394,9 @@ def test_switch_force_stops_worker_when_inference_exceeds_deadline(manager_facto
     assert manager._inference_token is not None
 
 
-def test_switch_reloads_model_when_only_adapter_changes(manager_factory, session) -> None:
+def test_switch_reloads_model_when_only_adapter_changes(
+    manager_factory, session
+) -> None:
     manager = manager_factory()
     select_model(manager, session)
     wait_until(lambda: manager.state == "ready")
@@ -362,17 +404,31 @@ def test_switch_reloads_model_when_only_adapter_changes(manager_factory, session
     target = (*session[:-1], "test-other-adapter")
 
     select_model(manager, target)
-    wait_until(lambda: manager.state == "ready" and manager.loaded_model_spec == ResolvedModelSpec(*target))
+    wait_until(
+        lambda: (
+            manager.state == "ready"
+            and manager.loaded_model_spec == ResolvedModelSpec(*target)
+        )
+    )
     assert manager.process_id == process_id
 
 
-def test_unregistered_backend_does_not_start_or_replace_worker(manager_factory, session, tmp_path) -> None:
+def test_unregistered_backend_does_not_start_or_replace_worker(
+    manager_factory, session, tmp_path
+) -> None:
     manager = manager_factory()
-    target = (*session[:4], WorkerRuntimeSpec("torch", str(tmp_path), "cpu"), "transformers")
+    target = (
+        *session[:4],
+        WorkerRuntimeSpec("torch", str(tmp_path), "cpu"),
+        "transformers",
+    )
     another_manager = manager_factory()
     another_manager.register_worker_module("torch", "test.torch_worker")
 
-    with pytest.raises(InferenceProtocolError, match="No inference worker registered for backend 'torch'"):
+    with pytest.raises(
+        InferenceProtocolError,
+        match="No inference worker registered for backend 'torch'",
+    ):
         select_model(manager, target)
     assert manager.state == "idle"
     assert not manager.worker_running
@@ -380,24 +436,34 @@ def test_unregistered_backend_does_not_start_or_replace_worker(manager_factory, 
     select_model(manager, session)
     wait_until(lambda: manager.state == "ready")
     process_id = manager.process_id
-    with pytest.raises(InferenceProtocolError, match="No inference worker registered for backend 'torch'"):
+    with pytest.raises(
+        InferenceProtocolError,
+        match="No inference worker registered for backend 'torch'",
+    ):
         select_model(manager, target)
     assert manager.state == "ready"
     assert manager.loaded_model_spec == ResolvedModelSpec(*session)
     assert manager.process_id == process_id
 
 
-def test_switch_restarts_worker_when_runtime_changes(manager_factory, session, tmp_path) -> None:
+def test_switch_restarts_worker_when_runtime_changes(
+    manager_factory, session, tmp_path
+) -> None:
     manager = manager_factory()
     manager._worker_commands["torch"] = manager._worker_commands["onnx"]
     ready = []
-    manager.sessionReady.connect(lambda model_id, variant_id: ready.append((model_id, variant_id)))
+    manager.sessionReady.connect(
+        lambda model_id, variant_id: ready.append((model_id, variant_id))
+    )
     select_model(manager, session)
     wait_until(lambda: manager.state == "ready")
     process_id = manager.process_id
     model_id, variant_id, architecture_id, artifacts, _runtime, _adapter_id = session
     target = (
-        model_id, variant_id, architecture_id, artifacts,
+        model_id,
+        variant_id,
+        architecture_id,
+        artifacts,
         WorkerRuntimeSpec(backend="torch", runtime_path=str(tmp_path), device="cpu"),
         "transformers",
     )
@@ -408,14 +474,18 @@ def test_switch_restarts_worker_when_runtime_changes(manager_factory, session, t
     assert manager._inference_token is not None
 
 
-def test_unload_failure_restarts_worker_before_loading_target(manager_factory, session) -> None:
+def test_unload_failure_restarts_worker_before_loading_target(
+    manager_factory, session
+) -> None:
     script = echo_script().replace(
         "response = UnloadModelResponse(request.id, request.process_token, request.inference_token)",
         "response = ErrorResponse(error='unload failed', id=request.id, process_token=request.process_token, inference_token=request.inference_token)",
     )
     manager = manager_factory(script)
     ready, failed = [], []
-    manager.sessionReady.connect(lambda model_id, variant_id: ready.append((model_id, variant_id)))
+    manager.sessionReady.connect(
+        lambda model_id, variant_id: ready.append((model_id, variant_id))
+    )
     manager.sessionFailed.connect(failed.append)
     select_model(manager, session)
     wait_until(lambda: manager.state == "ready")
@@ -434,9 +504,11 @@ def test_crash_reclaims_active_buffer(manager_factory, session, media) -> None:
     failed = []
     leases = []
     manager.stateChanged.connect(
-        lambda state: leases.append(manager._active.output_directory)
-        if state == "busy" and isinstance(manager._active, InferRequest)
-        else None
+        lambda state: (
+            leases.append(manager._active.output_directory)
+            if state == "busy" and isinstance(manager._active, InferRequest)
+            else None
+        )
     )
     manager.sessionFailed.connect(failed.append)
     select_model(manager, session)
@@ -458,7 +530,9 @@ def test_startup_timeout(manager_factory, session) -> None:
     assert "timed out" in failed[0]
 
 
-def test_hard_stop_waits_for_exit_before_buffer_cleanup(manager_factory, session, media) -> None:
+def test_hard_stop_waits_for_exit_before_buffer_cleanup(
+    manager_factory, session, media
+) -> None:
     manager = manager_factory(echo_script("sys.stdin.read()"))
     select_model(manager, session)
     wait_until(lambda: manager.state == "ready")
@@ -470,7 +544,9 @@ def test_hard_stop_waits_for_exit_before_buffer_cleanup(manager_factory, session
     assert not output_directory.exists()
 
 
-def test_running_cancellation_discards_result_without_restarting(manager_factory, session, media) -> None:
+def test_running_cancellation_discards_result_without_restarting(
+    manager_factory, session, media
+) -> None:
     manager = manager_factory(echo_script("sys.stdin.readline()"))
     results, failed = [], []
     manager.resultReady.connect(lambda *args: results.append(args))
@@ -486,7 +562,9 @@ def test_running_cancellation_discards_result_without_restarting(manager_factory
     assert results == []
     assert len(failed) == 1 and failed[0][0] == request_id
     assert manager.process_id == pid
-    assert not list(Path(manager._session_directory.name).glob(f"output-{request_id}-*.bin"))
+    assert not list(
+        Path(manager._session_directory.name).glob(f"output-{request_id}-*.bin")
+    )
 
 
 def test_invalid_worker_result_fails_session(manager_factory, session, media) -> None:
@@ -504,7 +582,9 @@ def test_invalid_worker_result_fails_session(manager_factory, session, media) ->
     assert "inference response" in failed[0]
 
 
-def test_worker_output_outside_session_directory_fails_session(manager_factory, session, media, tmp_path) -> None:
+def test_worker_output_outside_session_directory_fails_session(
+    manager_factory, session, media, tmp_path
+) -> None:
     outside_directory = tmp_path / "outside"
     outside_directory.mkdir()
     script = echo_script().replace(
@@ -523,7 +603,9 @@ def test_worker_output_outside_session_directory_fails_session(manager_factory, 
         output_path.unlink()
 
 
-def test_changed_local_artifact_does_not_replace_same_named_session(manager_factory, tmp_path) -> None:
+def test_changed_local_artifact_does_not_replace_same_named_session(
+    manager_factory, tmp_path
+) -> None:
     artifact = tmp_path / "encoder"
     artifact.write_bytes(b"first")
     selection = artifact_selection(
@@ -531,7 +613,9 @@ def test_changed_local_artifact_does_not_replace_same_named_session(manager_fact
     )
     manager = manager_factory()
     ready = []
-    manager.sessionReady.connect(lambda model_id, variant_id: ready.append((model_id, variant_id)))
+    manager.sessionReady.connect(
+        lambda model_id, variant_id: ready.append((model_id, variant_id))
+    )
     select_model(manager, selection)
     wait_until(lambda: manager.state == "ready")
     process_id = manager.process_id
@@ -554,13 +638,17 @@ def test_missing_worker_executable_fails_cleanly(session) -> None:
 
 
 def test_failure_ignores_buffered_load_success(manager_factory, session) -> None:
-    script = echo_script(load_action=(
-        "print(json.dumps(ErrorResponse(error='load failed', id=request.id, "
-        "process_token=request.process_token, inference_token=request.inference_token).to_dict()),flush=True)"
-    ))
+    script = echo_script(
+        load_action=(
+            "print(json.dumps(ErrorResponse(error='load failed', id=request.id, "
+            "process_token=request.process_token, inference_token=request.inference_token).to_dict()),flush=True)"
+        )
+    )
     manager = manager_factory(script)
     ready, failed = [], []
-    manager.sessionReady.connect(lambda model_id, variant_id: ready.append((model_id, variant_id)))
+    manager.sessionReady.connect(
+        lambda model_id, variant_id: ready.append((model_id, variant_id))
+    )
     manager.sessionFailed.connect(failed.append)
     select_model(manager, session)
     wait_until(lambda: bool(failed) and not manager.worker_running)
@@ -570,16 +658,22 @@ def test_failure_ignores_buffered_load_success(manager_factory, session) -> None
     assert manager._inference_token is None
 
 
-def test_reselecting_model_during_load_does_not_restart_load(manager_factory, session, tmp_path) -> None:
+def test_reselecting_model_during_load_does_not_restart_load(
+    manager_factory, session, tmp_path
+) -> None:
     release = tmp_path / "release-load"
-    script = echo_script(load_action=(
-        f"if request.model_spec.model_id == {session[0]!r}:\n"
-        f"            while not os.path.exists({str(release)!r}):\n"
-        "                __import__('time').sleep(0.005)"
-    ))
+    script = echo_script(
+        load_action=(
+            f"if request.model_spec.model_id == {session[0]!r}:\n"
+            f"            while not os.path.exists({str(release)!r}):\n"
+            "                __import__('time').sleep(0.005)"
+        )
+    )
     manager = manager_factory(script)
     ready = []
-    manager.sessionReady.connect(lambda model_id, variant_id: ready.append((model_id, variant_id)))
+    manager.sessionReady.connect(
+        lambda model_id, variant_id: ready.append((model_id, variant_id))
+    )
     select_model(manager, session)
     wait_until(lambda: manager.state == "loading")
     active_request_id = manager._active.id
@@ -593,15 +687,21 @@ def test_reselecting_model_during_load_does_not_restart_load(manager_factory, se
     assert manager.state == "ready"
 
 
-def test_replacement_load_failure_does_not_restore_old_model(manager_factory, session) -> None:
-    script = echo_script(load_action=(
-        "if request.model_spec.model_id == 'broken': "
-        "print(json.dumps(ErrorResponse(error='replacement failed', id=request.id, "
-        "process_token=request.process_token, inference_token=request.inference_token).to_dict()),flush=True); continue"
-    ))
+def test_replacement_load_failure_does_not_restore_old_model(
+    manager_factory, session
+) -> None:
+    script = echo_script(
+        load_action=(
+            "if request.model_spec.model_id == 'broken': "
+            "print(json.dumps(ErrorResponse(error='replacement failed', id=request.id, "
+            "process_token=request.process_token, inference_token=request.inference_token).to_dict()),flush=True); continue"
+        )
+    )
     manager = manager_factory(script)
     ready, failed = [], []
-    manager.sessionReady.connect(lambda model_id, variant_id: ready.append((model_id, variant_id)))
+    manager.sessionReady.connect(
+        lambda model_id, variant_id: ready.append((model_id, variant_id))
+    )
     manager.sessionFailed.connect(failed.append)
     select_model(manager, session)
     wait_until(lambda: manager.state == "ready")
@@ -633,7 +733,9 @@ def test_shutdown_blocks_reentrant_restart(manager_factory, session) -> None:
 
 
 @pytest.mark.parametrize("phase", ["starting", "loading", "busy"])
-def test_shutdown_finishes_during_each_worker_phase(manager_factory, session, media, phase) -> None:
+def test_shutdown_finishes_during_each_worker_phase(
+    manager_factory, session, media, phase
+) -> None:
     if phase == "starting":
         script = "import threading; threading.Event().wait()"
     elif phase == "loading":
@@ -642,14 +744,18 @@ def test_shutdown_finishes_during_each_worker_phase(manager_factory, session, me
         script = echo_script("__import__('threading').Event().wait()")
     manager = manager_factory(script)
     ready, results = [], []
-    manager.sessionReady.connect(lambda model_id, variant_id: ready.append((model_id, variant_id)))
+    manager.sessionReady.connect(
+        lambda model_id, variant_id: ready.append((model_id, variant_id))
+    )
     manager.resultReady.connect(lambda *args: results.append(args))
     select_model(manager, session)
     if phase == "busy":
         wait_until(lambda: manager.state == "ready")
         manager.predict(media, {})
     wait_until(lambda: manager.state == phase)
-    output_directory = Path(manager._active.output_directory) if phase == "busy" else None
+    output_directory = (
+        Path(manager._active.output_directory) if phase == "busy" else None
+    )
     manager.shutdown()
     assert not manager.worker_running
     assert manager._active is None
@@ -660,7 +766,9 @@ def test_shutdown_finishes_during_each_worker_phase(manager_factory, session, me
         assert ready == []
 
 
-def test_crash_requires_explicit_restart_without_replay(manager_factory, session, media) -> None:
+def test_crash_requires_explicit_restart_without_replay(
+    manager_factory, session, media
+) -> None:
     manager = manager_factory(echo_script("os._exit(7) if request.id == 2 else None"))
     results, failed = [], []
     manager.resultReady.connect(lambda *args: results.append(args))
@@ -679,44 +787,61 @@ def test_crash_requires_explicit_restart_without_replay(manager_factory, session
     assert [item[0] for item in results] == [second]
 
 
-@pytest.mark.skipif(sys.platform != "linux", reason="Linux parent-kill and process-state integration check")
+@pytest.mark.skipif(
+    sys.platform != "linux",
+    reason="Linux parent-kill and process-state integration check",
+)
 @pytest.mark.parametrize("phase", ["loading", "busy"])
 def test_parent_kill_retires_worker_and_session_files(tmp_path, qtbot, phase) -> None:
     marker = tmp_path / "worker-started"
     info_path = tmp_path / "session.json"
-    child_script = "\n".join([
-        "import sys, threading",
-        "from pathlib import Path",
-        "from visverity.inference import inference_process_worker as worker",
-        "class Adapter:",
-        f"    def initialize(self):\n        if {phase == 'loading'!r}:\n            Path(sys.argv[1]).write_text('loading')\n            threading.Event().wait()",
-        "    def predict(self, media, prompts):\n        Path(sys.argv[1]).write_text('busy')\n        threading.Event().wait()",
-        "    def teardown(self): pass",
-        "worker.build_adapter = lambda model_spec: Adapter()",
-        "raise SystemExit(worker.main())",
-    ])
-    parent_script = "\n".join([
-        "import sys, json",
-        "from pathlib import Path",
-        "from PySide6.QtCore import QCoreApplication",
-        "from visverity.inference.inference_process_manager import InferenceProcessManager",
-        "from visverity.inference.protocol import FileInput, WorkerRuntimeSpec",
-        "from visverity.inference.inference_model_spec import ResolvedArtifact, ResolvedArtifactBundle, ResolvedModelSpec",
-        "app=QCoreApplication([])",
-        "manager=InferenceProcessManager()",
-        "manager._worker_commands['onnx']=(sys.executable, ('-u','-c',sys.argv[1],sys.argv[2]))",
-        "def state_changed(state):",
-        "    if state in ('loading','busy'):",
-        "        Path(sys.argv[3]).write_text(json.dumps({'pid':manager.process_id,'directory':manager._session_directory.name}))",
-        "manager.stateChanged.connect(state_changed)",
-        "image=Path(sys.argv[4]); image.write_bytes(b'image')",
-        "manager.sessionReady.connect(lambda *_: manager.predict(FileInput.from_path(image), {}))",
-        "manager.select_model(ResolvedModelSpec('test','default','sam2',ResolvedArtifactBundle('test',(ResolvedArtifact('encoder','encoder',str(image)),)),WorkerRuntimeSpec(),'onnxruntime'))",
-        "raise SystemExit(app.exec())",
-    ])
+    child_script = "\n".join(
+        [
+            "import sys, threading",
+            "from pathlib import Path",
+            "from visverity.inference import inference_process_worker as worker",
+            "class Adapter:",
+            f"    def initialize(self):\n        if {phase == 'loading'!r}:\n            Path(sys.argv[1]).write_text('loading')\n            threading.Event().wait()",
+            "    def predict(self, media, prompts):\n        Path(sys.argv[1]).write_text('busy')\n        threading.Event().wait()",
+            "    def teardown(self): pass",
+            "worker.build_adapter = lambda model_spec: Adapter()",
+            "raise SystemExit(worker.main())",
+        ]
+    )
+    parent_script = "\n".join(
+        [
+            "import sys, json",
+            "from pathlib import Path",
+            "from PySide6.QtCore import QCoreApplication",
+            "from visverity.inference.inference_process_manager import InferenceProcessManager",
+            "from visverity.inference.protocol import FileInput, WorkerRuntimeSpec",
+            "from visverity.inference.inference_model_spec import ResolvedArtifact, ResolvedArtifactBundle, ResolvedModelSpec",
+            "app=QCoreApplication([])",
+            "manager=InferenceProcessManager()",
+            "manager._worker_commands['onnx']=(sys.executable, ('-u','-c',sys.argv[1],sys.argv[2]))",
+            "def state_changed(state):",
+            "    if state in ('loading','busy'):",
+            "        Path(sys.argv[3]).write_text(json.dumps({'pid':manager.process_id,'directory':manager._session_directory.name}))",
+            "manager.stateChanged.connect(state_changed)",
+            "image=Path(sys.argv[4]); image.write_bytes(b'image')",
+            "manager.sessionReady.connect(lambda *_: manager.predict(FileInput.from_path(image), {}))",
+            "manager.select_model(ResolvedModelSpec('test','default','sam2',ResolvedArtifactBundle('test',(ResolvedArtifact('encoder','encoder',str(image)),)),WorkerRuntimeSpec(),'onnxruntime'))",
+            "raise SystemExit(app.exec())",
+        ]
+    )
     parent = subprocess.Popen(
-        [sys.executable, "-u", "-c", parent_script, child_script, str(marker), str(info_path), str(tmp_path / "image.png")],
-        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        [
+            sys.executable,
+            "-u",
+            "-c",
+            parent_script,
+            child_script,
+            str(marker),
+            str(info_path),
+            str(tmp_path / "image.png"),
+        ],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
     )
     worker_pid = None
     try:
@@ -733,7 +858,12 @@ def test_parent_kill_retires_worker_and_session_files(tmp_path, qtbot, phase) ->
 
         def worker_exited():
             try:
-                return Path(f"/proc/{worker_pid}/stat").read_text().split(") ", 1)[1].startswith("Z")
+                return (
+                    Path(f"/proc/{worker_pid}/stat")
+                    .read_text()
+                    .split(") ", 1)[1]
+                    .startswith("Z")
+                )
             except FileNotFoundError:
                 return True
 
@@ -749,12 +879,18 @@ def test_parent_kill_retires_worker_and_session_files(tmp_path, qtbot, phase) ->
                 pass
 
 
-@pytest.mark.skipif(os.environ.get("VISVERITY_TEST_CACHED_ONNX") != "1", reason="Opt-in cached model smoke test")
+@pytest.mark.skipif(
+    os.environ.get("VISVERITY_TEST_CACHED_ONNX") != "1",
+    reason="Opt-in cached model smoke test",
+)
 def test_cached_sam2_worker_smoke(tmp_path, monkeypatch) -> None:
     from PySide6.QtCore import QCoreApplication
     from PySide6.QtGui import QColor, QImage, QPainter
 
-    from visverity.app_support.paths import get_runtime_profile_dir, model_checkpoints_dir
+    from visverity.app_support.paths import (
+        get_runtime_profile_dir,
+        model_checkpoints_dir,
+    )
     from visverity.app_support.runtime.onnx_runtime import onnx_runtime_profile
     from visverity.sam.model_registry import MODEL_REGISTRY
     from visverity.sam.sam2_controller import SAM2Controller
@@ -774,14 +910,22 @@ def test_cached_sam2_worker_smoke(tmp_path, monkeypatch) -> None:
                 for artifact in variant.artifact_bundle.files
             }
             if all(Path(path).is_file() for path in artifacts.values()):
-                candidates.append((
-                    sum(Path(path).stat().st_size for path in artifacts.values()),
-                    spec, variant, artifacts,
-                ))
+                candidates.append(
+                    (
+                        sum(Path(path).stat().st_size for path in artifacts.values()),
+                        spec,
+                        variant,
+                        artifacts,
+                    )
+                )
     if not candidates:
         pytest.skip("No complete cached SAM2 ONNX artifacts")
     _, spec, variant, artifacts = min(candidates, key=lambda item: item[0])
-    monkeypatch.setattr(SAM2Controller, "init_model", lambda self: pytest.fail("GUI process initialized ONNX"))
+    monkeypatch.setattr(
+        SAM2Controller,
+        "init_model",
+        lambda self: pytest.fail("GUI process initialized ONNX"),
+    )
     image = QImage(64, 64, QImage.Format.Format_RGB888)
     image.fill(QColor("white"))
     painter = QPainter(image)
@@ -791,27 +935,36 @@ def test_cached_sam2_worker_smoke(tmp_path, monkeypatch) -> None:
     assert image.save(str(path))
     manager = InferenceProcessManager()
     ready, results, errors = [], [], []
-    manager.sessionReady.connect(lambda model_id, variant_id: ready.append((model_id, variant_id)))
+    manager.sessionReady.connect(
+        lambda model_id, variant_id: ready.append((model_id, variant_id))
+    )
     manager.resultReady.connect(lambda *args: results.append(args))
     manager.sessionFailed.connect(errors.append)
     manager.requestFailed.connect(lambda request_id, message: errors.append(message))
     try:
-        manager.select_model(ResolvedModelSpec(
-            model_id=spec.model_id,
-            variant_id=variant.variant_id,
-            architecture_id=spec.architecture_id,
-            adapter_id=variant.adapter_id,
-            resolved_artifacts=ResolvedArtifactBundle("cached", tuple(
-                ResolvedArtifact(artifact_id, artifact_id, path)
-                for artifact_id, path in artifacts.items()
-            )),
-            runtime=WorkerRuntimeSpec(
-                backend="onnx",
-                runtime_path=str(get_runtime_profile_dir(
-                    "onnx", profile=onnx_runtime_profile().profile_id
-                )),
-            ),
-        ))
+        manager.select_model(
+            ResolvedModelSpec(
+                model_id=spec.model_id,
+                variant_id=variant.variant_id,
+                architecture_id=spec.architecture_id,
+                adapter_id=variant.adapter_id,
+                resolved_artifacts=ResolvedArtifactBundle(
+                    "cached",
+                    tuple(
+                        ResolvedArtifact(artifact_id, artifact_id, path)
+                        for artifact_id, path in artifacts.items()
+                    ),
+                ),
+                runtime=WorkerRuntimeSpec(
+                    backend="onnx",
+                    runtime_path=str(
+                        get_runtime_profile_dir(
+                            "onnx", profile=onnx_runtime_profile().profile_id
+                        )
+                    ),
+                ),
+            )
+        )
         wait_until(lambda: bool(ready or errors), timeout=180000)
         assert not errors, errors
         manager.predict(FileInput.from_path(path), {"points": [[32, 32, "pos"]]})

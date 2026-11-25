@@ -29,7 +29,9 @@ class SAMPromptSnapshot:
         object.__setattr__(self, "boxes", boxes)
 
     @staticmethod
-    def _validate_collection(collection: tuple[tuple[Any, ...], ...], coordinates: int) -> None:
+    def _validate_collection(
+        collection: tuple[tuple[Any, ...], ...], coordinates: int
+    ) -> None:
         for prompt in collection:
             if len(prompt) != coordinates + 1:
                 raise InferenceProtocolError("Invalid prompt dimensions")
@@ -39,7 +41,9 @@ class SAMPromptSnapshot:
                 type(value) not in (int, float) or not math.isfinite(value)
                 for value in prompt[:-1]
             ):
-                raise InferenceProtocolError("Prompt coordinates must be finite numbers")
+                raise InferenceProtocolError(
+                    "Prompt coordinates must be finite numbers"
+                )
 
     def to_dict(self) -> dict[str, Any]:
         return {

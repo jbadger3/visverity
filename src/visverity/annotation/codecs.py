@@ -35,6 +35,7 @@ from visverity.annotation.types import (
     PolygonAnnotation,
 )
 
+
 def _annotation_id(value: object, field: str = "id") -> int | str:
     if isinstance(value, bool) or not isinstance(value, (int, str)):
         raise AnnotationCodecError(f"{field} must be an integer or non-empty string")
@@ -63,8 +64,12 @@ def _polygons(value: object) -> tuple[Polygon, ...]:
     polygons: list[Polygon] = []
     for index, raw_polygon in enumerate(value):
         if not isinstance(raw_polygon, (list, tuple)) or len(raw_polygon) < 3:
-            raise AnnotationCodecError(f"segmentation[{index}] must contain at least three points")
-        polygons.append(tuple(_point(point, f"segmentation[{index}]") for point in raw_polygon))
+            raise AnnotationCodecError(
+                f"segmentation[{index}] must contain at least three points"
+            )
+        polygons.append(
+            tuple(_point(point, f"segmentation[{index}]") for point in raw_polygon)
+        )
     return tuple(polygons)
 
 
@@ -76,7 +81,11 @@ def _keypoint(value: object, index: int) -> Keypoint:
         required={"point"},
         context=f"keypoints[{index}]",
     )
-    point = None if raw["point"] is None else _point(raw["point"], f"keypoints[{index}].point")
+    point = (
+        None
+        if raw["point"] is None
+        else _point(raw["point"], f"keypoints[{index}].point")
+    )
     visibility_value = raw.get("visibility")
     visibility: KeypointVisibility | None
     if visibility_value is None:
@@ -86,11 +95,20 @@ def _keypoint(value: object, index: int) -> Keypoint:
         try:
             visibility = KeypointVisibility(raw_visibility)
         except ValueError as exc:
-            raise AnnotationCodecError(f"keypoints[{index}].visibility must be 0, 1, or 2") from exc
-    if point is None and visibility in (KeypointVisibility.LABELED_NOT_VISIBLE, KeypointVisibility.VISIBLE):
-        raise AnnotationCodecError(f"keypoints[{index}] needs a point for visibility 1 or 2")
+            raise AnnotationCodecError(
+                f"keypoints[{index}].visibility must be 0, 1, or 2"
+            ) from exc
+    if point is None and visibility in (
+        KeypointVisibility.LABELED_NOT_VISIBLE,
+        KeypointVisibility.VISIBLE,
+    ):
+        raise AnnotationCodecError(
+            f"keypoints[{index}] needs a point for visibility 1 or 2"
+        )
     if point is not None and visibility == KeypointVisibility.NOT_LABELED:
-        raise AnnotationCodecError(f"keypoints[{index}] cannot have a point when visibility is 0")
+        raise AnnotationCodecError(
+            f"keypoints[{index}] cannot have a point when visibility is 0"
+        )
     return Keypoint(
         point=point,
         visibility=visibility,
@@ -124,7 +142,9 @@ def _common_from_json(value: Mapping[str, Any]) -> dict[str, Any]:
             raise AnnotationCodecError("origin.version must be a string or null")
         if run_id is not None and not isinstance(run_id, str):
             raise AnnotationCodecError("origin.run_id must be a string or null")
-        origin = AnnotationOrigin(kind=kind, id=origin_id, version=version, run_id=run_id)
+        origin = AnnotationOrigin(
+            kind=kind, id=origin_id, version=version, run_id=run_id
+        )
     source_type = value.get("source_type")
     if source_type is not None and not isinstance(source_type, str):
         raise AnnotationCodecError("source_type must be a string or null")
@@ -151,7 +171,9 @@ def annotation_from_json(value: object) -> Annotation:
     """
     payload = _mapping(value, "annotation")
     if "annotation_type" not in payload:
-        raise AnnotationCodecError("annotation is missing required field: annotation_type")
+        raise AnnotationCodecError(
+            "annotation is missing required field: annotation_type"
+        )
     try:
         annotation_type = AnnotationType(payload["annotation_type"])
     except (ValueError, TypeError) as exc:
@@ -160,12 +182,24 @@ def annotation_from_json(value: object) -> Annotation:
     if "id" not in payload:
         raise AnnotationCodecError("annotation is missing required field: id")
 
-    common_allowed = {"annotation_type", "id", "image_id", "origin", "score", "source_type"}
+    common_allowed = {
+        "annotation_type",
+        "id",
+        "image_id",
+        "origin",
+        "score",
+        "source_type",
+    }
     common_required = {"annotation_type", "id"}
     common = _common_from_json(payload)
 
     if annotation_type == AnnotationType.BBOX:
-        _check_fields(payload, allowed=common_allowed | {"class_id", "bbox", "area", "iscrowd"}, required=common_required | {"class_id", "bbox"}, context="bbox annotation")
+        _check_fields(
+            payload,
+            allowed=common_allowed | {"class_id", "bbox", "area", "iscrowd"},
+            required=common_required | {"class_id", "bbox"},
+            context="bbox annotation",
+        )
         return BBoxAnnotation(
             **common,
             class_id=_required_class_id(payload["class_id"]),
@@ -174,7 +208,13 @@ def annotation_from_json(value: object) -> Annotation:
             iscrowd=_iscrowd(payload.get("iscrowd", False)),
         )
     if annotation_type == AnnotationType.MASK:
-        _check_fields(payload, allowed=common_allowed | {"class_id", "segmentation", "bbox", "area", "iscrowd"}, required=common_required | {"class_id", "segmentation"}, context="mask annotation")
+        _check_fields(
+            payload,
+            allowed=common_allowed
+            | {"class_id", "segmentation", "bbox", "area", "iscrowd"},
+            required=common_required | {"class_id", "segmentation"},
+            context="mask annotation",
+        )
         return MaskAnnotation(
             **common,
             class_id=_required_class_id(payload["class_id"]),
@@ -184,7 +224,13 @@ def annotation_from_json(value: object) -> Annotation:
             iscrowd=_iscrowd(payload.get("iscrowd", False)),
         )
     if annotation_type == AnnotationType.POLYGON:
-        _check_fields(payload, allowed=common_allowed | {"class_id", "segmentation", "bbox", "area", "iscrowd"}, required=common_required | {"class_id", "segmentation"}, context="polygon annotation")
+        _check_fields(
+            payload,
+            allowed=common_allowed
+            | {"class_id", "segmentation", "bbox", "area", "iscrowd"},
+            required=common_required | {"class_id", "segmentation"},
+            context="polygon annotation",
+        )
         return PolygonAnnotation(
             **common,
             class_id=_required_class_id(payload["class_id"]),
@@ -194,27 +240,47 @@ def annotation_from_json(value: object) -> Annotation:
             iscrowd=_iscrowd(payload.get("iscrowd", False)),
         )
     if annotation_type == AnnotationType.KEYPOINTS:
-        _check_fields(payload, allowed=common_allowed | {"class_id", "keypoints", "bbox", "area", "iscrowd"}, required=common_required | {"class_id", "keypoints"}, context="keypoints annotation")
+        _check_fields(
+            payload,
+            allowed=common_allowed
+            | {"class_id", "keypoints", "bbox", "area", "iscrowd"},
+            required=common_required | {"class_id", "keypoints"},
+            context="keypoints annotation",
+        )
         raw_keypoints = payload["keypoints"]
         if not isinstance(raw_keypoints, (list, tuple)) or not raw_keypoints:
             raise AnnotationCodecError("keypoints must contain at least one keypoint")
         return KeypointsAnnotation(
             **common,
             class_id=_required_class_id(payload["class_id"]),
-            keypoints=tuple(_keypoint(item, index) for index, item in enumerate(raw_keypoints)),
+            keypoints=tuple(
+                _keypoint(item, index) for index, item in enumerate(raw_keypoints)
+            ),
             bbox=_optional_bbox(payload.get("bbox")),
             area=_area(payload.get("area")),
             iscrowd=_iscrowd(payload.get("iscrowd", False)),
         )
     if annotation_type == AnnotationType.CAPTION:
-        _check_fields(payload, allowed=common_allowed | {"caption"}, required=common_required | {"caption"}, context="caption annotation")
+        _check_fields(
+            payload,
+            allowed=common_allowed | {"caption"},
+            required=common_required | {"caption"},
+            context="caption annotation",
+        )
         caption = payload["caption"]
         if not isinstance(caption, str):
             raise AnnotationCodecError("caption must be a string")
         return CaptionAnnotation(**common, caption=caption)
 
-    _check_fields(payload, allowed=common_allowed | {"class_id"}, required=common_required | {"class_id"}, context="image-class annotation")
-    return ImageClassAnnotation(**common, class_id=_required_class_id(payload["class_id"]))
+    _check_fields(
+        payload,
+        allowed=common_allowed | {"class_id"},
+        required=common_required | {"class_id"},
+        context="image-class annotation",
+    )
+    return ImageClassAnnotation(
+        **common, class_id=_required_class_id(payload["class_id"])
+    )
 
 
 def _origin_to_json(origin: AnnotationOrigin) -> dict[str, str]:
@@ -229,7 +295,9 @@ def _origin_to_json(origin: AnnotationOrigin) -> dict[str, str]:
 def _keypoint_to_json(keypoint: Keypoint) -> dict[str, Any]:
     return {
         "point": list(keypoint.point) if keypoint.point is not None else None,
-        "visibility": int(keypoint.visibility) if keypoint.visibility is not None else None,
+        "visibility": int(keypoint.visibility)
+        if keypoint.visibility is not None
+        else None,
         "score": keypoint.score,
     }
 
@@ -237,7 +305,9 @@ def _keypoint_to_json(keypoint: Keypoint) -> dict[str, Any]:
 def annotation_to_json(annotation: Annotation) -> dict[str, Any]:
     """Encode a typed mark as one app-native JSON annotation object."""
     if type(annotation) is Annotation:
-        raise AnnotationCodecError("the base Annotation type cannot be serialized without a concrete subtype")
+        raise AnnotationCodecError(
+            "the base Annotation type cannot be serialized without a concrete subtype"
+        )
     result: dict[str, Any] = {
         "annotation_type": annotation.annotation_type.value,
         "id": annotation.id,
@@ -252,13 +322,20 @@ def annotation_to_json(annotation: Annotation) -> dict[str, Any]:
         result["source_type"] = annotation.source_type
 
     if isinstance(annotation, BBoxAnnotation):
-        result.update(class_id=annotation.class_id, bbox=list(annotation.bbox), iscrowd=annotation.iscrowd)
+        result.update(
+            class_id=annotation.class_id,
+            bbox=list(annotation.bbox),
+            iscrowd=annotation.iscrowd,
+        )
         if annotation.area is not None:
             result["area"] = annotation.area
     elif isinstance(annotation, MaskAnnotation):
         result.update(
             class_id=annotation.class_id,
-            segmentation={"size": list(annotation.segmentation.size), "counts": annotation.segmentation.counts},
+            segmentation={
+                "size": list(annotation.segmentation.size),
+                "counts": annotation.segmentation.counts,
+            },
             iscrowd=annotation.iscrowd,
         )
         if annotation.bbox is not None:
@@ -268,7 +345,10 @@ def annotation_to_json(annotation: Annotation) -> dict[str, Any]:
     elif isinstance(annotation, PolygonAnnotation):
         result.update(
             class_id=annotation.class_id,
-            segmentation=[[list(point) for point in polygon] for polygon in annotation.segmentation],
+            segmentation=[
+                [list(point) for point in polygon]
+                for polygon in annotation.segmentation
+            ],
             iscrowd=annotation.iscrowd,
         )
         if annotation.bbox is not None:
@@ -278,7 +358,9 @@ def annotation_to_json(annotation: Annotation) -> dict[str, Any]:
     elif isinstance(annotation, KeypointsAnnotation):
         result.update(
             class_id=annotation.class_id,
-            keypoints=[_keypoint_to_json(keypoint) for keypoint in annotation.keypoints],
+            keypoints=[
+                _keypoint_to_json(keypoint) for keypoint in annotation.keypoints
+            ],
             iscrowd=annotation.iscrowd,
         )
         if annotation.bbox is not None:
@@ -290,7 +372,7 @@ def annotation_to_json(annotation: Annotation) -> dict[str, Any]:
     elif isinstance(annotation, ImageClassAnnotation):
         result["class_id"] = annotation.class_id
     else:
-        raise AnnotationCodecError(f"unsupported annotation subtype: {type(annotation).__name__}")
+        raise AnnotationCodecError(
+            f"unsupported annotation subtype: {type(annotation).__name__}"
+        )
     return result
-
-

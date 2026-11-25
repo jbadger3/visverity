@@ -55,7 +55,8 @@ class BBoxQGraphicItem(QGraphicsRectItem):
         scene_bounds: QRectF,
         on_selected: Callable[[str | None, Qt.KeyboardModifier], None] | None,
         on_changed: Callable[
-            [str, tuple[float, float, float, float], tuple[float, float, float, float]], None
+            [str, tuple[float, float, float, float], tuple[float, float, float, float]],
+            None,
         ]
         | None,
         line_style: Qt.PenStyle = Qt.PenStyle.SolidLine,
@@ -148,15 +149,26 @@ class BBoxQGraphicItem(QGraphicsRectItem):
 
     def current_bbox(self) -> tuple[float, float, float, float]:
         rect = self.rect()
-        return (float(self.x()), float(self.y()), float(rect.width()), float(rect.height()))
+        return (
+            float(self.x()),
+            float(self.y()),
+            float(rect.width()),
+            float(rect.height()),
+        )
 
     def _clamp_bbox(
         self,
         bbox: tuple[float, float, float, float],
     ) -> tuple[float, float, float, float]:
         x, y, w, h = bbox
-        x = max(self._scene_bounds.left(), min(x, self._scene_bounds.right() - self.MIN_SIZE))
-        y = max(self._scene_bounds.top(), min(y, self._scene_bounds.bottom() - self.MIN_SIZE))
+        x = max(
+            self._scene_bounds.left(),
+            min(x, self._scene_bounds.right() - self.MIN_SIZE),
+        )
+        y = max(
+            self._scene_bounds.top(),
+            min(y, self._scene_bounds.bottom() - self.MIN_SIZE),
+        )
         w = max(self.MIN_SIZE, min(w, self._scene_bounds.right() - x))
         h = max(self.MIN_SIZE, min(h, self._scene_bounds.bottom() - y))
         return (x, y, w, h)
@@ -221,7 +233,10 @@ class BBoxQGraphicItem(QGraphicsRectItem):
             self._apply_pen(self.pen().color(), bool(value))
             self._set_handles_visible(bool(value))
 
-        if change == QGraphicsItem.GraphicsItemChange.ItemPositionChange and not self._resizing:
+        if (
+            change == QGraphicsItem.GraphicsItemChange.ItemPositionChange
+            and not self._resizing
+        ):
             new_pos = value
             rect = self.rect()
             min_x = self._scene_bounds.left()

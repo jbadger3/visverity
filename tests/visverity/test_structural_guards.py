@@ -25,10 +25,15 @@ def _all_source_files() -> list[Path]:
 # baseline while refactor slices are in progress.
 # -----------------------------------------------------------------------------
 
+
 def test_local_circular_workaround_count_does_not_increase() -> None:
     marker = "# local import to avoid circular dep"
-    count = sum(path.read_text(encoding="utf-8").count(marker) for path in _all_source_files())
-    assert count <= 16, f"Circular workaround count regressed: expected <= 16, got {count}"
+    count = sum(
+        path.read_text(encoding="utf-8").count(marker) for path in _all_source_files()
+    )
+    assert count <= 16, (
+        f"Circular workaround count regressed: expected <= 16, got {count}"
+    )
 
 
 # -----------------------------------------------------------------------------
@@ -36,9 +41,12 @@ def test_local_circular_workaround_count_does_not_increase() -> None:
 # Only the package entrypoint should import visverity.app directly.
 # -----------------------------------------------------------------------------
 
+
 def test_only_entrypoint_imports_visverity_app() -> None:
     disallowed_imports: list[str] = []
-    pattern = re.compile(r"^\s*(from\s+visverity\.app\s+import\s+|import\s+visverity\.app\b)")
+    pattern = re.compile(
+        r"^\s*(from\s+visverity\.app\s+import\s+|import\s+visverity\.app\b)"
+    )
 
     for path in _all_source_files():
         if path == SRC_ROOT / "__main__.py":
@@ -58,6 +66,7 @@ def test_only_entrypoint_imports_visverity_app() -> None:
 # Keep dynamic window._... runtime state from spreading while AppServices
 # migration is underway.
 # -----------------------------------------------------------------------------
+
 
 def test_window_private_state_usage_is_contained() -> None:
     pattern = re.compile(r"\bwindow\._[A-Za-z0-9_]+")
@@ -80,6 +89,7 @@ def test_window_private_state_usage_is_contained() -> None:
 # Toolbar wiring surface guard
 # Keep a single canonical toolbar wiring module.
 # -----------------------------------------------------------------------------
+
 
 def test_toolbar_icons_surface_is_single_canonical_module() -> None:
     toolbar_dir = SRC_ROOT / "ui" / "main_window" / "toolbar"

@@ -16,10 +16,22 @@ from visverity.ui.main_window.annotation_view.label_primitives import (
     MaskQGraphicItem,
     PolygonQGraphicItem,
 )
-from visverity.ui.main_window.annotation_view.label_primitives.item_utils import create_label_badge
+from visverity.ui.main_window.annotation_view.label_primitives.item_utils import (
+    create_label_badge,
+)
 from visverity.services.runtime_jobs import BaseWorker, RuntimeJobsService
-from visverity.annotation.types import BBox, BBoxAnnotation, KeypointsAnnotation, MaskAnnotation, Point, Polygon, PolygonAnnotation
-from visverity.ui.main_window.annotation_view.annotation_item_presentation import AnnotationItemPresentation
+from visverity.annotation.types import (
+    BBox,
+    BBoxAnnotation,
+    KeypointsAnnotation,
+    MaskAnnotation,
+    Point,
+    Polygon,
+    PolygonAnnotation,
+)
+from visverity.ui.main_window.annotation_view.annotation_item_presentation import (
+    AnnotationItemPresentation,
+)
 
 
 class MaskRasterBridge(QObject):
@@ -60,7 +72,7 @@ def build_mask_rgba(
             for row in range(3):
                 for column in range(3):
                     if row != 1 or column != 1:
-                        interior &= padded[row:row + height, column:column + width]
+                        interior &= padded[row : row + height, column : column + width]
             coverage = min(1.0, border_width - layer)
             alpha = round(int(rgba_color[3]) + (255 - int(rgba_color[3])) * coverage)
             rgba[remaining & ~interior, 3] = alpha
@@ -70,8 +82,11 @@ def build_mask_rgba(
 
 class _MaskRasterBuildWorker(BaseWorker):
     def __init__(
-        self, mask_array: np.ndarray, rgba_color: tuple[int, int, int, int],
-        *, show_border: bool = defaults.SHOW_MASK_BORDERS,
+        self,
+        mask_array: np.ndarray,
+        rgba_color: tuple[int, int, int, int],
+        *,
+        show_border: bool = defaults.SHOW_MASK_BORDERS,
         border_width: float = defaults.MASK_BORDER_WIDTH,
     ) -> None:
         super().__init__()
@@ -84,8 +99,10 @@ class _MaskRasterBuildWorker(BaseWorker):
         try:
             self.check_interruption_points()
             rgba = build_mask_rgba(
-                self._mask_array, self._rgba_color,
-                show_border=self._show_border, border_width=self._border_width,
+                self._mask_array,
+                self._rgba_color,
+                show_border=self._show_border,
+                border_width=self._border_width,
             )
             self.check_interruption_points()
             self.finished.emit({"rgba": rgba})
@@ -234,11 +251,16 @@ class AnnotationOverlayRenderer:
 
     def set_bbox_overlays(
         self,
-        overlays: list[tuple[BBoxAnnotation | None, BBox | None, AnnotationItemPresentation]],
+        overlays: list[
+            tuple[BBoxAnnotation | None, BBox | None, AnnotationItemPresentation]
+        ],
         *,
         is_select_mode: bool,
         on_overlay_selected: Callable[[str | None, Qt.KeyboardModifier], None] | None,
-        on_bbox_geometry_changed: Callable[[str, tuple[float, float, float, float], tuple[float, float, float, float]], None]
+        on_bbox_geometry_changed: Callable[
+            [str, tuple[float, float, float, float], tuple[float, float, float, float]],
+            None,
+        ]
         | None,
         id_font_size: int = 9,
         border_width: float = defaults.BBOX_BORDER_WIDTH,
@@ -264,7 +286,11 @@ class AnnotationOverlayRenderer:
 
             key = presentation.annotation_key or f"bbox:{index}"
             seen_keys.add(key)
-            line_style_state = line_style.value if isinstance(line_style, Qt.PenStyle) else str(line_style)
+            line_style_state = (
+                line_style.value
+                if isinstance(line_style, Qt.PenStyle)
+                else str(line_style)
+            )
             state = (
                 float(x),
                 float(y),
@@ -308,7 +334,9 @@ class AnnotationOverlayRenderer:
             self._bbox_overlay_items[key] = rect_item
             self._bbox_overlay_state[key] = state
 
-        stale_keys = [key for key in self._bbox_overlay_items.keys() if key not in seen_keys]
+        stale_keys = [
+            key for key in self._bbox_overlay_items.keys() if key not in seen_keys
+        ]
         for key in stale_keys:
             item = self._bbox_overlay_items.pop(key, None)
             if item is not None:
@@ -318,13 +346,29 @@ class AnnotationOverlayRenderer:
 
     def set_segmentation_overlays(
         self,
-        polygon_overlays: list[tuple[PolygonAnnotation | None, tuple[Polygon, ...] | None, AnnotationItemPresentation]],
-        mask_overlays: list[tuple[MaskAnnotation | None, np.ndarray, Point | None, Point | None, Point, AnnotationItemPresentation]],
+        polygon_overlays: list[
+            tuple[
+                PolygonAnnotation | None,
+                tuple[Polygon, ...] | None,
+                AnnotationItemPresentation,
+            ]
+        ],
+        mask_overlays: list[
+            tuple[
+                MaskAnnotation | None,
+                np.ndarray,
+                Point | None,
+                Point | None,
+                Point,
+                AnnotationItemPresentation,
+            ]
+        ],
         *,
         is_select_mode: bool,
         on_overlay_selected: Callable[[str | None, Qt.KeyboardModifier], None] | None,
         on_polygon_geometry_changed: Callable[
-            [str, list[list[tuple[float, float]]], list[list[tuple[float, float]]]], None
+            [str, list[list[tuple[float, float]]], list[list[tuple[float, float]]]],
+            None,
         ]
         | None,
         id_font_size: int = 9,
@@ -372,7 +416,14 @@ class AnnotationOverlayRenderer:
             pen.setCapStyle(Qt.PenCapStyle.SquareCap)
 
             fill_color = QColor(color)
-            fill_color.setAlpha(max(20, (color.alpha() * 5 // 6) if is_selected else (color.alpha() * 2 // 3)))
+            fill_color.setAlpha(
+                max(
+                    20,
+                    (color.alpha() * 5 // 6)
+                    if is_selected
+                    else (color.alpha() * 2 // 3),
+                )
+            )
 
             created_items: list[Any] = []
 
@@ -432,7 +483,11 @@ class AnnotationOverlayRenderer:
             self._polygon_overlay_items[key] = created_items
             self._polygon_overlay_state[key] = state
 
-        stale_polygon_keys = [key for key in self._polygon_overlay_items.keys() if key not in seen_polygon_keys]
+        stale_polygon_keys = [
+            key
+            for key in self._polygon_overlay_items.keys()
+            if key not in seen_polygon_keys
+        ]
         for key in stale_polygon_keys:
             previous_items = self._polygon_overlay_items.pop(key, None)
             if previous_items is not None:
@@ -442,7 +497,14 @@ class AnnotationOverlayRenderer:
             self._polygon_overlay_state.pop(key, None)
 
         seen_mask_keys: set[str] = set()
-        for index, (annotation, mask_array, anchor, id_anchor, mask_origin, presentation) in enumerate(mask_overlays):
+        for index, (
+            annotation,
+            mask_array,
+            anchor,
+            id_anchor,
+            mask_origin,
+            presentation,
+        ) in enumerate(mask_overlays):
             label = presentation.label
             color = presentation.color
             if color is None:
@@ -456,16 +518,31 @@ class AnnotationOverlayRenderer:
             if mask_array.ndim != 2:
                 continue
 
-            key = annotation_key if isinstance(annotation_key, str) and annotation_key else f"mask:{index}"
+            key = (
+                annotation_key
+                if isinstance(annotation_key, str) and annotation_key
+                else f"mask:{index}"
+            )
             seen_mask_keys.add(key)
             cropped_mask = np.array(mask_array, dtype=np.uint8, copy=True)
             self._mask_overlay_arrays[key] = cropped_mask
-            origin = mask_origin if isinstance(mask_origin, tuple) and len(mask_origin) == 2 else (0.0, 0.0)
+            origin = (
+                mask_origin
+                if isinstance(mask_origin, tuple) and len(mask_origin) == 2
+                else (0.0, 0.0)
+            )
             self._mask_overlay_origins[key] = (float(origin[0]), float(origin[1]))
             if bool(is_selected):
                 self._selected_mask_annotation_key = key
             fill_color = QColor(color)
-            fill_color.setAlpha(max(20, (color.alpha() * 5 // 6) if is_selected else (color.alpha() * 2 // 3)))
+            fill_color.setAlpha(
+                max(
+                    20,
+                    (color.alpha() * 5 // 6)
+                    if is_selected
+                    else (color.alpha() * 2 // 3),
+                )
+            )
 
             mask_signature = (
                 int(cropped_mask.shape[0]),
@@ -536,26 +613,38 @@ class AnnotationOverlayRenderer:
                     annotation_key: str = key,
                     generation_id: int = generation,
                 ) -> None:
-                    if self._mask_overlay_generation.get(annotation_key) != generation_id:
+                    if (
+                        self._mask_overlay_generation.get(annotation_key)
+                        != generation_id
+                    ):
                         return
                     rgba_result = payload.get("rgba")
                     if not isinstance(rgba_result, np.ndarray):
                         return
-                    self._pending_mask_rasters[(annotation_key, generation_id)] = rgba_result
-                    self._mask_raster_bridge.raster_ready.emit(annotation_key, generation_id)
+                    self._pending_mask_rasters[(annotation_key, generation_id)] = (
+                        rgba_result
+                    )
+                    self._mask_raster_bridge.raster_ready.emit(
+                        annotation_key, generation_id
+                    )
 
                 def _emit_failed(
                     _message: str,
                     annotation_key: str = key,
                     generation_id: int = generation,
                 ) -> None:
-                    if self._mask_overlay_generation.get(annotation_key) != generation_id:
+                    if (
+                        self._mask_overlay_generation.get(annotation_key)
+                        != generation_id
+                    ):
                         return
 
                 self._mask_overlay_job_ids[key] = self._runtime_jobs.submit_worker(
                     worker=_MaskRasterBuildWorker(
-                        mask_copy, rgba_color,
-                        show_border=self._show_mask_borders, border_width=self._mask_border_width,
+                        mask_copy,
+                        rgba_color,
+                        show_border=self._show_mask_borders,
+                        border_width=self._mask_border_width,
                     ),
                     category="mask_raster",
                     on_finished=_emit_ready,
@@ -586,7 +675,9 @@ class AnnotationOverlayRenderer:
             mask_entry["label_item"] = label_item
             mask_entry["id_item"] = id_item
 
-        stale_mask_keys = [key for key in self._mask_overlay_items.keys() if key not in seen_mask_keys]
+        stale_mask_keys = [
+            key for key in self._mask_overlay_items.keys() if key not in seen_mask_keys
+        ]
         for key in stale_mask_keys:
             mask_entry = self._mask_overlay_items.pop(key, None)
             if mask_entry is None:
@@ -603,13 +694,19 @@ class AnnotationOverlayRenderer:
                 self._runtime_jobs.cancel_job(existing_job_id)
             self._mask_overlay_arrays.pop(key, None)
             self._mask_overlay_origins.pop(key, None)
-            stale_pending = [pending_key for pending_key in self._pending_mask_rasters.keys() if pending_key[0] == key]
+            stale_pending = [
+                pending_key
+                for pending_key in self._pending_mask_rasters.keys()
+                if pending_key[0] == key
+            ]
             for pending_key in stale_pending:
                 self._pending_mask_rasters.pop(pending_key, None)
 
     def set_point_overlays(
         self,
-        points: list[tuple[KeypointsAnnotation | None, Point, AnnotationItemPresentation]],
+        points: list[
+            tuple[KeypointsAnnotation | None, Point, AnnotationItemPresentation]
+        ],
         id_font_size: int = 9,
     ) -> None:
         seen_point_keys: set[str] = set()
@@ -659,7 +756,11 @@ class AnnotationOverlayRenderer:
             self._point_overlay_items[key] = created_items
             self._point_overlay_state[key] = state
 
-        stale_point_keys = [key for key in self._point_overlay_items.keys() if key not in seen_point_keys]
+        stale_point_keys = [
+            key
+            for key in self._point_overlay_items.keys()
+            if key not in seen_point_keys
+        ]
         for key in stale_point_keys:
             previous_items = self._point_overlay_items.pop(key, None)
             if previous_items is not None:
@@ -707,7 +808,11 @@ class AnnotationOverlayRenderer:
             self._sam_prompt_overlay_items[key] = [circle_item]
             self._sam_prompt_overlay_state[key] = state
 
-        stale_prompt_keys = [key for key in self._sam_prompt_overlay_items.keys() if key not in seen_prompt_keys]
+        stale_prompt_keys = [
+            key
+            for key in self._sam_prompt_overlay_items.keys()
+            if key not in seen_prompt_keys
+        ]
         for key in stale_prompt_keys:
             previous_items = self._sam_prompt_overlay_items.pop(key, None)
             if previous_items is not None:
@@ -716,7 +821,9 @@ class AnnotationOverlayRenderer:
                     self._untrack_overlay_item(item)
             self._sam_prompt_overlay_state.pop(key, None)
 
-    def _set_mask_entry_pixmap(self, mask_entry: dict[str, Any], rgba: np.ndarray) -> None:
+    def _set_mask_entry_pixmap(
+        self, mask_entry: dict[str, Any], rgba: np.ndarray
+    ) -> None:
         if not isinstance(rgba, np.ndarray) or rgba.ndim != 3 or rgba.shape[2] != 4:
             return
         height, width = rgba.shape[:2]
@@ -748,9 +855,17 @@ class AnnotationOverlayRenderer:
         fill_rgba = mask_entry.get("fill_rgba")
         if not isinstance(fill_rgba, int):
             state = self._mask_overlay_state.get(annotation_key)
-            if isinstance(state, tuple) and len(state) > 6 and isinstance(state[6], int):
+            if (
+                isinstance(state, tuple)
+                and len(state) > 6
+                and isinstance(state[6], int)
+            ):
                 fill_rgba = state[6]
-            elif isinstance(state, tuple) and len(state) > 4 and isinstance(state[4], int):
+            elif (
+                isinstance(state, tuple)
+                and len(state) > 4
+                and isinstance(state[4], int)
+            ):
                 fill_rgba = state[4]
             else:
                 fill_rgba = QColor(0, 255, 0, 120).rgba()
@@ -764,7 +879,11 @@ class AnnotationOverlayRenderer:
         self._set_mask_entry_pixmap(mask_entry, rgba)
         pixmap_item = mask_entry.get("pixmap_item")
         if pixmap_item is not None:
-            target_origin = origin if isinstance(origin, tuple) and len(origin) == 2 else mask_entry.get("origin")
+            target_origin = (
+                origin
+                if isinstance(origin, tuple) and len(origin) == 2
+                else mask_entry.get("origin")
+            )
             if isinstance(target_origin, tuple) and len(target_origin) == 2:
                 pixmap_item.setPos(float(target_origin[0]), float(target_origin[1]))
 

@@ -64,7 +64,7 @@ class AnnotationViewKeyFilter(QObject):
 
     def on_classes_changed(self, classes: list[dict[str, Any]]) -> None:
         ids_by_text: dict[str, int] = {}
-        for class_def in (classes or []):
+        for class_def in classes or []:
             if not isinstance(class_def, dict):
                 continue
             raw_id = class_def.get("id")
@@ -80,7 +80,7 @@ class AnnotationViewKeyFilter(QObject):
             return None
 
         assert isinstance(event, QKeyEvent)
-        
+
         modifiers = event.modifiers()
         if modifiers & (
             Qt.KeyboardModifier.ControlModifier
@@ -144,7 +144,9 @@ class AnnotationViewKeyFilter(QObject):
         class_id = self._available_ids_by_text.get(class_id_text)
         if class_id is None:
             return False
-        get_classes_list_controller = getattr(self.workflow_controller, "get_classes_list_controller", None)
+        get_classes_list_controller = getattr(
+            self.workflow_controller, "get_classes_list_controller", None
+        )
         if not callable(get_classes_list_controller):
             return False
         controller = get_classes_list_controller()
@@ -161,7 +163,9 @@ class AnnotationViewKeyFilter(QObject):
         if annotation_view is None:
             return
         # Queue focus restore so it wins after class-table selection side effects.
-        QTimer.singleShot(0, lambda: annotation_view.setFocus(Qt.FocusReason.ShortcutFocusReason))
+        QTimer.singleShot(
+            0, lambda: annotation_view.setFocus(Qt.FocusReason.ShortcutFocusReason)
+        )
 
     @staticmethod
     def _digit_for_event(event: QEvent) -> str | None:

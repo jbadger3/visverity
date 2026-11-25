@@ -55,7 +55,9 @@ def test_artifact_bundle_rejects_unknown_companion_reference() -> None:
     with pytest.raises(ValueError, match="unknown companion"):
         ArtifactBundleSpec(
             bundle_id="invalid",
-            source=ArtifactSourceSpec(source_type="https", location="https://example.test"),
+            source=ArtifactSourceSpec(
+                source_type="https", location="https://example.test"
+            ),
             files=(
                 ArtifactFileSpec(
                     artifact_id="weights-data",

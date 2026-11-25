@@ -41,7 +41,9 @@ def create_label_badge(
     return badge
 
 
-def without_qt_selected_style(option: QStyleOptionGraphicsItem) -> QStyleOptionGraphicsItem:
+def without_qt_selected_style(
+    option: QStyleOptionGraphicsItem,
+) -> QStyleOptionGraphicsItem:
     opt = QStyleOptionGraphicsItem(option)
     opt.state &= ~QStyle.StateFlag.State_Selected
     return opt

@@ -29,9 +29,13 @@ def check_fields(
     missing = required - value.keys()
     unknown = value.keys() - allowed
     if missing:
-        raise AnnotationCodecError(f"{context} is missing required fields: {sorted(missing)}")
+        raise AnnotationCodecError(
+            f"{context} is missing required fields: {sorted(missing)}"
+        )
     if unknown:
-        raise AnnotationCodecError(f"{context} has unsupported fields: {sorted(unknown)}")
+        raise AnnotationCodecError(
+            f"{context} has unsupported fields: {sorted(unknown)}"
+        )
 
 
 def number(value: object, field: str) -> float:
@@ -55,7 +59,9 @@ def optional_number(value: object, field: str) -> float | None:
 
 def bbox(value: object, field: str = "bbox") -> BBox:
     if not isinstance(value, (list, tuple)) or len(value) != 4:
-        raise AnnotationCodecError(f"{field} must contain exactly four values (x, y, w, h)")
+        raise AnnotationCodecError(
+            f"{field} must contain exactly four values (x, y, w, h)"
+        )
     x, y, width, height = (number(part, field) for part in value)
     if width < 0 or height < 0:
         raise AnnotationCodecError(f"{field} width and height must not be negative")
@@ -76,14 +82,26 @@ def area(value: object) -> float | None:
 def iscrowd(value: object, *, coco: bool = False) -> bool:
     if isinstance(value, bool):
         return value
-    if coco and isinstance(value, int) and not isinstance(value, bool) and value in (0, 1):
+    if (
+        coco
+        and isinstance(value, int)
+        and not isinstance(value, bool)
+        and value in (0, 1)
+    ):
         return bool(value)
-    raise AnnotationCodecError("iscrowd must be a boolean" if not coco else "iscrowd must be 0 or 1")
+    raise AnnotationCodecError(
+        "iscrowd must be a boolean" if not coco else "iscrowd must be 0 or 1"
+    )
 
 
 def rle_mask(value: object) -> RLEMask:
     mask = mapping(value, "segmentation")
-    check_fields(mask, allowed={"size", "counts"}, required={"size", "counts"}, context="RLE segmentation")
+    check_fields(
+        mask,
+        allowed={"size", "counts"},
+        required={"size", "counts"},
+        context="RLE segmentation",
+    )
     size = mask["size"]
     if not isinstance(size, (list, tuple)) or len(size) != 2:
         raise AnnotationCodecError("RLE size must be (height, width)")

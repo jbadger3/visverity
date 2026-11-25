@@ -20,7 +20,14 @@ _NOW = datetime(2026, 10, 22, tzinfo=timezone.utc)
 
 
 def _c(commit_id: str, *parents: str, message: str | None = None) -> CommitRecord:
-    return CommitRecord(commit_id * 8, tuple(p * 8 for p in parents), message or commit_id, "Ann", "a@x.io", _NOW)
+    return CommitRecord(
+        commit_id * 8,
+        tuple(p * 8 for p in parents),
+        message or commit_id,
+        "Ann",
+        "a@x.io",
+        _NOW,
+    )
 
 
 def test_relative_time_units() -> None:
@@ -55,7 +62,9 @@ def test_empty_history_builds_empty_model() -> None:
 def test_delegate_paints_a_merge_graph_without_error() -> None:
     app = QApplication.instance() or QApplication([])
     commits = [_c("m", "a", "b"), _c("a", "r"), _c("b", "r"), _c("r")]
-    model, lane_count = build_history_model(commits, [BranchRecord("main", commits[0].id, True)])
+    model, lane_count = build_history_model(
+        commits, [BranchRecord("main", commits[0].id, True)]
+    )
     view = QTreeView()
     view.setModel(model)
     delegate = HistoryGraphDelegate(view)
@@ -80,8 +89,16 @@ def test_rows_ahead_of_head_are_dimmed_and_head_is_marked() -> None:
 
     model, _lanes = build_history_model(commits, head_id=commits[1].id)
 
-    assert [model.index(row, 0).data(DIMMED_ROLE) for row in range(3)] == [True, False, False]
-    assert [model.index(row, 0).data(HEAD_ROLE) for row in range(3)] == [False, True, False]
+    assert [model.index(row, 0).data(DIMMED_ROLE) for row in range(3)] == [
+        True,
+        False,
+        False,
+    ]
+    assert [model.index(row, 0).data(HEAD_ROLE) for row in range(3)] == [
+        False,
+        True,
+        False,
+    ]
 
 
 def test_without_head_id_the_top_row_is_head_and_nothing_is_dimmed() -> None:

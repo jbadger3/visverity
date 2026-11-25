@@ -5,8 +5,24 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import Sequence
 
-from PySide6.QtCore import QModelIndex, QPointF, QRectF, QSize, Qt
-from PySide6.QtGui import QBrush, QColor, QPainter, QPainterPath, QPalette, QPen, QStandardItem, QStandardItemModel
+from PySide6.QtCore import (
+    QModelIndex,
+    QPersistentModelIndex,
+    QPointF,
+    QRectF,
+    QSize,
+    Qt,
+)
+from PySide6.QtGui import (
+    QBrush,
+    QColor,
+    QPainter,
+    QPainterPath,
+    QPalette,
+    QPen,
+    QStandardItem,
+    QStandardItemModel,
+)
 from PySide6.QtWidgets import QStyle, QStyledItemDelegate, QStyleOptionViewItem
 
 from visverity.oxen.graph_layout import GraphRow, GraphSegment, compute_graph_layout
@@ -26,7 +42,16 @@ _ROW_HEIGHT = 24
 _DOT_RADIUS = 4
 _PALETTE = tuple(
     QColor(code)
-    for code in ("#4fc1ff", "#c586c0", "#dcdcaa", "#6a9955", "#ce9178", "#569cd6", "#d16969", "#4ec9b0")
+    for code in (
+        "#4fc1ff",
+        "#c586c0",
+        "#dcdcaa",
+        "#6a9955",
+        "#ce9178",
+        "#569cd6",
+        "#d16969",
+        "#4ec9b0",
+    )
 )
 
 
@@ -36,7 +61,13 @@ def format_relative_time(value: datetime | None, now: datetime | None = None) ->
     seconds = int(((now or datetime.now(timezone.utc)) - value).total_seconds())
     if seconds < 60:
         return "just now"
-    for unit, size in (("year", 31536000), ("month", 2592000), ("day", 86400), ("hour", 3600), ("minute", 60)):
+    for unit, size in (
+        ("year", 31536000),
+        ("month", 2592000),
+        ("day", 86400),
+        ("hour", 3600),
+        ("minute", 60),
+    ):
         if seconds >= size:
             count = seconds // size
             return f"{count} {unit}{'s' if count != 1 else ''} ago"
@@ -57,12 +88,16 @@ def build_history_model(
     for branch in branches:
         refs_by_commit.setdefault(branch.commit_id, []).append(branch.name)
 
-    head_index = next((i for i, commit in enumerate(commits) if commit.id == head_id), 0)
+    head_index = next(
+        (i for i, commit in enumerate(commits) if commit.id == head_id), 0
+    )
     rows = compute_graph_layout(commits)
     model = QStandardItemModel(parent)
     model.setHorizontalHeaderLabels(HISTORY_HEADERS)
     for position, (commit, row) in enumerate(zip(commits, rows)):
-        message = QStandardItem(commit.message.splitlines()[0] if commit.message else "")
+        message = QStandardItem(
+            commit.message.splitlines()[0] if commit.message else ""
+        )
         message.setData(row, GRAPH_ROLE)
         message.setData(tuple(refs_by_commit.get(commit.id, ())), REFS_ROLE)
         message.setData(position == head_index, HEAD_ROLE)
@@ -94,11 +129,18 @@ class HistoryGraphDelegate(QStyledItemDelegate):
     def set_lane_count(self, lane_count: int) -> None:
         self._lane_count = max(1, lane_count)
 
-    def sizeHint(self, option: QStyleOptionViewItem, index: QModelIndex) -> QSize:
+    def sizeHint(
+        self, option: QStyleOptionViewItem, index: QModelIndex | QPersistentModelIndex
+    ) -> QSize:
         hint = super().sizeHint(option, index)
         return QSize(hint.width() + self._lane_count * _LANE_WIDTH, _ROW_HEIGHT)
 
-    def paint(self, painter: QPainter, option: QStyleOptionViewItem, index: QModelIndex) -> None:
+    def paint(
+        self,
+        painter: QPainter,
+        option: QStyleOptionViewItem,
+        index: QModelIndex | QPersistentModelIndex,
+    ) -> None:
         row = index.data(GRAPH_ROLE)
         if not isinstance(row, GraphRow):
             super().paint(painter, option, index)
@@ -110,31 +152,49 @@ class HistoryGraphDelegate(QStyledItemDelegate):
         styled.text = ""
         style = styled.widget.style() if styled.widget is not None else None
         if style is not None:
-            style.drawControl(QStyle.ControlElement.CE_ItemViewItem, styled, painter, styled.widget)
+            style.drawControl(
+                QStyle.ControlElement.CE_ItemViewItem, styled, painter, styled.widget
+            )
 
         painter.save()
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         if index.data(DIMMED_ROLE):
             painter.setOpacity(_DIMMED_OPACITY)
         self._paint_lanes(
-            painter, option.rect, row, is_head=bool(index.data(HEAD_ROLE)), base=option.palette.base().color()
+            painter,
+            option.rect,
+            row,
+            is_head=bool(index.data(HEAD_ROLE)),
+            base=option.palette.base().color(),
         )
 
         x = option.rect.left() + self._lane_count * _LANE_WIDTH + 6
         for ref in index.data(REFS_ROLE) or ():
-            x = self._paint_badge(painter, option, x, ref, _PALETTE[row.color % len(_PALETTE)])
-        text_rect = QRectF(x, option.rect.top(), max(0, option.rect.right() - x), option.rect.height())
+            x = self._paint_badge(
+                painter, option, x, ref, _PALETTE[row.color % len(_PALETTE)]
+            )
+        text_rect = QRectF(
+            x, option.rect.top(), max(0, option.rect.right() - x), option.rect.height()
+        )
         role = (
             QPalette.ColorRole.HighlightedText
             if option.state & QStyle.StateFlag.State_Selected
             else QPalette.ColorRole.Text
         )
         painter.setPen(option.palette.color(role))
-        elided = option.fontMetrics.elidedText(text, Qt.TextElideMode.ElideRight, int(text_rect.width()))
-        painter.drawText(text_rect, int(Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft), elided)
+        elided = option.fontMetrics.elidedText(
+            text, Qt.TextElideMode.ElideRight, int(text_rect.width())
+        )
+        painter.drawText(
+            text_rect,
+            int(Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft),
+            elided,
+        )
         painter.restore()
 
-    def _paint_lanes(self, painter: QPainter, rect, row: GraphRow, is_head: bool, base: QColor) -> None:
+    def _paint_lanes(
+        self, painter: QPainter, rect, row: GraphRow, is_head: bool, base: QColor
+    ) -> None:
         top = rect.top()
         bottom = rect.bottom() + 1
         mid = (top + bottom) / 2
@@ -153,11 +213,23 @@ class HistoryGraphDelegate(QStyledItemDelegate):
             painter.drawPath(path)
 
         for seg in row.passthrough:
-            stroke(seg, QPointF(lane_x(seg.from_lane), top), QPointF(lane_x(seg.to_lane), bottom))
+            stroke(
+                seg,
+                QPointF(lane_x(seg.from_lane), top),
+                QPointF(lane_x(seg.to_lane), bottom),
+            )
         for seg in row.incoming:
-            stroke(seg, QPointF(lane_x(seg.from_lane), top), QPointF(lane_x(seg.to_lane), mid))
+            stroke(
+                seg,
+                QPointF(lane_x(seg.from_lane), top),
+                QPointF(lane_x(seg.to_lane), mid),
+            )
         for seg in row.outgoing:
-            stroke(seg, QPointF(lane_x(seg.from_lane), mid), QPointF(lane_x(seg.to_lane), bottom))
+            stroke(
+                seg,
+                QPointF(lane_x(seg.from_lane), mid),
+                QPointF(lane_x(seg.to_lane), bottom),
+            )
 
         color = _PALETTE[row.color % len(_PALETTE)]
         center = QPointF(lane_x(row.lane), mid)
@@ -168,7 +240,14 @@ class HistoryGraphDelegate(QStyledItemDelegate):
             painter.setBrush(Qt.BrushStyle.NoBrush)
             painter.drawEllipse(center, _DOT_RADIUS + 3, _DOT_RADIUS + 3)
 
-    def _paint_badge(self, painter: QPainter, option: QStyleOptionViewItem, x: float, name: str, color: QColor) -> float:
+    def _paint_badge(
+        self,
+        painter: QPainter,
+        option: QStyleOptionViewItem,
+        x: float,
+        name: str,
+        color: QColor,
+    ) -> float:
         width = option.fontMetrics.horizontalAdvance(name) + 10
         rect = QRectF(x, option.rect.top() + 4, width, option.rect.height() - 8)
         painter.setPen(Qt.PenStyle.NoPen)
