@@ -42,8 +42,15 @@ jobs:
       QT_QPA_PLATFORM: offscreen
     steps:
       - uses: actions/checkout@v4
+      - name: Set up headless Qt
+        if: runner.os == 'Linux'
+        uses: pyvista/setup-headless-display-action@v3
+        with:
+          qt: true
+          pyvista: false
       - uses: astral-sh/setup-uv@v6
         with:
           enable-cache: true
       - run: uv sync --locked --extra dev --python ${{ matrix.python }}
+      - run: uv run --no-sync python -c "from oxen.user import config_user; config_user('VisVerity CI', 'ci@example.invalid')"
       - run: uv run --no-sync python -m pytest
