@@ -150,6 +150,63 @@ def test_can_select_model_reflects_worker_transition_state(
     assert manager.can_select_model() is False
 
 
+def test_registered_module_preserves_launch_and_session_environment(
+    manager_factory, session, monkeypatch, tmp_path
+):
+    from PySide6.QtCore import QProcessEnvironment
+    from visverity.inference import inference_process_manager as module
+
+    calls = []
+
+    def launch(worker_module):
+        calls.append(worker_module)
+        environment = QProcessEnvironment.systemEnvironment()
+        environment.insert("BRIEFCASE_MAIN_MODULE", worker_module)
+        script = (
+            "import os,pathlib\n"
+            "assert os.environ['BRIEFCASE_MAIN_MODULE'] == "
+            "'visverity.inference.inference_process_worker'\n"
+            "directory = pathlib.Path(os.environ['VISVERITY_INFERENCE_SESSION_DIR'])\n"
+            "assert (directory / '.owner').read_text() == "
+            "os.environ['VISVERITY_INFERENCE_PROCESS_TOKEN']\n"
+        ) + echo_script()
+        return sys.executable, ("-u", "-c", script), environment
+
+    monkeypatch.setattr(module, "worker_launch", launch)
+    manager = manager_factory()
+    manager._worker_commands["onnx"] = "visverity.inference.inference_process_worker"
+    select_model(manager, session)
+    wait_until(lambda: manager.state == "ready")
+    assert calls == ["visverity.inference.inference_process_worker"]
+    results = []
+    manager.resultReady.connect(lambda *args: results.append(args))
+    manager.predict(FileInput(str(tmp_path / "image.jpg")))
+    wait_until(lambda: manager.state == "ready")
+    assert len(results) == 1
+    manager.stop()
+    wait_until(lambda: not manager.worker_running)
+
+
+def test_unsupported_module_launch_reports_failure(
+    manager_factory, session, monkeypatch
+):
+    from visverity.inference import inference_process_manager as module
+
+    def launch(worker_module):
+        raise RuntimeError("Unsupported worker package")
+
+    monkeypatch.setattr(module, "worker_launch", launch)
+    manager = manager_factory()
+    manager._worker_commands["onnx"] = "visverity.inference.inference_process_worker"
+    failures = []
+    manager.sessionFailed.connect(failures.append)
+    select_model(manager, session)
+    assert failures == ["Unsupported worker package"]
+    assert manager.state == "failed"
+    assert not manager.worker_running
+    assert manager._session_directory is None
+
+
 @pytest.fixture
 def session(tmp_path):
     return (

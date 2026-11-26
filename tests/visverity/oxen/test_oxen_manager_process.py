@@ -59,6 +59,51 @@ def _echo_script(response="{'id': request['id'], 'type': 'result', 'result': {}}
     )
 
 
+def test_default_launch_passes_child_environment(manager_factory, monkeypatch):
+    from PySide6.QtCore import QProcessEnvironment
+    from visverity.oxen import oxen_manager as module
+
+    calls = []
+
+    def launch(worker_module):
+        calls.append(worker_module)
+        environment = QProcessEnvironment.systemEnvironment()
+        environment.insert("BRIEFCASE_MAIN_MODULE", worker_module)
+        script = (
+            "import os\n"
+            "assert os.environ['BRIEFCASE_MAIN_MODULE'] == "
+            "'visverity.oxen.oxen_process_worker'\n"
+        ) + _echo_script()
+        return sys.executable, ("-u", "-c", script), environment
+
+    monkeypatch.setattr(module, "worker_launch", launch)
+    manager = manager_factory()
+    finished = []
+    manager.requestFinished.connect(lambda *args: finished.append(args))
+    manager.submit_request("refresh")
+    _wait_until(lambda: bool(finished))
+    assert calls == ["visverity.oxen.oxen_process_worker"]
+    manager.stop_worker()
+    _wait_until(lambda: not manager.worker_running)
+
+
+def test_unsupported_default_launch_does_not_create_process(
+    manager_factory, monkeypatch
+):
+    from visverity.oxen import oxen_manager as module
+
+    def launch(worker_module):
+        raise RuntimeError("Unsupported worker package")
+
+    monkeypatch.setattr(module, "worker_launch", launch)
+    manager = manager_factory()
+    with pytest.raises(RuntimeError, match="Unsupported worker package"):
+        manager.submit_request("refresh")
+    assert not manager.worker_running
+    assert not manager.busy
+    assert manager._process is None
+
+
 def test_real_worker_serializes_queued_requests_without_native_parent_access(
     manager_factory, tmp_path, monkeypatch
 ):

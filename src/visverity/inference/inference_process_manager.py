@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from pathlib import Path
-import sys
 import tempfile
 from typing import Any
 from uuid import uuid4
@@ -40,6 +39,7 @@ from visverity.inference.backend_ids import (
 from visverity.inference.inference_model_spec import (
     ResolvedModelSpec,
 )
+from visverity.app_support.worker_launch import worker_launch
 
 
 class InferenceProcessManager(QObject):
@@ -63,7 +63,7 @@ class InferenceProcessManager(QObject):
         stop_timeout_ms: int = 1500,
     ) -> None:
         super().__init__(parent)
-        self._worker_commands: dict[BackendId, tuple[str, tuple[str, ...]]] = {}
+        self._worker_commands: dict[BackendId, str | tuple[str, tuple[str, ...]]] = {}
         self.register_worker_module(
             ONNX_BACKEND_ID, "visverity.inference.inference_process_worker"
         )
@@ -166,7 +166,7 @@ class InferenceProcessManager(QObject):
             )
         if not module.strip():
             raise ValueError("Inference worker module must not be empty")
-        self._worker_commands[backend_id] = (sys.executable, ("-u", "-m", module))
+        self._worker_commands[backend_id] = module
 
     def select_model(
         self,
@@ -364,9 +364,17 @@ class InferenceProcessManager(QObject):
             or self._process is not None
         ):
             return
-        program, arguments = self._worker_commands[
-            self._desired_model_spec.runtime.backend
-        ]
+        command = self._worker_commands[self._desired_model_spec.runtime.backend]
+        self._faulted = False
+        if isinstance(command, str):
+            try:
+                program, arguments, environment = worker_launch(command)
+            except RuntimeError as exc:
+                self._fail(str(exc))
+                return
+        else:
+            program, arguments = command
+            environment = QProcessEnvironment.systemEnvironment()
         self._worker_model_spec = None
         self._inference_token = None
         self._process_token = uuid4().hex
@@ -381,7 +389,6 @@ class InferenceProcessManager(QObject):
         (Path(self._session_directory.name) / ".owner").write_text(
             self._process_token, encoding="ascii"
         )
-        environment = QProcessEnvironment.systemEnvironment()
         environment.insert(
             "VISVERITY_INFERENCE_SESSION_DIR", self._session_directory.name
         )
