@@ -55,7 +55,8 @@ def setup_app() -> QCoreApplication:
     app.setApplicationName("VisVerity")
     if sys.platform == "linux":
         app.setDesktopFileName("com.dabblingbadgerllc.visverity")
-    app.setWindowIcon(QIcon(":/icons/app.svg"))
+    if sys.platform != "darwin":
+        app.setWindowIcon(QIcon(":/icons/app.svg"))
     theme = _system_theme(app)
     app.setStyleSheet(qdarktheme.load_stylesheet(theme))
     app.setPalette(qdarktheme.load_palette(theme))

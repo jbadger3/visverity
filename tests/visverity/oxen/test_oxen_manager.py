@@ -4,6 +4,18 @@ import pytest
 from visverity.oxen.oxen_manager import OxenManager
 
 
+@pytest.mark.parametrize("hour", ["1", "01", "12"])
+def test_parse_oxen_timestamp_accepts_single_and_double_digit_hours(hour):
+    from datetime import datetime, timezone
+
+    from visverity.oxen.oxen_types import parse_oxen_timestamp
+
+    timestamp = f"2026-11-26 {hour}:39:02.354997659 +00:00:00"
+    assert parse_oxen_timestamp(timestamp) == datetime(
+        2026, 11, 26, int(hour), 39, 2, 354997, tzinfo=timezone.utc
+    )
+
+
 def test_shared_types_import_without_qt_or_native_oxen():
     import subprocess
     import sys

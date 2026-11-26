@@ -408,7 +408,11 @@ class _FakeAppServices:
         return None
 
 
-def test_setup_app_sets_bundled_window_icon(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("platform", ["linux", "win32", "darwin"])
+def test_setup_app_sets_platform_window_icon(
+    monkeypatch: pytest.MonkeyPatch, platform: str
+) -> None:
+    from PySide6.QtGui import QIcon, QPixmap
     from PySide6.QtWidgets import QApplication, QWidget
 
     application = QApplication.instance() or QApplication([])
@@ -417,12 +421,23 @@ def test_setup_app_sets_bundled_window_icon(monkeypatch: pytest.MonkeyPatch) -> 
     original_palette = application.palette()
     original_stylesheet = application.styleSheet()
     monkeypatch.setattr(app_module, "QApplication", lambda _args: application)
+    monkeypatch.setattr(
+        app_module, "sys", SimpleNamespace(argv=sys.argv, platform=platform)
+    )
 
     try:
+        pixmap = QPixmap(32, 32)
+        pixmap.fill()
+        application.setWindowIcon(QIcon(pixmap))
+        initial_icon_key = application.windowIcon().cacheKey()
         assert app_module.setup_app() is application
-        if sys.platform == "linux":
+        if platform == "linux":
             assert application.desktopFileName() == "com.dabblingbadgerllc.visverity"
+        if platform == "darwin":
+            assert application.windowIcon().cacheKey() == initial_icon_key
+            return
         assert not application.windowIcon().isNull()
+        assert application.windowIcon().cacheKey() != initial_icon_key
         assert not application.windowIcon().pixmap(32, 32).isNull()
         window = QWidget()
         assert window.windowIcon().cacheKey() == application.windowIcon().cacheKey()

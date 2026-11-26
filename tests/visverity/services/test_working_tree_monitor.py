@@ -3,7 +3,7 @@ from __future__ import annotations
 import threading
 from types import SimpleNamespace
 
-from PySide6.QtCore import QObject, Signal
+from PySide6.QtCore import QObject, QTimer, Signal
 from PySide6.QtGui import QUndoCommand, QUndoStack
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
@@ -22,39 +22,43 @@ def _monitor() -> tuple[WorkingTreeMonitor, list[int]]:
     return monitor, emitted
 
 
-def test_a_burst_of_notifications_emits_once() -> None:
+def test_a_burst_of_notifications_emits_once(qtbot) -> None:
     monitor, emitted = _monitor()
 
     for _ in range(1000):
         monitor.notify()
-    QTest.qWait(INTERVAL_MS * 4)
+    qtbot.waitUntil(lambda: len(emitted) >= 1, timeout=1000)
+    QTest.qWait(INTERVAL_MS * 2)
 
     assert len(emitted) == 1
 
 
-def test_separate_bursts_emit_separately() -> None:
+def test_separate_bursts_emit_separately(qtbot) -> None:
     monitor, emitted = _monitor()
 
     monitor.notify()
-    QTest.qWait(INTERVAL_MS * 4)
+    qtbot.waitUntil(lambda: len(emitted) >= 1, timeout=1000)
     monitor.notify()
-    QTest.qWait(INTERVAL_MS * 4)
+    qtbot.waitUntil(lambda: len(emitted) >= 2, timeout=1000)
 
     assert len(emitted) == 2
 
 
-def test_steady_notifications_still_emit_periodically() -> None:
+def test_steady_notifications_still_emit_periodically(qtbot) -> None:
     monitor, emitted = _monitor()
 
-    for _ in range(30):
-        monitor.notify()
-        QTest.qWait(5)
-    QTest.qWait(INTERVAL_MS * 2)
+    timer = QTimer()
+    timer.timeout.connect(monitor.notify)
+    timer.start(5)
+    try:
+        qtbot.waitUntil(lambda: len(emitted) >= 2, timeout=1000)
+    finally:
+        timer.stop()
 
     assert len(emitted) >= 2
 
 
-def test_notifications_from_worker_threads_collapse_to_one() -> None:
+def test_notifications_from_worker_threads_collapse_to_one(qtbot) -> None:
     monitor, emitted = _monitor()
 
     threads = [
@@ -65,12 +69,13 @@ def test_notifications_from_worker_threads_collapse_to_one() -> None:
         thread.start()
     for thread in threads:
         thread.join()
-    QTest.qWait(INTERVAL_MS * 4)
+    qtbot.waitUntil(lambda: len(emitted) >= 1, timeout=1000)
+    QTest.qWait(INTERVAL_MS * 2)
 
     assert len(emitted) == 1
 
 
-def test_hold_suppresses_until_released_then_emits_once() -> None:
+def test_hold_suppresses_until_released_then_emits_once(qtbot) -> None:
     monitor, emitted = _monitor()
 
     monitor.hold()
@@ -85,7 +90,8 @@ def test_hold_suppresses_until_released_then_emits_once() -> None:
     assert emitted == []  # still one hold left
 
     monitor.release()
-    QTest.qWait(INTERVAL_MS * 3)
+    qtbot.waitUntil(lambda: len(emitted) >= 1, timeout=1000)
+    QTest.qWait(INTERVAL_MS * 2)
     assert len(emitted) == 1
 
 
@@ -100,14 +106,15 @@ def test_release_without_a_hold_and_without_changes_is_quiet() -> None:
     assert emitted == []
 
 
-def test_bulk_context_holds_for_its_duration() -> None:
+def test_bulk_context_holds_for_its_duration(qtbot) -> None:
     monitor, emitted = _monitor()
 
     with monitor.bulk():
         monitor.notify()
         QTest.qWait(INTERVAL_MS * 3)
         assert emitted == []
-    QTest.qWait(INTERVAL_MS * 3)
+    qtbot.waitUntil(lambda: len(emitted) >= 1, timeout=1000)
+    QTest.qWait(INTERVAL_MS * 2)
 
     assert len(emitted) == 1
 
@@ -139,19 +146,19 @@ def _wired_main_window(monitor: WorkingTreeMonitor):
     return undo_stack, wizard, view
 
 
-def test_undo_commands_and_dataset_writes_notify_the_monitor() -> None:
+def test_undo_commands_and_dataset_writes_notify_the_monitor(qtbot) -> None:
     monitor, emitted = _monitor()
     undo_stack, _wizard, view = _wired_main_window(monitor)
 
     undo_stack.push(QUndoCommand("edit"))
-    QTest.qWait(INTERVAL_MS * 4)
+    qtbot.waitUntil(lambda: len(emitted) >= 1, timeout=1000)
     view.writeCompleted.emit()
-    QTest.qWait(INTERVAL_MS * 4)
+    qtbot.waitUntil(lambda: len(emitted) >= 2, timeout=1000)
 
     assert len(emitted) == 2
 
 
-def test_an_import_produces_a_single_signal_however_many_writes_happen() -> None:
+def test_an_import_produces_a_single_signal_however_many_writes_happen(qtbot) -> None:
     monitor, emitted = _monitor()
     undo_stack, wizard, view = _wired_main_window(monitor)
 
@@ -163,20 +170,21 @@ def test_an_import_produces_a_single_signal_however_many_writes_happen() -> None
     assert emitted == []
 
     wizard.importCompleted.emit({})
-    QTest.qWait(INTERVAL_MS * 4)
+    qtbot.waitUntil(lambda: len(emitted) >= 1, timeout=1000)
+    QTest.qWait(INTERVAL_MS * 2)
 
     assert len(emitted) == 1
 
 
-def test_a_failed_import_also_releases_the_hold() -> None:
+def test_a_failed_import_also_releases_the_hold(qtbot) -> None:
     monitor, emitted = _monitor()
     _undo_stack, wizard, _view = _wired_main_window(monitor)
 
     wizard.importStarted.emit()
     wizard.importFailed.emit("boom")
-    QTest.qWait(INTERVAL_MS * 4)
+    qtbot.waitUntil(lambda: len(emitted) >= 1, timeout=1000)
     monitor.notify()
-    QTest.qWait(INTERVAL_MS * 4)
+    qtbot.waitUntil(lambda: len(emitted) >= 2, timeout=1000)
 
-    assert len(emitted) >= 1
+    assert len(emitted) == 2
     assert monitor._holds == 0
