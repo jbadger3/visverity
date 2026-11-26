@@ -7,7 +7,7 @@ from datetime import datetime, timedelta, timezone
 
 PROTECTED_BRANCH = "main"
 _TIMESTAMP_PATTERN = re.compile(
-    r"^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2}):(\d{2})(?:\.(\d+))? ([+-])(\d{2}):(\d{2})(?::(\d{2}))?$"
+    r"^(\d{4})-(\d{2})-(\d{2}) (\d{1,2}):(\d{2}):(\d{2})(?:\.(\d+))? ([+-])(\d{2}):(\d{2})(?::(\d{2}))?$"
 )
 _COMMIT_ID_NAME = re.compile(r"^[0-9a-f]{24,32}$")
 
