@@ -24,18 +24,6 @@ MACOS_WRAPPER = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 102
             <stop offset="0.5" stop-color="#0F5B78"/>
             <stop offset="1" stop-color="#0A1E3F"/>
         </radialGradient>
-        <linearGradient id="macos-backdrop-horizontal" gradientUnits="userSpaceOnUse"
-                x1="96" y1="96" x2="928" y2="96">
-            <stop offset="0" stop-color="#FFFFFF" stop-opacity="0"/>
-            <stop offset="0.49945095" stop-color="#FFFFFF" stop-opacity="0.302"/>
-            <stop offset="1" stop-color="#FFFFFF" stop-opacity="0"/>
-        </linearGradient>
-        <linearGradient id="macos-backdrop-vertical" gradientUnits="userSpaceOnUse"
-                x1="96" y1="96" x2="96" y2="928">
-            <stop offset="0" stop-color="#FFFFFF" stop-opacity="0"/>
-            <stop offset="0.5" stop-color="#FFFFFF" stop-opacity="0.302"/>
-            <stop offset="1" stop-color="#FFFFFF" stop-opacity="0"/>
-        </linearGradient>
     </defs>
     <rect x="96" y="96" width="832" height="832" rx="185" ry="185"
             fill="url(#macos-backdrop-radial)"/>
