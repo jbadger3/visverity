@@ -1,13 +1,20 @@
 # Changelog
 
-## Unreleased
+## 0.1.2
 
+### Changed
+
+- Configured a disposable Oxen test identity for GitHub Actions.
 - Switched development setup to uv, Ruff, and Pyright and added GitHub Actions checks.
 - Raised the minimum Python version to 3.12.
+- Documented Briefcase builds and application icon refresh.
+
+### Fixed
+
 - Fixed COCO export failing when assigning annotation IDs.
 - Fixed Oxen user setup on fresh installations with no existing user configuration.
-- Documented Briefcase builds and application icon refresh.
 - Fixed Oxen discard reconciliation to rebuild class counts from typed annotations, including captions without class IDs.
+- Fixed the macOS application icon background and ensured the Dock uses the bundled icon.
 
 ## 0.1.1
 
