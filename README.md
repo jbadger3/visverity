@@ -31,6 +31,16 @@ uv run --no-sync pyright
 Use `uv run --no-sync ruff format` to format Python files. After changing
 dependencies, update the lockfile with `uv lock` and repeat the sync command.
 
+## Inference acceleration
+
+On macOS, SAM2 and SAM3 use ONNX Runtime's CoreML execution provider when it
+is available in the installed ONNX Runtime package; otherwise they use CPU.
+CoreML support depends on the macOS version, hardware, and ONNX model. ONNX
+Runtime may run unsupported model operations on CPU, and an individual model
+component is retried on CPU if accelerated session initialization fails.
+Acceleration and performance are not guaranteed for every model or device.
+CUDA remains preferred when available on supported systems.
+
 ## Extension API usage
 
 Extensions are initialized with an `ExtensionContext` and should only use the

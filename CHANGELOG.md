@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- Use the available CoreML ONNX Runtime provider for SAM2 and SAM3 on macOS, with CPU fallback.
+
 ## 0.1.2
 
 ### Changed

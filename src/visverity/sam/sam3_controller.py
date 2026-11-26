@@ -9,7 +9,10 @@ from PIL.Image import Resampling
 from PIL import Image
 import numpy as np
 
-from visverity.app_support.runtime.onnx_runtime import preload_onnx_runtime_libraries
+from visverity.app_support.runtime.onnx_runtime import (
+    preload_onnx_runtime_libraries,
+    select_onnx_providers,
+)
 from visverity.sam.text_tokenizer import SimpleTokenizer
 from visverity.sam.sam_controller import SamController
 
@@ -127,25 +130,20 @@ class SAM3Controller(SamController):
         except Exception as exc:
             raise RuntimeError(f"Unable to import ONNX Runtime: {exc}") from exc
 
-        available_providers = set(ort.get_available_providers())
-        preferred = ["CUDAExecutionProvider", "CPUExecutionProvider"]
-        configured_providers = [
-            provider for provider in preferred if provider in available_providers
-        ]
-        if not configured_providers:
-            configured_providers = ["CPUExecutionProvider"]
+        configured_providers = select_onnx_providers(ort)
 
         def _create_session(checkpoint_path: Path, label: str) -> Any:
             def _create_with_providers(providers: list[str]) -> Any:
                 return ort.InferenceSession(str(checkpoint_path), providers=providers)
 
             try:
-                preload_onnx_runtime_libraries(ort, self.runtime_path)
+                if "CUDAExecutionProvider" in configured_providers:
+                    preload_onnx_runtime_libraries(ort, self.runtime_path)
                 return _create_with_providers(configured_providers)
             except Exception as exc:
                 if configured_providers != ["CPUExecutionProvider"]:
                     _logger.warning(
-                        "SAM3 GPU session initialization failed; retrying on CPU",
+                        "SAM3 accelerated session initialization failed; retrying on CPU",
                         exc_info=True,
                     )
                     try:
@@ -154,7 +152,7 @@ class SAM3Controller(SamController):
                         raise RuntimeError(
                             "Failed to initialize SAM3 ONNX model "
                             f"for {label} with checkpoint '{checkpoint_path}'. "
-                            f"CUDA attempt failed: {exc}; CPU fallback failed: {cpu_exc}"
+                            f"Accelerated attempt failed: {exc}; CPU fallback failed: {cpu_exc}"
                         ) from cpu_exc
                 raise RuntimeError(
                     "Failed to initialize SAM3 ONNX model "

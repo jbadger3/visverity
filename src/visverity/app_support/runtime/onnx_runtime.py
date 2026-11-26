@@ -18,6 +18,17 @@ from visverity.inference.backend_ids import ONNX_BACKEND_ID
 ONNXRUNTIME_GPU_VERSION = "1.21.0"
 
 
+def select_onnx_providers(ort: Any) -> list[str]:
+    """Select available accelerators in priority order, with CPU fallback."""
+    available = set(ort.get_available_providers())
+    preferred = ["CUDAExecutionProvider"]
+    if sys.platform == "darwin":
+        preferred.append("CoreMLExecutionProvider")
+    return [provider for provider in preferred if provider in available] + [
+        "CPUExecutionProvider"
+    ]
+
+
 def onnx_runtime_profile() -> RuntimeProfile:
     """Returns the runtime profile for ONNX runtime with CUDA support on Linux."""
     if platform.system().lower() != "linux":

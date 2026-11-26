@@ -7,7 +7,10 @@ from typing import Any
 
 import numpy as np
 
-from visverity.app_support.runtime.onnx_runtime import preload_onnx_runtime_libraries
+from visverity.app_support.runtime.onnx_runtime import (
+    preload_onnx_runtime_libraries,
+    select_onnx_providers,
+)
 from visverity.sam.sam_controller import SamController
 
 PointPrompt = tuple[float, float]
@@ -121,27 +124,19 @@ class SAM2Controller(SamController):
         except Exception as exc:
             raise RuntimeError(f"Unable to import ONNX Runtime: {exc}") from exc
 
-        available_providers = set(ort.get_available_providers())
-        preferred_providers = ["CUDAExecutionProvider", "CPUExecutionProvider"]
-        configured_providers = [
-            provider
-            for provider in preferred_providers
-            if provider in available_providers
-        ]
-        if not configured_providers:
-            configured_providers = ["CPUExecutionProvider"]
+        configured_providers = select_onnx_providers(ort)
 
         def _create_session(checkpoint_path: Path, checkpoint_label: str) -> Any:
             try:
-                # Preload GPU support libraries before provider initialization.
-                preload_onnx_runtime_libraries(ort, self.runtime_path)
+                if "CUDAExecutionProvider" in configured_providers:
+                    preload_onnx_runtime_libraries(ort, self.runtime_path)
                 return ort.InferenceSession(
                     str(checkpoint_path), providers=configured_providers
                 )
             except Exception as exc:
                 if configured_providers != ["CPUExecutionProvider"]:
                     _logger.warning(
-                        "SAM2 GPU session initialization failed; retrying on CPU",
+                        "SAM2 accelerated session initialization failed; retrying on CPU",
                         exc_info=True,
                     )
                     try:
@@ -153,7 +148,7 @@ class SAM2Controller(SamController):
                         raise RuntimeError(
                             "Failed to initialize ONNX model "
                             f"for {checkpoint_label} with checkpoint '{checkpoint_path}'. "
-                            f"CUDA attempt failed: {exc}; CPU fallback failed: {cpu_exc}"
+                            f"Accelerated attempt failed: {exc}; CPU fallback failed: {cpu_exc}"
                         ) from cpu_exc
 
                 raise RuntimeError(
@@ -364,17 +359,21 @@ class SAM2Controller(SamController):
         except Exception as exc:
             raise RuntimeError("Unable to import ONNX Runtime") from exc
 
-        available_providers = set(ort.get_available_providers())
-        preferred_providers = ["CUDAExecutionProvider", "CPUExecutionProvider"]
-        configured_providers = [
-            provider
-            for provider in preferred_providers
-            if provider in available_providers
-        ]
-        if not configured_providers:
+        configured_providers = select_onnx_providers(ort)
+        try:
+            session = ort.InferenceSession(
+                str(model_path), providers=configured_providers
+            )
+        except Exception:
+            if configured_providers == ["CPUExecutionProvider"]:
+                raise
+            _logger.warning(
+                "SAM2 accelerated probe failed; retrying on CPU", exc_info=True
+            )
             configured_providers = ["CPUExecutionProvider"]
-
-        session = ort.InferenceSession(str(model_path), providers=configured_providers)
+            session = ort.InferenceSession(
+                str(model_path), providers=configured_providers
+            )
         model_meta = session.get_modelmeta()
 
         return {
