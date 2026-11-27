@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Added
+
+- Added Pascal VOC detection import and export with split lists, validation, and explicit interoperability and loss reporting.
+
 ### Fixed
 
 - Select packaging-aware Oxen and inference worker executables instead of launching another application window; preserve child protocol channels and inference session metadata.

@@ -19,6 +19,7 @@ from PySide6.QtCore import QObject, Signal
 from visverity.importers.coco import CocoImportWorker
 from visverity.importers.import_controller import run_import_worker
 from visverity.importers.raw import RawImportWorker
+from visverity.importers.voc import VocImportWorker
 from visverity.services.runtime_jobs import RuntimeJobsService
 from visverity.state.app_state import app_state
 
@@ -34,6 +35,7 @@ class ImportWizardDialog(QDialog):
         layout = QFormLayout(self)
         self._raw_images_radio = QRadioButton("Raw images folder")
         self._coco_radio = QRadioButton("COCO dataset (annotations JSON + images)")
+        self._voc_radio = QRadioButton("Pascal VOC object detection dataset")
         self._raw_images_radio.setChecked(True)
 
         source_widget = QWidget(self)
@@ -41,6 +43,7 @@ class ImportWizardDialog(QDialog):
         source_layout.setContentsMargins(0, 0, 0, 0)
         source_layout.addWidget(self._raw_images_radio)
         source_layout.addWidget(self._coco_radio)
+        source_layout.addWidget(self._voc_radio)
         layout.addRow("Import source:", source_widget)
 
         buttons = QDialogButtonBox(
@@ -55,7 +58,11 @@ class ImportWizardDialog(QDialog):
 
     @property
     def import_type(self) -> str:
-        return "coco" if self._coco_radio.isChecked() else "raw_images"
+        if self._coco_radio.isChecked():
+            return "coco"
+        if self._voc_radio.isChecked():
+            return "voc"
+        return "raw_images"
 
 
 class DirectorySelectionDialog(QDialog):
@@ -121,7 +128,36 @@ class ImportWizard(QObject):
         if dialog.import_type == "coco":
             self._import_coco_dataset()
             return
+        if dialog.import_type == "voc":
+            self._import_voc_dataset()
+            return
         self._import_raw_images()
+
+    def _import_voc_dataset(self) -> None:
+        self._import_type = "voc"
+        project = app_state.project.current_project
+        if project is None:
+            QMessageBox.information(
+                self._window, "Import", "Open or create a project first."
+            )
+            return
+        dialog = DirectorySelectionDialog(
+            self._window, title="Select Pascal VOC Dataset Folder"
+        )
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+        source_dir = dialog.selected_directory()
+        if not source_dir:
+            return
+        worker = VocImportWorker(project.path, Path(source_dir))
+        self.importStarted.emit()
+        run_import_worker(
+            self._window,
+            self._runtime_jobs,
+            worker,
+            self.on_job_completed,
+            self.on_job_failed,
+        )
 
     def _import_raw_images(self) -> None:
         self._import_type = "raw_images"

@@ -10,6 +10,7 @@ from PySide6.QtWidgets import (
     QFileDialog,
     QFormLayout,
     QHBoxLayout,
+    QInputDialog,
     QLineEdit,
     QMainWindow,
     QMessageBox,
@@ -18,6 +19,7 @@ from PySide6.QtWidgets import (
 )
 
 from visverity.exporters.coco import CocoExportWorker
+from visverity.exporters.voc import VOC_EXPORT_NOTICE, VocExportWorker
 from visverity.exporters.export_controller import run_export_worker
 from visverity.state.app_state import AppState
 from visverity.services.runtime_jobs import RuntimeJobsService
@@ -196,4 +198,59 @@ def run_export_wizard(
     *,
     runtime_jobs: RuntimeJobsService,
 ) -> None:
-    _export_coco_dataset(window, app_state, runtime_jobs)
+    if app_state.project.current_project is None:
+        QMessageBox.information(window, "Export", "Open or create a project first.")
+        return
+    format_name, accepted = QInputDialog.getItem(
+        window, "Export Dataset", "Format:", ["COCO", "Pascal VOC"], 0, False
+    )
+    if not accepted:
+        return
+    if format_name == "COCO":
+        _export_coco_dataset(window, app_state, runtime_jobs)
+    else:
+        _export_voc_dataset(window, app_state, runtime_jobs)
+
+
+def _export_voc_dataset(
+    window: QMainWindow,
+    app_state: AppState,
+    runtime_jobs: RuntimeJobsService,
+) -> None:
+    project = app_state.project.current_project
+    if project is None:
+        return
+    if (
+        QMessageBox.warning(
+            window,
+            "Pascal VOC export",
+            "Pascal VOC detection XML stores bounding boxes, not instance masks, "
+            "keypoints, captions or image classifications. "
+            f"{VOC_EXPORT_NOTICE} Unsupported or invalid annotations are rejected "
+            "rather than discarded. Continue?",
+            QMessageBox.StandardButton.Ok | QMessageBox.StandardButton.Cancel,
+            QMessageBox.StandardButton.Cancel,
+        )
+        != QMessageBox.StandardButton.Ok
+    ):
+        return
+    root = QFileDialog.getExistingDirectory(
+        window, "Select Export Location (outside project)", str(project.path.parent)
+    )
+    if not root:
+        return
+    name, accepted = QInputDialog.getText(
+        window, "Pascal VOC export", "New dataset folder:", text=f"{project.name}_voc"
+    )
+    if not accepted:
+        return
+    if not _is_simple_relative_name(name) or Path(name).name != name:
+        QMessageBox.warning(window, "Export", "Enter a single valid folder name.")
+        return
+    worker = VocExportWorker(project.path, Path(root) / name)
+    run_export_worker(
+        window,
+        runtime_jobs,
+        worker,
+        lambda payload: _on_coco_export_finished(window, payload),
+    )

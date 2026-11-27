@@ -1237,7 +1237,7 @@ class MainWindowController(QMainWindow):
         import_type = payload.get("import_type")
         if import_type == "raw_images":
             self._handle_raw_import_payload(payload)
-        elif import_type == "coco":
+        elif import_type in ("coco", "voc"):
             self._handle_coco_import_payload(payload)
 
     def _handle_raw_import_payload(self, payload: dict[str, Any]) -> None:
@@ -1271,7 +1271,9 @@ class MainWindowController(QMainWindow):
             return
 
         imported_classes = payload.get("classes", [])
-        if isinstance(imported_classes, list):
+        if isinstance(imported_classes, list) and not (
+            payload.get("import_type") == "voc" and payload.get("canceled", False)
+        ):
             project.save_classes(
                 [item for item in imported_classes if isinstance(item, dict)]
             )
@@ -1287,7 +1289,7 @@ class MainWindowController(QMainWindow):
 
         self.statusBar().showMessage(
             (
-                f"{prefix}Processed COCO images: {imported_count} "
+                f"{prefix}Processed {str(payload.get('import_type', 'coco')).upper()} images: {imported_count} "
                 f"({copied_count} copied, {missing_count} missing). "
                 f"Total media: {total_media}, Unstarted: {counts.get('unstarted', 0)}, "
                 f"Done: {counts.get('done', 0)}"
