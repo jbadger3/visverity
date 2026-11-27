@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- Select packaging-aware Oxen and inference worker executables instead of launching another application window; preserve child protocol channels and inference session metadata.
+- Retain the Windows bundled console interpreter for background workers and add opt-in packaged project/SAM smoke tests.
+
 ## 0.1.2
 
 ### Changed
