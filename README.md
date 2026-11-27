@@ -130,6 +130,41 @@ When creating or opening a project for the first time, VisVerity prompts for
 an Oxen user name and email if they have not already been configured. These
 are used to identify commits; an Oxen account is not required for local work.
 
+### Pascal VOC detection datasets
+
+Use the import wizard's **Pascal VOC object detection dataset** option and
+select the dataset root. It must contain flat `JPEGImages/` and `Annotations/`
+directories; each image has a same-stem XML file, including images with no
+objects. Image stems must be unique. XML image dimensions must match the
+actual image. Boxes use the VOC one-based, inclusive `xmin`, `ymin`, `xmax`,
+`ymax` convention; invalid or out-of-bounds boxes are rejected.
+
+This is the detection XML subset, not VOC instance or semantic segmentation.
+Only bounding boxes and class names are supported. Non-default object pose,
+truncation, difficulty, segmentation, non-default source metadata, and
+unsupported XML fields (such as `owner`) are rejected instead of being
+discarded. Class names are merged with existing project
+classes; conflicting mappings are rejected. Optional
+`ImageSets/Main/train.txt`, `val.txt`, and `test.txt` contain image stems.
+Missing split files do not create splits. `trainval.txt` and per-class split
+files are not supported and are rejected; remove them only if their information
+is represented by the supported lists. The raw image-folder import remains a
+separate option.
+
+Choose **Export**, then **Pascal VOC**, to export into a new folder outside the
+project. Images and XML are written with those same directory conventions.
+An export warning describes format limitations before writing. Unsupported
+annotations and invalid input cause an error rather than being omitted. Images
+without annotation files and unconfirmed empty annotations cannot be exported
+as negative examples.
+Fractional boxes are rounded outward in XML. A VisVerity-specific
+`visverity.json` sidecar preserves their exact coordinates, annotation IDs,
+areas, and class mappings and metadata for re-import; other VOC tools may
+ignore it. XML alone does not preserve these values, project image IDs, or
+other project-level metadata. Export does not preserve masks, keypoints,
+captions, classifications, annotation scores, origins, source types, or crowd
+flags. Split memberships are written only when present.
+
 ### Closing the app
 
 Quit and window close finish any pending brush stroke. If annotation changes
