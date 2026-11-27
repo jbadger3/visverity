@@ -17,15 +17,20 @@ _BOOTSTRAP = (
 )
 
 
-def worker_launch(
+def build_worker_launch_config(
     module: str,
 ) -> tuple[str, tuple[str, ...], QProcessEnvironment]:
-    """Return a worker command and an isolated copy of its child environment.
+    """Build the executable, arguments, and environment for a worker process.
 
     Briefcase identifies packaged sources through its distribution INSTALLER
     metadata. Native launchers select their module through
     BRIEFCASE_MAIN_MODULE. Interpreter-based bundles need their bundled import
     paths restored, including .pth files, before running the worker.
+
+    In development, the executable is the current Python interpreter. In a
+    macOS bundle, it is the app's native launcher; on Windows, it is the
+    bundled python.exe. On Linux, it is the current process executable, either
+    the native app launcher or a Python interpreter, depending on the bundle.
 
     Args:
         module: Importable worker module with a main entry point.
@@ -61,23 +66,26 @@ def worker_launch(
         contents = app.parent.parent
         try:
             with (contents / "Info.plist").open("rb") as stream:
-                executable = plistlib.load(stream)["CFBundleExecutable"]
-            if not isinstance(executable, str) or Path(executable).name != executable:
+                executable_name = plistlib.load(stream)["CFBundleExecutable"]
+            if (
+                not isinstance(executable_name, str)
+                or Path(executable_name).name != executable_name
+            ):
                 raise ValueError("Invalid bundle executable")
-            program = contents / "MacOS" / executable
+            executable = contents / "MacOS" / executable_name
         except (OSError, ValueError, KeyError, plistlib.InvalidFileException) as exc:
             raise RuntimeError("Cannot locate the macOS worker launcher.") from exc
         arguments = ()
         environment.insert("BRIEFCASE_MAIN_MODULE", module)
     elif sys.platform == "win32":
-        program = app.parent / "python.exe"
+        executable = app.parent / "python.exe"
         arguments = ("-I", "-u", "-c", _BOOTSTRAP, str(app), str(packages), module)
     elif sys.platform == "linux":
         try:
-            program = Path("/proc/self/exe").resolve(strict=True)
+            executable = Path("/proc/self/exe").resolve(strict=True)
         except OSError as exc:
             raise RuntimeError("Cannot locate the Linux worker executable.") from exc
-        if re.fullmatch(r"python(?:\d+(?:\.\d+)*)?", program.name):
+        if re.fullmatch(r"python(?:\d+(?:\.\d+)*)?", executable.name):
             arguments = ("-I", "-u", "-c", _BOOTSTRAP, str(app), str(packages), module)
         else:
             arguments = ()
@@ -85,6 +93,6 @@ def worker_launch(
     else:
         raise RuntimeError(f"Worker launch is unsupported on {sys.platform}.")
 
-    if not program.is_file():
+    if not executable.is_file():
         raise RuntimeError("The packaged worker executable is missing.")
-    return str(program), arguments, environment
+    return str(executable), arguments, environment

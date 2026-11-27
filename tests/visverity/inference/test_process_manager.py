@@ -172,7 +172,7 @@ def test_registered_module_preserves_launch_and_session_environment(
         ) + echo_script()
         return sys.executable, ("-u", "-c", script), environment
 
-    monkeypatch.setattr(module, "worker_launch", launch)
+    monkeypatch.setattr(module, "build_worker_launch_config", launch)
     manager = manager_factory()
     manager._worker_commands["onnx"] = "visverity.inference.inference_process_worker"
     select_model(manager, session)
@@ -195,7 +195,7 @@ def test_unsupported_module_launch_reports_failure(
     def launch(worker_module):
         raise RuntimeError("Unsupported worker package")
 
-    monkeypatch.setattr(module, "worker_launch", launch)
+    monkeypatch.setattr(module, "build_worker_launch_config", launch)
     manager = manager_factory()
     manager._worker_commands["onnx"] = "visverity.inference.inference_process_worker"
     failures = []

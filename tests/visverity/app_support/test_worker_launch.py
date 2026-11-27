@@ -37,8 +37,8 @@ def test_development_command_and_child_only_environment(monkeypatch):
     monkeypatch.setenv("BRIEFCASE_MAIN_MODULE", "tests")
     monkeypatch.setenv("BRIEFCASE_DEBUG", "1")
     monkeypatch.setenv("VISVERITY_INFERENCE_PROCESS_TOKEN", "existing-token")
-    program, arguments, environment = launch.worker_launch(MODULE)
-    assert program == sys.executable
+    executable, arguments, environment = launch.build_worker_launch_config(MODULE)
+    assert executable == sys.executable
     assert arguments == ("-u", "-m", MODULE)
     assert not environment.contains("BRIEFCASE_MAIN_MODULE")
     assert not environment.contains("BRIEFCASE_DEBUG")
@@ -52,14 +52,14 @@ def test_macos_uses_bundle_launcher_not_sys_executable(monkeypatch, tmp_path):
     root, _, _ = bundle(monkeypatch, tmp_path, "darwin")
     # app and app_packages reside in Contents/Resources on macOS.
     contents = root.parent
-    executable = contents / "MacOS" / "VisVerity"
-    executable.parent.mkdir()
-    executable.touch()
+    expected_executable = contents / "MacOS" / "VisVerity"
+    expected_executable.parent.mkdir()
+    expected_executable.touch()
     (contents / "Info.plist").write_bytes(
         plistlib.dumps({"CFBundleExecutable": "VisVerity"})
     )
-    program, arguments, environment = launch.worker_launch(MODULE)
-    assert program == str(executable)
+    executable, arguments, environment = launch.build_worker_launch_config(MODULE)
+    assert executable == str(expected_executable)
     assert arguments == ()
     assert environment.value("BRIEFCASE_MAIN_MODULE") == MODULE
 
@@ -68,10 +68,10 @@ def test_windows_uses_console_interpreter_and_explicit_import_paths(
     monkeypatch, tmp_path
 ):
     root, app, packages = bundle(monkeypatch, tmp_path, "win32")
-    executable = root / "python.exe"
-    executable.touch()
-    program, arguments, environment = launch.worker_launch(MODULE)
-    assert program == str(executable)
+    expected_executable = root / "python.exe"
+    expected_executable.touch()
+    executable, arguments, environment = launch.build_worker_launch_config(MODULE)
+    assert executable == str(expected_executable)
     assert arguments == (
         "-I",
         "-u",
@@ -89,18 +89,18 @@ def test_linux_distinguishes_native_and_appimage_interpreter(
     monkeypatch, tmp_path, name
 ):
     _, app, packages = bundle(monkeypatch, tmp_path, "linux")
-    executable = tmp_path / name
-    executable.touch()
+    expected_executable = tmp_path / name
+    expected_executable.touch()
     resolve = Path.resolve
 
     def resolve_executable(path, *args, **kwargs):
         if path == Path("/proc/self/exe"):
-            return executable
+            return expected_executable
         return resolve(path, *args, **kwargs)
 
     monkeypatch.setattr(Path, "resolve", resolve_executable)
-    program, arguments, environment = launch.worker_launch(MODULE)
-    assert program == str(executable)
+    executable, arguments, environment = launch.build_worker_launch_config(MODULE)
+    assert executable == str(expected_executable)
     if name == "visverity":
         assert arguments == ()
         assert environment.value("BRIEFCASE_MAIN_MODULE") == MODULE
@@ -123,7 +123,7 @@ def test_missing_or_unsupported_bundle_fails_explicitly(
 ):
     bundle(monkeypatch, tmp_path, platform)
     with pytest.raises(RuntimeError):
-        launch.worker_launch(MODULE)
+        launch.build_worker_launch_config(MODULE)
 
 
 @pytest.mark.parametrize("frozen, executable", [(False, ""), (True, "/fake/python")])
@@ -133,7 +133,7 @@ def test_unavailable_interpreter_or_frozen_package_fails(
     monkeypatch.setattr(sys, "frozen", frozen, raising=False)
     monkeypatch.setattr(sys, "executable", executable)
     with pytest.raises(RuntimeError, match="package format"):
-        launch.worker_launch(MODULE)
+        launch.build_worker_launch_config(MODULE)
 
 
 def test_missing_distribution_metadata_keeps_development_launch(monkeypatch):
@@ -141,8 +141,8 @@ def test_missing_distribution_metadata_keeps_development_launch(monkeypatch):
         raise PackageNotFoundError(name)
 
     monkeypatch.setattr(launch, "distribution", missing)
-    program, arguments, _ = launch.worker_launch(MODULE)
-    assert (program, arguments) == (sys.executable, ("-u", "-m", MODULE))
+    executable, arguments, _ = launch.build_worker_launch_config(MODULE)
+    assert (executable, arguments) == (sys.executable, ("-u", "-m", MODULE))
 
 
 def test_interpreter_bootstrap_restores_package_paths_and_protocol(tmp_path):

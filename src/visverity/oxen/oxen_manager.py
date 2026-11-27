@@ -22,7 +22,7 @@ from PySide6.QtCore import QObject, QProcess, QThread, QTimer, Signal
 
 from visverity.oxen.oxen_exceptions import OxenException, OxenNoUserConfiguredError
 from visverity.app_support.logging_runtime import sanitize_text
-from visverity.app_support.worker_launch import worker_launch
+from visverity.app_support.worker_launch import build_worker_launch_config
 from visverity.oxen.oxen_types import (
     PROTECTED_BRANCH as PROTECTED_BRANCH,
     BranchRecord as BranchRecord,
@@ -129,11 +129,11 @@ class OxenManager(QObject):
                 )
             return
         if self._worker_command is None:
-            program, arguments, environment = worker_launch(
+            executable, arguments, environment = build_worker_launch_config(
                 "visverity.oxen.oxen_process_worker"
             )
         else:
-            program, arguments = self._worker_command
+            executable, arguments = self._worker_command
             environment = None
         if self._process is not None:
             self._process.deleteLater()
@@ -154,7 +154,7 @@ class OxenManager(QObject):
         process.errorOccurred.connect(self._worker_error)
         process.finished.connect(self._worker_finished)
         self._startup_timer.start()
-        process.start(program, list(arguments))
+        process.start(executable, list(arguments))
 
     def submit_request(self, action: str, data: dict | None = None) -> int:
         """Queue one JSON request; completion is always delivered asynchronously.

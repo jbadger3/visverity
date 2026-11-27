@@ -67,13 +67,15 @@ def packaged_workers(monkeypatch, qapp):
             context.setattr(launch, "__file__", str(worker_file))
             context.setattr(launch, "distribution", lambda name: metadata)
             context.setattr(Path, "resolve", resolve_executable)
-            return launch.worker_launch(module)
+            return launch.build_worker_launch_config(module)
 
     from visverity.inference import inference_process_manager
     from visverity.oxen import oxen_manager
 
-    monkeypatch.setattr(inference_process_manager, "worker_launch", packaged_launch)
-    monkeypatch.setattr(oxen_manager, "worker_launch", packaged_launch)
+    monkeypatch.setattr(
+        inference_process_manager, "build_worker_launch_config", packaged_launch
+    )
+    monkeypatch.setattr(oxen_manager, "build_worker_launch_config", packaged_launch)
 
 
 def test_packaged_oxen_create_open_commit_and_shutdown(packaged_workers, tmp_path):

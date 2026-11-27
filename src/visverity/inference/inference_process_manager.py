@@ -39,7 +39,7 @@ from visverity.inference.backend_ids import (
 from visverity.inference.inference_model_spec import (
     ResolvedModelSpec,
 )
-from visverity.app_support.worker_launch import worker_launch
+from visverity.app_support.worker_launch import build_worker_launch_config
 
 
 class InferenceProcessManager(QObject):
@@ -368,12 +368,12 @@ class InferenceProcessManager(QObject):
         self._faulted = False
         if isinstance(command, str):
             try:
-                program, arguments, environment = worker_launch(command)
+                executable, arguments, environment = build_worker_launch_config(command)
             except RuntimeError as exc:
                 self._fail(str(exc))
                 return
         else:
-            program, arguments = command
+            executable, arguments = command
             environment = QProcessEnvironment.systemEnvironment()
         self._worker_model_spec = None
         self._inference_token = None
@@ -401,7 +401,7 @@ class InferenceProcessManager(QObject):
         process.errorOccurred.connect(self._process_error)
         self._set_state("starting")
         self._deadline.start(self._startup_timeout_ms)
-        process.start(program, list(arguments))
+        process.start(executable, list(arguments))
 
     def _write(
         self, message: LoadModelRequest | UnloadModelRequest | InferRequest

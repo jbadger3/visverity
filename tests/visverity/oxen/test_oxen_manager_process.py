@@ -76,7 +76,7 @@ def test_default_launch_passes_child_environment(manager_factory, monkeypatch):
         ) + _echo_script()
         return sys.executable, ("-u", "-c", script), environment
 
-    monkeypatch.setattr(module, "worker_launch", launch)
+    monkeypatch.setattr(module, "build_worker_launch_config", launch)
     manager = manager_factory()
     finished = []
     manager.requestFinished.connect(lambda *args: finished.append(args))
@@ -95,7 +95,7 @@ def test_unsupported_default_launch_does_not_create_process(
     def launch(worker_module):
         raise RuntimeError("Unsupported worker package")
 
-    monkeypatch.setattr(module, "worker_launch", launch)
+    monkeypatch.setattr(module, "build_worker_launch_config", launch)
     manager = manager_factory()
     with pytest.raises(RuntimeError, match="Unsupported worker package"):
         manager.submit_request("refresh")
