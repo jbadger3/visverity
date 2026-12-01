@@ -184,7 +184,7 @@ class SAM3Controller(SamController):
                 "image encoder",
                 self.image_encoder_data_path,
                 "MLProgram",
-                "CPUAndGPU"
+                "CPUAndGPU",
             )
             self.language_encoder_model = _create_session(
                 self.language_encoder_checkpoint_path,
