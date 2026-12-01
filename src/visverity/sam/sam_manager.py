@@ -128,6 +128,7 @@ class SAMManager(QObject):
         self._set_runtime_sam_state = set_runtime_sam_state
         self._runtime_jobs = runtime_jobs or RuntimeJobsService()
         self._shutting_down = False
+        self._resetting_prompts = False
         self._loading_status: QWidget | None = None
         self._loading_spinner: BusyIndicator | None = None
         self._loading_label: QLabel | None = None
@@ -401,9 +402,21 @@ class SAMManager(QObject):
             isinstance(self._app_state.sam.sam_box_prompt, tuple)
             and len(self._app_state.sam.sam_box_prompt) == 4
         )
-        if not has_pending_mask and not has_pending_prompts and not has_pending_box:
+        has_pending_text = bool(self._app_state.sam.sam_prompt.strip())
+        if not (
+            has_pending_mask
+            or has_pending_prompts
+            or has_pending_box
+            or has_pending_text
+            or self._process_request_id is not None
+        ):
             return False
 
+        self._resetting_prompts = True
+        try:
+            self._app_state.sam.sam_prompt = ""
+        finally:
+            self._resetting_prompts = False
         self.clear_prompts()
         self._app_state.sam.sam_current_masks = None
         self._app_state.sam.sam_current_scores = []
@@ -458,7 +471,7 @@ class SAMManager(QObject):
 
     def on_prompt_changed(self, prompt_text: str) -> None:
         """Store a SAM text prompt and rerun inference when current prompts allow it."""
-        if not self.is_model_ready():
+        if self._resetting_prompts or not self.is_model_ready():
             return
 
         controller = self._current_controller
@@ -536,8 +549,9 @@ class SAMManager(QObject):
         except Exception:
             return
 
-        # Update SAMState to reflect new box prompt (triggers signal)
-        self._app_state.sam.sam_box_prompt = box_prompt
+        prompts = self._app_state.sam.sam_box_prompts
+        prompts.append((*box_prompt, normalized_label))
+        self._app_state.sam.sam_box_prompts = prompts[-controller.max_box_prompts :]
 
         # Prepare image and run inference
         self._run_prediction_with_current_state(
@@ -868,7 +882,7 @@ class SAMManager(QObject):
                     raise TypeError(
                         "Preparation worker returned an invalid runtime spec"
                     )
-                controller = InferenceProcessSamController(model_spec.architecture_id)
+                controller = provider.create_proxy(model_spec)
                 self._process_loading = (window, controller, model_spec, variant_spec)
                 resolved_model = ResolvedModelSpec(
                     model_id=model_spec.model_id,
@@ -1016,13 +1030,15 @@ class SAMManager(QObject):
         self.model_failed.emit(message)
 
     def _on_process_request_failed(self, request_id: int, message: str) -> None:
-        if request_id != self._process_request_id:
+        if self._shutting_down or request_id != self._process_request_id:
             return
         self._process_request_id = None
         _logger.warning("SAM process inference failed: %s", message)
         window = self.parent()
         if isinstance(window, QMainWindow):
             window.statusBar().showMessage(f"SAM inference: {message}", 5000)
+            if not message.startswith("Cancelled"):
+                QMessageBox.critical(window, "SAM Inference Error", message)
 
     def _on_process_lost(self) -> None:
         if self._shutting_down:

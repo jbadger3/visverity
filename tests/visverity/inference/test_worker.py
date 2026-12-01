@@ -38,6 +38,8 @@ from visverity.sam.sam_inference_adapter import SamInferenceAdapter
 
 
 class Predictor(SamController):
+    max_box_prompts = 1
+
     def __init__(self) -> None:
         self.model = None
         self.prompts = []

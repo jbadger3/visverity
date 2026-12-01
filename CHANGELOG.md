@@ -7,6 +7,10 @@
 - Use the available CoreML ONNX Runtime provider for SAM2 and SAM3 on macOS, with CPU fallback.
 - Configured CoreML to use MLProgram with static input shapes for SAM3 (CPU and GPU only for the language encoder) and NeuralNetwork for SAM2, with execution inside ONNX control-flow subgraphs disabled.
 - Increased model loading timeout to five minutes and limited SAM loading logs to failures.
+- Reset SAM3 text and pending inference with Escape; retain and display up to 20 positive or negative box prompts while preserving SAM2's single-box behavior.
+- Show asynchronous SAM inference errors in a popup dialog instead of only a temporary status-bar message; ignore stale requests, cancellation, and shutdown notifications.
+- Select packaging-aware Oxen and inference worker executables instead of launching another application window; preserve child protocol channels and inference session metadata.
+- Retain the Windows bundled console interpreter for background workers and add opt-in packaged project/SAM smoke tests.
 
 ### Added
 

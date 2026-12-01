@@ -21,6 +21,9 @@ from visverity.inference.inference_model_spec import (
 )
 from visverity.sam.model_registry import MODEL_REGISTRY
 from visverity.sam.backend_provider import SamBackendProvider
+from visverity.sam.inference_process_sam_controller import InferenceProcessSamController
+from visverity.sam.sam2_controller import SAM2Controller
+from visverity.sam.sam3_controller import SAM3Controller
 from visverity.services.runtime_jobs import BaseWorker
 
 _logger = logging.getLogger(__name__)
@@ -149,6 +152,19 @@ class OnnxModelPreparationWorker(BaseWorker):
 
 
 def create_onnx_backend() -> SamBackendProvider:
+    def create_proxy(spec: ModelCatalogEntry) -> InferenceProcessSamController:
+        controller_type = {
+            "sam2": SAM2Controller,
+            "sam3": SAM3Controller,
+        }.get(spec.architecture_id)
+        if controller_type is None:
+            raise ValueError(
+                f"Unsupported ONNX SAM architecture: {spec.architecture_id}"
+            )
+        return InferenceProcessSamController(
+            max_box_prompts=controller_type.max_box_prompts
+        )
+
     def prepare_worker(
         spec: ModelCatalogEntry, variant: ModelVariantSpec
     ) -> OnnxModelPreparationWorker:
@@ -157,4 +173,5 @@ def create_onnx_backend() -> SamBackendProvider:
     return SamBackendProvider(
         models=tuple(MODEL_REGISTRY),
         prepare_worker=prepare_worker,
+        create_proxy=create_proxy,
     )

@@ -48,6 +48,9 @@ class SAMState(QObject):
         self._sam_point_label = str(sam_point_label)
         self._sam_point_prompts = list(sam_point_prompts or [])
         self._sam_box_prompt = sam_box_prompt
+        self._sam_box_prompts: list[tuple[float, float, float, float, str]] = (
+            [(*sam_box_prompt, "pos")] if sam_box_prompt is not None else []
+        )
         self._sam_current_masks = sam_current_masks
         self._sam_current_scores = list(sam_current_scores or [])
         self._sam_review_selection = [
@@ -129,11 +132,30 @@ class SAMState(QObject):
 
     @sam_box_prompt.setter
     def sam_box_prompt(self, value: tuple[float, float, float, float] | None) -> None:
-        if value == self._sam_box_prompt:
+        prompts = [(*value, "pos")] if value is not None else []
+        if value == self._sam_box_prompt and prompts == self._sam_box_prompts:
             return
         self._sam_box_prompt = value
+        self._sam_box_prompts = prompts
         self.boxPromptChanged.emit(value)
         self.changed.emit("sam_box_prompt")
+
+    @property
+    def sam_box_prompts(self) -> list[tuple[float, float, float, float, str]]:
+        """Return active labeled box prompts in insertion order."""
+        return list(self._sam_box_prompts)
+
+    @sam_box_prompts.setter
+    def sam_box_prompts(
+        self, value: list[tuple[float, float, float, float, str]]
+    ) -> None:
+        normalized = list(value)
+        if normalized == self._sam_box_prompts:
+            return
+        self._sam_box_prompts = normalized
+        self._sam_box_prompt = normalized[-1][:4] if normalized else None
+        self.boxPromptChanged.emit(self._sam_box_prompt)
+        self.changed.emit("sam_box_prompts")
 
     @property
     def sam_current_masks(self) -> np.ndarray | None:
