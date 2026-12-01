@@ -113,6 +113,7 @@ requires = [
 requires = []
 
 [tool.briefcase.app.visverity.windows]
+allow_subprocesses = true
 requires = [
     "onnxruntime-directml>=1.24.4"
 

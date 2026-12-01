@@ -240,6 +240,78 @@ local testing without a distribution identity, use
 `python -m briefcase package --adhoc-sign`; the resulting app is not suitable
 for distribution to other computers.
 
+### Background workers and packaged smoke tests
+
+Development workers use Python `-u -m`. Briefcase builds are identified by their
+`INSTALLER` metadata, not by treating `sys.executable` as an interpreter:
+
+- macOS workers run the executable named by the bundle's `Info.plist`, with a
+  child-only `BRIEFCASE_MAIN_MODULE` override.
+- Windows workers use the bundled console `python.exe`, not the GUI launcher or
+  `pythonw.exe`, and restore the bundled `app`/`app_packages` import paths.
+  `allow_subprocesses = true` keeps that interpreter in the Windows bundle;
+  recreate existing Windows builds after changing this setting.
+- Linux system/Flatpak builds re-execute their native launcher. Interpreter-based
+  AppImages use their bundled Python with explicit bundled import paths. These
+  strategies are based on the respective upstream launcher sources, not an
+  assumption that all Linux formats behave like macOS.
+
+Worker stdout remains reserved for protocol messages. Launcher debug output is
+disabled in the child only; inference session directories and tokens are retained.
+Missing executables and unsupported frozen formats fail explicitly. PyInstaller
+worker support is not implemented by this change.
+
+Run opt-in smoke tests on each target platform after rebuilding. They supervise
+**real packaged workers** from the development test environment, exercising Oxen
+create/commit/close/reopen and shutdown. Set `VISVERITY_PACKAGED_APP_DIR` to the
+bundle's **app source directory**, not its launcher:
+
+```bash
+# macOS example; use absolute paths.
+export VISVERITY_PACKAGED_APP_DIR="$PWD/build/visverity/macos/app/VisVerity.app/Contents/Resources/app"
+QT_QPA_PLATFORM=offscreen uv run --no-sync python -m pytest tests/visverity/test_packaged_workers.py -v
+```
+
+On Windows this directory is beside `app_packages` and `python.exe`. For Linux,
+also set `VISVERITY_PACKAGED_EXECUTABLE` to the native launcher (system/Flatpak)
+or bundled Python executable (AppImage). Run Flatpak tests inside its sandbox;
+keep an AppImage mounted or extracted throughout the test so its libraries and
+sources remain available.
+
+For real SAM inference, also set `VISVERITY_PACKAGED_IMAGE` to an existing image
+and `VISVERITY_PACKAGED_MODEL_SPEC` to a JSON file containing
+`ResolvedModelSpec.to_dict()` with absolute, existing artifact paths. For example,
+a SAM2 specification is:
+
+```json
+{
+  "model_id": "smoke-sam2",
+  "variant_id": "tiny",
+  "architecture_id": "sam2",
+  "adapter_id": "onnxruntime",
+  "resolved_artifacts": {
+    "bundle_id": "sam2",
+    "artifacts": [
+      {"artifact_id": "encoder", "role": "encoder", "local_path": "/absolute/encoder.onnx"},
+      {"artifact_id": "decoder", "role": "decoder", "local_path": "/absolute/decoder.onnx"}
+    ]
+  },
+  "runtime": {"backend": "onnx", "runtime_path": null, "device": null}
+}
+```
+
+Linux requires an existing prepared runtime directory (containing `packages`)
+instead of a null `runtime_path`. Models are not downloaded by the tests.
+Oxen commits require a configured test user, as for the development tests.
+
+Validation limits: the reported macOS build has demonstrated both worker ready
+messages; full packaged project requests and real SAM inference still need these
+smoke tests on macOS. Windows, Linux system packages, Flatpak, and AppImage
+strategies have source-level regression coverage but have not been exercised in
+packaged runtime environments here. Also manually test **Open Recent**, project
+creation, SAM prediction, and app exit in the GUI on each release target; protocol
+smoke tests alone do not validate desktop/sandbox integration.
+
 ## Build a standalone executable (PyInstaller)
 
 Build from the project root after installing dependencies:

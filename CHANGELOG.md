@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Fixed
+
+- Select packaging-aware Oxen and inference worker executables instead of launching another application window; preserve child protocol channels and inference session metadata.
+- Retain the Windows bundled console interpreter for background workers and add opt-in packaged project/SAM smoke tests.
+
+## Unreleased
+
 ### Changed
 
 - Use the available CoreML ONNX Runtime provider for SAM2 and SAM3 on macOS, with CPU fallback.
