@@ -70,6 +70,8 @@ def _looks_like_score_tensor(value: Any) -> bool:
 
 
 class SAM2Controller(SamController):
+    max_box_prompts: int = 1
+
     _IMAGENET_MEAN = np.array([0.485, 0.456, 0.406], dtype=np.float32)
     _IMAGENET_STD = np.array([0.229, 0.224, 0.225], dtype=np.float32)
 

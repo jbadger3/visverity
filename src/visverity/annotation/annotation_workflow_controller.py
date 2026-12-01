@@ -1131,17 +1131,18 @@ class AnnotationWorkflowController:
 
         annotations_controller.set_annotations(rows, selected_annotation_keys)
 
-        sam_box_prompt = self._app_state.sam.sam_box_prompt
-        if isinstance(sam_box_prompt, tuple) and len(sam_box_prompt) == 4:
-            x0, y0, x1, y1 = sam_box_prompt
+        for prompt_index, sam_box_prompt in enumerate(
+            self._app_state.sam.sam_box_prompts
+        ):
+            x0, y0, x1, y1, prompt_label = sam_box_prompt
             width = max(0.0, float(x1) - float(x0))
             height = max(0.0, float(y1) - float(y0))
             if width > 0.0 and height > 0.0:
-                prompt_color = QColor("#00FF00")
+                prompt_color = QColor("#FF4040" if prompt_label == "neg" else "#00FF00")
                 prompt_color.setAlpha(min(255, int(marker_alpha * 1.15)))
                 presentation = AnnotationItemPresentation(
-                    annotation_key="sam_box_prompt",
-                    label="SAM",
+                    annotation_key=f"sam_box_prompt:{prompt_index}",
+                    label="SAM -" if prompt_label == "neg" else "SAM +",
                     color=prompt_color,
                     interactive=True,
                 )

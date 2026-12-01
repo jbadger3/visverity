@@ -432,6 +432,33 @@ def _build_controller(
 # -----------------------------------------------------------------------------
 
 
+def test_render_sam_boxes_keeps_positive_and_negative_prompts(monkeypatch) -> None:
+    state = AppState()
+    state.selection.selected_image_path = Path("/project/media/image.png")
+    controller, _services = _build_controller(state)
+    monkeypatch.setattr(controller, "_ensure_annotation_cache", lambda **kwargs: [])
+    state.sam.sam_box_prompts = [
+        (1.0, 2.0, 11.0, 22.0, "pos"),
+        (20.0, 30.0, 25.0, 40.0, "neg"),
+    ]
+
+    controller.render_annotation_visibility()
+
+    view = controller._annotation_view_controller
+    assert len(view.bbox_overlays) == 2
+    assert [overlay[1] for overlay in view.bbox_overlays] == [
+        (1.0, 2.0, 10.0, 20.0),
+        (20.0, 30.0, 5.0, 10.0),
+    ]
+    presentations = [overlay[2] for overlay in view.bbox_overlays]
+    assert [item.annotation_key for item in presentations] == [
+        "sam_box_prompt:0",
+        "sam_box_prompt:1",
+    ]
+    assert [item.label for item in presentations] == ["SAM +", "SAM -"]
+    assert [item.color.name() for item in presentations] == ["#00ff00", "#ff4040"]
+
+
 def test_failed_annotation_save_retains_snapshot_until_retry_succeeds() -> None:
     state = AppState()
     state.project.current_project = SimpleNamespace(path=Path("/project"))

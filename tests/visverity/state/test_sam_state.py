@@ -14,6 +14,7 @@ def test_sam_state_initializes_with_expected_defaults() -> None:
     assert state.sam_point_label == "pos"
     assert state.sam_point_prompts == []
     assert state.sam_box_prompt is None
+    assert state.sam_box_prompts == []
     assert state.sam_current_masks is None
     assert state.sam_current_scores == []
     assert state.sam_review_selection == []
@@ -181,6 +182,28 @@ def test_sam_box_prompt_setter_overwrites_previous_box() -> None:
 
     state.sam_box_prompt = test_box_prompt_2
     assert state.sam_box_prompt == test_box_prompt_2
+
+
+def test_multiple_box_prompts_keep_latest_box_and_clear_together() -> None:
+    state = SAMState()
+    boxes = [(1.0, 2.0, 3.0, 4.0, "pos"), (5.0, 6.0, 7.0, 8.0, "neg")]
+    emitted = []
+    state.boxPromptChanged.connect(emitted.append)
+
+    state.sam_box_prompts = boxes
+
+    assert state.sam_box_prompts == boxes
+    assert state.sam_box_prompt == (5.0, 6.0, 7.0, 8.0)
+    assert emitted == [(5.0, 6.0, 7.0, 8.0)]
+    boxes.clear()
+    assert len(state.sam_box_prompts) == 2
+    state.sam_box_prompts.clear()
+    assert len(state.sam_box_prompts) == 2
+
+    state.sam_box_prompt = None
+
+    assert state.sam_box_prompts == []
+    assert emitted[-1] is None
 
 
 def test_sam_current_masks_setter_emits_signal_and_changed() -> None:

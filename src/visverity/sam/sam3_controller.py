@@ -55,6 +55,8 @@ class SAM3Controller(SamController):
     Inference and prompt behavior are intentionally stubbed for a later pass.
     """
 
+    max_box_prompts: int = 20
+
     def __init__(
         self,
         *,
@@ -241,6 +243,7 @@ class SAM3Controller(SamController):
         normalized_label = "neg" if str(label or "").strip().lower() == "neg" else "pos"
         normalized_box = (float(box[0]), float(box[1]), float(box[2]), float(box[3]))
         self.box_prompts.append((normalized_box, normalized_label))
+        del self.box_prompts[: -self.max_box_prompts]
 
     def set_current_image(self, image_path: str) -> None:
         if self.current_image_path == image_path:
@@ -528,6 +531,15 @@ class SAM3Controller(SamController):
             input_boxes_labels = np.asarray([[-10]], dtype=np.int64)
             _logger.debug("decoder_prompt_no_boxes using_no_box_token")
 
+        if max_boxes is not None and input_boxes.shape[1] < max_boxes:
+            padding = max_boxes - input_boxes.shape[1]
+            input_boxes = np.pad(input_boxes, ((0, 0), (0, padding), (0, 0)))
+            input_boxes_labels = np.pad(
+                input_boxes_labels,
+                ((0, 0), (0, padding)),
+                constant_values=-10,
+            )
+
         _logger.debug(_describe_debug_value("decoder_input_boxes", input_boxes))
         _logger.debug(
             _describe_debug_value("decoder_input_boxes_labels", input_boxes_labels)
@@ -544,12 +556,25 @@ class SAM3Controller(SamController):
         if self.current_image is None:
             raise RuntimeError("No current image has been set")
 
-        decoder_input_names = {
-            input_meta.name for input_meta in self.decoder_model.get_inputs()
+        decoder_input_metadata = {
+            input_meta.name: input_meta
+            for input_meta in self.decoder_model.get_inputs()
         }
+        decoder_input_names = set(decoder_input_metadata)
+        box_slot_counts = {
+            input_meta.shape[1]
+            for name, input_meta in decoder_input_metadata.items()
+            if name in ("input_boxes", "input_boxes_labels")
+            and isinstance(input_meta.shape[1], int)
+        }
+        if len(box_slot_counts) > 1 or any(count <= 0 for count in box_slot_counts):
+            raise RuntimeError("SAM3 decoder box inputs have incompatible slot counts")
+        max_boxes = next(iter(box_slot_counts), None)
 
         def _assemble_decoder_inputs() -> dict[str, np.ndarray]:
-            input_boxes, input_boxes_labels = self._build_decoder_box_inputs()
+            input_boxes, input_boxes_labels = self._build_decoder_box_inputs(
+                max_boxes=max_boxes
+            )
 
             decoder_inputs: dict[str, np.ndarray] = {
                 "input_boxes": input_boxes,
