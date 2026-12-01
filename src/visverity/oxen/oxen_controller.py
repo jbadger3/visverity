@@ -4,7 +4,7 @@ from pathlib import PurePosixPath
 from typing import Any, Callable, Generator, Mapping, Sequence
 from time import perf_counter
 
-from PySide6.QtCore import QEvent, QObject, QPoint, QSize, Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, QObject, QPoint, Qt, QTimer, Signal
 from PySide6.QtGui import (
     QBrush,
     QColor,
@@ -867,7 +867,7 @@ class OxenController(QWidget):
 
     def _themed_icon(self, path: str) -> QIcon:
         return load_themed_icon(
-            path, self.palette().color(QPalette.ColorRole.WindowText), QSize(16, 16)
+            path, self.palette().color(QPalette.ColorRole.WindowText)
         )
 
     def _on_history_context_menu(self, pos: QPoint) -> None:

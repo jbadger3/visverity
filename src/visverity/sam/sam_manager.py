@@ -260,7 +260,6 @@ class SAMManager(QObject):
         if preserve_selection:
             self._set_active_backend(backend)
             return
-        self.reset_pending_preview()
         self._select_no_model()
         self._set_active_backend(backend)
 
@@ -392,21 +391,20 @@ class SAMManager(QObject):
 
         Returns True when preview state was changed.
         """
-        has_pending_mask = (
-            isinstance(self._app_state.sam.sam_current_masks, np.ndarray)
-            and self._app_state.sam.sam_current_masks.ndim == 3
-            and self._app_state.sam.sam_current_masks.shape[0] > 0
-        )
+        has_pending_mask = self._app_state.sam.sam_current_masks is not None
         has_pending_prompts = bool(self._app_state.sam.sam_point_prompts)
-        has_pending_box = (
-            isinstance(self._app_state.sam.sam_box_prompt, tuple)
-            and len(self._app_state.sam.sam_box_prompt) == 4
+        has_pending_box = bool(self._app_state.sam.sam_box_prompts)
+        has_pending_review = (
+            bool(self._app_state.sam.sam_current_scores)
+            or bool(self._app_state.sam.sam_review_selection)
+            or self._app_state.sam.sam_review_active_mask_index is not None
         )
-        has_pending_text = bool(self._app_state.sam.sam_prompt.strip())
+        has_pending_text = bool(self._app_state.sam.sam_prompt)
         if not (
             has_pending_mask
             or has_pending_prompts
             or has_pending_box
+            or has_pending_review
             or has_pending_text
             or self._process_request_id is not None
         ):
@@ -692,7 +690,7 @@ class SAMManager(QObject):
         self._process_epoch += 1
         self._process_loading = None
         self._process_target_model_id = None
-        self._invalidate_process_request()
+        self.reset_pending_preview()
         if stop_process:
             self._inference_client.release()
         if self._load_job_id is not None:
@@ -1045,13 +1043,6 @@ class SAMManager(QObject):
             return
         window = self._process_loading[0] if self._process_loading else self.parent()
         self._select_no_model(stop_process=False)
-        sam = self._app_state.sam
-        sam.sam_current_masks = None
-        sam.sam_current_scores = []
-        sam.sam_review_selection = []
-        sam.sam_review_active_mask_index = None
-        sam.sam_point_prompts = []
-        sam.sam_box_prompt = None
         if isinstance(window, QMainWindow):
             self._set_runtime_state(window, None, False)
         self.model_canceled.emit()

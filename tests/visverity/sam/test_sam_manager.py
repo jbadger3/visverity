@@ -782,6 +782,161 @@ def test_reset_pending_preview_clears_sam3_text_and_cancels_inference(
     manager.shutdown()
 
 
+@pytest.mark.parametrize("pending", ["2d_mask", "review", "whitespace_text"])
+def test_reset_pending_preview_clears_partial_state(qapp, pending) -> None:
+    state = AppState()
+    manager = SAMManager(state)
+    if pending == "2d_mask":
+        state.sam.sam_current_masks = np.ones((2, 2), dtype=np.uint8)
+    elif pending == "review":
+        state.sam.sam_current_scores = [0.9]
+        state.sam.sam_review_selection = [True]
+        state.sam.sam_review_active_mask_index = 0
+    else:
+        state.sam.sam_prompt = "  "
+    try:
+        assert manager.reset_pending_preview()
+        assert state.sam.sam_current_masks is None
+        assert state.sam.sam_current_scores == []
+        assert state.sam.sam_review_selection == []
+        assert state.sam.sam_review_active_mask_index is None
+        assert state.sam.sam_prompt == ""
+    finally:
+        manager.shutdown()
+
+
+@pytest.mark.parametrize("target", ["family", "variant", "none"])
+def test_model_change_clears_pending_review_and_updates_dock(
+    monkeypatch, qapp, target
+) -> None:
+    from PySide6.QtWidgets import QMainWindow
+    from visverity.ui.main_window.ui_main_window import Ui_MainWindow
+
+    state = AppState()
+    old_model, old_variant = _selection()
+    state.sam.sam_model_id = old_model.model_id
+    state.sam.sam_variant_id = old_variant.variant_id
+    state.sam.sam_prompt = "tree"
+    manager = SAMManager(state)
+    _capture_runtime_jobs(manager)
+    controller = InferenceProcessSamController(max_box_prompts=20)
+    controller.model = True
+    controller.set_text_prompt("tree")
+    controller.add_point_prompt((1.0, 2.0), "pos")
+    controller.add_box_prompt((1.0, 2.0, 3.0, 4.0), "neg")
+    manager._current_controller = controller
+    manager._loaded_model_id = old_model.model_id
+    manager._loaded_variant_id = old_variant.variant_id
+    monkeypatch.setattr(manager, "_ensure_license_accepted", lambda *_args: True)
+    cancelled = []
+    monkeypatch.setattr(manager._inference_client, "cancel", cancelled.append)
+    predictions = Mock()
+    monkeypatch.setattr(manager, "_run_prediction_with_current_state", predictions)
+    window = QMainWindow()
+    ui = Ui_MainWindow()
+    ui.setupUi(window)
+    dock = ui.samDockController
+    dock.set_model_manager(manager)
+    dock.bind_and_wire(state.sam)
+    dock._refresh_model_catalog()
+    ui.samTableViewController.wire_review_table(
+        sam_state=state.sam,
+        workflow_controller=SimpleNamespace(commit_sam_preview_annotations=Mock()),
+        sam_dock_controller=dock,
+    )
+    state.sam.sam_point_prompts = [(1.0, 2.0, "pos")]
+    state.sam.sam_box_prompts = [(1.0, 2.0, 3.0, 4.0, "neg")]
+    state.sam.sam_current_masks = np.ones((1, 2, 2), dtype=np.uint8)
+    state.sam.sam_current_scores = [0.9]
+    state.sam.sam_review_active_mask_index = 0
+    manager._process_request_id = 42
+    overlay_updates = []
+    state.sam.currentMasksChanged.connect(overlay_updates.append)
+    try:
+        assert ui.samTableViewController.model().rowCount() == 1
+        assert not dock.accept_push_button.isHidden()
+        if target == "family":
+            model = next(
+                spec for spec in MODEL_REGISTRY if spec.architecture_id == "sam3"
+            )
+            selection = (model.model_id, model.variants[0].variant_id)
+        elif target == "variant":
+            selection = (old_model.model_id, old_model.variants[1].variant_id)
+        else:
+            selection = (SAM_MODEL_NO_SELECTION, "")
+        index = next(
+            index
+            for index in range(dock.model_combo_box.count())
+            if (
+                dock.model_combo_box.itemData(index),
+                dock.model_combo_box.itemData(index, dock.MODEL_VARIANT_ROLE) or "",
+            )
+            == selection
+        )
+        dock.model_combo_box.setCurrentIndex(index)
+        dock.model_combo_box.activated.emit(index)
+
+        assert (state.sam.sam_model_id, state.sam.sam_variant_id) == selection
+        assert state.sam.sam_current_masks is None
+        assert state.sam.sam_current_scores == []
+        assert state.sam.sam_review_selection == []
+        assert state.sam.sam_review_active_mask_index is None
+        assert state.sam.sam_point_prompts == []
+        assert state.sam.sam_box_prompts == []
+        assert state.sam.sam_prompt == ""
+        assert dock.prompt_text_edit.text() == ""
+        assert ui.samTableViewController.model().rowCount() == 0
+        assert dock.accept_push_button.isHidden()
+        assert overlay_updates == [None]
+        assert cancelled == [42]
+        assert controller.prompt_snapshot() == {"points": [], "boxes": [], "text": ""}
+        predictions.assert_not_called()
+        manager._on_process_result(42, {"masks": np.ones((1, 2, 2), dtype=np.uint8)})
+        assert state.sam.sam_current_masks is None
+    finally:
+        manager.shutdown()
+        window.deleteLater()
+        qapp.processEvents()
+
+
+@pytest.mark.parametrize("target", ["same", "declined_license", "declined_switch"])
+def test_rejected_or_unchanged_model_selection_preserves_pending_review(
+    monkeypatch, qapp, target
+) -> None:
+    state = AppState()
+    manager = SAMManager(state)
+    old_model, old_variant = _selection()
+    controller = InferenceProcessSamController(max_box_prompts=1)
+    controller.model = True
+    manager._current_controller = controller
+    manager._loaded_model_id = old_model.model_id
+    manager._loaded_variant_id = old_variant.variant_id
+    state.sam.sam_model_id = old_model.model_id
+    state.sam.sam_variant_id = old_variant.variant_id
+    masks = np.ones((1, 2, 2), dtype=np.uint8)
+    state.sam.sam_current_masks = masks
+    state.sam.sam_point_prompts = [(1.0, 2.0, "pos")]
+    state.sam.sam_prompt = "tree"
+    monkeypatch.setattr(
+        manager,
+        "_confirm_process_model_change",
+        lambda *_args: target != "declined_switch",
+    )
+    monkeypatch.setattr(
+        manager, "_ensure_license_accepted", lambda *_args: target != "declined_license"
+    )
+    variant = old_variant if target == "same" else old_model.variants[1]
+    try:
+        assert manager.select_model(
+            object(), old_model.model_id, variant.variant_id
+        ) == (target == "same")
+        assert state.sam.sam_current_masks is masks
+        assert state.sam.sam_point_prompts == [(1.0, 2.0, "pos")]
+        assert state.sam.sam_prompt == "tree"
+    finally:
+        manager.shutdown()
+
+
 @pytest.mark.parametrize("capacity", [1, 3, 20])
 def test_process_box_prompts_accumulate_to_capacity_and_reset(
     monkeypatch, tmp_path, qapp, capacity
@@ -870,7 +1025,11 @@ def test_select_model_tears_down_previous_controller(monkeypatch) -> None:
         def teardown(self) -> None:
             self.teardown_calls += 1
 
-    manager = SAMManager(app_state)
+        def clear_prompts(self) -> None:
+            pass
+
+    state = AppState()
+    manager = SAMManager(state)
     callbacks = _capture_runtime_jobs(manager)
     _register_test_provider(manager)
     old_controller = _TeardownController()
@@ -894,8 +1053,8 @@ def test_select_model_tears_down_previous_controller(monkeypatch) -> None:
     assert manager.select_model(object(), model_id, variant_id) is True
     assert old_controller.teardown_calls == 1
     assert manager._is_loading is True
-    assert app_state.sam.sam_model_id == model_id
-    assert app_state.sam.sam_variant_id == variant_id
+    assert state.sam.sam_model_id == model_id
+    assert state.sam.sam_variant_id == variant_id
     assert model_spec.model_id == model_id
     callbacks["on_finished"](
         _prepared_payload(

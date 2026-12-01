@@ -94,7 +94,6 @@ class MediaDockController(QDockWidget):
                 load_themed_icon(
                     icon_path,
                     icon_color,
-                    QSize(TAB_ICON_SIZE, TAB_ICON_SIZE),
                 ).pixmap(QSize(TAB_ICON_SIZE, TAB_ICON_SIZE))
             )
             if index == OXEN_TAB_INDEX:

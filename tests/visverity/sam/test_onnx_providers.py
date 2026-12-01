@@ -114,8 +114,9 @@ def test_model_sessions_select_coreml_or_cpu(
                 assert configured[0][1]["RequireStaticInputShapes"] == "1"
             else:
                 assert "RequireStaticInputShapes" not in configured[0][1]
-            if module is sam3_controller and index == 1:
-                assert configured[0][1]["MLComputeUnits"] == "CPUAndGPU"
+            if module is sam3_controller and index < 2:
+                expected_compute_units = ("CPUAndGPU", "CPUOnly")[index]
+                assert configured[0][1]["MLComputeUnits"] == expected_compute_units
             else:
                 assert "MLComputeUnits" not in configured[0][1]
     preload.assert_not_called()
