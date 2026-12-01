@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import logging
 from urllib.error import HTTPError
 from urllib.parse import urljoin
 from urllib.request import Request, urlopen
@@ -20,7 +21,12 @@ from visverity.inference.inference_model_spec import (
 )
 from visverity.sam.model_registry import MODEL_REGISTRY
 from visverity.sam.backend_provider import SamBackendProvider
+from visverity.sam.inference_process_sam_controller import InferenceProcessSamController
+from visverity.sam.sam2_controller import SAM2Controller
+from visverity.sam.sam3_controller import SAM3Controller
 from visverity.services.runtime_jobs import BaseWorker
+
+_logger = logging.getLogger(__name__)
 
 
 class OnnxModelPreparationWorker(BaseWorker):
@@ -75,6 +81,10 @@ class OnnxModelPreparationWorker(BaseWorker):
 
     @Slot()
     def run(self) -> None:
+        fields = {
+            "model_id": self._model_spec.model_id,
+            "variant_id": self._variant_spec.variant_id,
+        }
         try:
             self.check_interruption_points()
             artifact_bundle = self._variant_spec.artifact_bundle
@@ -132,14 +142,29 @@ class OnnxModelPreparationWorker(BaseWorker):
         except (InterruptedError, InstallCanceled):
             self.finished.emit({"canceled": True})
         except HTTPError as exc:
+            _logger.exception("SAM artifact download failed", extra={"fields": fields})
             self.failed.emit(
                 f"Failed to prepare {self._variant_spec.display_name or self._model_spec.display_name}: {exc}"
             )
         except Exception as exc:
+            _logger.exception("SAM preparation failed", extra={"fields": fields})
             self.failed.emit(str(exc))
 
 
 def create_onnx_backend() -> SamBackendProvider:
+    def create_proxy(spec: ModelCatalogEntry) -> InferenceProcessSamController:
+        controller_type = {
+            "sam2": SAM2Controller,
+            "sam3": SAM3Controller,
+        }.get(spec.architecture_id)
+        if controller_type is None:
+            raise ValueError(
+                f"Unsupported ONNX SAM architecture: {spec.architecture_id}"
+            )
+        return InferenceProcessSamController(
+            max_box_prompts=controller_type.max_box_prompts
+        )
+
     def prepare_worker(
         spec: ModelCatalogEntry, variant: ModelVariantSpec
     ) -> OnnxModelPreparationWorker:
@@ -148,4 +173,5 @@ def create_onnx_backend() -> SamBackendProvider:
     return SamBackendProvider(
         models=tuple(MODEL_REGISTRY),
         prepare_worker=prepare_worker,
+        create_proxy=create_proxy,
     )

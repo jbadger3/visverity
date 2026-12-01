@@ -29,13 +29,21 @@ from visverity.inference.inference_model_spec import ModelVariantSpec
 from visverity.state.app_state import AppState, app_state
 
 
+@pytest.mark.parametrize("capacity", [0, -1])
+def test_process_controller_rejects_nonpositive_box_capacity(capacity) -> None:
+    with pytest.raises(ValueError, match="max_box_prompts must be positive"):
+        InferenceProcessSamController(max_box_prompts=capacity)
+
+
 def test_process_controller_rejects_synchronous_prediction_outputs() -> None:
-    controller = InferenceProcessSamController("sam2")
+    controller = InferenceProcessSamController(max_box_prompts=1)
     with pytest.raises(RuntimeError, match="submitted asynchronously"):
         controller.get_prediction_outputs({})
 
 
 class _PromptAwareController:
+    max_box_prompts = 1
+
     def __init__(self) -> None:
         self.model = object()
         self.calls: list[tuple[str, object]] = []
@@ -112,7 +120,7 @@ def _prepared_payload(
     }
 
 
-def _register_test_provider(manager: SAMManager) -> None:
+def _register_test_provider(manager: SAMManager, max_box_prompts: int = 1) -> None:
     def prepare_worker(spec, variant):
         return Mock()
 
@@ -121,6 +129,9 @@ def _register_test_provider(manager: SAMManager) -> None:
         SamBackendProvider(
             models=tuple(MODEL_REGISTRY),
             prepare_worker=prepare_worker,
+            create_proxy=lambda spec: InferenceProcessSamController(
+                max_box_prompts=max_box_prompts
+            ),
         ),
     )
 
@@ -198,11 +209,33 @@ def test_builtin_catalog_uses_family_and_variant_identity() -> None:
     ) == sum(len(spec.variants) for spec in MODEL_REGISTRY)
 
 
+@pytest.mark.parametrize(
+    "architecture_id,capacity", [("sam2", 1), ("sam3", 20), ("sam3", 7)]
+)
 def test_onnx_provider_reuses_cached_artifacts_and_builds_session(
-    monkeypatch, tmp_path
+    monkeypatch, tmp_path, architecture_id, capacity
 ) -> None:
     provider = onnx_backend_module.create_onnx_backend()
-    model_spec, variant_spec = _selection()
+    model_spec = next(
+        spec for spec in MODEL_REGISTRY if spec.architecture_id == architecture_id
+    )
+    variant_spec = model_spec.variants[0]
+    controller_type = (
+        onnx_backend_module.SAM2Controller
+        if architecture_id == "sam2"
+        else onnx_backend_module.SAM3Controller
+    )
+    monkeypatch.setattr(controller_type, "max_box_prompts", capacity)
+    monkeypatch.setattr(
+        controller_type,
+        "__init__",
+        lambda *args, **kwargs: pytest.fail(
+            "Proxy creation must not construct a model"
+        ),
+    )
+    proxy = provider.create_proxy(model_spec)
+    assert proxy.max_box_prompts == capacity
+    assert proxy.model is None
     artifact_bundle = variant_spec.artifact_bundle
     checkpoint_dir = tmp_path / "checkpoints"
     checkpoint_dir.mkdir()
@@ -228,6 +261,7 @@ def test_onnx_provider_reuses_cached_artifacts_and_builds_session(
 
     assert len(results) == 1
     payload = results[0]
+    assert "max_box_prompts" not in payload
     resolved_artifacts = payload["resolved_artifacts"]
     runtime_spec = payload["runtime_spec"]
     assert all(
@@ -236,15 +270,21 @@ def test_onnx_provider_reuses_cached_artifacts_and_builds_session(
     assert runtime_spec.backend == "onnx"
     assert runtime_spec.runtime_path == str(runtime_path)
     encoder_file = next(
-        artifact
-        for artifact in artifact_bundle.files
-        if artifact.artifact_id == "encoder"
+        artifact for artifact in artifact_bundle.files if artifact.role == "encoder"
     )
     assert next(
         artifact.local_path
         for artifact in resolved_artifacts.artifacts
-        if artifact.artifact_id == "encoder"
+        if artifact.artifact_id == encoder_file.artifact_id
     ) == str((checkpoint_dir / encoder_file.filename).resolve())
+
+
+def test_onnx_proxy_factory_rejects_unsupported_architecture() -> None:
+    provider = onnx_backend_module.create_onnx_backend()
+    model_spec = replace(MODEL_REGISTRY[0], architecture_id="unsupported")
+
+    with pytest.raises(ValueError, match="Unsupported ONNX SAM architecture"):
+        provider.create_proxy(model_spec)
 
 
 def test_model_lookup_uses_id_even_when_display_label_changes() -> None:
@@ -335,6 +375,7 @@ def test_provider_registration_keeps_restored_selection() -> None:
             SamBackendProvider(
                 models=(torch_model,),
                 prepare_worker=Mock(),
+                create_proxy=Mock(),
             ),
         )
         manager.set_backend("torch", preserve_selection=True)
@@ -364,6 +405,7 @@ def test_backend_switch_drops_loaded_controller_with_same_model_id() -> None:
             SamBackendProvider(
                 models=(torch_spec,),
                 prepare_worker=Mock(),
+                create_proxy=Mock(),
             ),
         )
         state.sam.sam_model_id = onnx_spec.model_id
@@ -446,10 +488,13 @@ def test_ensure_selected_model_ready_warns_when_no_model_selected(monkeypatch) -
     assert "Select a SAM model" in calls[0][1]
 
 
-def test_select_model_uses_provider_for_preparation_and_session(monkeypatch) -> None:
+@pytest.mark.parametrize("capacity", [1, 7, 20])
+def test_select_model_uses_provider_for_preparation_and_session(
+    monkeypatch, capacity
+) -> None:
     manager = SAMManager(app_state)
     callbacks = _capture_runtime_jobs(manager)
-    _register_test_provider(manager)
+    _register_test_provider(manager, max_box_prompts=capacity)
     model_spec, variant_spec = _selection()
     load_specs = []
     loading_events: list[str] = []
@@ -489,6 +534,8 @@ def test_select_model_uses_provider_for_preparation_and_session(monkeypatch) -> 
         )
     )
     assert len(load_specs) == 1
+    assert manager._process_loading is not None
+    assert manager._process_loading[1].max_box_prompts == capacity
     (resolved_model_spec,) = load_specs[0]
     assert (
         resolved_model_spec.model_id,
@@ -592,10 +639,10 @@ def test_build_controller_creates_sam3_process_proxy_without_data_companions(
         },
     )
     resolved_artifacts = prepared["resolved_artifacts"]
-    controller = InferenceProcessSamController(sam3_spec.architecture_id)
+    controller = InferenceProcessSamController(max_box_prompts=20)
 
     assert isinstance(controller, InferenceProcessSamController)
-    assert controller.architecture_id == "sam3"
+    assert controller.max_box_prompts == 20
     assert {artifact.artifact_id for artifact in resolved_artifacts.artifacts} == {
         "image_encoder",
         "text_encoder",
@@ -707,6 +754,241 @@ def test_on_prompt_changed_prefers_controller_owned_mask_extraction(
     )
 
 
+def test_reset_pending_preview_clears_sam3_text_and_cancels_inference(
+    monkeypatch,
+    qapp,
+) -> None:
+    state = AppState()
+    state.sam.sam_prompt = "tree"
+    manager = SAMManager(state)
+    controller = InferenceProcessSamController(max_box_prompts=20)
+    controller.model = True
+    controller.set_text_prompt("tree")
+    manager._current_controller = controller
+    manager._process_request_id = 42
+    cancelled = []
+    monkeypatch.setattr(manager._inference_client, "cancel", cancelled.append)
+    predictions = Mock()
+    monkeypatch.setattr(manager, "_run_prediction_with_current_state", predictions)
+
+    assert manager.reset_pending_preview()
+
+    assert cancelled == [42]
+    assert manager._process_request_id is None
+    assert state.sam.sam_prompt == ""
+    assert controller.prompt_snapshot() == {"points": [], "boxes": [], "text": ""}
+    predictions.assert_not_called()
+    assert not manager.reset_pending_preview()
+    manager.shutdown()
+
+
+@pytest.mark.parametrize("pending", ["2d_mask", "review", "whitespace_text"])
+def test_reset_pending_preview_clears_partial_state(qapp, pending) -> None:
+    state = AppState()
+    manager = SAMManager(state)
+    if pending == "2d_mask":
+        state.sam.sam_current_masks = np.ones((2, 2), dtype=np.uint8)
+    elif pending == "review":
+        state.sam.sam_current_scores = [0.9]
+        state.sam.sam_review_selection = [True]
+        state.sam.sam_review_active_mask_index = 0
+    else:
+        state.sam.sam_prompt = "  "
+    try:
+        assert manager.reset_pending_preview()
+        assert state.sam.sam_current_masks is None
+        assert state.sam.sam_current_scores == []
+        assert state.sam.sam_review_selection == []
+        assert state.sam.sam_review_active_mask_index is None
+        assert state.sam.sam_prompt == ""
+    finally:
+        manager.shutdown()
+
+
+@pytest.mark.parametrize("target", ["family", "variant", "none"])
+def test_model_change_clears_pending_review_and_updates_dock(
+    monkeypatch, qapp, target
+) -> None:
+    from PySide6.QtWidgets import QMainWindow
+    from visverity.ui.main_window.ui_main_window import Ui_MainWindow
+
+    state = AppState()
+    old_model, old_variant = _selection()
+    state.sam.sam_model_id = old_model.model_id
+    state.sam.sam_variant_id = old_variant.variant_id
+    state.sam.sam_prompt = "tree"
+    manager = SAMManager(state)
+    _capture_runtime_jobs(manager)
+    controller = InferenceProcessSamController(max_box_prompts=20)
+    controller.model = True
+    controller.set_text_prompt("tree")
+    controller.add_point_prompt((1.0, 2.0), "pos")
+    controller.add_box_prompt((1.0, 2.0, 3.0, 4.0), "neg")
+    manager._current_controller = controller
+    manager._loaded_model_id = old_model.model_id
+    manager._loaded_variant_id = old_variant.variant_id
+    monkeypatch.setattr(manager, "_ensure_license_accepted", lambda *_args: True)
+    cancelled = []
+    monkeypatch.setattr(manager._inference_client, "cancel", cancelled.append)
+    predictions = Mock()
+    monkeypatch.setattr(manager, "_run_prediction_with_current_state", predictions)
+    window = QMainWindow()
+    ui = Ui_MainWindow()
+    ui.setupUi(window)
+    dock = ui.samDockController
+    dock.set_model_manager(manager)
+    dock.bind_and_wire(state.sam)
+    dock._refresh_model_catalog()
+    ui.samTableViewController.wire_review_table(
+        sam_state=state.sam,
+        workflow_controller=SimpleNamespace(commit_sam_preview_annotations=Mock()),
+        sam_dock_controller=dock,
+    )
+    state.sam.sam_point_prompts = [(1.0, 2.0, "pos")]
+    state.sam.sam_box_prompts = [(1.0, 2.0, 3.0, 4.0, "neg")]
+    state.sam.sam_current_masks = np.ones((1, 2, 2), dtype=np.uint8)
+    state.sam.sam_current_scores = [0.9]
+    state.sam.sam_review_active_mask_index = 0
+    manager._process_request_id = 42
+    overlay_updates = []
+    state.sam.currentMasksChanged.connect(overlay_updates.append)
+    try:
+        assert ui.samTableViewController.model().rowCount() == 1
+        assert not dock.accept_push_button.isHidden()
+        if target == "family":
+            model = next(
+                spec for spec in MODEL_REGISTRY if spec.architecture_id == "sam3"
+            )
+            selection = (model.model_id, model.variants[0].variant_id)
+        elif target == "variant":
+            selection = (old_model.model_id, old_model.variants[1].variant_id)
+        else:
+            selection = (SAM_MODEL_NO_SELECTION, "")
+        index = next(
+            index
+            for index in range(dock.model_combo_box.count())
+            if (
+                dock.model_combo_box.itemData(index),
+                dock.model_combo_box.itemData(index, dock.MODEL_VARIANT_ROLE) or "",
+            )
+            == selection
+        )
+        dock.model_combo_box.setCurrentIndex(index)
+        dock.model_combo_box.activated.emit(index)
+
+        assert (state.sam.sam_model_id, state.sam.sam_variant_id) == selection
+        assert state.sam.sam_current_masks is None
+        assert state.sam.sam_current_scores == []
+        assert state.sam.sam_review_selection == []
+        assert state.sam.sam_review_active_mask_index is None
+        assert state.sam.sam_point_prompts == []
+        assert state.sam.sam_box_prompts == []
+        assert state.sam.sam_prompt == ""
+        assert dock.prompt_text_edit.text() == ""
+        assert ui.samTableViewController.model().rowCount() == 0
+        assert dock.accept_push_button.isHidden()
+        assert overlay_updates == [None]
+        assert cancelled == [42]
+        assert controller.prompt_snapshot() == {"points": [], "boxes": [], "text": ""}
+        predictions.assert_not_called()
+        manager._on_process_result(42, {"masks": np.ones((1, 2, 2), dtype=np.uint8)})
+        assert state.sam.sam_current_masks is None
+    finally:
+        manager.shutdown()
+        window.deleteLater()
+        qapp.processEvents()
+
+
+@pytest.mark.parametrize("target", ["same", "declined_license", "declined_switch"])
+def test_rejected_or_unchanged_model_selection_preserves_pending_review(
+    monkeypatch, qapp, target
+) -> None:
+    state = AppState()
+    manager = SAMManager(state)
+    old_model, old_variant = _selection()
+    controller = InferenceProcessSamController(max_box_prompts=1)
+    controller.model = True
+    manager._current_controller = controller
+    manager._loaded_model_id = old_model.model_id
+    manager._loaded_variant_id = old_variant.variant_id
+    state.sam.sam_model_id = old_model.model_id
+    state.sam.sam_variant_id = old_variant.variant_id
+    masks = np.ones((1, 2, 2), dtype=np.uint8)
+    state.sam.sam_current_masks = masks
+    state.sam.sam_point_prompts = [(1.0, 2.0, "pos")]
+    state.sam.sam_prompt = "tree"
+    monkeypatch.setattr(
+        manager,
+        "_confirm_process_model_change",
+        lambda *_args: target != "declined_switch",
+    )
+    monkeypatch.setattr(
+        manager, "_ensure_license_accepted", lambda *_args: target != "declined_license"
+    )
+    variant = old_variant if target == "same" else old_model.variants[1]
+    try:
+        assert manager.select_model(
+            object(), old_model.model_id, variant.variant_id
+        ) == (target == "same")
+        assert state.sam.sam_current_masks is masks
+        assert state.sam.sam_point_prompts == [(1.0, 2.0, "pos")]
+        assert state.sam.sam_prompt == "tree"
+    finally:
+        manager.shutdown()
+
+
+@pytest.mark.parametrize("capacity", [1, 3, 20])
+def test_process_box_prompts_accumulate_to_capacity_and_reset(
+    monkeypatch, tmp_path, qapp, capacity
+) -> None:
+    state = AppState()
+    image = tmp_path / "image.png"
+    image.write_bytes(b"input")
+    state.selection.selected_image_path = image
+    manager = SAMManager(state)
+    controller = InferenceProcessSamController(max_box_prompts=capacity)
+    controller.model = True
+    manager._current_controller = controller
+    monkeypatch.setattr(manager, "is_model_ready", lambda: True)
+    snapshots = []
+
+    def predict(_image, prompts):
+        snapshots.append(prompts)
+        return len(snapshots)
+
+    monkeypatch.setattr(manager._inference_client, "predict", predict)
+    cancelled = []
+    monkeypatch.setattr(manager._inference_client, "cancel", cancelled.append)
+    for prompt_index in range(25):
+        manager.add_box_prompt(
+            float(prompt_index),
+            1.0,
+            float(prompt_index + 1),
+            2.0,
+            "pos" if prompt_index % 2 == 0 else "neg",
+        )
+
+    expected = [
+        [
+            float(prompt_index),
+            1.0,
+            float(prompt_index + 1),
+            2.0,
+            "pos" if prompt_index % 2 == 0 else "neg",
+        ]
+        for prompt_index in range(25 - capacity, 25)
+    ]
+    assert snapshots[-1]["boxes"] == expected
+    assert controller.prompt_snapshot()["boxes"] == expected
+    assert state.sam.sam_box_prompts == [tuple(box) for box in expected]
+    assert state.sam.sam_box_prompt == (24.0, 1.0, 25.0, 2.0)
+    assert manager.reset_pending_preview()
+    assert cancelled == [25]
+    assert state.sam.sam_box_prompts == []
+    assert controller.prompt_snapshot()["boxes"] == []
+    manager.shutdown()
+
+
 def test_add_box_prompt_passes_current_ui_label_to_controller(
     monkeypatch, tmp_path
 ) -> None:
@@ -743,7 +1025,11 @@ def test_select_model_tears_down_previous_controller(monkeypatch) -> None:
         def teardown(self) -> None:
             self.teardown_calls += 1
 
-    manager = SAMManager(app_state)
+        def clear_prompts(self) -> None:
+            pass
+
+    state = AppState()
+    manager = SAMManager(state)
     callbacks = _capture_runtime_jobs(manager)
     _register_test_provider(manager)
     old_controller = _TeardownController()
@@ -767,8 +1053,8 @@ def test_select_model_tears_down_previous_controller(monkeypatch) -> None:
     assert manager.select_model(object(), model_id, variant_id) is True
     assert old_controller.teardown_calls == 1
     assert manager._is_loading is True
-    assert app_state.sam.sam_model_id == model_id
-    assert app_state.sam.sam_variant_id == variant_id
+    assert state.sam.sam_model_id == model_id
+    assert state.sam.sam_variant_id == variant_id
     assert model_spec.model_id == model_id
     callbacks["on_finished"](
         _prepared_payload(
@@ -824,7 +1110,7 @@ def test_process_mode_builds_lightweight_controller_and_accepts_matching_results
     )
     _resolved_artifacts = prepared["resolved_artifacts"]
     _runtime_spec = prepared["runtime_spec"]
-    controller = InferenceProcessSamController(model_spec.architecture_id)
+    controller = InferenceProcessSamController(max_box_prompts=1)
     assert isinstance(controller, InferenceProcessSamController)
     assert controller.model is None
     manager._process_loading = (window, controller, model_spec, variant_spec)
@@ -846,6 +1132,38 @@ def test_process_mode_builds_lightweight_controller_and_accepts_matching_results
     manager._on_process_result(42, result)
     assert np.array_equal(app_state.sam.sam_current_masks, result["masks"])
     assert app_state.sam.sam_current_scores == [0.8]
+    manager.shutdown()
+    window.deleteLater()
+    application.processEvents()
+
+
+@pytest.mark.parametrize(
+    ("request_id", "message", "shutting_down", "expect_dialog"),
+    [
+        (42, "Decoder input dimensions do not match", False, True),
+        (41, "Stale failure", False, False),
+        (42, "Cancelled before execution", False, False),
+        (42, "Decoder failed during shutdown", True, False),
+    ],
+)
+def test_process_request_failure_shows_dialog_for_current_inference_error(
+    monkeypatch, request_id, message, shutting_down, expect_dialog
+) -> None:
+    from PySide6.QtWidgets import QApplication, QMainWindow, QMessageBox
+
+    application = QApplication.instance() or QApplication([])
+    window = QMainWindow()
+    manager = SAMManager(app_state, window)
+    dialogs = []
+    monkeypatch.setattr(QMessageBox, "critical", lambda *args: dialogs.append(args))
+    manager._process_request_id = 42
+    manager._shutting_down = shutting_down
+
+    manager._on_process_request_failed(request_id, message)
+
+    assert dialogs == (
+        [(window, "SAM Inference Error", message)] if expect_dialog else []
+    )
     manager.shutdown()
     window.deleteLater()
     application.processEvents()
@@ -930,6 +1248,43 @@ def test_loading_status_reuses_widget_and_stops_on_deselect() -> None:
     manager.shutdown()
     window.deleteLater()
     application.processEvents()
+
+
+@pytest.mark.parametrize(
+    ("platform", "architecture", "notice_expected"),
+    [
+        ("darwin", "sam3", True),
+        ("darwin", "sam2", False),
+        ("linux", "sam3", False),
+        ("win32", "sam3", False),
+    ],
+)
+def test_coreml_first_load_notice_only_for_macos_sam3(
+    monkeypatch, platform, architecture, notice_expected
+) -> None:
+    from PySide6.QtWidgets import QApplication, QMainWindow
+
+    application = QApplication.instance() or QApplication([])
+    monkeypatch.setattr(sam_manager_module.sys, "platform", platform)
+    window = QMainWindow()
+    jobs = SimpleNamespace(
+        submit_worker_with_progress=lambda **kwargs: "model-load",
+        cancel_job=lambda job_id: None,
+    )
+    manager = SAMManager(app_state, window, runtime_jobs=jobs)
+    spec = next(spec for spec in MODEL_REGISTRY if spec.architecture_id == architecture)
+    try:
+        manager._prepare_model(window, spec, spec.variants[0])
+        text = manager._loading_label.text()
+        assert ("compiled for CoreML execution" in text) == notice_expected
+        if notice_expected:
+            assert "first load may take several minutes" in text
+        manager._show_loading_status(window, "Another model")
+        assert "CoreML" not in manager._loading_label.text()
+    finally:
+        manager.shutdown()
+        window.deleteLater()
+        application.processEvents()
 
 
 @pytest.mark.parametrize("busy", [False, True])

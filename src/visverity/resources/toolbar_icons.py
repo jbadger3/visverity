@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from PySide6.QtGui import QAction, QPalette
-from PySide6.QtCore import QSize
 from PySide6.QtWidgets import (
     QMainWindow,
 )
@@ -28,4 +27,4 @@ def apply_toolbar_icons(window: QMainWindow) -> None:
     for name, path in bundled_icons.items():
         action = window.findChild(QAction, name)
         if action is not None:
-            action.setIcon(load_themed_icon(path, icon_color, QSize(32, 32)))
+            action.setIcon(load_themed_icon(path, icon_color))

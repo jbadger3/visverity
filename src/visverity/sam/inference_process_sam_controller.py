@@ -10,8 +10,10 @@ from visverity.sam.sam_controller import SamController
 class InferenceProcessSamController(SamController):
     """GUI-side proxy to the inference process; native predictors exist only in the worker."""
 
-    def __init__(self, architecture_id: str) -> None:
-        self.architecture_id = architecture_id
+    def __init__(self, *, max_box_prompts: int) -> None:
+        if max_box_prompts < 1:
+            raise ValueError("max_box_prompts must be positive")
+        self.max_box_prompts = max_box_prompts
         self.model: Any | None = None
         self._current_image_path: str | None = None
         self._points: list[list[Any]] = []
@@ -43,9 +45,8 @@ class InferenceProcessSamController(SamController):
     def add_box_prompt(
         self, box: tuple[float, float, float, float], label: str | None = None
     ) -> None:
-        if self.architecture_id == "sam2":
-            self._boxes.clear()
         self._boxes.append([*box, label or "pos"])
+        del self._boxes[: -self.max_box_prompts]
 
     def set_current_image(self, image_path: str) -> None:
         self._current_image_path = image_path

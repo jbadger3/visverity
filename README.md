@@ -31,6 +31,25 @@ uv run --no-sync pyright
 Use `uv run --no-sync ruff format` to format Python files. After changing
 dependencies, update the lockfile with `uv lock` and repeat the sync command.
 
+Switching SAM models or model variants discards pending SAM previews and prompts.
+
+## Inference acceleration
+
+On macOS, SAM2 and SAM3 use ONNX Runtime's CoreML execution provider when it
+is available in the installed ONNX Runtime package; otherwise they use CPU.
+CoreML support depends on the macOS version, hardware, and ONNX model. ONNX
+Runtime may run unsupported model operations on CPU, and an individual model
+component is retried on CPU if accelerated session initialization fails.
+SAM3 uses MLProgram format for all components. Its image encoder uses CPU and GPU
+compute units, avoiding ANE compilation failures; its language encoder uses CPU
+only, while the decoder uses CoreML's default compute units. CoreML is restricted
+to nodes with static input shapes for MLProgram; unsupported nodes run on CPU.
+SAM2 uses NeuralNetwork.
+MLProgram requires macOS 12 or later and can fail or abort during SAM3 compilation
+on some systems.
+Acceleration and performance are not guaranteed for every model or device.
+CUDA remains preferred when available on supported systems.
+
 ## Extension API usage
 
 Extensions are initialized with an `ExtensionContext` and should only use the
@@ -381,6 +400,25 @@ bypasses extension sinks to avoid running extension code during failure handling
 
 Installer and Oxen diagnostics now use shared logging. Oxen worker stdout remains
 reserved for its JSON protocol; stderr carries diagnostics captured by the parent.
+
+SAM loading logs exceptions, CPU fallback failures, unexpected worker exits,
+and timeouts rather than every loading step. Inference worker
+diagnostics travel over stderr into the application log without affecting the
+stdout control protocol.
+
+On macOS, CoreML compiled models are cached under
+`~/Library/Application Support/DabblingBadgerLLC/VisVerity/inference/runtimes/onnx/models/coreml/`,
+alongside the downloaded SAM model data. Cache namespaces change when the model
+or its external weights change, ONNX Runtime is upgraded, or the CoreML model
+format, compute-unit selection, or static-shape requirement changes. Old cache
+entries are not automatically deleted.
+
+SAM3's loading indicator on macOS explains that the first load may take several
+minutes while the model is compiled for CoreML execution. The model-load deadline
+is five minutes; worker startup retains its separate 15-second deadline.
+For failures, open **File > Settings > Diagnostics > Open Logs Folder**.
+Timeout diagnostics include the worker state and recent stderr. CPU retry occurs
+only after an initialization exception, not while the native call is still running.
 
 ### Extension Diagnostics
 

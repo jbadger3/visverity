@@ -8,9 +8,14 @@ import numpy as np
 
 @runtime_checkable
 class SamController(Protocol):
-    """Runtime contract shared by SAM model controllers."""
+    """Runtime contract shared by SAM model controllers.
+
+    max_box_prompts is the positive capacity for retained box prompts. Adding
+    boxes beyond this capacity retains the most recent prompts.
+    """
 
     model: Any | None
+    max_box_prompts: int
 
     def init_model(self) -> bool:
         """Initialize model runtime resources."""

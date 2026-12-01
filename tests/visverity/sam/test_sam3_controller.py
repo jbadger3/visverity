@@ -4,6 +4,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
+import pytest
 
 from visverity.sam.sam3_controller import SAM3Controller
 
@@ -27,12 +28,18 @@ class _FakeTextEncoderSession:
 
 
 class _FakeDecoderSession:
-    def __init__(self, input_names: list[str]) -> None:
+    def __init__(self, input_names: list[str], box_slots: int | str = "N") -> None:
         self._input_names = list(input_names)
+        self._box_slots = box_slots
         self.last_feed: dict[str, np.ndarray] | None = None
 
     def get_inputs(self) -> list[SimpleNamespace]:
-        return [SimpleNamespace(name=name) for name in self._input_names]
+        return [
+            SimpleNamespace(name=name, shape=[1, self._box_slots, 4])
+            if name == "input_boxes"
+            else SimpleNamespace(name=name, shape=[1, self._box_slots])
+            for name in self._input_names
+        ]
 
     def get_outputs(self) -> list[SimpleNamespace]:
         return [SimpleNamespace(name="pred_masks")]
@@ -136,6 +143,64 @@ def test_build_decoder_box_inputs_can_cap_to_single_recent_prompt() -> None:
         input_boxes[0, 0],
         np.asarray([0.5, 0.5, 0.5, 0.5], dtype=np.float32),
     )
+
+
+@pytest.mark.parametrize("box_slots", [1, 20, "N"])
+@pytest.mark.parametrize("prompt_count", [0, 1, 2, 20, 21])
+def test_run_decoder_matches_box_slots_and_pads_unused_labels(
+    box_slots: int | str, prompt_count: int
+) -> None:
+    controller = _make_controller()
+    controller.current_image = np.zeros((100, 200, 3), dtype=np.uint8)
+    decoder = _FakeDecoderSession(
+        ["input_boxes", "input_boxes_labels"], box_slots=box_slots
+    )
+    controller.decoder_model = decoder
+    for prompt_index in range(prompt_count):
+        controller.add_box_prompt(
+            (float(prompt_index), 10.0, float(prompt_index + 10), 30.0),
+            "pos" if prompt_index % 2 == 0 else "neg",
+        )
+
+    controller._run_decoder({}, {})
+
+    assert decoder.last_feed is not None
+    boxes = decoder.last_feed["input_boxes"]
+    labels = decoder.last_feed["input_boxes_labels"]
+    slots = box_slots if isinstance(box_slots, int) else max(1, min(20, prompt_count))
+    used = min(prompt_count, slots)
+    assert boxes.shape == (1, slots, 4)
+    assert labels.shape == (1, slots)
+    assert boxes.dtype == np.float32
+    assert labels.dtype == np.int64
+    assert labels[0, :used].tolist() == [
+        1 if prompt_index % 2 == 0 else 0
+        for prompt_index in range(prompt_count - used, prompt_count)
+    ]
+    assert np.all(labels[0, used:] == -10)
+    assert np.all(boxes[0, used:] == 0)
+    if used:
+        first_prompt = controller.box_prompts[-used][0]
+        assert np.allclose(
+            boxes[0, 0], controller._normalize_xyxy_box(first_prompt, 200, 100)
+        )
+
+
+@pytest.mark.parametrize("box_slots,label_slots", [(20, 10), (0, 0), (-1, -1)])
+def test_run_decoder_rejects_incompatible_box_slot_counts(
+    box_slots: int, label_slots: int
+) -> None:
+    controller = _make_controller()
+    controller.current_image = np.zeros((100, 200, 3), dtype=np.uint8)
+    controller.decoder_model = SimpleNamespace(
+        get_inputs=lambda: [
+            SimpleNamespace(name="input_boxes", shape=[1, box_slots, 4]),
+            SimpleNamespace(name="input_boxes_labels", shape=[1, label_slots]),
+        ]
+    )
+
+    with pytest.raises(RuntimeError, match="incompatible slot counts"):
+        controller._run_decoder({}, {})
 
 
 def test_run_language_encoder_transforms_text_prompt_into_input_ids_and_mask() -> None:

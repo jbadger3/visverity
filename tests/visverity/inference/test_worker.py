@@ -38,6 +38,8 @@ from visverity.sam.sam_inference_adapter import SamInferenceAdapter
 
 
 class Predictor(SamController):
+    max_box_prompts = 1
+
     def __init__(self) -> None:
         self.model = None
         self.prompts = []
@@ -599,7 +601,11 @@ def test_parent_pipe_close_stops_busy_worker_and_removes_session_files(
         )
         process.stdin.write(encode_message(load_request.to_dict()))
         process.stdin.flush()
-        assert process.stderr.readline().strip() == b"BUSY"
+        for _ in range(10):
+            if process.stderr.readline().strip() == b"BUSY":
+                break
+        else:
+            pytest.fail("Worker did not enter initialization")
         process.stdin.close()
         process.wait(timeout=10)
         assert process.returncode == 0
@@ -610,6 +616,49 @@ def test_parent_pipe_close_stops_busy_worker_and_removes_session_files(
         process.wait(timeout=10)
         process.stdout.close()
         process.stderr.close()
+
+
+@pytest.mark.parametrize("fails", [False, True])
+def test_worker_main_logs_load_diagnostics_to_stderr_not_protocol(
+    tmp_path, fails
+) -> None:
+    script = "\n".join(
+        [
+            "from visverity.inference import inference_process_worker as worker",
+            "class Adapter:",
+            "    def initialize(self):",
+            "        raise RuntimeError('CoreML compilation failed')"
+            if fails
+            else "        pass",
+            "    def teardown(self): pass",
+            "raise SystemExit(worker.main(adapter_factory=lambda spec: Adapter()))",
+        ]
+    )
+    environment = dict(os.environ)
+    environment.pop("VISVERITY_INFERENCE_SESSION_DIR", None)
+    environment.pop("VISVERITY_INFERENCE_PROCESS_TOKEN", None)
+    request = load_request(1, "worker", "sam2", {"encoder": str(tmp_path / "encoder")})
+    result = subprocess.run(
+        [sys.executable, "-u", "-c", script],
+        input=encode_message(request.to_dict()),
+        capture_output=True,
+        env=environment,
+        timeout=10,
+    )
+    assert result.returncode == 0
+    responses = [
+        response_from_dict(decode_message(line)) for line in result.stdout.splitlines()
+    ]
+    assert isinstance(responses[0], ReadyResponse)
+    assert isinstance(responses[1], ErrorResponse if fails else LoadResponse)
+    events = [json.loads(line) for line in result.stderr.splitlines()]
+    if fails:
+        assert len(events) == 1
+        assert events[0]["message"] == "Inference model load failed"
+        assert events[0]["fields"]["model_id"] == "test-model"
+        assert "CoreML compilation failed" in events[0]["exception"]
+    else:
+        assert not events
 
 
 def test_parent_cleanup_rejects_mismatched_directory_owner(tmp_path) -> None:

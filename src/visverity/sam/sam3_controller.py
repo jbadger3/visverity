@@ -9,7 +9,13 @@ from PIL.Image import Resampling
 from PIL import Image
 import numpy as np
 
-from visverity.app_support.runtime.onnx_runtime import preload_onnx_runtime_libraries
+from visverity.app_support.runtime.onnx_runtime import (
+    CoreMLComputeUnits,
+    CoreMLModelFormat,
+    create_onnx_session,
+    preload_onnx_runtime_libraries,
+    select_onnx_providers,
+)
 from visverity.sam.text_tokenizer import SimpleTokenizer
 from visverity.sam.sam_controller import SamController
 
@@ -51,6 +57,8 @@ class SAM3Controller(SamController):
 
     Inference and prompt behavior are intentionally stubbed for a later pass.
     """
+
+    max_box_prompts: int = 20
 
     def __init__(
         self,
@@ -127,25 +135,34 @@ class SAM3Controller(SamController):
         except Exception as exc:
             raise RuntimeError(f"Unable to import ONNX Runtime: {exc}") from exc
 
-        available_providers = set(ort.get_available_providers())
-        preferred = ["CUDAExecutionProvider", "CPUExecutionProvider"]
-        configured_providers = [
-            provider for provider in preferred if provider in available_providers
-        ]
-        if not configured_providers:
-            configured_providers = ["CPUExecutionProvider"]
+        configured_providers = select_onnx_providers(ort)
 
-        def _create_session(checkpoint_path: Path, label: str) -> Any:
+        def _create_session(
+            checkpoint_path: Path,
+            label: str,
+            external_data_path: Path | None,
+            coreml_model_format: CoreMLModelFormat,
+            coreml_compute_units: CoreMLComputeUnits | None = None,
+        ) -> Any:
             def _create_with_providers(providers: list[str]) -> Any:
-                return ort.InferenceSession(str(checkpoint_path), providers=providers)
+                return create_onnx_session(
+                    ort,
+                    checkpoint_path,
+                    providers,
+                    label=f"SAM3 {label}",
+                    external_data_path=external_data_path,
+                    coreml_model_format=coreml_model_format,
+                    coreml_compute_units=coreml_compute_units,
+                )
 
             try:
-                preload_onnx_runtime_libraries(ort, self.runtime_path)
+                if "CUDAExecutionProvider" in configured_providers:
+                    preload_onnx_runtime_libraries(ort, self.runtime_path)
                 return _create_with_providers(configured_providers)
             except Exception as exc:
                 if configured_providers != ["CPUExecutionProvider"]:
                     _logger.warning(
-                        "SAM3 GPU session initialization failed; retrying on CPU",
+                        "SAM3 accelerated session initialization failed; retrying on CPU",
                         exc_info=True,
                     )
                     try:
@@ -154,7 +171,7 @@ class SAM3Controller(SamController):
                         raise RuntimeError(
                             "Failed to initialize SAM3 ONNX model "
                             f"for {label} with checkpoint '{checkpoint_path}'. "
-                            f"CUDA attempt failed: {exc}; CPU fallback failed: {cpu_exc}"
+                            f"Accelerated attempt failed: {exc}; CPU fallback failed: {cpu_exc}"
                         ) from cpu_exc
                 raise RuntimeError(
                     "Failed to initialize SAM3 ONNX model "
@@ -163,13 +180,24 @@ class SAM3Controller(SamController):
 
         try:
             self.image_encoder_model = _create_session(
-                self.image_encoder_checkpoint_path, "image encoder"
+                self.image_encoder_checkpoint_path,
+                "image encoder",
+                self.image_encoder_data_path,
+                "MLProgram",
+                "CPUAndGPU",
             )
             self.language_encoder_model = _create_session(
-                self.language_encoder_checkpoint_path, "language encoder"
+                self.language_encoder_checkpoint_path,
+                "language encoder",
+                self.language_encoder_data_path,
+                "MLProgram",
+                "CPUOnly",
             )
             self.decoder_model = _create_session(
-                self.decoder_checkpoint_path, "decoder"
+                self.decoder_checkpoint_path,
+                "decoder",
+                self.decoder_data_path,
+                "MLProgram",
             )
             self.model = self.decoder_model
             self._image_encoder_outputs = None
@@ -243,6 +271,7 @@ class SAM3Controller(SamController):
         normalized_label = "neg" if str(label or "").strip().lower() == "neg" else "pos"
         normalized_box = (float(box[0]), float(box[1]), float(box[2]), float(box[3]))
         self.box_prompts.append((normalized_box, normalized_label))
+        del self.box_prompts[: -self.max_box_prompts]
 
     def set_current_image(self, image_path: str) -> None:
         if self.current_image_path == image_path:
@@ -530,6 +559,15 @@ class SAM3Controller(SamController):
             input_boxes_labels = np.asarray([[-10]], dtype=np.int64)
             _logger.debug("decoder_prompt_no_boxes using_no_box_token")
 
+        if max_boxes is not None and input_boxes.shape[1] < max_boxes:
+            padding = max_boxes - input_boxes.shape[1]
+            input_boxes = np.pad(input_boxes, ((0, 0), (0, padding), (0, 0)))
+            input_boxes_labels = np.pad(
+                input_boxes_labels,
+                ((0, 0), (0, padding)),
+                constant_values=-10,
+            )
+
         _logger.debug(_describe_debug_value("decoder_input_boxes", input_boxes))
         _logger.debug(
             _describe_debug_value("decoder_input_boxes_labels", input_boxes_labels)
@@ -546,12 +584,25 @@ class SAM3Controller(SamController):
         if self.current_image is None:
             raise RuntimeError("No current image has been set")
 
-        decoder_input_names = {
-            input_meta.name for input_meta in self.decoder_model.get_inputs()
+        decoder_input_metadata = {
+            input_meta.name: input_meta
+            for input_meta in self.decoder_model.get_inputs()
         }
+        decoder_input_names = set(decoder_input_metadata)
+        box_slot_counts = {
+            input_meta.shape[1]
+            for name, input_meta in decoder_input_metadata.items()
+            if name in ("input_boxes", "input_boxes_labels")
+            and isinstance(input_meta.shape[1], int)
+        }
+        if len(box_slot_counts) > 1 or any(count <= 0 for count in box_slot_counts):
+            raise RuntimeError("SAM3 decoder box inputs have incompatible slot counts")
+        max_boxes = next(iter(box_slot_counts), None)
 
         def _assemble_decoder_inputs() -> dict[str, np.ndarray]:
-            input_boxes, input_boxes_labels = self._build_decoder_box_inputs()
+            input_boxes, input_boxes_labels = self._build_decoder_box_inputs(
+                max_boxes=max_boxes
+            )
 
             decoder_inputs: dict[str, np.ndarray] = {
                 "input_boxes": input_boxes,
