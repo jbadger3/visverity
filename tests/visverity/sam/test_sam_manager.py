@@ -932,6 +932,43 @@ def test_loading_status_reuses_widget_and_stops_on_deselect() -> None:
     application.processEvents()
 
 
+@pytest.mark.parametrize(
+    ("platform", "architecture", "notice_expected"),
+    [
+        ("darwin", "sam3", True),
+        ("darwin", "sam2", False),
+        ("linux", "sam3", False),
+        ("win32", "sam3", False),
+    ],
+)
+def test_coreml_first_load_notice_only_for_macos_sam3(
+    monkeypatch, platform, architecture, notice_expected
+) -> None:
+    from PySide6.QtWidgets import QApplication, QMainWindow
+
+    application = QApplication.instance() or QApplication([])
+    monkeypatch.setattr(sam_manager_module.sys, "platform", platform)
+    window = QMainWindow()
+    jobs = SimpleNamespace(
+        submit_worker_with_progress=lambda **kwargs: "model-load",
+        cancel_job=lambda job_id: None,
+    )
+    manager = SAMManager(app_state, window, runtime_jobs=jobs)
+    spec = next(spec for spec in MODEL_REGISTRY if spec.architecture_id == architecture)
+    try:
+        manager._prepare_model(window, spec, spec.variants[0])
+        text = manager._loading_label.text()
+        assert ("compiled for CoreML execution" in text) == notice_expected
+        if notice_expected:
+            assert "first load may take several minutes" in text
+        manager._show_loading_status(window, "Another model")
+        assert "CoreML" not in manager._loading_label.text()
+    finally:
+        manager.shutdown()
+        window.deleteLater()
+        application.processEvents()
+
+
 @pytest.mark.parametrize("busy", [False, True])
 def test_process_loading_status_survives_preparation_handoff(monkeypatch, busy) -> None:
     from PySide6.QtWidgets import QApplication, QMainWindow

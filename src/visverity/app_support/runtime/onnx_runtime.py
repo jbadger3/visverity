@@ -1,11 +1,14 @@
 from __future__ import annotations
 
 from pathlib import Path
+import hashlib
+import logging
 import platform
 import sys
-from typing import Any, Callable
+from typing import Any, Callable, Literal
 
 from visverity.app_support.gpu_runtime import detect_linux_cuda_major_version
+from visverity.app_support.paths import coreml_model_cache_dir
 from visverity.app_support.runtime.install_python_packages import InstallCanceled
 from visverity.app_support.runtime.runtime_management import (
     RuntimeProfile,
@@ -16,6 +19,9 @@ from visverity.inference.backend_ids import ONNX_BACKEND_ID
 
 
 ONNXRUNTIME_GPU_VERSION = "1.21.0"
+CoreMLModelFormat = Literal["NeuralNetwork", "MLProgram"]
+CoreMLComputeUnits = Literal["ALL", "CPUOnly", "CPUAndGPU", "CPUAndNeuralEngine"]
+_logger = logging.getLogger(__name__)
 
 
 def select_onnx_providers(ort: Any) -> list[str]:
@@ -24,9 +30,86 @@ def select_onnx_providers(ort: Any) -> list[str]:
     preferred = ["CUDAExecutionProvider"]
     if sys.platform == "darwin":
         preferred.append("CoreMLExecutionProvider")
-    return [provider for provider in preferred if provider in available] + [
+    selected = [provider for provider in preferred if provider in available] + [
         "CPUExecutionProvider"
     ]
+    return selected
+
+
+def create_onnx_session(
+    ort: Any,
+    checkpoint_path: Path,
+    providers: list[str],
+    *,
+    label: str,
+    external_data_path: Path | None = None,
+    coreml_model_format: CoreMLModelFormat = "NeuralNetwork",
+    coreml_compute_units: CoreMLComputeUnits | None = None,
+) -> Any:
+    """Create an ONNX session with persistent CoreML caching and failure diagnostics.
+
+    Args:
+        ort: The ONNX Runtime module.
+        checkpoint_path: Model checkpoint to load.
+        providers: Requested execution providers in priority order.
+        label: Model component name for diagnostics.
+        external_data_path: Optional companion containing external model weights.
+        coreml_model_format: CoreML model format, when using the CoreML provider.
+        coreml_compute_units: Optional CoreML compute-unit selection.
+
+    Returns:
+        The initialized ONNX session.
+
+    Raises:
+        Exception: If ONNX session initialization fails.
+    """
+    fields = {
+        "component": label,
+        "checkpoint": str(checkpoint_path),
+        "requested_providers": ", ".join(providers),
+    }
+    try:
+        configured: list[str | tuple[str, dict[str, str]]] = list(providers)
+        if sys.platform == "darwin" and "CoreMLExecutionProvider" in providers:
+            coreml_options = {
+                "EnableOnSubgraphs": "0",
+                "ModelFormat": coreml_model_format,
+            }
+            # ORT keys its cache by model path, not contents. Isolate changed artifacts.
+            fingerprint = hashlib.sha256()
+            fingerprint.update(
+                f"{getattr(ort, '__version__', '')}:{platform.machine()}".encode()
+            )
+            if coreml_model_format == "MLProgram":
+                fingerprint.update(f"\0ModelFormat={coreml_model_format}".encode())
+                coreml_options["RequireStaticInputShapes"] = "1"
+                fingerprint.update(b"\0RequireStaticInputShapes=1")
+            if coreml_compute_units is not None:
+                coreml_options["MLComputeUnits"] = coreml_compute_units
+                fingerprint.update(f"\0MLComputeUnits={coreml_compute_units}".encode())
+            for path in (checkpoint_path, external_data_path):
+                if path is None:
+                    continue
+                stat = path.stat()
+                fingerprint.update(
+                    f"{path.resolve()}:{stat.st_size}:{stat.st_mtime_ns}:{stat.st_ctime_ns}".encode()
+                )
+            cache_dir = coreml_model_cache_dir() / fingerprint.hexdigest()
+            cache_dir.mkdir(parents=True, exist_ok=True)
+            coreml_options["ModelCacheDirectory"] = str(cache_dir)
+            configured = [
+                (provider, coreml_options)
+                if provider == "CoreMLExecutionProvider"
+                else provider
+                for provider in providers
+            ]
+        return ort.InferenceSession(str(checkpoint_path), providers=configured)
+    except Exception:
+        _logger.exception(
+            "ONNX session initialization failed",
+            extra={"fields": fields},
+        )
+        raise
 
 
 def onnx_runtime_profile() -> RuntimeProfile:

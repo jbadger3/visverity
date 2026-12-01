@@ -10,6 +10,9 @@ from PIL import Image
 import numpy as np
 
 from visverity.app_support.runtime.onnx_runtime import (
+    CoreMLComputeUnits,
+    CoreMLModelFormat,
+    create_onnx_session,
     preload_onnx_runtime_libraries,
     select_onnx_providers,
 )
@@ -132,9 +135,23 @@ class SAM3Controller(SamController):
 
         configured_providers = select_onnx_providers(ort)
 
-        def _create_session(checkpoint_path: Path, label: str) -> Any:
+        def _create_session(
+            checkpoint_path: Path,
+            label: str,
+            external_data_path: Path | None,
+            coreml_model_format: CoreMLModelFormat,
+            coreml_compute_units: CoreMLComputeUnits | None = None,
+        ) -> Any:
             def _create_with_providers(providers: list[str]) -> Any:
-                return ort.InferenceSession(str(checkpoint_path), providers=providers)
+                return create_onnx_session(
+                    ort,
+                    checkpoint_path,
+                    providers,
+                    label=f"SAM3 {label}",
+                    external_data_path=external_data_path,
+                    coreml_model_format=coreml_model_format,
+                    coreml_compute_units=coreml_compute_units,
+                )
 
             try:
                 if "CUDAExecutionProvider" in configured_providers:
@@ -161,13 +178,23 @@ class SAM3Controller(SamController):
 
         try:
             self.image_encoder_model = _create_session(
-                self.image_encoder_checkpoint_path, "image encoder"
+                self.image_encoder_checkpoint_path,
+                "image encoder",
+                self.image_encoder_data_path,
+                "MLProgram",
             )
             self.language_encoder_model = _create_session(
-                self.language_encoder_checkpoint_path, "language encoder"
+                self.language_encoder_checkpoint_path,
+                "language encoder",
+                self.language_encoder_data_path,
+                "MLProgram",
+                "CPUAndGPU",
             )
             self.decoder_model = _create_session(
-                self.decoder_checkpoint_path, "decoder"
+                self.decoder_checkpoint_path,
+                "decoder",
+                self.decoder_data_path,
+                "MLProgram",
             )
             self.model = self.decoder_model
             self._image_encoder_outputs = None

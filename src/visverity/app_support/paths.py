@@ -70,3 +70,10 @@ def model_checkpoints_dir(
     checkpoints_dir = get_runtime_dir(backend) / "models" / "sam" / model_family
     checkpoints_dir.mkdir(parents=True, exist_ok=True)
     return checkpoints_dir
+
+
+def coreml_model_cache_dir() -> Path:
+    """Return the persistent CoreML compilation cache alongside ONNX model data."""
+    cache_dir = get_runtime_dir(ONNX_BACKEND_ID) / "models" / "coreml"
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    return cache_dir

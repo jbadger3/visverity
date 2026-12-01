@@ -8,6 +8,7 @@ from typing import Any
 import numpy as np
 
 from visverity.app_support.runtime.onnx_runtime import (
+    create_onnx_session,
     preload_onnx_runtime_libraries,
     select_onnx_providers,
 )
@@ -130,8 +131,11 @@ class SAM2Controller(SamController):
             try:
                 if "CUDAExecutionProvider" in configured_providers:
                     preload_onnx_runtime_libraries(ort, self.runtime_path)
-                return ort.InferenceSession(
-                    str(checkpoint_path), providers=configured_providers
+                return create_onnx_session(
+                    ort,
+                    checkpoint_path,
+                    configured_providers,
+                    label=f"SAM2 {checkpoint_label}",
                 )
             except Exception as exc:
                 if configured_providers != ["CPUExecutionProvider"]:
@@ -140,9 +144,11 @@ class SAM2Controller(SamController):
                         exc_info=True,
                     )
                     try:
-                        return ort.InferenceSession(
-                            str(checkpoint_path),
-                            providers=["CPUExecutionProvider"],
+                        return create_onnx_session(
+                            ort,
+                            checkpoint_path,
+                            ["CPUExecutionProvider"],
+                            label=f"SAM2 {checkpoint_label}",
                         )
                     except Exception as cpu_exc:
                         raise RuntimeError(
@@ -361,8 +367,8 @@ class SAM2Controller(SamController):
 
         configured_providers = select_onnx_providers(ort)
         try:
-            session = ort.InferenceSession(
-                str(model_path), providers=configured_providers
+            session = create_onnx_session(
+                ort, model_path, configured_providers, label="SAM2 metadata probe"
             )
         except Exception:
             if configured_providers == ["CPUExecutionProvider"]:
@@ -371,8 +377,8 @@ class SAM2Controller(SamController):
                 "SAM2 accelerated probe failed; retrying on CPU", exc_info=True
             )
             configured_providers = ["CPUExecutionProvider"]
-            session = ort.InferenceSession(
-                str(model_path), providers=configured_providers
+            session = create_onnx_session(
+                ort, model_path, configured_providers, label="SAM2 metadata probe"
             )
         model_meta = session.get_modelmeta()
 

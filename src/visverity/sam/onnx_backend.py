@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import logging
 from urllib.error import HTTPError
 from urllib.parse import urljoin
 from urllib.request import Request, urlopen
@@ -21,6 +22,8 @@ from visverity.inference.inference_model_spec import (
 from visverity.sam.model_registry import MODEL_REGISTRY
 from visverity.sam.backend_provider import SamBackendProvider
 from visverity.services.runtime_jobs import BaseWorker
+
+_logger = logging.getLogger(__name__)
 
 
 class OnnxModelPreparationWorker(BaseWorker):
@@ -75,6 +78,10 @@ class OnnxModelPreparationWorker(BaseWorker):
 
     @Slot()
     def run(self) -> None:
+        fields = {
+            "model_id": self._model_spec.model_id,
+            "variant_id": self._variant_spec.variant_id,
+        }
         try:
             self.check_interruption_points()
             artifact_bundle = self._variant_spec.artifact_bundle
@@ -132,10 +139,12 @@ class OnnxModelPreparationWorker(BaseWorker):
         except (InterruptedError, InstallCanceled):
             self.finished.emit({"canceled": True})
         except HTTPError as exc:
+            _logger.exception("SAM artifact download failed", extra={"fields": fields})
             self.failed.emit(
                 f"Failed to prepare {self._variant_spec.display_name or self._model_spec.display_name}: {exc}"
             )
         except Exception as exc:
+            _logger.exception("SAM preparation failed", extra={"fields": fields})
             self.failed.emit(str(exc))
 
 

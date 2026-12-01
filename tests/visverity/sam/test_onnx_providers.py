@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import hashlib
+from pathlib import Path
 import sys
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -39,6 +41,9 @@ def test_select_available_providers(monkeypatch, platform, available, expected) 
 
 @pytest.fixture(params=["sam2", "sam3"])
 def controller(request, monkeypatch, tmp_path):
+    monkeypatch.setattr(
+        onnx_runtime, "coreml_model_cache_dir", lambda: tmp_path / "coreml"
+    )
     if request.param == "sam2":
         module = sam2_controller
         instance = module.SAM2Controller(
@@ -73,7 +78,11 @@ def test_model_sessions_select_coreml_or_cpu(
     available = ["CPUExecutionProvider"]
     if coreml_available:
         available.insert(0, "CoreMLExecutionProvider")
-    create = Mock(side_effect=lambda path, providers: object())
+    create = Mock(
+        side_effect=lambda path, providers: SimpleNamespace(
+            get_providers=lambda: providers
+        )
+    )
     monkeypatch.setitem(
         sys.modules,
         "onnxruntime",
@@ -89,7 +98,26 @@ def test_model_sessions_select_coreml_or_cpu(
     assert [call.args[0] for call in create.call_args_list] == [
         str(path) for path in paths
     ]
-    assert all(call.kwargs["providers"] == available for call in create.call_args_list)
+    for index, call in enumerate(create.call_args_list):
+        configured = call.kwargs["providers"]
+        assert [p[0] if isinstance(p, tuple) else p for p in configured] == available
+        if coreml_available:
+            assert configured[0][1]["ModelCacheDirectory"].startswith(
+                str(paths[0].parent / "coreml")
+            )
+            assert configured[0][1]["EnableOnSubgraphs"] == "0"
+            expected_format = (
+                "MLProgram" if module is sam3_controller else "NeuralNetwork"
+            )
+            assert configured[0][1]["ModelFormat"] == expected_format
+            if module is sam3_controller:
+                assert configured[0][1]["RequireStaticInputShapes"] == "1"
+            else:
+                assert "RequireStaticInputShapes" not in configured[0][1]
+            if module is sam3_controller and index == 1:
+                assert configured[0][1]["MLComputeUnits"] == "CPUAndGPU"
+            else:
+                assert "MLComputeUnits" not in configured[0][1]
     preload.assert_not_called()
 
 
@@ -99,9 +127,10 @@ def test_incompatible_component_retries_cpu(controller, monkeypatch) -> None:
 
     def create(path, *, providers):
         calls.append((path, providers))
-        if path == str(paths[-1]) and "CoreMLExecutionProvider" in providers:
+        names = [p[0] if isinstance(p, tuple) else p for p in providers]
+        if path == str(paths[-1]) and "CoreMLExecutionProvider" in names:
             raise RuntimeError("unsupported model")
-        return object()
+        return SimpleNamespace(get_providers=lambda: providers)
 
     monkeypatch.setitem(
         sys.modules,
@@ -118,10 +147,9 @@ def test_incompatible_component_retries_cpu(controller, monkeypatch) -> None:
     monkeypatch.setattr(module, "preload_onnx_runtime_libraries", Mock())
 
     assert instance.init_model()
-    assert calls[-2:] == [
-        (str(paths[-1]), ["CoreMLExecutionProvider", "CPUExecutionProvider"]),
-        (str(paths[-1]), ["CPUExecutionProvider"]),
-    ]
+    assert calls[-2][0] == str(paths[-1])
+    assert calls[-2][1][0][0] == "CoreMLExecutionProvider"
+    assert calls[-1] == (str(paths[-1]), ["CPUExecutionProvider"])
 
 
 def test_failed_accelerator_and_cpu_report_both_errors(controller, monkeypatch) -> None:
@@ -150,7 +178,11 @@ def test_failed_accelerator_and_cpu_report_both_errors(controller, monkeypatch) 
 
 def test_cuda_preload_failure_retries_cpu(controller, monkeypatch) -> None:
     module, instance, paths = controller
-    create = Mock(side_effect=lambda path, providers: object())
+    create = Mock(
+        side_effect=lambda path, providers: SimpleNamespace(
+            get_providers=lambda: providers
+        )
+    )
     monkeypatch.setitem(
         sys.modules,
         "onnxruntime",
@@ -179,7 +211,11 @@ def test_cuda_preload_failure_retries_cpu(controller, monkeypatch) -> None:
 
 def test_cuda_preload_and_selection(controller, monkeypatch) -> None:
     module, instance, paths = controller
-    create = Mock(side_effect=lambda path, providers: object())
+    create = Mock(
+        side_effect=lambda path, providers: SimpleNamespace(
+            get_providers=lambda: providers
+        )
+    )
     monkeypatch.setitem(
         sys.modules,
         "onnxruntime",
@@ -214,7 +250,10 @@ def test_sam2_probe_retries_cpu(monkeypatch, tmp_path) -> None:
         custom_metadata_map={},
     )
     session = SimpleNamespace(
-        get_modelmeta=lambda: metadata, get_inputs=lambda: [], get_outputs=lambda: []
+        get_modelmeta=lambda: metadata,
+        get_inputs=lambda: [],
+        get_outputs=lambda: [],
+        get_providers=lambda: ["CPUExecutionProvider"],
     )
     create = Mock(side_effect=[RuntimeError("unsupported model"), session])
     monkeypatch.setitem(
@@ -230,6 +269,160 @@ def test_sam2_probe_retries_cpu(monkeypatch, tmp_path) -> None:
     )
     monkeypatch.setattr(onnx_runtime.sys, "platform", "darwin")
 
+    monkeypatch.setattr(
+        onnx_runtime, "coreml_model_cache_dir", lambda: tmp_path / "coreml"
+    )
+    (tmp_path / "m.onnx").touch()
     result = sam2_controller.SAM2Controller._probe_single_onnx_file(tmp_path / "m.onnx")
     assert create.call_count == 2
     assert result["providers"] == ["CPUExecutionProvider"]
+
+
+def test_session_success_does_not_log_steps(monkeypatch, tmp_path, caplog) -> None:
+    monkeypatch.setattr(onnx_runtime.sys, "platform", "darwin")
+    monkeypatch.setattr(
+        onnx_runtime, "coreml_model_cache_dir", lambda: tmp_path / "coreml"
+    )
+    checkpoint = tmp_path / "encoder.onnx"
+    checkpoint.touch()
+    create = Mock(return_value=object())
+    with caplog.at_level("INFO", logger=onnx_runtime.__name__):
+        onnx_runtime.create_onnx_session(
+            SimpleNamespace(InferenceSession=create),
+            checkpoint,
+            ["CoreMLExecutionProvider", "CPUExecutionProvider"],
+            label="SAM2 encoder",
+        )
+
+    assert not caplog.records
+
+
+def test_session_failure_logs_traceback_and_preserves_exception(
+    monkeypatch, tmp_path, caplog
+) -> None:
+    monkeypatch.setattr(onnx_runtime.sys, "platform", "linux")
+    error = RuntimeError("CoreML compilation failed")
+    with caplog.at_level("INFO", logger=onnx_runtime.__name__):
+        with pytest.raises(RuntimeError) as raised:
+            onnx_runtime.create_onnx_session(
+                SimpleNamespace(InferenceSession=Mock(side_effect=error)),
+                tmp_path / "encoder.onnx",
+                ["CoreMLExecutionProvider", "CPUExecutionProvider"],
+                label="SAM2 encoder",
+            )
+
+    assert raised.value is error
+    failed = caplog.records[-1]
+    assert failed.message == "ONNX session initialization failed"
+    assert failed.exc_info[1] is error
+    assert failed.fields["component"] == "SAM2 encoder"
+
+
+def test_coreml_cache_reused_and_invalidated_for_model_and_external_weights(
+    monkeypatch, tmp_path
+) -> None:
+    monkeypatch.setattr(onnx_runtime.sys, "platform", "darwin")
+    monkeypatch.setattr(
+        onnx_runtime, "coreml_model_cache_dir", lambda: tmp_path / "coreml"
+    )
+    checkpoint = tmp_path / "image.onnx"
+    data = tmp_path / "image.onnx.data"
+    checkpoint.write_bytes(b"graph")
+    data.write_bytes(b"weights")
+    create = Mock(return_value=object())
+    ort = SimpleNamespace(InferenceSession=create, __version__="test")
+
+    def cache_path(
+        coreml_model_format: onnx_runtime.CoreMLModelFormat = "NeuralNetwork",
+        coreml_compute_units: onnx_runtime.CoreMLComputeUnits | None = None,
+    ) -> Path:
+        onnx_runtime.create_onnx_session(
+            ort,
+            checkpoint,
+            ["CoreMLExecutionProvider", "CPUExecutionProvider"],
+            label="SAM3 image encoder",
+            external_data_path=data,
+            coreml_model_format=coreml_model_format,
+            coreml_compute_units=coreml_compute_units,
+        )
+        configured = create.call_args.kwargs["providers"]
+        assert configured[1] == "CPUExecutionProvider"
+        path = Path(configured[0][1]["ModelCacheDirectory"])
+        assert path.is_dir()
+        return path
+
+    first = cache_path()
+    assert cache_path() == first
+    mlprogram_cache = cache_path("MLProgram")
+    assert mlprogram_cache != first
+    assert cache_path("MLProgram") == mlprogram_cache
+    old_fingerprint = hashlib.sha256()
+    old_fingerprint.update(f"test:{onnx_runtime.platform.machine()}".encode())
+    old_fingerprint.update(b"\0ModelFormat=MLProgram")
+    for path in (checkpoint, data):
+        stat = path.stat()
+        old_fingerprint.update(
+            f"{path.resolve()}:{stat.st_size}:{stat.st_mtime_ns}:{stat.st_ctime_ns}".encode()
+        )
+    assert mlprogram_cache != tmp_path / "coreml" / old_fingerprint.hexdigest()
+    cpu_gpu_cache = cache_path("MLProgram", "CPUAndGPU")
+    assert cpu_gpu_cache != mlprogram_cache
+    assert cache_path("MLProgram", "CPUAndGPU") == cpu_gpu_cache
+    data.write_bytes(b"updated weights")
+    second = cache_path()
+    assert second != first
+    checkpoint.write_bytes(b"updated graph")
+    assert cache_path() != second
+
+
+def test_coreml_default_format_reuses_legacy_cache(monkeypatch, tmp_path) -> None:
+    monkeypatch.setattr(onnx_runtime.sys, "platform", "darwin")
+    monkeypatch.setattr(onnx_runtime.platform, "machine", lambda: "test-machine")
+    monkeypatch.setattr(
+        onnx_runtime, "coreml_model_cache_dir", lambda: tmp_path / "coreml"
+    )
+    checkpoint = tmp_path / "model.onnx"
+    checkpoint.write_bytes(b"graph")
+    stat = checkpoint.stat()
+    fingerprint = hashlib.sha256()
+    fingerprint.update(b"test:test-machine")
+    fingerprint.update(
+        f"{checkpoint.resolve()}:{stat.st_size}:{stat.st_mtime_ns}:{stat.st_ctime_ns}".encode()
+    )
+    legacy_cache = tmp_path / "coreml" / fingerprint.hexdigest()
+    legacy_cache.mkdir(parents=True)
+    create = Mock(return_value=object())
+
+    onnx_runtime.create_onnx_session(
+        SimpleNamespace(InferenceSession=create, __version__="test"),
+        checkpoint,
+        ["CoreMLExecutionProvider", "CPUExecutionProvider"],
+        label="model",
+    )
+
+    options = create.call_args.kwargs["providers"][0][1]
+    assert options["ModelFormat"] == "NeuralNetwork"
+    assert Path(options["ModelCacheDirectory"]) == legacy_cache
+
+
+def test_coreml_cache_failure_is_logged_and_propagated(
+    monkeypatch, tmp_path, caplog
+) -> None:
+    monkeypatch.setattr(onnx_runtime.sys, "platform", "darwin")
+    checkpoint = tmp_path / "encoder.onnx"
+    checkpoint.touch()
+
+    def fail():
+        raise PermissionError("Cache directory not writable")
+
+    monkeypatch.setattr(onnx_runtime, "coreml_model_cache_dir", fail)
+    create = Mock()
+    with pytest.raises(PermissionError, match="not writable"):
+        onnx_runtime.create_onnx_session(
+            SimpleNamespace(InferenceSession=create),
+            checkpoint,
+            ["CoreMLExecutionProvider"],
+            label="SAM2 encoder",
+        )
+    create.assert_not_called()
+    assert "Cache directory not writable" in caplog.text

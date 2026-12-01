@@ -3,6 +3,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from contextlib import suppress
 import faulthandler
+import logging
 import os
 from pathlib import Path
 from queue import Queue
@@ -10,6 +11,9 @@ import shutil
 import sys
 import threading
 from typing import Any, BinaryIO
+from uuid import uuid4
+
+from visverity.app_support.logging_runtime import JsonLogFormatter, _SafeStreamHandler
 
 from visverity.inference.adapter import InferenceAdapter, ONNXRUNTIME_ADAPTER_ID
 from visverity.inference.backend_ids import ONNX_BACKEND_ID
@@ -30,6 +34,8 @@ from visverity.inference.protocol import (
     encode_message,
     request_from_dict,
 )
+
+_logger = logging.getLogger(__name__)
 
 
 def build_adapter(model_spec: ResolvedModelSpec) -> InferenceAdapter:
@@ -175,11 +181,23 @@ class InferenceProcessWorker:
                     "Load request does not match the worker process token"
                 )
             model_spec = request.model_spec
+            fields = {
+                "request_id": request.id,
+                "model_id": model_spec.model_id,
+                "variant_id": model_spec.variant_id,
+                "architecture": model_spec.architecture_id,
+                "backend": model_spec.runtime.backend,
+                "adapter_id": model_spec.adapter_id,
+            }
             adapter = None
             try:
                 adapter = self._factory(model_spec)
                 adapter.initialize()
             except Exception as exc:
+                _logger.exception(
+                    "Inference model load failed",
+                    extra={"fields": fields},
+                )
                 if adapter is not None:
                     with suppress(Exception):
                         adapter.teardown()
@@ -330,6 +348,12 @@ def main(
 
         QCoreApplication.setOrganizationName("DabblingBadgerLLC")
         QCoreApplication.setApplicationName("VisVerity")
+        handler = _SafeStreamHandler(sys.stderr)
+        handler.setFormatter(JsonLogFormatter(uuid4().hex))
+        logger = logging.getLogger("visverity")
+        logger.setLevel(logging.INFO)
+        logger.propagate = False
+        logger.addHandler(handler)
         try:
             InferenceProcessWorker(
                 sys.stdin.buffer,
@@ -340,6 +364,12 @@ def main(
             ).run()
         except BrokenPipeError:
             return 1
+        except Exception:
+            _logger.exception("Inference worker terminated unexpectedly")
+            return 1
+        finally:
+            logger.removeHandler(handler)
+            handler.close()
     return 0
 
 

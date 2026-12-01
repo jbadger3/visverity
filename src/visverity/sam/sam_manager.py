@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import sys
 from typing import Any, Callable
 
 import numpy as np
@@ -782,7 +783,9 @@ class SAMManager(QObject):
         dialog = LicenseAgreementDialog(title, license_text, parent=window)
         return dialog.exec() == dialog.DialogCode.Accepted
 
-    def _show_loading_status(self, window: QMainWindow, model_name: str) -> None:
+    def _show_loading_status(
+        self, window: QMainWindow, model_name: str, *, coreml_first_load: bool = False
+    ) -> None:
         if not isinstance(window, QMainWindow):
             return
         if self._loading_status is None:
@@ -803,6 +806,13 @@ class SAMManager(QObject):
             window.statusBar().insertPermanentWidget(0, self._loading_status, 1)
         if self._loading_label is not None:
             self._loading_label.setText(f"Loading SAM model: {model_name}")
+            self._loading_label.setWordWrap(coreml_first_load)
+            if coreml_first_load:
+                self._loading_label.setText(
+                    f"Loading SAM model: {model_name}\n"
+                    "The first load may take several minutes while the model is "
+                    "compiled for CoreML execution."
+                )
             self._loading_label.setToolTip(self._loading_label.text())
         self._loading_status.show()
         if self._loading_spinner is not None:
@@ -825,7 +835,13 @@ class SAMManager(QObject):
         self._app_state.sam.sam_variant_id = variant_spec.variant_id
         display_name = variant_spec.display_name or model_spec.display_name
         self._show_loading_status(
-            window, _model_loading_label(model_spec, variant_spec)
+            window,
+            _model_loading_label(model_spec, variant_spec),
+            coreml_first_load=(
+                sys.platform == "darwin"
+                and model_spec.architecture_id == "sam3"
+                and self._backend == ONNX_BACKEND_ID
+            ),
         )
         self.model_loading.emit(model_spec.model_id, variant_spec.variant_id)
 
@@ -902,6 +918,16 @@ class SAMManager(QObject):
         def failed(message: str) -> None:
             if self._shutting_down or epoch != self._process_epoch:
                 return
+            _logger.error(
+                "SAM model preparation failed: %s",
+                message,
+                extra={
+                    "fields": {
+                        "model_id": model_spec.model_id,
+                        "variant_id": variant_spec.variant_id,
+                    }
+                },
+            )
             self._load_job_id = None
             self._is_loading = False
             self._process_loading = None
@@ -967,6 +993,7 @@ class SAMManager(QObject):
             return
         if self._process_loading is None and self._current_controller is None:
             return
+        _logger.error("SAM inference process failed: %s", message)
         self._process_loading = None
         self._process_target_model_id = None
         self._process_target_variant_id = None

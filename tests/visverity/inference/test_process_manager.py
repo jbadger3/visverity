@@ -521,13 +521,28 @@ def test_crash_reclaims_active_buffer(manager_factory, session, media) -> None:
     assert not Path(leases[0]).exists()
 
 
-def test_startup_timeout(manager_factory, session) -> None:
+def test_startup_timeout(manager_factory, session, caplog) -> None:
     manager = manager_factory("import sys; sys.stdin.read()", startup_timeout_ms=50)
     failed = []
     manager.sessionFailed.connect(failed.append)
     select_model(manager, session)
     wait_until(lambda: bool(failed) and not manager.worker_running)
     assert "timed out" in failed[0]
+    event = next(
+        record
+        for record in caplog.records
+        if record.message.startswith("Inference worker session failed:")
+    )
+    assert event.fields["state"] == "starting"
+    assert event.fields["worker_pid"] > 0
+
+
+def test_model_load_uses_five_minute_deadline(manager_factory, session) -> None:
+    manager = manager_factory(echo_script(load_action="sys.stdin.read()"))
+    select_model(manager, session)
+    wait_until(lambda: manager.state == "loading")
+    assert manager._deadline.isActive()
+    assert manager._deadline.interval() == 300000
 
 
 def test_hard_stop_waits_for_exit_before_buffer_cleanup(

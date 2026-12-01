@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import logging
 import sys
 import tempfile
 from typing import Any
@@ -41,6 +42,8 @@ from visverity.inference.inference_model_spec import (
     ResolvedModelSpec,
 )
 
+_logger = logging.getLogger(__name__)
+
 
 class InferenceProcessManager(QObject):
     """Qt-owned supervisor for one model process and its shared output leases."""
@@ -58,7 +61,7 @@ class InferenceProcessManager(QObject):
         parent: QObject | None = None,
         *,
         startup_timeout_ms: int = 15000,
-        load_timeout_ms: int = 180000,
+        load_timeout_ms: int = 300000,
         switch_timeout_ms: int = 10000,
         stop_timeout_ms: int = 1500,
     ) -> None:
@@ -653,6 +656,18 @@ class InferenceProcessManager(QObject):
     def _fail(self, message: str) -> None:
         if self._faulted:
             return
+        _logger.error(
+            "Inference worker session failed: %s",
+            message,
+            extra={
+                "fields": {
+                    "state": self._state,
+                    "worker_pid": self.process_id,
+                    "request_id": self._active.id if self._active is not None else None,
+                    "stderr_tail": self._stderr[-2000:],
+                }
+            },
+        )
         self._faulted = True
         self._desired_model_spec = None
         self._switch_deadline.stop()
@@ -675,6 +690,13 @@ class InferenceProcessManager(QObject):
         self._read_stdout()
         self._read_stderr()
         expected = self._state in ("stopping", "failed")
+        if not expected:
+            _logger.error(
+                "Inference worker exited unexpectedly",
+                extra={
+                    "fields": {"exit_code": exit_code, "exit_status": exit_status.name}
+                },
+            )
         self._deadline.stop()
         self._switch_deadline.stop()
         self._stop_timer.stop()
