@@ -5,10 +5,9 @@ from types import SimpleNamespace
 
 import numpy as np
 import pytest
-from PySide6.QtCore import QCoreApplication, QEvent, Qt
+from PySide6.QtCore import QCoreApplication, QEvent, QPointF, Qt
 from PySide6.QtGui import QColor, QPixmap
-from PySide6.QtWidgets import QApplication
-from PySide6.QtWidgets import QMessageBox
+from PySide6.QtWidgets import QApplication, QDialog, QLineEdit, QMenu, QMessageBox
 from shiboken6 import isValid
 
 from visverity.annotation.shared.class_colors import palette_colors
@@ -19,6 +18,7 @@ from visverity.dataset.empty_workspace_dataset_provider import (
 from visverity.dataset.workspace_dataset_view import WorkspaceDatasetView
 from visverity.projects.project import Project
 from visverity.state.app_state import AppState, app_state
+from visverity.sam.sam_manager import SAMManager
 import visverity.ui.main_window.main_window_controller as mw_module
 from visverity.ui.main_window.main_window_controller import MainWindowController
 from visverity.ui.main_window.annotation_view.annotation_item_presentation import (
@@ -870,6 +870,147 @@ def test_space_shortcut_falls_back_to_sam_commit_when_not_toggling_visibility() 
     controller._handle_space_shortcut(workflow)
 
     assert workflow.commit_calls == 1
+
+
+@pytest.fixture
+def sam_escape_window(qtbot):
+    state = AppState()
+    state.workspace_dataset_view = WorkspaceDatasetView(
+        provider=EmptyWorkspaceDatasetProvider()
+    )
+    state.sam.sam_model_id = "sam3.0"
+    state.sam.sam_variant_id = "default"
+    window = MainWindowController(state)
+    qtbot.addWidget(window)
+    window.sam_dock_controller.bind_and_wire(state.sam)
+    manager = SAMManager(state, window)
+    window.annotation_view_controller.request_reset_sam_preview.connect(
+        manager.reset_pending_preview
+    )
+    window.annotation_view_controller.set_tool_mode("sam")
+    escape_filter = mw_module._SamEscapeFilter(window)
+    QApplication.instance().installEventFilter(escape_filter)
+    window.show()
+    window.activateWindow()
+    qtbot.waitUntil(window.isActiveWindow)
+    yield window, state, manager
+    QApplication.instance().removeEventFilter(escape_filter)
+    manager.shutdown()
+
+
+@pytest.mark.parametrize("focus_target", ["view", "dock", "floating_dock", "prompt"])
+def test_sam_escape_resets_pending_work_from_window_and_dock(
+    sam_escape_window, qtbot, monkeypatch, focus_target
+) -> None:
+    window, state, manager = sam_escape_window
+    state.sam.sam_prompt = "old prompt"
+    state.sam.sam_point_prompts = [(10.0, 20.0, "pos")]
+    manager._process_request_id = 17
+    canceled = []
+    monkeypatch.setattr(manager._inference_client, "cancel", canceled.append)
+    prompt = window.sam_dock_controller.prompt_text_edit
+    prompt.setText("uncommitted prompt")
+    if focus_target == "floating_dock":
+        window.sam_dock_controller.setFloating(True)
+        window.sam_dock_controller.show()
+        window.sam_dock_controller.activateWindow()
+    target = {
+        "view": window.ui.annotationView,
+        "dock": window.sam_dock_controller.box_mode_button,
+        "floating_dock": window.sam_dock_controller.box_mode_button,
+        "prompt": prompt,
+    }[focus_target]
+    target.setFocus()
+    qtbot.waitUntil(lambda: QApplication.focusWidget() is target)
+    qtbot.keyClick(target, Qt.Key.Key_Escape)
+    assert state.sam.sam_prompt == ""
+    assert state.sam.sam_point_prompts == []
+    assert manager._process_request_id is None
+    assert canceled == [17]
+    assert prompt.text() == ""
+
+
+def test_sam_escape_cancels_in_progress_box_drag_from_dock(
+    sam_escape_window, qtbot
+) -> None:
+    window, _state, _manager = sam_escape_window
+    handler = window.annotation_view_controller._mode_handlers["sam"]
+    handler._start_box_drag(window.ui.annotationView, QPointF(1, 1))
+    assert handler._box_drag_active
+    target = window.sam_dock_controller.box_mode_button
+    target.setFocus()
+    qtbot.waitUntil(lambda: QApplication.focusWidget() is target)
+    qtbot.keyClick(target, Qt.Key.Key_Escape)
+    assert not handler._box_drag_active
+    assert handler._box_preview_item is None
+
+
+def test_sam_escape_clears_uncommitted_prompt_without_submitting(
+    sam_escape_window, qtbot
+) -> None:
+    window, state, _manager = sam_escape_window
+    prompt = window.sam_dock_controller.prompt_text_edit
+    prompt.setFocus()
+    qtbot.waitUntil(lambda: QApplication.focusWidget() is prompt)
+    qtbot.keyClicks(prompt, "unsubmitted")
+    qtbot.keyClick(prompt, Qt.Key.Key_Escape)
+    assert prompt.text() == ""
+    assert state.sam.sam_prompt == ""
+
+
+def test_sam_escape_does_not_override_other_text_editor_or_tool(
+    sam_escape_window, qtbot
+) -> None:
+    window, _state, _manager = sam_escape_window
+    events = []
+    window.annotation_view_controller.request_reset_sam_preview.connect(
+        lambda: events.append("reset")
+    )
+    editor = QLineEdit(window)
+    editor.show()
+    editor.setFocus()
+    qtbot.waitUntil(lambda: QApplication.focusWidget() is editor)
+    qtbot.keyClick(editor, Qt.Key.Key_Escape)
+    assert events == []
+
+    window.annotation_view_controller.set_tool_mode("polygon")
+    view = window.ui.annotationView
+    polygon = window.annotation_view_controller._mode_handlers["polygon"]
+    polygon._add_point(view, QPointF(1, 1))
+    view.setFocus()
+    qtbot.waitUntil(lambda: QApplication.focusWidget() is view)
+    qtbot.keyClick(view, Qt.Key.Key_Escape)
+    assert events == []
+    assert polygon._draw_points == []
+
+
+@pytest.mark.parametrize("popup_type", ["dialog", "nonmodal_dialog", "menu"])
+def test_sam_escape_leaves_dialogs_and_menus_in_control(
+    sam_escape_window, qtbot, popup_type
+) -> None:
+    window, _state, _manager = sam_escape_window
+    events = []
+    window.annotation_view_controller.request_reset_sam_preview.connect(
+        lambda: events.append("reset")
+    )
+    if popup_type in ("dialog", "nonmodal_dialog"):
+        popup = QDialog(window)
+        popup.setModal(popup_type == "dialog")
+        popup.show()
+        popup.activateWindow()
+        if popup_type == "dialog":
+            qtbot.waitUntil(lambda: QApplication.activeModalWidget() is popup)
+        else:
+            popup.setFocus()
+            qtbot.waitUntil(lambda: QApplication.focusWidget() is popup)
+    else:
+        popup = QMenu(window)
+        popup.addAction("Item")
+        popup.popup(window.mapToGlobal(window.rect().center()))
+        qtbot.waitUntil(lambda: QApplication.activePopupWidget() is popup)
+    qtbot.keyClick(popup, Qt.Key.Key_Escape)
+    qtbot.waitUntil(lambda: not popup.isVisible())
+    assert events == []
 
 
 def test_on_delete_selected_image_pushes_undoable_command_and_refreshes(

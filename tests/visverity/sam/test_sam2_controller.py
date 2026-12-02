@@ -1,11 +1,15 @@
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 import pytest
+from PIL import Image
+from PIL.Image import Resampling
 
+from visverity.app_support import performance_trace as perf
 from visverity.sam.sam2_controller import SAM2Controller
 
 
@@ -143,8 +147,11 @@ def test_predict_requires_image_and_prompts(monkeypatch, tmp_path) -> None:
         controller.predict()
 
 
-def test_predict_returns_masks_scores_and_outputs(monkeypatch, tmp_path) -> None:
+def test_predict_returns_masks_scores_and_outputs(
+    monkeypatch, tmp_path, caplog
+) -> None:
     controller = _new_controller()
+    monkeypatch.setenv("VISVERITY_PERFORMANCE_TRACE", "1")
 
     fake_decoder = _FakeDecoderSession(
         outputs=[
@@ -178,7 +185,11 @@ def test_predict_returns_masks_scores_and_outputs(monkeypatch, tmp_path) -> None
         controller, "_resize_masks_to_original", lambda masks_raw: masks_raw
     )
 
-    result = controller.predict()
+    with (
+        caplog.at_level(logging.INFO, logger="visverity.performance"),
+        perf.request_context(42),
+    ):
+        result = controller.predict()
 
     assert set(result.keys()) == {"masks", "scores", "outputs"}
     assert isinstance(result["masks"], np.ndarray)
@@ -193,6 +204,43 @@ def test_predict_returns_masks_scores_and_outputs(monkeypatch, tmp_path) -> None
     )
     assert fake_decoder.inputs_received is not None
     assert "point_coords" in fake_decoder.inputs_received
+    timings = {
+        record.fields["event"]: record.fields
+        for record in caplog.records
+        if hasattr(record, "fields")
+    }
+    for event in ("sam2.mask_morphology", "sam2.mask_resize"):
+        assert timings[event]["request_id"] == 42
+        assert timings[event]["status"] == "ok"
+        assert timings[event]["duration_ms"] >= 0
+
+
+@pytest.mark.parametrize("image_shape", [(19, 26), (3, 4), (12, 4)])
+def test_resize_masks_uses_bilinear_after_removing_letterbox(
+    monkeypatch, tmp_path, image_shape: tuple[int, int]
+) -> None:
+    controller = _new_controller()
+    monkeypatch.setattr(
+        controller,
+        "load_image_from_path",
+        lambda _path: np.zeros((*image_shape, 3), dtype=np.uint8),
+    )
+    controller.set_current_image(str(tmp_path / "frame.png"))
+    controller._original_image_height, controller._original_image_width = image_shape
+    controller._preprocess_pad_y = 256
+    controller._preprocess_resized_width = 1024
+    controller._preprocess_resized_height = 512
+    masks = np.linspace(-1, 1, 128, dtype=np.float32).reshape(1, 2, 8, 8)
+
+    resized = controller._resize_masks_to_original(masks)
+
+    for index in range(2):
+        expected = np.asarray(
+            Image.fromarray(masks[0, index, 2:6]).resize(
+                (image_shape[1], image_shape[0]), Resampling.BILINEAR
+            )
+        )
+        np.testing.assert_array_equal(resized[0, index], expected)
 
 
 def test_image_path_controls_encoder_cache(monkeypatch, tmp_path) -> None:

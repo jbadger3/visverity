@@ -8,6 +8,7 @@ import numpy as np
 from PySide6.QtCore import QObject, Signal
 
 from visverity.services.settings import settings_defaults as defaults
+from visverity.state.sam_preview_masks import CroppedPreviewMasks
 
 
 class SAMState(QObject):
@@ -158,11 +159,11 @@ class SAMState(QObject):
         self.changed.emit("sam_box_prompts")
 
     @property
-    def sam_current_masks(self) -> np.ndarray | None:
+    def sam_current_masks(self) -> np.ndarray | CroppedPreviewMasks | None:
         return self._sam_current_masks
 
     @sam_current_masks.setter
-    def sam_current_masks(self, value: np.ndarray | None) -> None:
+    def sam_current_masks(self, value: np.ndarray | CroppedPreviewMasks | None) -> None:
         self._sam_current_masks = value
         self.currentMasksChanged.emit(value)
         self.changed.emit("sam_current_masks")

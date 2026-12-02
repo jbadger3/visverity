@@ -6,13 +6,17 @@ from time import perf_counter
 from typing import TYPE_CHECKING, Any
 
 from PySide6.QtCore import QEvent, QObject, QTimer, Qt
-from PySide6.QtGui import QAction, QActionGroup, QKeySequence, QShortcut
+from PySide6.QtGui import QAction, QActionGroup, QKeyEvent, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QApplication,
+    QAbstractSpinBox,
     QDockWidget,
+    QLineEdit,
     QMainWindow,
     QMenu,
     QMessageBox,
+    QPlainTextEdit,
+    QTextEdit,
     QToolBar,
     QWidget,
 )
@@ -21,6 +25,7 @@ from PySide6.QtWidgets import (
 from visverity.annotation.annotation_workflow_controller import (
     AnnotationWorkflowController,
 )
+from visverity.app_support import performance_trace as perf
 from visverity.ui.main_window.classes_dock_controller import ClassesDockController
 from visverity.annotation.shared.annotation_view_controller import (
     AnnotationViewController,
@@ -49,6 +54,51 @@ if TYPE_CHECKING:
     from visverity.services.app_services import AppServices
 
 _logger = logging.getLogger(__name__)
+
+
+class _SamEscapeFilter(QObject):
+    def __init__(self, window: MainWindowController) -> None:
+        super().__init__(window)
+        self._window = window
+
+    def eventFilter(self, watched: QObject, event: QEvent) -> bool:
+        if (
+            not isinstance(event, QKeyEvent)
+            or event.type() != QEvent.Type.KeyPress
+            or event.key() != Qt.Key.Key_Escape
+            or event.modifiers() != Qt.KeyboardModifier.NoModifier
+            or not isinstance(watched, QWidget)
+            or self._window.annotation_view_controller.tool_mode != "sam"
+            or QApplication.activeModalWidget() is not None
+            or QApplication.activePopupWidget() is not None
+        ):
+            return False
+        focus = QApplication.focusWidget()
+        if focus is None:
+            return False
+        target_window = focus.window()
+        if target_window is not self._window and not (
+            isinstance(target_window, QDockWidget)
+            and target_window.parent() is self._window
+        ):
+            return False
+
+        prompt = self._window.sam_dock_controller.prompt_text_edit
+        widget: QWidget | None = focus
+        while widget is not None and widget is not self._window:
+            if isinstance(
+                widget, QLineEdit | QTextEdit | QPlainTextEdit | QAbstractSpinBox
+            ):
+                if widget is not prompt:
+                    return False
+                break
+            widget = widget.parentWidget()
+
+        if not event.isAutoRepeat():
+            self._window.annotation_view_controller.dispatch_key_press(event)
+            prompt.clear()
+        event.accept()
+        return True
 
 
 class MainWindowController(QMainWindow):
@@ -633,6 +683,11 @@ class MainWindowController(QMainWindow):
         self._wire_sam_commit_shortcuts(controller)
         self._wire_annotation_delete_shortcuts(controller)
         self.ui.samDockController.bind_and_wire(self._app_state.sam)
+        app = QApplication.instance()
+        if app is None:
+            raise RuntimeError("SAM shortcuts require an application instance")
+        self._sam_escape_filter = _SamEscapeFilter(self)
+        app.installEventFilter(self._sam_escape_filter)
         self._wire_sam_review_table(controller)
         self._require_services().extension_signal_hub.requestReplaceImageAnnotations.connect(
             controller.replace_annotations
@@ -1177,6 +1232,11 @@ class MainWindowController(QMainWindow):
         generation = services.ui_state.image_update_generation + 1
         services.ui_state.image_update_generation = generation
         _logger.debug(f"_update_selected_image queued generation={generation}")
+        perf.event(
+            "annotation_load.requested",
+            annotation_load_id=generation,
+            has_image=image_path is not None,
+        )
 
         def _apply_selected_image_update(
             expected_generation: int = generation,
@@ -1184,34 +1244,42 @@ class MainWindowController(QMainWindow):
         ) -> None:
             current_generation = services.ui_state.image_update_generation
             if current_generation != expected_generation:
+                perf.event(
+                    "annotation_load.discarded",
+                    annotation_load_id=expected_generation,
+                )
                 _logger.debug(
                     "_apply_selected_image_update skipped stale "
                     f"expected={expected_generation} current={current_generation}"
                 )
                 return
 
-            _logger.debug(
-                "_apply_selected_image_update start "
-                f"generation={expected_generation} selected_path={selected_path!s}"
-            )
-            _logger.debug("_apply_selected_image_update flushing brush session")
-            self.annotation_view_controller.flush_brush_session()
+            with (
+                perf.annotation_load_context(expected_generation),
+                perf.span("annotation_load.image_update"),
+            ):
+                _logger.debug(
+                    "_apply_selected_image_update start "
+                    f"generation={expected_generation} selected_path={selected_path!s}"
+                )
+                _logger.debug("_apply_selected_image_update flushing brush session")
+                self.annotation_view_controller.flush_brush_session()
 
-            _logger.debug(
-                "_apply_selected_image_update calling workflow controller update_selected_image"
-            )
-            self.annotation_workflow_controller.update_selected_image(
-                selected_path,
-                refresh_annotation_visibility=services.annotation_sync.refresh_annotation_visibility,
-                queue_render_cache_rebuild=services.annotation_sync.queue_annotation_render_cache_rebuild,
-            )
-            _logger.debug(
-                "_apply_selected_image_update finished workflow controller update_selected_image"
-            )
+                _logger.debug(
+                    "_apply_selected_image_update calling workflow controller update_selected_image"
+                )
+                self.annotation_workflow_controller.update_selected_image(
+                    selected_path,
+                    refresh_annotation_visibility=services.annotation_sync.refresh_annotation_visibility,
+                    queue_render_cache_rebuild=services.annotation_sync.queue_annotation_render_cache_rebuild,
+                )
+                _logger.debug(
+                    "_apply_selected_image_update finished workflow controller update_selected_image"
+                )
 
-            _logger.debug("_apply_selected_image_update clearing SAM prompts")
-            services.sam_manager.clear_prompts()
-            _logger.debug("_apply_selected_image_update done")
+                _logger.debug("_apply_selected_image_update clearing SAM prompts")
+                services.sam_manager.clear_prompts()
+                _logger.debug("_apply_selected_image_update done")
 
         QTimer.singleShot(0, _apply_selected_image_update)
 

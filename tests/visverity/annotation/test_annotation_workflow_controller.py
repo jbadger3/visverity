@@ -41,6 +41,7 @@ from visverity.annotation.types import (
 from visverity.projects.index_models import MediaRecord
 from visverity.projects.project import Project
 from visverity.sam.model_registry import MODEL_REGISTRY
+from visverity.state.sam_preview_masks import CroppedPreviewMasks
 from visverity.state.app_state import AppState, app_state
 from visverity.services.undo.undo_commands import (
     DeleteImageAnnotationsCommand,
@@ -430,6 +431,196 @@ def _build_controller(
 # accidentally push undo commands for invalid selection state, cancelled dialogs,
 # or no-op class choices.
 # -----------------------------------------------------------------------------
+
+
+def test_preview_render_uses_request_id_only_for_matching_masks(monkeypatch) -> None:
+    from visverity.app_support import performance_trace as perf
+
+    monkeypatch.setenv("VISVERITY_PERFORMANCE_TRACE", "1")
+    state = AppState()
+    state.selection.selected_image_path = Path("/project/media/image.png")
+    masks = np.ones((1, 2, 2), dtype=np.uint8)
+    state.sam.sam_current_masks = masks
+    controller, services = _build_controller(state)
+    monkeypatch.setattr(controller, "_ensure_annotation_cache", lambda **kwargs: [])
+    monkeypatch.setattr(
+        services.sam_manager,
+        "trace_preview_request_id",
+        lambda value: 42 if value is masks else None,
+        raising=False,
+    )
+    observed = []
+    monkeypatch.setattr(
+        controller._annotation_view_controller,
+        "set_segmentation_overlays",
+        lambda *args: observed.append(perf.current_request_id()),
+    )
+    controller.render_annotation_visibility()
+    state.sam.sam_current_masks = masks.copy()
+    controller.render_annotation_visibility()
+    assert observed == [42, None]
+    assert perf.current_request_id() is None
+
+
+def test_annotation_table_update_trace_preserves_rows_and_load_context(
+    monkeypatch, caplog
+) -> None:
+    import logging
+
+    from visverity.annotation.shared.transform_utils import (
+        build_annotation_render_entry,
+    )
+    from visverity.app_support import performance_trace as perf
+
+    monkeypatch.setenv("VISVERITY_PERFORMANCE_TRACE", "1")
+    caplog.set_level(logging.INFO, logger="visverity.performance")
+    state = AppState()
+    state.selection.selected_image_path = Path("/project/media/image.png")
+    annotation = BBoxAnnotation(id=1, class_id=1, bbox=(0.0, 0.0, 5.0, 5.0))
+    state.project.selected_image_annotations = [annotation]
+    controller, _services = _build_controller(state)
+    monkeypatch.setattr(
+        controller,
+        "_ensure_annotation_cache",
+        lambda **kwargs: [build_annotation_render_entry(annotation, 1)],
+    )
+    with perf.annotation_load_context(77):
+        controller.render_annotation_visibility()
+
+    records = [
+        record.fields
+        for record in caplog.records
+        if record.name == "visverity.performance"
+        and record.fields["event"] == "render.annotation_table_update"
+    ]
+    assert len(records) == 1
+    assert records[0]["row_count"] == 1
+    assert records[0]["annotation_load_id"] == 77
+    assert records[0]["duration_ms"] >= 0
+    assert controller._annotations_tableview_controller.rows[0][0] == "id:1"
+
+
+def test_sam_preview_overlays_crop_losslessly_and_preserve_review_state(
+    monkeypatch,
+) -> None:
+    from visverity.ui.main_window.annotation_view.annotation_overlay_renderer import (
+        build_mask_rgba,
+    )
+
+    state = AppState()
+    state.selection.selected_image_path = Path("/project/media/image.png")
+    masks = np.zeros((4, 9, 11), dtype=np.uint8)
+    masks[1, 1:3, 1:3] = 1
+    masks[2, 2:7, 3:8] = 1
+    masks[2, 4, 5] = 0
+    masks[2, 7, 8] = 1
+    masks[3, 0, 10] = 1
+    original_masks = masks.copy()
+    state.sam.sam_current_masks = masks
+    state.sam.sam_review_selection = [False, True, True]
+    state.sam.sam_review_active_mask_index = 2
+    controller, _services = _build_controller(state)
+    monkeypatch.setattr(controller, "_ensure_annotation_cache", lambda **kwargs: [])
+
+    controller.render_annotation_visibility()
+
+    overlays = controller._annotation_view_controller.mask_overlays
+    assert [overlay[5].annotation_key for overlay in overlays] == [
+        "sam_preview:2",
+        "sam_preview:3",
+    ]
+    assert overlays[0][1].shape == (6, 6)
+    assert overlays[0][4] == (3.0, 2.0)
+    assert overlays[1][1].shape == (1, 1)
+    assert overlays[1][4] == (10.0, 0.0)
+    assert np.shares_memory(overlays[0][1], masks)
+    assert np.shares_memory(overlays[1][1], masks)
+    assert overlays[0][5].selected
+    assert not overlays[1][5].selected
+    for overlay, index in zip(overlays, (2, 3)):
+        _, cropped, anchor, id_anchor, (x, y), _ = overlay
+        ys, xs = np.nonzero(masks[index])
+        assert anchor == id_anchor == (float(xs.mean()), float(ys.mean()))
+        reconstructed = np.zeros_like(masks[index])
+        reconstructed[
+            int(y) : int(y) + cropped.shape[0], int(x) : int(x) + cropped.shape[1]
+        ] = cropped
+        np.testing.assert_array_equal(reconstructed, masks[index])
+        for show_border in (False, True):
+            full_rgba = build_mask_rgba(
+                masks[index], (12, 34, 56, 80), show_border=show_border
+            )
+            cropped_rgba = build_mask_rgba(
+                cropped, (12, 34, 56, 80), show_border=show_border
+            )
+            rebuilt_rgba = np.zeros_like(full_rgba)
+            rebuilt_rgba[
+                int(y) : int(y) + cropped.shape[0],
+                int(x) : int(x) + cropped.shape[1],
+            ] = cropped_rgba
+            np.testing.assert_array_equal(rebuilt_rgba, full_rgba)
+    assert state.sam.sam_current_masks is masks
+    np.testing.assert_array_equal(masks, original_masks)
+
+
+def test_sam_preview_review_skips_empty_and_negative_only_masks(monkeypatch) -> None:
+    state = AppState()
+    state.selection.selected_image_path = Path("/project/media/image.png")
+    masks = np.zeros((4, 3, 3), dtype=np.int16)
+    masks[0, 0, 0] = -1
+    masks[1, 1, 1] = 1
+    masks[3, 0, 0] = -1
+    masks[3, 2, 2] = 1
+    state.sam.sam_current_masks = masks
+    state.sam.sam_review_selection = [False, True]
+    controller, _services = _build_controller(state)
+    monkeypatch.setattr(controller, "_ensure_annotation_cache", lambda **kwargs: [])
+
+    controller.render_annotation_visibility()
+
+    overlays = controller._annotation_view_controller.mask_overlays
+    assert [overlay[5].annotation_key for overlay in overlays] == ["sam_preview:3"]
+    assert overlays[0][4] == (0.0, 0.0)
+    assert overlays[0][2] == (1.0, 1.0)
+    np.testing.assert_array_equal(overlays[0][1], masks[3].astype(np.uint8))
+
+
+def test_compact_sam_preview_renders_and_commits_in_image_coordinates(
+    monkeypatch,
+) -> None:
+    from pycocotools import mask as coco_mask
+
+    state = AppState()
+    state.selection.selected_image_path = Path("/project/media/image.png")
+    state.project.selected_image_info = _media_record(42)
+    state.sam.sam_current_masks = CroppedPreviewMasks(
+        (8, 10),
+        (np.empty((0, 0), dtype=np.uint8), np.array([[1, 0], [1, 1]], dtype=np.uint8)),
+        ((0, 0), (4, 3)),
+    )
+    state.sam.sam_current_scores = [0.2, 0.8]
+    state.sam.sam_review_selection = [True]
+    controller, services = _build_controller(state)
+    monkeypatch.setattr(controller, "_ensure_annotation_cache", lambda **kwargs: [])
+
+    controller.render_annotation_visibility()
+    overlay = controller._annotation_view_controller.mask_overlays[0]
+    assert overlay[4] == (4.0, 3.0)
+    assert overlay[5].annotation_key == "sam_preview:1"
+    np.testing.assert_array_equal(overlay[1], [[1, 0], [1, 1]])
+
+    controller.commit_sam_preview_annotations()
+    annotation = services.undo_manager.commands[0].new_annotations[-1]
+    decoded = coco_mask.decode(
+        {
+            "size": list(annotation.segmentation.size),
+            "counts": annotation.segmentation.counts,
+        }
+    )
+    expected = np.zeros((8, 10), dtype=np.uint8)
+    expected[3:5, 4:6] = [[1, 0], [1, 1]]
+    np.testing.assert_array_equal(decoded, expected)
+    assert annotation.score == 0.8
 
 
 def test_render_sam_boxes_keeps_positive_and_negative_prompts(monkeypatch) -> None:

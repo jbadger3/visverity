@@ -1,10 +1,16 @@
 from __future__ import annotations
 
 from visverity.services.settings import settings_defaults as defaults
+from visverity.app_support import performance_trace as perf
 
 from collections.abc import Callable
+from dataclasses import dataclass, field
+import logging
 from math import ceil, isfinite
+from threading import Event
+from time import perf_counter_ns
 from typing import Any
+from uuid import uuid4
 
 import numpy as np
 from PySide6.QtCore import QObject, QPointF, Qt, Signal
@@ -32,6 +38,9 @@ from visverity.annotation.types import (
 from visverity.ui.main_window.annotation_view.annotation_item_presentation import (
     AnnotationItemPresentation,
 )
+
+_logger = logging.getLogger(__name__)
+_MASK_RASTER_BATCH_SIZE = 8
 
 
 class MaskRasterBridge(QObject):
@@ -80,35 +89,82 @@ def build_mask_rgba(
     return rgba
 
 
-class _MaskRasterBuildWorker(BaseWorker):
+@dataclass(slots=True)
+class _MaskRasterTask:
+    key: str
+    generation: int
+    mask: np.ndarray
+    color: tuple[int, int, int, int]
+    request_id: int | None
+    annotation_load_id: int | None
+    cancelled: Event = field(default_factory=Event)
+
+
+class _MaskRasterBatchWorker(BaseWorker):
     def __init__(
         self,
-        mask_array: np.ndarray,
-        rgba_color: tuple[int, int, int, int],
+        tasks: list[_MaskRasterTask],
         *,
-        show_border: bool = defaults.SHOW_MASK_BORDERS,
-        border_width: float = defaults.MASK_BORDER_WIDTH,
+        show_border: bool,
+        border_width: float,
+        batch_id: str | None,
+        submitted_ns: int,
+        request_id: int | None,
+        annotation_load_id: int | None,
     ) -> None:
         super().__init__()
-        self._mask_array = np.array(mask_array, copy=True)
-        self._rgba_color = rgba_color
-        self._show_border = bool(show_border)
-        self._border_width = float(border_width)
+        self._tasks = tasks
+        self._show_border = show_border
+        self._border_width = border_width
+        self._batch_id = batch_id
+        self._submitted_ns = submitted_ns
+        self._request_id = request_id
+        self._annotation_load_id = annotation_load_id
 
     def run(self) -> None:
         try:
-            self.check_interruption_points()
-            rgba = build_mask_rgba(
-                self._mask_array,
-                self._rgba_color,
-                show_border=self._show_border,
-                border_width=self._border_width,
-            )
-            self.check_interruption_points()
-            self.finished.emit({"rgba": rgba})
+            results: list[tuple[str, int, np.ndarray]] = []
+            failures: list[tuple[str, int, str]] = []
+            with (
+                perf.annotation_load_context(self._annotation_load_id),
+                perf.request_context(self._request_id),
+                perf.span(
+                    "render.mask_batch_raster",
+                    batch_id=self._batch_id,
+                    mask_count=len(self._tasks),
+                    queue_ms=(perf_counter_ns() - self._submitted_ns) / 1_000_000
+                    if self._submitted_ns
+                    else 0,
+                ),
+            ):
+                for task in self._tasks:
+                    self.check_interruption_points()
+                    if task.cancelled.is_set():
+                        continue
+                    try:
+                        rgba = build_mask_rgba(
+                            task.mask,
+                            task.color,
+                            show_border=self._show_border,
+                            border_width=self._border_width,
+                        )
+                    except InterruptedError:
+                        raise
+                    except Exception as exc:
+                        _logger.exception(
+                            "Mask raster failed",
+                            extra={"fields": {"batch_id": self._batch_id}},
+                        )
+                        failures.append((task.key, task.generation, str(exc)))
+                        continue
+                    self.check_interruption_points()
+                    if not task.cancelled.is_set():
+                        results.append((task.key, task.generation, rgba))
+            self.finished.emit({"rasters": results, "failures": failures})
         except InterruptedError:
-            self.finished.emit({"rgba": None})
+            self.finished.emit({"rasters": [], "failures": []})
         except Exception as exc:
+            _logger.exception("Mask raster batch failed")
             self.failed.emit(str(exc))
 
 
@@ -135,7 +191,10 @@ class AnnotationOverlayRenderer:
         self._mask_overlay_origins: dict[str, tuple[float, float]] = {}
         self._mask_overlay_state: dict[str, tuple[Any, ...]] = {}
         self._mask_overlay_generation: dict[str, int] = {}
+        self._next_mask_generation = 0
         self._mask_overlay_job_ids: dict[str, str] = {}
+        self._mask_raster_tasks: dict[str, _MaskRasterTask] = {}
+        self._mask_batch_members: dict[str, set[str]] = {}
         self._pending_mask_rasters: dict[tuple[str, int], np.ndarray] = {}
         self._point_overlay_items: dict[str, list[Any]] = {}
         self._point_overlay_state: dict[str, tuple[Any, ...]] = {}
@@ -170,8 +229,8 @@ class AnnotationOverlayRenderer:
         self.reset_state()
 
     def reset_state(self) -> None:
-        for job_id in list(self._mask_overlay_job_ids.values()):
-            self._runtime_jobs.cancel_job(job_id)
+        for key in list(self._mask_overlay_job_ids):
+            self._cancel_mask_raster(key)
         self._overlay_items.clear()
         self._bbox_overlay_items.clear()
         self._bbox_overlay_state.clear()
@@ -183,6 +242,9 @@ class AnnotationOverlayRenderer:
         self._mask_overlay_state.clear()
         self._mask_overlay_generation.clear()
         self._mask_overlay_job_ids.clear()
+        self._mask_raster_tasks.clear()
+        self._mask_batch_members.clear()
+        self._pending_mask_rasters.clear()
         self._point_overlay_items.clear()
         self._point_overlay_state.clear()
         self._sam_prompt_overlay_items.clear()
@@ -214,6 +276,115 @@ class AnnotationOverlayRenderer:
     def _untrack_overlay_item(self, item: Any) -> None:
         while item in self._overlay_items:
             self._overlay_items.remove(item)
+
+    def _cancel_mask_raster(self, key: str) -> None:
+        task = self._mask_raster_tasks.pop(key, None)
+        if task is not None:
+            task.cancelled.set()
+        job_id = self._mask_overlay_job_ids.pop(key, None)
+        if job_id is None:
+            return
+        members = self._mask_batch_members.get(job_id)
+        if members is not None:
+            members.discard(key)
+            if members:
+                return
+            self._mask_batch_members.pop(job_id, None)
+        self._runtime_jobs.cancel_job(job_id)
+
+    def _deliver_mask_raster(
+        self,
+        key: str,
+        generation: int,
+        rgba: np.ndarray,
+    ) -> None:
+        if self._mask_overlay_generation.get(key) != generation:
+            return
+        self._pending_mask_rasters[(key, generation)] = rgba
+        self._mask_raster_bridge.raster_ready.emit(key, generation)
+
+    def _submit_mask_batch(self, tasks: list[_MaskRasterTask]) -> None:
+        batch_id = uuid4().hex if perf.enabled() else None
+        submitted_ns = perf_counter_ns() if batch_id is not None else 0
+        request_id = next(
+            (task.request_id for task in tasks if task.request_id is not None), None
+        )
+        annotation_load_id = next(
+            (
+                task.annotation_load_id
+                for task in tasks
+                if task.annotation_load_id is not None
+            ),
+            None,
+        )
+        worker = _MaskRasterBatchWorker(
+            tasks,
+            show_border=self._show_mask_borders,
+            border_width=self._mask_border_width,
+            batch_id=batch_id,
+            submitted_ns=submitted_ns,
+            request_id=request_id,
+            annotation_load_id=annotation_load_id,
+        )
+        tasks_by_key = {task.key: task for task in tasks}
+
+        def _release_batch() -> None:
+            self._mask_batch_members.pop(job_id, None)
+            for task in tasks:
+                if self._mask_overlay_job_ids.get(task.key) == job_id:
+                    self._mask_overlay_job_ids.pop(task.key, None)
+                if self._mask_raster_tasks.get(task.key) is task:
+                    self._mask_raster_tasks.pop(task.key, None)
+
+        def _finished(payload: dict[str, Any]) -> None:
+            _release_batch()
+            results = payload.get("rasters")
+            failures = payload.get("failures")
+            if not isinstance(results, list) or not isinstance(failures, list):
+                _logger.error("Mask raster batch returned an invalid result")
+                for task in tasks:
+                    if self._mask_overlay_generation.get(task.key) == task.generation:
+                        self._mask_overlay_state.pop(task.key, None)
+                return
+            for key, generation, _message in failures:
+                if self._mask_overlay_generation.get(key) == generation:
+                    self._mask_overlay_state.pop(key, None)
+            perf.event(
+                "render.mask_batch_ready",
+                batch_id=batch_id,
+                request_id=request_id,
+                annotation_load_id=annotation_load_id,
+                result_count=len(results),
+                failure_count=len(failures),
+            )
+            for key, generation, rgba in results:
+                self._deliver_mask_raster(key, generation, rgba)
+
+        def _failed(message: str) -> None:
+            _release_batch()
+            _logger.error("Mask raster batch failed: %s", message)
+            for task in tasks:
+                if self._mask_overlay_generation.get(task.key) == task.generation:
+                    self._mask_overlay_state.pop(task.key, None)
+
+        perf.event(
+            "render.mask_batch_submitted",
+            batch_id=batch_id,
+            request_id=request_id,
+            annotation_load_id=annotation_load_id,
+            mask_count=len(tasks),
+            preview_count=sum(task.key.startswith("sam_preview:") for task in tasks),
+        )
+        job_id = self._runtime_jobs.submit_worker(
+            worker=worker,
+            category="mask_raster",
+            on_finished=_finished,
+            on_failed=_failed,
+        )
+        self._mask_batch_members[job_id] = set(tasks_by_key)
+        for task in tasks:
+            self._mask_overlay_job_ids[task.key] = job_id
+            self._mask_raster_tasks[task.key] = task
 
     def on_mask_raster_ready(self, annotation_key: str, generation: int) -> None:
         rgba = self._pending_mask_rasters.pop((annotation_key, generation), None)
@@ -344,6 +515,7 @@ class AnnotationOverlayRenderer:
                 self._untrack_overlay_item(item)
             self._bbox_overlay_state.pop(key, None)
 
+    @perf.timed("render.segmentation_overlays")
     def set_segmentation_overlays(
         self,
         polygon_overlays: list[
@@ -374,7 +546,6 @@ class AnnotationOverlayRenderer:
         id_font_size: int = 9,
     ) -> None:
         self._selected_mask_annotation_key = None
-
         seen_polygon_keys: set[str] = set()
         for index, (annotation, geometry, presentation) in enumerate(polygon_overlays):
             polygons = (
@@ -497,6 +668,15 @@ class AnnotationOverlayRenderer:
             self._polygon_overlay_state.pop(key, None)
 
         seen_mask_keys: set[str] = set()
+        raster_tasks: dict[str, _MaskRasterTask] = {}
+        tracing = perf.enabled()
+        mask_setup_ns = 0
+        mask_labels_ns = 0
+        cache_hits = 0
+        cache_misses = 0
+        mask_pixels = 0
+        label_count = 0
+        id_label_count = 0
         for index, (
             annotation,
             mask_array,
@@ -518,6 +698,7 @@ class AnnotationOverlayRenderer:
             if mask_array.ndim != 2:
                 continue
 
+            mask_start_ns = perf_counter_ns() if tracing else 0
             key = (
                 annotation_key
                 if isinstance(annotation_key, str) and annotation_key
@@ -525,6 +706,8 @@ class AnnotationOverlayRenderer:
             )
             seen_mask_keys.add(key)
             cropped_mask = np.array(mask_array, dtype=np.uint8, copy=True)
+            if tracing:
+                mask_pixels += cropped_mask.size
             self._mask_overlay_arrays[key] = cropped_mask
             origin = (
                 mask_origin
@@ -566,6 +749,7 @@ class AnnotationOverlayRenderer:
             )
 
             mask_entry = self._mask_overlay_items.get(key)
+            new_mask_entry = mask_entry is None
             if mask_entry is None:
                 pixmap_item = MaskQGraphicItem(
                     annotation=annotation,
@@ -594,87 +778,75 @@ class AnnotationOverlayRenderer:
                 if is_select_mode:
                     pixmap_item.setSelected(bool(is_selected))
 
-            if self._mask_overlay_state.get(key) != state:
+            mask_changed = self._mask_overlay_state.get(key) != state
+            if mask_changed:
+                if tracing:
+                    cache_misses += 1
                 rgba_color = (
                     fill_color.red(),
                     fill_color.green(),
                     fill_color.blue(),
                     fill_color.alpha(),
                 )
-                generation = self._mask_overlay_generation.get(key, 0) + 1
+                self._next_mask_generation += 1
+                generation = self._next_mask_generation
+                trace_request_id = (
+                    perf.current_request_id()
+                    if key.startswith("sam_preview:")
+                    else None
+                )
+                trace_annotation_load_id = perf.current_annotation_load_id()
                 self._mask_overlay_generation[key] = generation
-                mask_copy = np.array(cropped_mask, copy=True)
-                previous_job_id = self._mask_overlay_job_ids.get(key)
-                if isinstance(previous_job_id, str) and previous_job_id:
-                    self._runtime_jobs.cancel_job(previous_job_id)
-
-                def _emit_ready(
-                    payload: dict[str, Any],
-                    annotation_key: str = key,
-                    generation_id: int = generation,
-                ) -> None:
-                    if (
-                        self._mask_overlay_generation.get(annotation_key)
-                        != generation_id
-                    ):
-                        return
-                    rgba_result = payload.get("rgba")
-                    if not isinstance(rgba_result, np.ndarray):
-                        return
-                    self._pending_mask_rasters[(annotation_key, generation_id)] = (
-                        rgba_result
-                    )
-                    self._mask_raster_bridge.raster_ready.emit(
-                        annotation_key, generation_id
-                    )
-
-                def _emit_failed(
-                    _message: str,
-                    annotation_key: str = key,
-                    generation_id: int = generation,
-                ) -> None:
-                    if (
-                        self._mask_overlay_generation.get(annotation_key)
-                        != generation_id
-                    ):
-                        return
-
-                self._mask_overlay_job_ids[key] = self._runtime_jobs.submit_worker(
-                    worker=_MaskRasterBuildWorker(
-                        mask_copy,
-                        rgba_color,
-                        show_border=self._show_mask_borders,
-                        border_width=self._mask_border_width,
-                    ),
-                    category="mask_raster",
-                    on_finished=_emit_ready,
-                    on_failed=_emit_failed,
+                self._cancel_mask_raster(key)
+                previous_task = raster_tasks.pop(key, None)
+                if previous_task is not None:
+                    previous_task.cancelled.set()
+                raster_tasks[key] = _MaskRasterTask(
+                    key=key,
+                    generation=generation,
+                    mask=np.array(cropped_mask, copy=True),
+                    color=rgba_color,
+                    request_id=trace_request_id,
+                    annotation_load_id=trace_annotation_load_id,
                 )
                 self._mask_overlay_state[key] = state
+            else:
+                if tracing:
+                    cache_hits += 1
 
-            for label_item_key in ("label_item", "id_item"):
-                previous_item = mask_entry.get(label_item_key)
-                if previous_item is not None:
-                    self._remove_scene_item(previous_item)
-                    self._untrack_overlay_item(previous_item)
-                mask_entry[label_item_key] = None
+            label_start_ns = perf_counter_ns() if tracing else 0
+            if tracing:
+                mask_setup_ns += label_start_ns - mask_start_ns
+            if new_mask_entry or mask_changed:
+                for label_item_key in ("label_item", "id_item"):
+                    previous_item = mask_entry.get(label_item_key)
+                    if previous_item is not None:
+                        self._remove_scene_item(previous_item)
+                        self._untrack_overlay_item(previous_item)
+                    mask_entry[label_item_key] = None
 
-            label_item, id_item = self._create_overlay_labels(
-                anchor,
-                label,
-                color,
-                anno_id,
-                id_font_size,
-                id_anchor=id_anchor,
-                annotation_key=key,
-            )
-            if label_item is not None:
-                self._track_overlay_item(label_item)
-            if id_item is not None:
-                self._track_overlay_item(id_item)
-            mask_entry["label_item"] = label_item
-            mask_entry["id_item"] = id_item
+                label_item, id_item = self._create_overlay_labels(
+                    anchor,
+                    label,
+                    color,
+                    anno_id,
+                    id_font_size,
+                    id_anchor=id_anchor,
+                    annotation_key=key,
+                )
+                if label_item is not None:
+                    self._track_overlay_item(label_item)
+                if id_item is not None:
+                    self._track_overlay_item(id_item)
+                mask_entry["label_item"] = label_item
+                mask_entry["id_item"] = id_item
+                if tracing:
+                    label_count += label_item is not None
+                    id_label_count += id_item is not None
+            if tracing:
+                mask_labels_ns += perf_counter_ns() - label_start_ns
 
+        cleanup_start_ns = perf_counter_ns() if tracing else 0
         stale_mask_keys = [
             key for key in self._mask_overlay_items.keys() if key not in seen_mask_keys
         ]
@@ -689,9 +861,7 @@ class AnnotationOverlayRenderer:
                     self._untrack_overlay_item(item)
             self._mask_overlay_state.pop(key, None)
             self._mask_overlay_generation.pop(key, None)
-            existing_job_id = self._mask_overlay_job_ids.pop(key, None)
-            if isinstance(existing_job_id, str) and existing_job_id:
-                self._runtime_jobs.cancel_job(existing_job_id)
+            self._cancel_mask_raster(key)
             self._mask_overlay_arrays.pop(key, None)
             self._mask_overlay_origins.pop(key, None)
             stale_pending = [
@@ -701,6 +871,32 @@ class AnnotationOverlayRenderer:
             ]
             for pending_key in stale_pending:
                 self._pending_mask_rasters.pop(pending_key, None)
+
+        cleanup_ns = perf_counter_ns() - cleanup_start_ns if tracing else 0
+        batch_start_ns = perf_counter_ns() if tracing else 0
+        pending_rasters = list(raster_tasks.values())
+        for start in range(0, len(pending_rasters), _MASK_RASTER_BATCH_SIZE):
+            self._submit_mask_batch(
+                pending_rasters[start : start + _MASK_RASTER_BATCH_SIZE]
+            )
+        if tracing and (mask_overlays or stale_mask_keys):
+            batch_ns = perf_counter_ns() - batch_start_ns
+            perf.event(
+                "render.mask_overlay_breakdown",
+                mask_count=cache_hits + cache_misses,
+                cache_hits=cache_hits,
+                cache_misses=cache_misses,
+                mask_pixels=mask_pixels,
+                label_count=label_count,
+                id_label_count=id_label_count,
+                stale_mask_count=len(stale_mask_keys),
+                batch_count=(len(pending_rasters) + _MASK_RASTER_BATCH_SIZE - 1)
+                // _MASK_RASTER_BATCH_SIZE,
+                mask_setup_ms=mask_setup_ns / 1_000_000,
+                mask_labels_ms=mask_labels_ns / 1_000_000,
+                stale_cleanup_ms=cleanup_ns / 1_000_000,
+                batch_submit_ms=batch_ns / 1_000_000,
+            )
 
     def set_point_overlays(
         self,
@@ -839,6 +1035,7 @@ class AnnotationOverlayRenderer:
         if pixmap_item is not None:
             pixmap_item.setPixmap(pixmap)
 
+    @perf.timed("render.mask_overlay_immediate")
     def render_mask_overlay(
         self,
         annotation_key: str,

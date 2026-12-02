@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from typing import Any, Callable
+from visverity.app_support import performance_trace as perf
 
 import numpy as np
 from PySide6.QtCore import QLineF, QPointF, QRectF, Qt, Slot
@@ -9,6 +10,7 @@ from PySide6.QtGui import (
     QColor,
     QCursor,
     QPainter,
+    QPaintEvent,
     QPainterPath,
     QPen,
     QPixmap,
@@ -100,6 +102,14 @@ class AnnotationView(QGraphicsView):
 
     def _current_tool_mode(self) -> str:
         return self._presented_tool_mode
+
+    def paintEvent(self, event: QPaintEvent) -> None:
+        with perf.span(
+            "render.paint",
+            viewport_width=self.viewport().width(),
+            viewport_height=self.viewport().height(),
+        ):
+            super().paintEvent(event)
 
     def _reset_runtime_state(self) -> None:
         self._suppress_select_release_once = False

@@ -75,8 +75,14 @@ def test_branch_change_leaves_a_changed_selection_to_the_normal_signal(
 
 
 def test_clearing_selection_during_project_close_supersedes_pending_image_load(
-    monkeypatch, tmp_path
+    monkeypatch, tmp_path, caplog
 ):
+    import logging
+
+    from visverity.app_support import performance_trace as perf
+
+    monkeypatch.setenv("VISVERITY_PERFORMANCE_TRACE", "1")
+    caplog.set_level(logging.INFO, logger="visverity.performance")
     queued, calls = [], []
     services = SimpleNamespace(
         ui_state=SimpleNamespace(image_update_generation=0),
@@ -98,7 +104,10 @@ def test_clearing_selection_during_project_close_supersedes_pending_image_load(
             flush_brush_session=lambda: calls.append("flush")
         ),
         annotation_workflow_controller=SimpleNamespace(
-            update_selected_image=lambda path, **kwargs: calls.append(("update", path)),
+            update_selected_image=lambda path, **kwargs: (
+                calls.append(("update", path)),
+                perf.event("test.update"),
+            ),
         ),
     )
     monkeypatch.setattr(
@@ -116,6 +125,36 @@ def test_clearing_selection_during_project_close_supersedes_pending_image_load(
 
     assert services.ui_state.image_update_generation == 2
     assert calls == ["flush", ("update", None), "clear_prompts"]
+    entries = [
+        record.fields
+        for record in caplog.records
+        if record.name == "visverity.performance"
+    ]
+    assert [
+        entry["annotation_load_id"]
+        for entry in entries
+        if entry["event"] == "annotation_load.requested"
+    ] == [1, 2]
+    assert (
+        next(
+            entry for entry in entries if entry["event"] == "annotation_load.discarded"
+        )["annotation_load_id"]
+        == 1
+    )
+    assert (
+        next(entry for entry in entries if entry["event"] == "test.update")[
+            "annotation_load_id"
+        ]
+        == 2
+    )
+    assert (
+        next(
+            entry
+            for entry in entries
+            if entry["event"] == "annotation_load.image_update"
+        )["annotation_load_id"]
+        == 2
+    )
 
 
 def test_project_operation_still_blocks_selecting_an_image(monkeypatch, tmp_path):

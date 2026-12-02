@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import logging
+from time import perf_counter_ns
 from typing import Any, Callable
 
 from PySide6.QtCore import QObject, QTimer, Signal
@@ -20,6 +21,7 @@ from visverity.services.runtime_jobs import (
     RuntimeJobsService,
 )
 from visverity.state.project_state import ProjectState
+from visverity.app_support import performance_trace as perf
 
 _logger = logging.getLogger(__name__)
 
@@ -36,20 +38,43 @@ class UIRuntimeState:
 
 
 class _AnnotationCacheBridge(QObject):
-    cache_ready = Signal(int, object, object)
+    cache_ready = Signal(int, object, object, object, bool)
 
 
 class _AnnotationCacheBuildWorker(BaseWorker):
-    def __init__(self, annotations: list[Annotation]) -> None:
+    def __init__(
+        self,
+        annotations: list[Annotation],
+        *,
+        cache_generation: int,
+        annotation_load_id: int | None,
+    ) -> None:
         super().__init__()
         self._annotations = list(annotations)
+        self._cache_generation = cache_generation
+        self._annotation_load_id = annotation_load_id
+        self._queued_ns = perf_counter_ns() if perf.enabled() else 0
 
     def run(self) -> None:
         try:
             self.check_interruption_points()
-            built_entries, built_index_map = (
-                build_annotation_render_cache_from_annotations(self._annotations)
-            )
+            with perf.annotation_load_context(self._annotation_load_id):
+                if self._queued_ns:
+                    perf.event(
+                        "annotation_cache.started",
+                        cache_generation=self._cache_generation,
+                        queue_ms=(perf_counter_ns() - self._queued_ns) / 1_000_000,
+                    )
+                with perf.span(
+                    "annotation_cache.async_rebuild",
+                    cache_generation=self._cache_generation,
+                    annotation_count=len(self._annotations),
+                ):
+                    built_entries, built_index_map = (
+                        build_annotation_render_cache_from_annotations(
+                            self._annotations
+                        )
+                    )
             self.check_interruption_points()
             self.finished.emit(
                 {
@@ -129,8 +154,14 @@ class AnnotationSyncService:
         runtime_cache = self._runtime_cache
         runtime_cache.request_id += 1
         current_request_id = runtime_cache.request_id
+        annotation_load_id = perf.current_annotation_load_id()
 
         annotations = list(self._project_state.selected_image_annotations or [])
+        perf.event(
+            "annotation_cache.queued",
+            cache_generation=current_request_id,
+            annotation_count=len(annotations),
+        )
         if not annotations:
             self._annotation_cache.set([], {})
             self.refresh_annotation_visibility()
@@ -145,19 +176,25 @@ class AnnotationSyncService:
         if isinstance(active_job_id, str) and active_job_id:
             self._runtime_jobs.cancel_job(active_job_id)
 
-        worker = _AnnotationCacheBuildWorker(annotations)
+        worker = _AnnotationCacheBuildWorker(
+            annotations,
+            cache_generation=current_request_id,
+            annotation_load_id=annotation_load_id,
+        )
 
         def _emit_cache_ready(
             payload: dict[str, Any], current_id: int = current_request_id
         ) -> None:
             entries = payload.get("entries", [])
             index_map = payload.get("index_map", {})
-            bridge.cache_ready.emit(current_id, entries, index_map)
+            bridge.cache_ready.emit(
+                current_id, entries, index_map, annotation_load_id, True
+            )
 
         def _emit_cache_failed(
             _message: str, current_id: int = current_request_id
         ) -> None:
-            bridge.cache_ready.emit(current_id, [], {})
+            bridge.cache_ready.emit(current_id, [], {}, annotation_load_id, False)
 
         runtime_cache.cache_job_id = self._runtime_jobs.submit_worker(
             worker=worker,
@@ -171,15 +208,33 @@ class AnnotationSyncService:
         request_id: int,
         entries: object,
         index_map: object,
+        annotation_load_id: object,
+        succeeded: bool,
     ) -> None:
         runtime_cache = self._runtime_cache
-        if request_id != runtime_cache.request_id:
-            return
-        if not isinstance(entries, list) or not isinstance(index_map, dict):
-            return
+        load_id = annotation_load_id if isinstance(annotation_load_id, int) else None
+        with perf.annotation_load_context(load_id):
+            accepted = (
+                request_id == runtime_cache.request_id
+                and isinstance(entries, list)
+                and isinstance(index_map, dict)
+            )
+            perf.event(
+                "annotation_cache.result",
+                cache_generation=request_id,
+                accepted=accepted,
+                succeeded=succeeded,
+                entry_count=len(entries) if isinstance(entries, list) else 0,
+            )
+            if (
+                not accepted
+                or not isinstance(entries, list)
+                or not isinstance(index_map, dict)
+            ):
+                return
 
-        self._annotation_cache.set(entries, index_map)
-        self.refresh_annotation_visibility()
+            self._annotation_cache.set(entries, index_map)
+            self.refresh_annotation_visibility()
 
     def shutdown_annotation_cache_jobs(self) -> None:
         runtime_cache = self._runtime_cache
@@ -204,26 +259,31 @@ class AnnotationSyncService:
         self.refresh_annotation_visibility()
 
     def refresh_annotation_visibility(self) -> None:
-        if self._state.refresh_annotation_visibility_in_progress:
-            _logger.debug("_refresh_annotation_visibility reentrant -> mark pending")
-            self._state.refresh_annotation_visibility_pending = True
-            return
-
-        self._state.refresh_annotation_visibility_pending = False
-        self._state.refresh_annotation_visibility_in_progress = True
-        _logger.debug("_refresh_annotation_visibility start ")
-        try:
-            callback = self._render_annotation_visibility_callback
-            if callback is None:
-                raise RuntimeError(
-                    "Annotation render callback must be initialized before refreshing visibility"
+        with perf.span("render.overlay_refresh"):
+            if self._state.refresh_annotation_visibility_in_progress:
+                _logger.debug(
+                    "_refresh_annotation_visibility reentrant -> mark pending"
                 )
-            callback()
-        finally:
-            self._state.refresh_annotation_visibility_in_progress = False
-            _logger.debug("_refresh_annotation_visibility end")
+                self._state.refresh_annotation_visibility_pending = True
+                return
 
-        if self._state.refresh_annotation_visibility_pending:
-            _logger.debug("_refresh_annotation_visibility scheduling pending refresh")
             self._state.refresh_annotation_visibility_pending = False
-            QTimer.singleShot(0, self.refresh_annotation_visibility)
+            self._state.refresh_annotation_visibility_in_progress = True
+            _logger.debug("_refresh_annotation_visibility start ")
+            try:
+                callback = self._render_annotation_visibility_callback
+                if callback is None:
+                    raise RuntimeError(
+                        "Annotation render callback must be initialized before refreshing visibility"
+                    )
+                callback()
+            finally:
+                self._state.refresh_annotation_visibility_in_progress = False
+                _logger.debug("_refresh_annotation_visibility end")
+
+            if self._state.refresh_annotation_visibility_pending:
+                _logger.debug(
+                    "_refresh_annotation_visibility scheduling pending refresh"
+                )
+                self._state.refresh_annotation_visibility_pending = False
+                QTimer.singleShot(0, self.refresh_annotation_visibility)

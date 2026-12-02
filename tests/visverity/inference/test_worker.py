@@ -392,6 +392,51 @@ def test_worker_round_trips_non_sam_adapter_outputs(tmp_path) -> None:
             output.close()
 
 
+def test_worker_traces_prediction_and_output_for_the_request(
+    tmp_path, monkeypatch, caplog
+) -> None:
+    import logging
+
+    monkeypatch.setenv("VISVERITY_PERFORMANCE_TRACE", "1")
+    caplog.set_level(logging.INFO, logger="visverity.performance")
+    image = tmp_path / "private-image.png"
+    image.write_bytes(b"image")
+    load = load_request(1, "one", "detector", {"weights": str(tmp_path / "weights")})
+    adapter = Mock(spec=["initialize", "predict", "teardown"])
+    adapter.predict.return_value = {"masks": np.ones((1, 2, 2), dtype=np.uint8)}
+    worker = InferenceProcessWorker(
+        io.BytesIO(),
+        io.BytesIO(),
+        adapter_factory=lambda _: adapter,
+        process_token="one",
+    )
+    worker.handle(load)
+    response = worker.handle(
+        InferRequest(
+            id=2,
+            process_token="one",
+            media=FileInput.from_path(image),
+            output_directory=str(tmp_path),
+            inference_token=load.inference_token,
+        )
+    )
+    try:
+        fields = [
+            record.fields
+            for record in caplog.records
+            if record.name == "visverity.performance"
+        ]
+        events = {entry["event"]: entry for entry in fields}
+        assert events["worker.model_load"]["request_id"] == 1
+        assert events["worker.predict"]["request_id"] == 2
+        assert events["worker.output_write"]["request_id"] == 2
+        assert events["worker.output_write"]["output_bytes"] == 4
+        assert all(str(image) not in str(entry) for entry in fields)
+    finally:
+        for output in response.outputs:
+            output.close()
+
+
 def test_worker_requires_the_loaded_inference_token(tmp_path) -> None:
     controllers = []
 

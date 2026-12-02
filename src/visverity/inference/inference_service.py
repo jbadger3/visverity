@@ -123,6 +123,7 @@ class InferenceService(QObject):
     def __init__(self, parent: QObject | None = None) -> None:
         super().__init__(parent)
         self._process_manager = InferenceProcessManager(self)
+        self._worker_output_buffer = ""
         self._shutting_down = False
         self._owner: InferenceClient | None = None
         self._requested_model: ResolvedModelSpec | None = None
@@ -143,6 +144,7 @@ class InferenceService(QObject):
             self._request_failed, Qt.ConnectionType.QueuedConnection
         )
         self._process_manager.outputReceived.connect(self._log_worker_output)
+        self._process_manager.sessionStopped.connect(self._flush_worker_output)
 
     @property
     def process_manager(self) -> InferenceProcessManager:
@@ -281,9 +283,18 @@ class InferenceService(QObject):
         if owner is not None:
             owner.resultReady.emit(request_id, result)
 
-    @staticmethod
-    def _log_worker_output(text: str) -> None:
-        _logger.info("Inference worker: %s", text.rstrip())
+    def _log_worker_output(self, text: str) -> None:
+        self._worker_output_buffer += text
+        while "\n" in self._worker_output_buffer:
+            line, self._worker_output_buffer = self._worker_output_buffer.split("\n", 1)
+            _logger.info("Inference worker: %s", line.rstrip())
+        if len(self._worker_output_buffer) >= 65536:
+            self._flush_worker_output()
+
+    def _flush_worker_output(self) -> None:
+        if self._worker_output_buffer:
+            _logger.info("Inference worker: %s", self._worker_output_buffer.rstrip())
+            self._worker_output_buffer = ""
 
     def _request_failed(self, request_id: int, message: str) -> None:
         owner = self._take_request_owner(request_id)

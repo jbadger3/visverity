@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from visverity.app_support import performance_trace as perf
+
 from copy import deepcopy
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -49,6 +51,7 @@ from visverity.dataset.project_workspace_dataset_writer import (
 )
 from visverity.projects.project import Project
 from visverity.sam.sam_manager import SAM_MODELS_BY_SELECTION
+from visverity.state.sam_preview_masks import CroppedPreviewMasks, iter_preview_masks
 from visverity.sam.sam2_controller import SAM2Controller as SAM2Controller
 from visverity.services.undo.undo_commands import (
     UpdateAnnotationBBoxCommand,
@@ -875,6 +878,7 @@ class AnnotationWorkflowController:
         if self._app_services.sam_manager.reset_pending_preview():
             self._app_services.annotation_sync.refresh_annotation_visibility()
 
+    @perf.timed("render.selected_image")
     def render_selected_image(self, image_path: Path | None) -> None:
         result = self._app_state.workspace_dataset_view.load_media(
             media_path=image_path
@@ -1129,7 +1133,8 @@ class AnnotationWorkflowController:
 
         self._app_state.project.annotation_visibility = annotation_visibility
 
-        annotations_controller.set_annotations(rows, selected_annotation_keys)
+        with perf.span("render.annotation_table_update", row_count=len(rows)):
+            annotations_controller.set_annotations(rows, selected_annotation_keys)
 
         for prompt_index, sam_box_prompt in enumerate(
             self._app_state.sam.sam_box_prompts
@@ -1159,27 +1164,37 @@ class AnnotationWorkflowController:
         review_selection = self._app_state.sam.sam_review_selection
         active_mask_index = self._app_state.sam.sam_review_active_mask_index
         review_row_index = 0
-        if isinstance(sam_preview_masks, np.ndarray) and sam_preview_masks.ndim == 3:
+        if isinstance(sam_preview_masks, (np.ndarray, CroppedPreviewMasks)):
             preview_color = QColor("#00FF00")
             preview_color.setAlpha(min(255, int(marker_alpha * 1.15)))
-            for mask_index, sam_preview_mask in enumerate(sam_preview_masks):
+            for mask_index, sam_preview_mask, source_origin in iter_preview_masks(
+                sam_preview_masks
+            ):
                 if (
                     not isinstance(sam_preview_mask, np.ndarray)
                     or sam_preview_mask.ndim != 2
                 ):
                     continue
-                if not np.any(sam_preview_mask > 0):
-                    continue
                 is_visible = True
                 if review_row_index < len(review_selection):
                     is_visible = bool(review_selection[review_row_index])
-                review_row_index += 1
                 if not is_visible:
+                    if np.any(sam_preview_mask > 0):
+                        review_row_index += 1
                     continue
                 ys, xs = np.nonzero(sam_preview_mask)
-                anchor: tuple[float, float] | None = None
-                if ys.size > 0 and xs.size > 0:
-                    anchor = (float(np.mean(xs)), float(np.mean(ys)))
+                if not ys.size or (
+                    sam_preview_mask.dtype.kind not in "ub"
+                    and not np.any(sam_preview_mask > 0)
+                ):
+                    continue
+                review_row_index += 1
+                anchor = (
+                    float(np.mean(xs)) + source_origin[0],
+                    float(np.mean(ys)) + source_origin[1],
+                )
+                min_y, max_y = int(ys.min()), int(ys.max())
+                min_x, max_x = int(xs.min()), int(xs.max())
                 preview_score: float | None = None
                 if mask_index < len(preview_scores):
                     preview_score = self._coerce_sam_score(preview_scores[mask_index])
@@ -1198,18 +1213,31 @@ class AnnotationWorkflowController:
                 mask_overlays.append(
                     (
                         None,
-                        np.array(sam_preview_mask, dtype=np.uint8, copy=True),
+                        np.asarray(
+                            sam_preview_mask[min_y : max_y + 1, min_x : max_x + 1],
+                            dtype=np.uint8,
+                        ),
                         anchor,
                         anchor,
-                        (0.0, 0.0),
+                        (
+                            float(min_x + source_origin[0]),
+                            float(min_y + source_origin[1]),
+                        ),
                         presentation,
                     )
                 )
 
         self._annotation_view_controller.set_bbox_overlays(overlays)
-        self._annotation_view_controller.set_segmentation_overlays(
-            polygon_overlays, mask_overlays
+        trace_request_id = (
+            self._app_services.sam_manager.trace_preview_request_id(sam_preview_masks)
+            if perf.enabled()
+            and isinstance(sam_preview_masks, (np.ndarray, CroppedPreviewMasks))
+            else None
         )
+        with perf.request_context(trace_request_id):
+            self._annotation_view_controller.set_segmentation_overlays(
+                polygon_overlays, mask_overlays
+            )
         self._annotation_view_controller.set_point_overlays(point_overlays)
         sam_prompts = [
             prompt
@@ -1246,6 +1274,7 @@ class AnnotationWorkflowController:
         self.load_selected_image_data(image_path)
         queue_render_cache_rebuild()
 
+    @perf.timed("annotation_load.selected_data")
     def load_selected_image_data(self, image_path: Path | None) -> None:
         self._app_state.project.selected_annotation_path = None
         self._app_state.project.selected_image_info = None
@@ -1273,12 +1302,23 @@ class AnnotationWorkflowController:
 
         self._app_state.project.selected_annotation_path = snapshot.annotation_path
         pending = self._pending_annotation_saves.get(self._annotation_save_key())
-        self._app_state.project.selected_image_annotations = (
+        selected_annotations = (
             deepcopy(pending.annotations)
             if pending is not None
             else list(snapshot.annotations)
         )
+        self._app_state.project.selected_image_annotations = selected_annotations
         self._app_state.project.selected_image_info = snapshot.image_info
+        if perf.enabled():
+            perf.event(
+                "annotation_load.annotations_applied",
+                annotation_count=len(selected_annotations),
+                mask_count=sum(
+                    isinstance(annotation, MaskAnnotation)
+                    for annotation in selected_annotations
+                ),
+                pending_edits=pending is not None,
+            )
 
     def change_selected_annotation_class(self) -> None:
         selected_keys = (
@@ -1370,23 +1410,15 @@ class AnnotationWorkflowController:
 
     def commit_sam_preview_annotations(self) -> None:
         preview_masks = self._app_state.sam.sam_current_masks
-        preview_masks_with_scores: list[tuple[np.ndarray, float | None]] = []
+        preview_masks_with_scores: list[tuple[int, np.ndarray, float | None]] = []
         preview_scores = self._app_state.sam.sam_current_scores
-        if isinstance(preview_masks, np.ndarray) and preview_masks.ndim == 3:
-            for mask_index, mask_candidate in enumerate(preview_masks):
-                if (
-                    not isinstance(mask_candidate, np.ndarray)
-                    or mask_candidate.ndim != 2
-                ):
-                    continue
-                if not np.any(mask_candidate > 0):
-                    continue
-                score_value: float | None = None
-                if mask_index < len(preview_scores):
-                    score_value = self._coerce_sam_score(preview_scores[mask_index])
-                preview_masks_with_scores.append(
-                    (np.array(mask_candidate, dtype=np.uint8, copy=True), score_value)
-                )
+        for mask_index, mask_candidate, _origin in iter_preview_masks(preview_masks):
+            if mask_candidate.ndim != 2 or not np.any(mask_candidate > 0):
+                continue
+            score_value: float | None = None
+            if mask_index < len(preview_scores):
+                score_value = self._coerce_sam_score(preview_scores[mask_index])
+            preview_masks_with_scores.append((mask_index, mask_candidate, score_value))
 
         if not preview_masks_with_scores:
             return
@@ -1428,7 +1460,9 @@ class AnnotationWorkflowController:
 
         last_added_annotation: Annotation | None = None
         next_id = next_annotation_id(annotations)
-        for preview_mask, preview_score in selected_preview_masks:
+        for mask_index, preview_mask, preview_score in selected_preview_masks:
+            if isinstance(preview_masks, CroppedPreviewMasks):
+                preview_mask = preview_masks.full_mask(mask_index)
             segmentation = mask_array_to_coco_rle(preview_mask)
             segmentation_payload = {
                 "size": list(segmentation.size),

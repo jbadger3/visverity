@@ -3,9 +3,10 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 import pytest
-from PySide6.QtCore import QObject
+from PySide6.QtCore import QObject, Signal
 
 from visverity.annotation.types import BBoxAnnotation, CaptionAnnotation
+from visverity.app_support import performance_trace as perf
 from visverity.services.runtime_jobs import AnnotationCacheRuntime
 from visverity.services.annotation_sync import AnnotationSyncService
 from visverity.state.app_state import app_state
@@ -33,6 +34,77 @@ def _build_service(
         workflow.render_annotation_visibility,
     )
     return service, workflow
+
+
+def test_refresh_accepts_signal_with_argument_when_performance_tracing(
+    monkeypatch, caplog
+) -> None:
+    import logging
+
+    class Selection(QObject):
+        changed = Signal(object)
+
+    monkeypatch.setenv("VISVERITY_PERFORMANCE_TRACE", "1")
+    caplog.set_level(logging.INFO, logger="visverity.performance")
+    service, workflow = _build_service(ProjectState())
+    selection = Selection()
+    selection.changed.connect(service.refresh_annotation_visibility)
+    selection.changed.emit("image")
+    assert workflow.refresh_calls == 1
+    assert any(
+        record.fields["event"] == "render.overlay_refresh"
+        for record in caplog.records
+        if record.name == "visverity.performance"
+    )
+
+
+def test_cache_worker_and_stale_result_keep_original_load_id(
+    monkeypatch, caplog, qtbot
+) -> None:
+    import logging
+
+    monkeypatch.setenv("VISVERITY_PERFORMANCE_TRACE", "1")
+    caplog.set_level(logging.INFO, logger="visverity.performance")
+    project_state = ProjectState()
+    project_state.selected_image_annotations = [
+        BBoxAnnotation(id=1, class_id=0, bbox=(0.0, 0.0, 5.0, 5.0))
+    ]
+    service, workflow = _build_service(project_state)
+    with perf.annotation_load_context(31):
+        service.queue_annotation_render_cache_rebuild()
+    with perf.annotation_load_context(99):
+        qtbot.waitUntil(lambda: workflow.refresh_calls == 1, timeout=5000)
+    project_state.selected_image_annotations = []
+    with perf.annotation_load_context(32):
+        service.queue_annotation_render_cache_rebuild()
+    assert workflow.refresh_calls == 2
+    bridge = service._ensure_annotation_cache_bridge()
+    with perf.annotation_load_context(99):
+        bridge.cache_ready.emit(1, [], {}, 31, True)
+    assert workflow.refresh_calls == 2
+
+    entries = [
+        record.fields
+        for record in caplog.records
+        if record.name == "visverity.performance"
+    ]
+    for event in (
+        "annotation_cache.queued",
+        "annotation_cache.started",
+        "annotation_cache.async_rebuild",
+        "annotation_cache.mask_breakdown",
+    ):
+        assert (
+            next(entry for entry in entries if entry["event"] == event)[
+                "annotation_load_id"
+            ]
+            == 31
+        )
+    results = [
+        entry for entry in entries if entry["event"] == "annotation_cache.result"
+    ]
+    assert [entry["accepted"] for entry in results] == [True, False]
+    assert all(entry["annotation_load_id"] == 31 for entry in results)
 
 
 @pytest.mark.parametrize("visible", [False, True])

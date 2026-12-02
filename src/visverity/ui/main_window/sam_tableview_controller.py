@@ -9,6 +9,7 @@ from visverity.annotation.annotation_workflow_controller import (
     AnnotationWorkflowController,
 )
 from visverity.sam.sam_manager import SAM_MODELS_BY_SELECTION
+from visverity.state.sam_preview_masks import iter_preview_masks
 from visverity.state.sam_state import SAMState
 from visverity.ui.main_window.sam_dock_controller import SamDockController
 
@@ -127,17 +128,13 @@ class SamTableViewController(QTableView):
 
     def _current_mask_indices(self) -> list[int]:
         masks = self._require_sam_state().sam_current_masks
-        if not isinstance(masks, np.ndarray):
-            return []
-        if masks.ndim == 2:
+        if isinstance(masks, np.ndarray) and masks.ndim == 2:
             return [0] if np.any(masks > 0) else []
-        if masks.ndim != 3 or masks.shape[0] == 0:
-            return []
-        indices: list[int] = []
-        for mask_index, mask in enumerate(masks):
-            if isinstance(mask, np.ndarray) and mask.ndim == 2 and np.any(mask > 0):
-                indices.append(mask_index)
-        return indices
+        return [
+            index
+            for index, mask, _origin in iter_preview_masks(masks)
+            if mask.ndim == 2 and np.any(mask > 0)
+        ]
 
     def _score_for_index(self, mask_index: int) -> float | None:
         scores = self._require_sam_state().sam_current_scores

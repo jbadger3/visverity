@@ -41,6 +41,7 @@ from visverity.inference.inference_model_spec import (
     ResolvedModelSpec,
 )
 from visverity.app_support.worker_launch import build_worker_launch_config
+from visverity.app_support import performance_trace as perf
 
 _logger = logging.getLogger(__name__)
 
@@ -303,12 +304,20 @@ class InferenceProcessManager(QObject):
             prompts=prompts,
             output_directory=self._session_directory.name,
         )
+        perf.event(
+            "inference.submitted", request_id=request_id, worker_pid=self.process_id
+        )
 
         previous_pending, self._pending_inference_request = (
             self._pending_inference_request,
             request,
         )
         if previous_pending is not None:
+            perf.event(
+                "inference.superseded",
+                request_id=previous_pending.id,
+                worker_pid=self.process_id,
+            )
             self.requestFailed.emit(
                 previous_pending.id, "Superseded by a newer request"
             )
@@ -333,6 +342,11 @@ class InferenceProcessManager(QObject):
                 self._pending_inference_request,
                 None,
             )
+            perf.event(
+                "inference.cancelled_pending",
+                request_id=request_id,
+                worker_pid=self.process_id,
+            )
             self.requestFailed.emit(request_id, "Cancelled before execution")
         elif (
             isinstance(self._active, InferRequest)
@@ -340,6 +354,11 @@ class InferenceProcessManager(QObject):
             and not self._active_discarded
         ):
             self._active_discarded = True
+            perf.event(
+                "inference.cancelled_active",
+                request_id=request_id,
+                worker_pid=self.process_id,
+            )
             self.requestFailed.emit(
                 request_id,
                 "Cancelled; any running computation will finish and be discarded",
@@ -426,6 +445,13 @@ class InferenceProcessManager(QObject):
         try:
             self._send_inference_request(pending)
         except Exception as exc:
+            perf.event(
+                "inference.failed",
+                request_id=pending.id,
+                worker_pid=self.process_id,
+                discarded=False,
+                stage="send",
+            )
             self.requestFailed.emit(pending.id, str(exc))
 
     def _send_inference_request(self, request: InferRequest) -> None:
@@ -448,6 +474,7 @@ class InferenceProcessManager(QObject):
         except Exception:
             self._clear_active()
             raise
+        perf.event("inference.sent", request_id=request.id, worker_pid=self.process_id)
         self._set_state("busy")
 
     def _read_stdout(self) -> None:
@@ -584,22 +611,39 @@ class InferenceProcessManager(QObject):
                 "Worker inference response does not match the active request"
             )
         output_directory = Path(active.output_directory).resolve(strict=True)
+        perf.event(
+            "inference.response_received",
+            request_id=active.id,
+            worker_pid=self.process_id,
+        )
         outputs = {}
-        for output in response.outputs:
-            if (
-                output.request_id != active.id
-                or output.name is None
-                or output.path.parent != output_directory
-                or output.path.parent.is_symlink()
-                or output.path.parent.resolve(strict=True) != output_directory
-                or output.path.name != f"output-{active.id}-{output.token}.bin"
-            ):
-                raise InferenceProtocolError(
-                    "Worker inference output is outside the active request"
-                )
-            outputs[output.name] = output.read(output.to_dict())
-            output.close()
+        with perf.span(
+            "inference.output_read",
+            request_id=active.id,
+            worker_pid=self.process_id,
+            output_count=len(response.outputs),
+        ):
+            for output in response.outputs:
+                if (
+                    output.request_id != active.id
+                    or output.name is None
+                    or output.path.parent != output_directory
+                    or output.path.parent.is_symlink()
+                    or output.path.parent.resolve(strict=True) != output_directory
+                    or output.path.name != f"output-{active.id}-{output.token}.bin"
+                ):
+                    raise InferenceProtocolError(
+                        "Worker inference output is outside the active request"
+                    )
+                outputs[output.name] = output.read(output.to_dict())
+                output.close()
         discarded = self._active_discarded
+        perf.event(
+            "inference.completed",
+            request_id=active.id,
+            worker_pid=self.process_id,
+            discarded=discarded,
+        )
         self._clear_active()
         if self._desired_model_spec != self._worker_model_spec:
             self._begin_model_switch()
@@ -617,11 +661,23 @@ class InferenceProcessManager(QObject):
     def _fail_pending_inference(self, message: str) -> None:
         pending, self._pending_inference_request = self._pending_inference_request, None
         if pending is not None:
+            perf.event(
+                "inference.cancelled_pending",
+                request_id=pending.id,
+                worker_pid=self.process_id,
+            )
             self.requestFailed.emit(pending.id, message)
 
     def _complete_error(self, message: str) -> None:
         active = self._active
         discarded = self._active_discarded
+        if isinstance(active, InferRequest):
+            perf.event(
+                "inference.failed",
+                request_id=active.id,
+                worker_pid=self.process_id,
+                discarded=discarded,
+            )
         self._clear_active()
         if self._desired_model_spec != self._worker_model_spec:
             self._begin_model_switch()
@@ -707,6 +763,14 @@ class InferenceProcessManager(QObject):
         self._deadline.stop()
         self._switch_deadline.stop()
         self._stop_timer.stop()
+        if isinstance(self._active, InferRequest):
+            perf.event(
+                "inference.worker_exited",
+                request_id=self._active.id,
+                worker_pid=self.process_id,
+                discarded=self._active_discarded,
+                expected=expected,
+            )
         self._process = None
         process.deleteLater()
         active = self._active

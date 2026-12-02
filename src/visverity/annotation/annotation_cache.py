@@ -3,6 +3,7 @@ from __future__ import annotations
 from typing import Any
 
 from visverity.annotation.types import Annotation
+from visverity.app_support import performance_trace as perf
 from visverity.annotation.shared.transform_utils import (
     build_annotation_render_cache_from_annotations,
     build_annotation_render_entry,
@@ -28,9 +29,10 @@ class AnnotationCache:
         return self.entries, self.index_by_key
 
     def rebuild(self, annotations: list[Annotation]) -> list[dict[str, Any]]:
-        entries, entry_by_key = build_annotation_render_cache_from_annotations(
-            annotations
-        )
+        with perf.span("annotation_cache.rebuild", annotation_count=len(annotations)):
+            entries, entry_by_key = build_annotation_render_cache_from_annotations(
+                annotations
+            )
         self.set(entries, entry_by_key)
         return entries
 

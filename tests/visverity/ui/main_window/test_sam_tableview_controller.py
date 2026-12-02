@@ -7,6 +7,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QApplication, QSlider
 
 from visverity.sam.sam_manager import SAM_MODELS_BY_SELECTION
+from visverity.state.sam_preview_masks import CroppedPreviewMasks
 from visverity.state.sam_state import SAMState
 from visverity.ui.main_window.sam_tableview_controller import SamTableViewController
 
@@ -172,6 +173,35 @@ def test_slider_updates_accept_states_against_threshold() -> None:
 
     dock.score_threshold_slider.setValue(80)
     assert _checked_states(controller) == [False, False, False]
+
+
+def test_slider_updates_compact_sam3_previews() -> None:
+    _ensure_app()
+    controller = SamTableViewController()
+    state = SAMState()
+    state.sam_model_id, state.sam_variant_id = _model_selection_for_family("sam3")
+    dock = _FakeSamDockController()
+    controller.wire_review_table(
+        sam_state=state,
+        workflow_controller=SimpleNamespace(
+            commit_sam_preview_annotations=lambda: None
+        ),
+        sam_dock_controller=dock,
+    )
+    state.sam_current_scores = [0.75, 0.2, 0.45]
+    state.sam_current_masks = CroppedPreviewMasks(
+        (20, 20),
+        (
+            np.ones((2, 2), dtype=np.uint8),
+            np.empty((0, 0), dtype=np.uint8),
+            np.ones((1, 1), dtype=np.uint8),
+        ),
+        ((3, 4), (0, 0), (15, 16)),
+    )
+    assert _checked_states(controller) == [True, False]
+    dock.score_threshold_slider.setValue(40)
+    assert _checked_states(controller) == [True, True]
+    assert state.sam_review_selection == [True, True]
 
 
 def test_sam2_slider_keeps_only_top_above_threshold_checked() -> None:

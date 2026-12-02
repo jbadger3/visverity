@@ -41,46 +41,6 @@ def test_process_controller_rejects_synchronous_prediction_outputs() -> None:
         controller.get_prediction_outputs({})
 
 
-class _PromptAwareController:
-    max_box_prompts = 1
-
-    def __init__(self) -> None:
-        self.model = object()
-        self.calls: list[tuple[str, object]] = []
-
-    def set_text_prompt(self, prompt: str) -> None:
-        self.calls.append(("set_text_prompt", prompt))
-
-    def set_current_image(self, image: object) -> None:
-        self.calls.append(("set_current_image", image))
-
-    def predict(self) -> dict[str, np.ndarray]:
-        self.calls.append(("predict", None))
-        return {
-            "masks": np.array([[[1, 0], [0, 0]]], dtype=np.uint8),
-            "scores": np.array([0.9], dtype=np.float32),
-        }
-
-
-class _ExtractAwareController(_PromptAwareController):
-    def extract_masks_from_prediction(
-        self,
-        _prediction: object,
-    ) -> tuple[np.ndarray | None, np.ndarray | None]:
-        self.calls.append(("extract_masks_from_prediction", None))
-        return (
-            np.array([[[0, 1], [0, 0]]], dtype=np.uint8),
-            np.array([0.7], dtype=np.float32),
-        )
-
-
-class _BoxAwareController(_PromptAwareController):
-    def add_box_prompt(
-        self, box: tuple[float, float, float, float], label: str | None = None
-    ) -> None:
-        self.calls.append(("add_box_prompt", (box, label)))
-
-
 def _selection(
     model_id: str = "sam2.1", variant_id: str = "tiny", models=MODEL_REGISTRY
 ):
@@ -650,108 +610,74 @@ def test_build_controller_creates_sam3_process_proxy_without_data_companions(
     }
 
 
-def test_on_prompt_changed_updates_controller_before_inference(
-    monkeypatch, tmp_path
+@pytest.mark.parametrize("with_point", [False, True])
+def test_on_prompt_changed_submits_current_snapshot_asynchronously(
+    monkeypatch, tmp_path, with_point
 ) -> None:
     image_path = tmp_path / "image.png"
     image_path.write_bytes(b"not-a-real-png")
-    app_state.selection.selected_image_path = image_path
-    app_state.sam.sam_point_prompts = [(10.0, 20.0, "pos")]
-
-    manager = SAMManager(app_state)
-    controller = _PromptAwareController()
+    state = AppState()
+    state.selection.selected_image_path = image_path
+    state.sam.sam_prompt = "foreground tree"
+    previous_masks = np.ones((1, 2, 2), dtype=np.uint8)
+    state.sam.sam_current_masks = previous_masks
+    manager = SAMManager(state)
+    controller = InferenceProcessSamController(max_box_prompts=1)
+    controller.model = True
+    if with_point:
+        controller.add_point_prompt((10.0, 20.0), "pos")
+        state.sam.sam_point_prompts = [(10.0, 20.0, "pos")]
     manager._current_controller = controller
-
-    monkeypatch.setattr(manager, "is_model_ready", lambda: True)
+    requests = []
     monkeypatch.setattr(
-        manager,
-        "_qimage_to_rgb_array",
-        lambda _image: np.ones((2, 2, 3), dtype=np.uint8),
-        raising=False,
+        manager._inference_client,
+        "predict",
+        lambda media, prompts: requests.append((media, prompts)) or 42,
     )
-    critical_calls: list[tuple[str, str]] = []
+    manager.on_prompt_changed("foreground tree")
+
+    assert len(requests) == 1
+    media, snapshot = requests[0]
+    assert media.path == str(image_path.resolve())
+    assert snapshot == {
+        "text": "foreground tree",
+        "points": [[10.0, 20.0, "pos"]] if with_point else [],
+        "boxes": [],
+    }
+    assert manager._process_request_id == 42
+    assert state.sam.sam_current_masks is previous_masks
+    result = {
+        "masks": np.array([[[0, 1], [0, 0]]], dtype=np.uint8),
+        "scores": np.array([0.7], dtype=np.float32),
+    }
+    manager._on_process_result(42, result)
+    np.testing.assert_array_equal(state.sam.sam_current_masks, result["masks"])
+    assert state.sam.sam_current_scores == pytest.approx([0.7])
+    manager.shutdown()
+
+
+def test_process_submission_failure_is_reported(monkeypatch, tmp_path, caplog) -> None:
+    state = AppState()
+    image = tmp_path / "image.png"
+    image.write_bytes(b"input")
+    state.selection.selected_image_path = image
+    manager = SAMManager(state)
+    controller = InferenceProcessSamController(max_box_prompts=1)
+    errors = []
+
+    def fail(_media, _prompts):
+        raise RuntimeError("Inference submission failed")
+
+    monkeypatch.setattr(manager._inference_client, "predict", fail)
     monkeypatch.setattr(
         sam_manager_module.QMessageBox,
         "critical",
-        lambda _parent, title, message: critical_calls.append((title, message)),
+        lambda _parent, title, message: errors.append((title, message)),
     )
-
-    app_state.sam.sam_prompt = "foreground tree"
-    manager.on_prompt_changed("foreground tree")
-
-    assert app_state.sam.sam_prompt == "foreground tree"
-    assert controller.calls[0] == ("set_text_prompt", "foreground tree")
-    assert controller.calls[1] == ("set_text_prompt", "foreground tree")
-    assert controller.calls[2] == ("set_current_image", str(image_path))
-    assert controller.calls[3] == ("predict", None)
-    assert critical_calls == []
-    assert app_state.sam.sam_current_scores == pytest.approx([0.9])
-    assert np.array_equal(
-        app_state.sam.sam_current_masks,
-        np.array([[[1, 0], [0, 0]]], dtype=np.uint8),
-    )
-
-
-def test_on_prompt_changed_runs_inference_without_geometric_prompts(
-    monkeypatch, tmp_path
-) -> None:
-    image_path = tmp_path / "image.png"
-    image_path.write_bytes(b"not-a-real-png")
-    app_state.selection.selected_image_path = image_path
-    manager = SAMManager(app_state)
-    controller = _PromptAwareController()
-    manager._current_controller = controller
-
-    monkeypatch.setattr(manager, "is_model_ready", lambda: True)
-    monkeypatch.setattr(
-        manager,
-        "_qimage_to_rgb_array",
-        lambda _image: np.ones((2, 2, 3), dtype=np.uint8),
-        raising=False,
-    )
-
-    app_state.sam.sam_prompt = "foreground tree"
-    manager.on_prompt_changed("foreground tree")
-
-    assert app_state.sam.sam_prompt == "foreground tree"
-    assert controller.calls[0] == ("set_text_prompt", "foreground tree")
-    assert controller.calls[1] == ("set_text_prompt", "foreground tree")
-    assert controller.calls[2] == ("set_current_image", str(image_path))
-    assert controller.calls[3] == ("predict", None)
-    assert app_state.sam.sam_current_scores == pytest.approx([0.9])
-    assert np.array_equal(
-        app_state.sam.sam_current_masks,
-        np.array([[[1, 0], [0, 0]]], dtype=np.uint8),
-    )
-
-
-def test_on_prompt_changed_prefers_controller_owned_mask_extraction(
-    monkeypatch, tmp_path
-) -> None:
-    image_path = tmp_path / "image.png"
-    image_path.write_bytes(b"not-a-real-png")
-    app_state.selection.selected_image_path = image_path
-    manager = SAMManager(app_state)
-    controller = _ExtractAwareController()
-    manager._current_controller = controller
-
-    monkeypatch.setattr(manager, "is_model_ready", lambda: True)
-    monkeypatch.setattr(
-        manager,
-        "_qimage_to_rgb_array",
-        lambda _image: np.ones((2, 2, 3), dtype=np.uint8),
-        raising=False,
-    )
-
-    app_state.sam.sam_prompt = "foreground tree"
-    manager.on_prompt_changed("foreground tree")
-
-    assert ("extract_masks_from_prediction", None) in controller.calls
-    assert app_state.sam.sam_current_scores == pytest.approx([0.7])
-    assert np.array_equal(
-        app_state.sam.sam_current_masks,
-        np.array([[[0, 1], [0, 0]]], dtype=np.uint8),
-    )
+    manager._submit_prediction_with_current_state(controller, error_context="test")
+    assert errors == [("SAM Inference Error", "Inference submission failed")]
+    assert "Inference submission failed" in caplog.text
+    manager.shutdown()
 
 
 def test_reset_pending_preview_clears_sam3_text_and_cancels_inference(
@@ -769,7 +695,7 @@ def test_reset_pending_preview_clears_sam3_text_and_cancels_inference(
     cancelled = []
     monkeypatch.setattr(manager._inference_client, "cancel", cancelled.append)
     predictions = Mock()
-    monkeypatch.setattr(manager, "_run_prediction_with_current_state", predictions)
+    monkeypatch.setattr(manager, "_submit_prediction_with_current_state", predictions)
 
     assert manager.reset_pending_preview()
 
@@ -831,7 +757,7 @@ def test_model_change_clears_pending_review_and_updates_dock(
     cancelled = []
     monkeypatch.setattr(manager._inference_client, "cancel", cancelled.append)
     predictions = Mock()
-    monkeypatch.setattr(manager, "_run_prediction_with_current_state", predictions)
+    monkeypatch.setattr(manager, "_submit_prediction_with_current_state", predictions)
     window = QMainWindow()
     ui = Ui_MainWindow()
     ui.setupUi(window)
@@ -994,26 +920,27 @@ def test_add_box_prompt_passes_current_ui_label_to_controller(
 ) -> None:
     image_path = tmp_path / "image.png"
     image_path.write_bytes(b"not-a-real-png")
-    app_state.selection.selected_image_path = image_path
-    app_state.sam.sam_prompt = ""
-    manager = SAMManager(app_state)
-    controller = _BoxAwareController()
+    state = AppState()
+    state.selection.selected_image_path = image_path
+    manager = SAMManager(state)
+    controller = InferenceProcessSamController(max_box_prompts=1)
+    controller.model = True
     manager._current_controller = controller
-
-    monkeypatch.setattr(manager, "is_model_ready", lambda: True)
+    requests = []
     monkeypatch.setattr(
-        manager,
-        "_qimage_to_rgb_array",
-        lambda _image: np.ones((2, 2, 3), dtype=np.uint8),
-        raising=False,
+        manager._inference_client,
+        "predict",
+        lambda media, prompts: requests.append((media, prompts)) or 42,
     )
 
     manager.add_box_prompt(1.0, 2.0, 3.0, 4.0, "neg")
 
-    assert controller.calls[0] == ("add_box_prompt", ((1.0, 2.0, 3.0, 4.0), "neg"))
-    assert controller.calls[1] == ("set_text_prompt", "")
-    assert controller.calls[2] == ("set_current_image", str(image_path))
-    assert controller.calls[3] == ("predict", None)
+    assert len(requests) == 1
+    media, snapshot = requests[0]
+    assert media.path == str(image_path.resolve())
+    assert snapshot["boxes"] == [[1.0, 2.0, 3.0, 4.0, "neg"]]
+    assert manager._process_request_id == 42
+    manager.shutdown()
 
 
 def test_select_model_tears_down_previous_controller(monkeypatch) -> None:
@@ -1094,6 +1021,7 @@ def test_process_mode_builds_lightweight_controller_and_accepts_matching_results
 ) -> None:
     from PySide6.QtWidgets import QApplication, QMainWindow
 
+    monkeypatch.setenv("VISVERITY_PERFORMANCE_TRACE", "1")
     application = QApplication.instance() or QApplication([])
     window = QMainWindow()
     manager = SAMManager(app_state, window)
@@ -1131,7 +1059,69 @@ def test_process_mode_builds_lightweight_controller_and_accepts_matching_results
     }
     manager._on_process_result(42, result)
     assert np.array_equal(app_state.sam.sam_current_masks, result["masks"])
+    assert manager.trace_preview_request_id(result["masks"]) == 42
+    assert manager.trace_preview_request_id(result["masks"].copy()) is None
     assert app_state.sam.sam_current_scores == [0.8]
+    manager.shutdown()
+    window.deleteLater()
+    application.processEvents()
+
+
+def test_process_result_accepts_compact_sam_masks(monkeypatch) -> None:
+    from PySide6.QtWidgets import QApplication
+
+    from visverity.state.sam_preview_masks import CroppedPreviewMasks
+
+    monkeypatch.setenv("VISVERITY_PERFORMANCE_TRACE", "1")
+    application = QApplication.instance() or QApplication([])
+    state = AppState()
+    manager = SAMManager(state)
+    manager._process_request_id = 42
+    result = {
+        "mask_crop_pixels": np.array([1, 0, 1, 1], dtype=np.uint8),
+        "mask_crop_bounds": np.array([[3, 4, 5, 6]], dtype=np.int32),
+        "mask_image_shape": np.array([10, 12], dtype=np.int32),
+        "scores": np.array([0.75], dtype=np.float32),
+    }
+
+    manager._on_process_result(42, result)
+
+    masks = state.sam.sam_current_masks
+    assert isinstance(masks, CroppedPreviewMasks)
+    assert masks.origins == ((3, 4),)
+    np.testing.assert_array_equal(masks.crops[0], [[1, 0], [1, 1]])
+    assert state.sam.sam_current_scores == [0.75]
+    assert manager.trace_preview_request_id(masks) == 42
+    manager.shutdown()
+    application.processEvents()
+
+
+def test_empty_process_result_clears_previous_preview_and_shows_status() -> None:
+    from PySide6.QtWidgets import QApplication, QMainWindow
+
+    application = QApplication.instance() or QApplication([])
+    window = QMainWindow()
+    state = AppState()
+    state.sam.sam_current_masks = np.ones((1, 2, 2), dtype=np.uint8)
+    state.sam.sam_current_scores = [0.8]
+    state.sam.sam_review_selection = [True]
+    state.sam.sam_review_active_mask_index = 0
+    manager = SAMManager(state, window)
+    manager._process_request_id = 42
+    result = {
+        "mask_crop_pixels": np.empty(0, dtype=np.uint8),
+        "mask_crop_bounds": np.empty((0, 4), dtype=np.int32),
+        "mask_image_shape": np.asarray([8, 12], dtype=np.int32),
+        "scores": np.empty(0, dtype=np.float32),
+    }
+
+    manager._on_process_result(42, result)
+
+    assert state.sam.sam_current_masks is None
+    assert state.sam.sam_current_scores == []
+    assert state.sam.sam_review_selection == []
+    assert state.sam.sam_review_active_mask_index is None
+    assert window.statusBar().currentMessage() == "SAM inference: No masks found"
     manager.shutdown()
     window.deleteLater()
     application.processEvents()
@@ -1250,35 +1240,35 @@ def test_loading_status_reuses_widget_and_stops_on_deselect() -> None:
     application.processEvents()
 
 
-@pytest.mark.parametrize(
-    ("platform", "architecture", "notice_expected"),
-    [
-        ("darwin", "sam3", True),
-        ("darwin", "sam2", False),
-        ("linux", "sam3", False),
-        ("win32", "sam3", False),
-    ],
-)
-def test_coreml_first_load_notice_only_for_macos_sam3(
-    monkeypatch, platform, architecture, notice_expected
+@pytest.mark.parametrize("architecture", ["sam2", "sam3"])
+@pytest.mark.parametrize("first_load", [True, False])
+def test_coreml_first_load_notice_follows_preparation(
+    monkeypatch, architecture, first_load
 ) -> None:
     from PySide6.QtWidgets import QApplication, QMainWindow
 
     application = QApplication.instance() or QApplication([])
-    monkeypatch.setattr(sam_manager_module.sys, "platform", platform)
     window = QMainWindow()
-    jobs = SimpleNamespace(
-        submit_worker_with_progress=lambda **kwargs: "model-load",
-        cancel_job=lambda job_id: None,
-    )
-    manager = SAMManager(app_state, window, runtime_jobs=jobs)
+    manager = SAMManager(app_state, window)
+    callbacks = _capture_runtime_jobs(manager)
     spec = next(spec for spec in MODEL_REGISTRY if spec.architecture_id == architecture)
+    variant = spec.variants[0]
+    monkeypatch.setattr(
+        manager._inference_client,
+        "select_model",
+        lambda *args, **kwargs: ModelSelection("loading"),
+    )
     try:
-        manager._prepare_model(window, spec, spec.variants[0])
+        manager._prepare_model(window, spec, variant)
+        assert "CoreML" not in manager._loading_label.text()
+        artifact = variant.artifact_bundle.files[0]
+        payload = _prepared_payload(variant, {artifact.artifact_id: "/tmp/model.onnx"})
+        payload["coreml_first_load"] = first_load
+        callbacks["on_finished"](payload)
         text = manager._loading_label.text()
-        assert ("compiled for CoreML execution" in text) == notice_expected
-        if notice_expected:
-            assert "first load may take several minutes" in text
+        assert ("Compiling this model for CoreML execution" in text) == first_load
+        if first_load:
+            assert "may take several minutes" in text
         manager._show_loading_status(window, "Another model")
         assert "CoreML" not in manager._loading_label.text()
     finally:

@@ -1,8 +1,20 @@
 from __future__ import annotations
 
+import subprocess
+import sys
+
 import numpy as np
 
 from visverity.state.sam_state import SAMState
+
+
+def test_app_state_imports_in_fresh_process() -> None:
+    subprocess.run(
+        [sys.executable, "-c", "from visverity.state.app_state import AppState"],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
 
 
 def test_sam_state_initializes_with_expected_defaults() -> None:
