@@ -20,6 +20,21 @@ from visverity.inference.inference_service import InferenceService
 from visverity.inference.protocol import FileInput, WorkerRuntimeSpec
 
 
+def test_worker_output_is_logged_as_complete_lines(caplog) -> None:
+    import logging
+
+    caplog.set_level(logging.INFO, logger="visverity.inference.inference_service")
+    service = InferenceService()
+    service._log_worker_output('{"event":')
+    assert not caplog.records
+    service._log_worker_output('"one"}\nnext')
+    service._flush_worker_output()
+    assert [record.getMessage() for record in caplog.records] == [
+        'Inference worker: {"event":"one"}',
+        "Inference worker: next",
+    ]
+
+
 def _variant(variant_id: str, backend_id: str, adapter_id: str) -> ModelVariantSpec:
     bundle = ArtifactBundleSpec(
         bundle_id=f"{backend_id}-{variant_id}",

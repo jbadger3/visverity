@@ -9,7 +9,8 @@ from unittest.mock import Mock
 import pytest
 
 from visverity.app_support.runtime import onnx_runtime
-from visverity.sam import sam2_controller, sam3_controller
+from visverity.inference.inference_model_spec import ResolvedArtifact
+from visverity.sam import onnx_backend, sam2_controller, sam3_controller
 
 
 @pytest.mark.parametrize(
@@ -106,19 +107,14 @@ def test_model_sessions_select_coreml_or_cpu(
                 str(paths[0].parent / "coreml")
             )
             assert configured[0][1]["EnableOnSubgraphs"] == "0"
-            expected_format = (
-                "MLProgram" if module is sam3_controller else "NeuralNetwork"
+            assert configured[0][1]["ModelFormat"] == "MLProgram"
+            assert configured[0][1]["RequireStaticInputShapes"] == "1"
+            expected_compute_units = (
+                ("CPUAndGPU", "CPUOnly", "CPUAndGPU")[index]
+                if module is sam3_controller
+                else "CPUAndGPU"
             )
-            assert configured[0][1]["ModelFormat"] == expected_format
-            if module is sam3_controller:
-                assert configured[0][1]["RequireStaticInputShapes"] == "1"
-            else:
-                assert "RequireStaticInputShapes" not in configured[0][1]
-            if module is sam3_controller and index < 2:
-                expected_compute_units = ("CPUAndGPU", "CPUOnly")[index]
-                assert configured[0][1]["MLComputeUnits"] == expected_compute_units
-            else:
-                assert "MLComputeUnits" not in configured[0][1]
+            assert configured[0][1]["MLComputeUnits"] == expected_compute_units
     preload.assert_not_called()
 
 
@@ -404,6 +400,67 @@ def test_coreml_default_format_reuses_legacy_cache(monkeypatch, tmp_path) -> Non
     options = create.call_args.kwargs["providers"][0][1]
     assert options["ModelFormat"] == "NeuralNetwork"
     assert Path(options["ModelCacheDirectory"]) == legacy_cache
+
+
+@pytest.mark.parametrize("architecture", ["sam2", "sam3"])
+def test_coreml_first_load_checks_each_compiled_component(
+    monkeypatch, tmp_path, architecture
+) -> None:
+    monkeypatch.setattr(onnx_runtime.sys, "platform", "darwin")
+    monkeypatch.setattr(
+        onnx_runtime, "coreml_model_cache_dir", lambda: tmp_path / "cache"
+    )
+    ort = SimpleNamespace(
+        __version__="test",
+        get_available_providers=lambda: [
+            "CoreMLExecutionProvider",
+            "CPUExecutionProvider",
+        ],
+    )
+    monkeypatch.setitem(sys.modules, "onnxruntime", ort)
+    components = (
+        [("encoder", None, "CPUAndGPU"), ("decoder", None, "CPUAndGPU")]
+        if architecture == "sam2"
+        else [
+            ("image_encoder", "image_encoder_data", "CPUAndGPU"),
+            ("text_encoder", "text_encoder_data", "CPUOnly"),
+            ("decoder", "decoder_data", "CPUAndGPU"),
+        ]
+    )
+    paths = {}
+    for component, companion, _ in components:
+        for name in (component, companion):
+            if name is not None:
+                paths[name] = tmp_path / name
+                paths[name].write_bytes(b"model")
+    artifacts = [
+        ResolvedArtifact(name, "data", str(path)) for name, path in paths.items()
+    ]
+    assert onnx_backend._coreml_first_load(architecture, artifacts)
+    cache_dirs = []
+    for component, companion, units in components:
+        cache = onnx_runtime.coreml_cache_path(
+            ort,
+            paths[component],
+            external_data_path=paths.get(companion),
+            coreml_model_format="MLProgram",
+            coreml_compute_units=units,
+        )
+        cache_dirs.append(cache)
+        (
+            cache
+            / "ort-key"
+            / "0_static_mlprogram"
+            / "model"
+            / "compiled_model.mlmodelc"
+        ).mkdir(parents=True)
+    assert not onnx_backend._coreml_first_load(architecture, artifacts)
+    (cache_dirs[-1] / "ort-key" / "1_static_mlprogram").mkdir(parents=True)
+    assert onnx_backend._coreml_first_load(architecture, artifacts)
+    ort.get_available_providers = lambda: ["CPUExecutionProvider"]
+    assert not onnx_backend._coreml_first_load(architecture, artifacts)
+    monkeypatch.setattr(onnx_runtime.sys, "platform", "linux")
+    assert not onnx_backend._coreml_first_load(architecture, artifacts)
 
 
 def test_coreml_cache_failure_is_logged_and_propagated(

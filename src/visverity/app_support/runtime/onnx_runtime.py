@@ -36,6 +36,42 @@ def select_onnx_providers(ort: Any) -> list[str]:
     return selected
 
 
+def coreml_cache_path(
+    ort: Any,
+    checkpoint_path: Path,
+    *,
+    external_data_path: Path | None = None,
+    coreml_model_format: CoreMLModelFormat = "NeuralNetwork",
+    coreml_compute_units: CoreMLComputeUnits | None = None,
+) -> Path:
+    """Return the cache namespace for a model and its CoreML configuration."""
+    fingerprint = hashlib.sha256()
+    fingerprint.update(
+        f"{getattr(ort, '__version__', '')}:{platform.machine()}".encode()
+    )
+    if coreml_model_format == "MLProgram":
+        fingerprint.update(f"\0ModelFormat={coreml_model_format}".encode())
+        fingerprint.update(b"\0RequireStaticInputShapes=1")
+    if coreml_compute_units is not None:
+        fingerprint.update(f"\0MLComputeUnits={coreml_compute_units}".encode())
+    for path in (checkpoint_path, external_data_path):
+        if path is not None:
+            stat = path.stat()
+            fingerprint.update(
+                f"{path.resolve()}:{stat.st_size}:{stat.st_mtime_ns}:{stat.st_ctime_ns}".encode()
+            )
+    return coreml_model_cache_dir() / fingerprint.hexdigest()
+
+
+def coreml_cache_has_compiled_model(cache_dir: Path) -> bool:
+    """Check for compiled CoreML partitions in an ONNX Runtime cache namespace."""
+    partitions = [path for path in cache_dir.glob("*/*") if path.is_dir()]
+    return bool(partitions) and all(
+        (partition / "model" / "compiled_model.mlmodelc").is_dir()
+        for partition in partitions
+    )
+
+
 def create_onnx_session(
     ort: Any,
     checkpoint_path: Path,
@@ -75,26 +111,17 @@ def create_onnx_session(
                 "EnableOnSubgraphs": "0",
                 "ModelFormat": coreml_model_format,
             }
-            # ORT keys its cache by model path, not contents. Isolate changed artifacts.
-            fingerprint = hashlib.sha256()
-            fingerprint.update(
-                f"{getattr(ort, '__version__', '')}:{platform.machine()}".encode()
-            )
             if coreml_model_format == "MLProgram":
-                fingerprint.update(f"\0ModelFormat={coreml_model_format}".encode())
                 coreml_options["RequireStaticInputShapes"] = "1"
-                fingerprint.update(b"\0RequireStaticInputShapes=1")
             if coreml_compute_units is not None:
                 coreml_options["MLComputeUnits"] = coreml_compute_units
-                fingerprint.update(f"\0MLComputeUnits={coreml_compute_units}".encode())
-            for path in (checkpoint_path, external_data_path):
-                if path is None:
-                    continue
-                stat = path.stat()
-                fingerprint.update(
-                    f"{path.resolve()}:{stat.st_size}:{stat.st_mtime_ns}:{stat.st_ctime_ns}".encode()
-                )
-            cache_dir = coreml_model_cache_dir() / fingerprint.hexdigest()
+            cache_dir = coreml_cache_path(
+                ort,
+                checkpoint_path,
+                external_data_path=external_data_path,
+                coreml_model_format=coreml_model_format,
+                coreml_compute_units=coreml_compute_units,
+            )
             cache_dir.mkdir(parents=True, exist_ok=True)
             coreml_options["ModelCacheDirectory"] = str(cache_dir)
             configured = [

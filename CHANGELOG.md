@@ -2,32 +2,34 @@
 
 ## Unreleased
 
-### Fixed
+### Added
 
-- Select packaging-aware Oxen and inference worker executables instead of launching another application window; preserve child protocol channels and inference session metadata.
-- Retain the Windows bundled console interpreter for background workers and add opt-in packaged project/SAM smoke tests.
-
-## Unreleased
+- Add opt-in performance tracing for inference, annotation loading, caching, and rendering.
+- Cache CoreML compiled models and warn when SAM2 or SAM3 requires compilation.
+- Route inference worker failure diagnostics through the shared JSON logger.
+- Add opt-in packaged project and SAM smoke tests.
 
 ### Changed
 
-- Use the available CoreML ONNX Runtime provider for SAM2 and SAM3 on macOS, with CPU fallback.
-- Configured CoreML to use MLProgram with static input shapes for SAM3 (CPU and GPU for the image encoder, CPU only for the language encoder) and NeuralNetwork for SAM2, with execution inside ONNX control-flow subgraphs disabled.
-- Increased model loading timeout to five minutes and limited SAM loading logs to failures.
-- Reset SAM3 text and pending inference with Escape; retain and display up to 20 positive or negative box prompts while preserving SAM2's single-box behavior.
-- Show asynchronous SAM inference errors in a popup dialog instead of only a temporary status-bar message; ignore stale requests, cancellation, and shutdown notifications.
-- Select packaging-aware Oxen and inference worker executables instead of launching another application window; preserve child protocol channels and inference session metadata.
-- Retain the Windows bundled console interpreter for background workers and add opt-in packaged project/SAM smoke tests.
-
-### Added
-
-- Added persistent CoreML model compilation caching alongside downloaded model data
-  and a macOS SAM3 first-load compilation notice.
-- Inference worker failure diagnostics now use the shared JSON logger over stderr.
+- Use CoreML MLProgram with static shapes for SAM2 and SAM3 on macOS, with CPU
+  fallback. SAM3's language encoder uses CPU only; other components use CPU and GPU.
+- Speed up SAM and saved-mask rendering with foreground crops, batched raster
+  jobs, parallel processing, and reduced copying and scanning.
+- Use bilinear upsampling for SAM2 and mask-derived interpolation bounds for SAM3.
+- Set the SAM3 review score minimum to 0.30; SAM2 retains its full range.
+- Reset SAM3 text and pending inference with Escape and support up to 20
+  positive or negative box prompts.
+- Increase the model-loading timeout to five minutes, limit loading logs to
+  failures, and show asynchronous inference errors in a dialog.
+- Remove the unsupported synchronous SAM inference path.
 
 ### Fixed
 
+- Return no SAM3 masks when no candidates pass the confidence threshold.
 - Clear pending SAM previews and prompts from the annotation view and SAM dock when changing models.
+- Ignore stale inference requests and cancellation or shutdown notifications.
+- Launch packaging-aware Oxen and inference workers, preserving protocol
+  channels and using the Windows bundled console interpreter.
 - Render themed toolbar icons from SVG at the display resolution for sharper high-DPI icons.
 
 ## 0.1.2

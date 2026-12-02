@@ -5,8 +5,11 @@ from types import SimpleNamespace
 
 import numpy as np
 import pytest
+from PIL import Image
+from PIL.Image import Resampling
 
 from visverity.sam.sam3_controller import SAM3Controller
+from visverity.state.sam_preview_masks import CroppedPreviewMasks
 
 
 class _FakeTextEncoderSession:
@@ -298,25 +301,6 @@ def test_normalize_decoder_masks_to_original_handles_letterboxed_encoder_shape()
     assert np.array_equal(normalized[0], np.ones((100, 200), dtype=bool))
 
 
-def test_resize_masks_linear_to_original_handles_letterboxed_encoder_shape() -> None:
-    controller = _make_controller()
-    controller.current_image = np.zeros((100, 200, 3), dtype=np.uint8)
-
-    controller._preprocess_pad_x = 0
-    controller._preprocess_pad_y = 252
-    controller._preprocess_resized_width = 1008
-    controller._preprocess_resized_height = 504
-
-    masks = np.zeros((1, 1008, 1008), dtype=np.float32)
-    masks[0, 252:756, 0:1008] = 1.0
-
-    resized = controller._resize_masks_linear_to_original(masks)
-
-    assert resized.shape == (1, 100, 200)
-    assert resized.dtype == np.float32
-    assert np.all(resized[0] > 0.99)
-
-
 def test_extract_masks_from_prediction_applies_sigmoid_and_presence_score() -> None:
     controller = _make_controller()
     controller.current_image = np.zeros((8, 12, 3), dtype=np.uint8)
@@ -332,6 +316,7 @@ def test_extract_masks_from_prediction_applies_sigmoid_and_presence_score() -> N
             ],
             dtype=np.float32,
         ),
+        "pred_boxes": np.tile(np.asarray([0.5, 0.5, 1.0, 1.0]), (1, 2, 1)),
         "pred_logits": np.asarray([[2.0, -4.0]], dtype=np.float32),
         "presence_logits": np.asarray([[2.0]], dtype=np.float32),
     }
@@ -345,6 +330,222 @@ def test_extract_masks_from_prediction_applies_sigmoid_and_presence_score() -> N
     assert scores.shape == (1,)
     assert float(scores[0]) > 0.6
     assert int(masks.sum()) > 0
+    compact = CroppedPreviewMasks.from_outputs(
+        controller.get_prediction_outputs(prediction)
+    )
+    np.testing.assert_array_equal(masks[0], compact.full_mask(0))
+
+
+def test_default_crops_preserve_candidate_order_and_letterbox_coordinates() -> None:
+    controller = _make_controller()
+    controller.current_image = np.zeros((40, 80, 3), dtype=np.uint8)
+    controller._preprocess_pad_y = 252
+    controller._preprocess_resized_width = 1008
+    controller._preprocess_resized_height = 504
+    prediction = {
+        "pred_masks": np.asarray(
+            [[np.ones((8, 8)), np.ones((8, 8)), -np.ones((8, 8))]],
+            dtype=np.float32,
+        ),
+        "pred_logits": np.asarray([[-4.0, 2.0, 2.0]], dtype=np.float32),
+        "pred_boxes": np.asarray(
+            [[[0.1, 0.1, 0.1, 0.1], [0.5, 0.5, 0.25, 0.25], [0.5, 0.5, 0.25, 0.25]]],
+            dtype=np.float32,
+        ),
+    }
+
+    outputs = controller.get_prediction_outputs(prediction)
+    previews = CroppedPreviewMasks.from_outputs(outputs)
+
+    assert len(previews) == 2
+    assert previews.image_shape == (40, 80)
+    assert previews.origins[0] == (0, 0)
+    assert previews.crops[0].shape == (40, 80)
+    assert np.all(previews.crops[0] == 1)
+    assert previews.crops[1].size == 0
+    assert outputs["scores"].shape == (2,)
+    assert "masks" not in outputs
+    assert "decoder:pred_masks" not in outputs
+
+
+def test_default_crops_do_not_depend_on_predicted_boxes() -> None:
+    controller = _make_controller()
+    controller.current_image = np.zeros((8, 8, 3), dtype=np.uint8)
+    prediction = {"pred_masks": np.ones((1, 1, 4, 4), dtype=np.float32)}
+    without_box = controller.get_prediction_outputs(prediction)
+    prediction["pred_boxes"] = np.asarray([[[0.5, 0.5, 0.0, 0.2]]], dtype=np.float32)
+    with_box = controller.get_prediction_outputs(prediction)
+    np.testing.assert_array_equal(
+        CroppedPreviewMasks.from_outputs(without_box).full_mask(0),
+        CroppedPreviewMasks.from_outputs(with_box).full_mask(0),
+    )
+
+
+def test_default_crops_preserve_order_and_foreground_bounds() -> None:
+    controller = _make_controller()
+    controller.current_image = np.zeros((4, 4, 3), dtype=np.uint8)
+    masks = np.asarray(
+        [
+            [[1, -1, 0, -1], [-1, -1, -1, -1], [-1, -1, 1, -1], [-1] * 4],
+            [[-1] * 4] * 4,
+            [[1] * 4] * 4,
+            [[-1] * 4, [-1] * 4, [-1] * 4, [-1, -1, -1, 1]],
+        ],
+        dtype=np.float32,
+    )
+    prediction = {
+        "pred_masks": masks[None, ...],
+        "pred_boxes": np.tile(np.asarray([0.5, 0.5, 1.0, 1.0]), (1, 4, 1)),
+        "pred_logits": np.full((1, 4), 2.0, dtype=np.float32),
+    }
+
+    previews = CroppedPreviewMasks.from_outputs(
+        controller.get_prediction_outputs(prediction)
+    )
+
+    assert previews.origins == ((0, 0), (0, 0), (0, 0), (3, 3))
+    assert previews.crops[1].size == 0
+    for index, mask in enumerate(masks):
+        np.testing.assert_array_equal(previews.full_mask(index), mask > 0)
+
+
+@pytest.mark.parametrize("legacy_setting", [None, "0"])
+def test_sam3_uses_cropped_interpolation_without_an_opt_in(
+    monkeypatch, legacy_setting
+) -> None:
+    if legacy_setting is None:
+        monkeypatch.delenv("VISVERITY_SAM3_CROPPED_INTERPOLATION", raising=False)
+    else:
+        monkeypatch.setenv("VISVERITY_SAM3_CROPPED_INTERPOLATION", legacy_setting)
+    controller = _make_controller()
+    controller.current_image = np.zeros((10, 10, 3), dtype=np.uint8)
+    prediction = {
+        "pred_masks": np.ones((1, 1, 4, 4), dtype=np.float32),
+        "pred_boxes": np.asarray([[[0.5, 0.5, 0.2, 0.2]]], dtype=np.float32),
+    }
+
+    outputs = controller.get_prediction_outputs(prediction)
+    previews = CroppedPreviewMasks.from_outputs(outputs)
+    assert previews.origins == ((0, 0),)
+    assert previews.crops[0].shape == (10, 10)
+    assert previews.full_mask(0).sum() == 100
+    assert "masks" not in outputs
+
+
+@pytest.mark.parametrize("image_shape", [(48, 80), (3, 5), (8, 8)])
+def test_mask_derived_crops_preserve_disconnected_foreground(
+    image_shape: tuple[int, int],
+) -> None:
+    controller = _make_controller()
+    controller.current_image = np.zeros((*image_shape, 3), dtype=np.uint8)
+    masks = np.full((3, 8, 8), -2.0, dtype=np.float32)
+    masks[0, 0:2, 0:2] = 4
+    masks[0, 6:8, 6:8] = 4
+    masks[1, 3:5, 4:6] = 4
+    prediction = {
+        "pred_masks": masks[None],
+        "pred_boxes": np.tile(np.asarray([0.5, 0.5, 0.1, 0.1]), (1, 3, 1)),
+        "pred_logits": np.asarray([[2.0, -4.0, 1.0]], dtype=np.float32),
+    }
+
+    outputs = controller.get_prediction_outputs(prediction)
+    previews = CroppedPreviewMasks.from_outputs(outputs)
+
+    assert len(previews) == 2
+    assert previews.crops[1].size == 0
+    assert outputs["scores"][0] > outputs["scores"][1]
+    for index, mask in enumerate(masks[[0, 2]]):
+        expected = (
+            np.asarray(
+                Image.fromarray(mask).resize(
+                    (image_shape[1], image_shape[0]), Resampling.BILINEAR
+                )
+            )
+            > 0
+        )
+        np.testing.assert_array_equal(previews.full_mask(index), expected)
+
+
+def test_mask_derived_crop_excludes_letterbox_padding() -> None:
+    controller = _make_controller()
+    controller.current_image = np.zeros((40, 80, 3), dtype=np.uint8)
+    controller._preprocess_pad_y = 252
+    controller._preprocess_resized_width = 1008
+    controller._preprocess_resized_height = 504
+    mask = np.full((8, 8), -2.0, dtype=np.float32)
+    mask[0, :] = 4
+    mask[3:5, 1:3] = 4
+    mask[5, 7] = 4
+
+    previews = CroppedPreviewMasks.from_outputs(
+        controller.get_prediction_outputs({"pred_masks": mask[None, None]})
+    )
+    expected = (
+        np.asarray(Image.fromarray(mask[2:6]).resize((80, 40), Resampling.BILINEAR)) > 0
+    )
+    np.testing.assert_array_equal(previews.full_mask(0), expected)
+
+
+def test_mask_derived_crop_interpolates_logits_before_thresholding() -> None:
+    controller = _make_controller()
+    controller.current_image = np.zeros((1, 12, 3), dtype=np.uint8)
+    mask = np.asarray([[[[1.0, -0.1]]]], dtype=np.float32)
+
+    previews = CroppedPreviewMasks.from_outputs(
+        controller.get_prediction_outputs({"pred_masks": mask})
+    )
+
+    np.testing.assert_array_equal(
+        previews.full_mask(0), [[1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0]]
+    )
+
+
+def test_prediction_candidates_avoid_copy_when_all_masks_kept() -> None:
+    controller = _make_controller()
+    masks = np.arange(48, dtype=np.float32).reshape(1, 3, 4, 4)
+    prediction = {
+        "pred_masks": masks,
+        "pred_logits": np.asarray([[2.0, 2.0, 2.0]], dtype=np.float32),
+    }
+
+    candidates = controller._prediction_candidates(prediction)
+    assert candidates is not None
+    kept, _, keep = candidates
+    assert np.all(keep)
+    assert np.shares_memory(kept, masks)
+    np.testing.assert_array_equal(kept, masks[0])
+
+    prediction["pred_logits"] = np.asarray([[2.0, -4.0, 1.0]], dtype=np.float32)
+    candidates = controller._prediction_candidates(prediction)
+    assert candidates is not None
+    kept, _, keep = candidates
+    np.testing.assert_array_equal(keep, [True, False, True])
+    np.testing.assert_array_equal(kept, masks[0, [0, 2]])
+
+
+def test_prediction_without_scores_above_threshold_returns_empty_outputs(
+    monkeypatch,
+) -> None:
+    controller = _make_controller()
+    controller.current_image = np.zeros((8, 12, 3), dtype=np.uint8)
+    controller._POSTPROCESS_CONF_THRESHOLD = 0.5
+    prediction = {
+        "pred_masks": np.ones((1, 3, 4, 4), dtype=np.float32),
+        "pred_logits": np.asarray([[-4.0, -1.0, 0.0]], dtype=np.float32),
+    }
+    monkeypatch.setattr(
+        Image,
+        "fromarray",
+        lambda *_args, **_kwargs: pytest.fail("No mask should be interpolated"),
+    )
+
+    outputs = controller.get_prediction_outputs(prediction)
+
+    assert len(CroppedPreviewMasks.from_outputs(outputs)) == 0
+    assert outputs["mask_crop_pixels"].shape == (0,)
+    assert outputs["mask_crop_bounds"].shape == (0, 4)
+    assert outputs["scores"].shape == (0,)
+    assert controller.extract_masks_from_prediction(prediction) == (None, None)
 
 
 def test_predict_skips_runtime_when_no_box_or_text_prompts(monkeypatch) -> None:
@@ -379,6 +580,5 @@ def test_predict_skips_runtime_when_no_box_or_text_prompts(monkeypatch) -> None:
     assert np.asarray(prediction["pred_boxes"]).shape == (1, 0, 4)
     assert np.asarray(prediction["pred_logits"]).shape == (1, 0)
     outputs = controller.get_prediction_outputs(prediction)
-    assert {"masks", "scores", "decoder:pred_masks", "decoder:pred_boxes"} <= set(
-        outputs
-    )
+    assert len(CroppedPreviewMasks.from_outputs(outputs)) == 0
+    assert outputs["scores"].size == 0

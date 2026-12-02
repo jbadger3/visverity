@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from pathlib import Path
 import logging
+import sys
 from urllib.error import HTTPError
 from urllib.parse import urljoin
 from urllib.request import Request, urlopen
@@ -9,7 +10,13 @@ from urllib.request import Request, urlopen
 from PySide6.QtCore import Slot
 
 from visverity.app_support import paths
-from visverity.app_support.runtime.onnx_runtime import prepare_onnx_runtime
+from visverity.app_support.runtime.onnx_runtime import (
+    CoreMLComputeUnits,
+    coreml_cache_has_compiled_model,
+    coreml_cache_path,
+    prepare_onnx_runtime,
+    select_onnx_providers,
+)
 from visverity.app_support.runtime.install_python_packages import InstallCanceled
 from visverity.inference.protocol import WorkerRuntimeSpec
 from visverity.inference.backend_ids import ONNX_BACKEND_ID
@@ -27,6 +34,37 @@ from visverity.sam.sam3_controller import SAM3Controller
 from visverity.services.runtime_jobs import BaseWorker
 
 _logger = logging.getLogger(__name__)
+
+
+def _coreml_first_load(architecture: str, artifacts: list[ResolvedArtifact]) -> bool:
+    if sys.platform != "darwin" or architecture not in ("sam2", "sam3"):
+        return False
+    import onnxruntime as ort  # type: ignore[import-not-found]
+
+    if "CoreMLExecutionProvider" not in select_onnx_providers(ort):
+        return False
+    paths = {artifact.artifact_id: Path(artifact.local_path) for artifact in artifacts}
+    components: tuple[tuple[str, str | None, CoreMLComputeUnits], ...] = (
+        (("encoder", None, "CPUAndGPU"), ("decoder", None, "CPUAndGPU"))
+        if architecture == "sam2"
+        else (
+            ("image_encoder", "image_encoder_data", "CPUAndGPU"),
+            ("text_encoder", "text_encoder_data", "CPUOnly"),
+            ("decoder", "decoder_data", "CPUAndGPU"),
+        )
+    )
+    return any(
+        not coreml_cache_has_compiled_model(
+            coreml_cache_path(
+                ort,
+                paths[component],
+                external_data_path=paths.get(companion) if companion else None,
+                coreml_model_format="MLProgram",
+                coreml_compute_units=compute_units,
+            )
+        )
+        for component, companion, compute_units in components
+    )
 
 
 class OnnxModelPreparationWorker(BaseWorker):
@@ -135,6 +173,9 @@ class OnnxModelPreparationWorker(BaseWorker):
                         runtime_path=str(runtime_path)
                         if runtime_path is not None
                         else None,
+                    ),
+                    "coreml_first_load": _coreml_first_load(
+                        self._model_spec.architecture_id, resolved_artifacts
                     ),
                     "canceled": False,
                 }

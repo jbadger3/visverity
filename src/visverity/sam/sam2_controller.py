@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import gc
 import logging
+from visverity.app_support import performance_trace as perf
 from pathlib import Path
 from typing import Any
 
@@ -138,6 +139,8 @@ class SAM2Controller(SamController):
                     checkpoint_path,
                     configured_providers,
                     label=f"SAM2 {checkpoint_label}",
+                    coreml_model_format="MLProgram",
+                    coreml_compute_units="CPUAndGPU",
                 )
             except Exception as exc:
                 if configured_providers != ["CPUExecutionProvider"]:
@@ -171,6 +174,17 @@ class SAM2Controller(SamController):
             self.decoder_model = _create_session(
                 self.decoder_checkpoint_path, "decoder"
             )
+            if perf.enabled():
+                for label, session in (
+                    ("image_encoder", self.encoder_model),
+                    ("decoder", self.decoder_model),
+                ):
+                    if session is not None:
+                        perf.event(
+                            "sam.providers",
+                            stage=label,
+                            providers=",".join(session.get_providers()),
+                        )
             self.model = self.decoder_model
             self._encoder_outputs = None
         except Exception:
@@ -248,7 +262,8 @@ class SAM2Controller(SamController):
             return
         self._current_image_path = image_path
 
-        self.current_image = self.load_image_from_path(image_path)
+        with perf.span("sam.image_load"):
+            self.current_image = self.load_image_from_path(image_path)
         self._encoder_outputs = None
         self._original_image_height: int = 0
         self._original_image_width: int = 0
@@ -264,6 +279,7 @@ class SAM2Controller(SamController):
     # SAM2 encoder expects images resized to this square side length.
     _ENCODER_IMAGE_SIZE: int = 1024
 
+    @perf.timed("sam2.image_encoder")
     def _run_encoder(self) -> dict[str, np.ndarray]:
         if self.encoder_model is None:
             raise RuntimeError("Encoder ONNX model has not been initialized")
@@ -279,6 +295,7 @@ class SAM2Controller(SamController):
         self._original_image_width = image_array.shape[1]
         orig_h = self._original_image_height
         orig_w = self._original_image_width
+        perf.event("sam2.image_dimensions", width=orig_w, height=orig_h)
 
         encoder_size = self._ENCODER_IMAGE_SIZE
         scale = min(encoder_size / float(orig_w), encoder_size / float(orig_h))
@@ -329,7 +346,10 @@ class SAM2Controller(SamController):
         _logger.debug(_describe_debug_value("encoder_input", encoder_input))
 
         try:
-            encoder_outputs_raw = self.encoder_model.run(None, {"image": encoder_input})
+            with perf.span("sam2.image_encoder_onnx"):
+                encoder_outputs_raw = self.encoder_model.run(
+                    None, {"image": encoder_input}
+                )
         except Exception as exc:
             _logger.debug(
                 f"_run_encoder ONNX Runtime exception {type(exc).__name__}: {exc}"
@@ -567,7 +587,8 @@ class SAM2Controller(SamController):
                 encoder_outputs = self._run_encoder()
                 self._encoder_outputs = encoder_outputs
             inputs = self._build_decoder_inputs(encoder_outputs)
-            session_outputs = self.decoder_model.run(None, inputs)
+            with perf.span("sam2.decoder_onnx"):
+                session_outputs = self.decoder_model.run(None, inputs)
             _logger.debug(_describe_debug_value("session_outputs", session_outputs))
             output_names = [
                 output_meta.name for output_meta in self.decoder_model.get_outputs()
@@ -619,11 +640,13 @@ class SAM2Controller(SamController):
 
             masks_raw = np.asarray(masks_raw) if masks_raw is not None else None
             if isinstance(masks_raw, np.ndarray) and masks_raw.ndim == 4:
-                masks_raw = self._postprocess_mask_logits(masks_raw)
+                with perf.span("sam2.mask_morphology"):
+                    masks_raw = self._postprocess_mask_logits(masks_raw)
 
             _logger.debug(_describe_debug_value("masks_processed", masks_raw))
             # Resize mask logits back to original image dimensions if needed.
-            masks = self._resize_masks_to_original(masks_raw)
+            with perf.span("sam2.mask_resize"):
+                masks = self._resize_masks_to_original(masks_raw)
             masks_array: Any = masks
             if masks_array is not None:
                 masks_array = np.asarray(masks_array)
@@ -788,12 +811,9 @@ class SAM2Controller(SamController):
             batch, candidates = masks_cropped.shape[:2]
             crop_h = masks_cropped.shape[2]
             crop_w = masks_cropped.shape[3]
-            is_upscale = out_h > crop_h or out_w > crop_w
             resampling: Any = getattr(_PILImage, "Resampling", _PILImage)
-            resample_filter = resampling.LANCZOS if is_upscale else resampling.BILINEAR
             _logger.debug(
-                "_resize_masks_to_original resample "
-                f"is_upscale={is_upscale} filter={'LANCZOS' if is_upscale else 'BILINEAR'} "
+                "_resize_masks_to_original resample filter=BILINEAR "
                 f"from=({crop_w},{crop_h}) to=({out_w},{out_h})"
             )
             resized = np.empty((batch, candidates, out_h, out_w), dtype=np.float32)
@@ -802,7 +822,7 @@ class SAM2Controller(SamController):
                     pil_mask = _PILImage.fromarray(
                         masks_cropped[b, c].astype(np.float32), mode="F"
                     )
-                    pil_mask = pil_mask.resize((out_w, out_h), resample_filter)
+                    pil_mask = pil_mask.resize((out_w, out_h), resampling.BILINEAR)
                     resized[b, c] = np.asarray(pil_mask)
             return resized
         except ImportError:

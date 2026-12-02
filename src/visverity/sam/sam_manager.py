@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+from visverity.app_support import performance_trace as perf
+
 from pathlib import Path
-import sys
 from typing import Any, Callable
+import weakref
 
 import numpy as np
 from PySide6.QtCore import QObject, Signal, Slot
@@ -35,6 +37,7 @@ from visverity.inference.backend_ids import (
 from visverity.sam.backend_provider import SamBackendProvider
 from visverity.sam.model_registry import SAM_LICENSE_POLICIES
 from visverity.sam.sam_controller import SamController
+from visverity.state.sam_preview_masks import CroppedPreviewMasks
 from visverity.sam.inference_process_sam_controller import InferenceProcessSamController
 from visverity.sam.onnx_backend import create_onnx_backend
 from visverity.inference.inference_service import InferenceService
@@ -54,24 +57,6 @@ SAM_MODELS_BY_SELECTION = {
 }
 
 _logger = logging.getLogger(__name__)
-
-
-def _describe_debug_value(name: str, value: Any) -> str:
-    """Describe a value for debug trace output."""
-    if value is None:
-        return f"{name}=None"
-    if isinstance(value, np.ndarray):
-        return f"{name}=ndarray shape={value.shape} dtype={value.dtype}"
-    if isinstance(value, dict):
-        preview_keys = list(value.keys())[:6]
-        return f"{name}=dict len={len(value)} keys={preview_keys}"
-    if isinstance(value, (list, tuple)):
-        return f"{name}={type(value).__name__} len={len(value)}"
-    shape = getattr(value, "shape", None)
-    dtype = getattr(value, "dtype", None)
-    if shape is not None or dtype is not None:
-        return f"{name}={type(value).__name__} shape={shape} dtype={dtype}"
-    return f"{name}={type(value).__name__} value={value!r}"
 
 
 def _model_loading_label(
@@ -120,7 +105,7 @@ class SAMManager(QObject):
         }
         self._backend: BackendId = ONNX_BACKEND_ID
         self._model_specs = tuple(MODEL_REGISTRY)
-        self._current_controller: SamController | None = None
+        self._current_controller: InferenceProcessSamController | None = None
         self._loaded_model_id: str | None = None
         self._loaded_variant_id: str | None = None
         self._is_loading = False
@@ -155,6 +140,10 @@ class SAMManager(QObject):
         self._process_target_model_id: str | None = None
         self._process_target_variant_id: str | None = None
         self._process_request_id: int | None = None
+        self._trace_preview: (
+            weakref.ReferenceType[np.ndarray | CroppedPreviewMasks] | None
+        ) = None
+        self._trace_preview_request_id: int | None = None
         self._inference_client.sessionReady.connect(self._on_process_model_ready)
         self._inference_client.sessionFailed.connect(self._on_process_failed)
         self._inference_client.sessionLost.connect(self._on_process_lost)
@@ -291,7 +280,7 @@ class SAMManager(QObject):
         )
         return model_spec, variant_spec
 
-    def get_model(self) -> SamController | None:
+    def get_model(self) -> InferenceProcessSamController | None:
         """Get the current SAM controller, or None if not ready."""
         return self._current_controller if self.is_model_ready() else None
 
@@ -481,7 +470,7 @@ class SAMManager(QObject):
         except Exception:
             return
 
-        self._run_prediction_with_current_state(
+        self._submit_prediction_with_current_state(
             controller, error_context="submit_text_prompt"
         )
 
@@ -516,7 +505,7 @@ class SAMManager(QObject):
         self._app_state.sam.sam_point_prompts = prompts
 
         # Prepare image and run inference
-        self._run_prediction_with_current_state(
+        self._submit_prediction_with_current_state(
             controller, error_context="add_point_prompt"
         )
 
@@ -552,14 +541,14 @@ class SAMManager(QObject):
         self._app_state.sam.sam_box_prompts = prompts[-controller.max_box_prompts :]
 
         # Prepare image and run inference
-        self._run_prediction_with_current_state(
+        self._submit_prediction_with_current_state(
             controller, error_context="add_box_prompt"
         )
 
     # Private methods
 
-    def _run_prediction_with_current_state(
-        self, controller: SamController, *, error_context: str
+    def _submit_prediction_with_current_state(
+        self, controller: InferenceProcessSamController, *, error_context: str
     ) -> None:
         selected_image_path = self._app_state.selection.selected_image_path
         if selected_image_path is None:
@@ -568,46 +557,16 @@ class SAMManager(QObject):
         try:
             controller.set_text_prompt(self._app_state.sam.sam_prompt)
             controller.set_current_image(str(selected_image_path))
-            if isinstance(controller, InferenceProcessSamController):
-                self._process_request_id = self._inference_client.predict(
-                    FileInput.from_path(selected_image_path),
-                    controller.prompt_snapshot(),
-                )
-                return
-            prediction = controller.predict()
+            self._process_request_id = self._inference_client.predict(
+                FileInput.from_path(selected_image_path),
+                controller.prompt_snapshot(),
+            )
         except Exception as e:
             _logger.exception(
                 "SAM inference failed", extra={"fields": {"operation": error_context}}
             )
             QMessageBox.critical(None, "SAM Inference Error", str(e))
             return
-
-        extract_masks_fn = getattr(controller, "extract_masks_from_prediction", None)
-        if callable(extract_masks_fn):
-            masks_array, scores_array = extract_masks_fn(prediction)  # type: ignore
-        else:
-            masks_array, scores_array = self._extract_masks_from_prediction(prediction)
-        if masks_array is None or masks_array.ndim != 3 or masks_array.shape[0] == 0:
-            self._app_state.sam.sam_current_masks = None
-            self._app_state.sam.sam_current_scores = []
-            self._app_state.sam.sam_review_selection = []
-            self._app_state.sam.sam_review_active_mask_index = None
-            return
-
-        # Reset selection first so UI sync repopulates it from the latest rows.
-        self._app_state.sam.sam_review_selection = []
-        self._app_state.sam.sam_review_active_mask_index = None
-        self._app_state.sam.sam_current_masks = np.array(
-            masks_array, dtype=np.uint8, copy=True
-        )
-        all_scores: list[float] = []
-        if isinstance(scores_array, np.ndarray) and scores_array.size > 0:
-            all_scores = [
-                coerced
-                for coerced in (self._coerce_sam_score(score) for score in scores_array)
-                if coerced is not None
-            ]
-        self._app_state.sam.sam_current_scores = all_scores
 
     @staticmethod
     def _coerce_sam_score(value: Any) -> float | None:
@@ -621,68 +580,6 @@ class SAMManager(QObject):
         if not np.isfinite(score):
             return None
         return score
-
-    @staticmethod
-    def _extract_masks_from_prediction(
-        prediction: Any,
-    ) -> tuple[np.ndarray | None, np.ndarray | None]:
-        """Extract controller-selected preview masks and optional scores."""
-        masks: Any = None
-        scores: Any = None
-
-        _logger.debug(_describe_debug_value("prediction", prediction))
-
-        if isinstance(prediction, dict):
-            masks = prediction.get("masks")
-            scores = prediction.get("scores")
-            if scores is None:
-                scores = prediction.get("iou_predictions")
-        elif isinstance(prediction, (tuple, list)) and prediction:
-            masks = prediction[0]
-            if len(prediction) > 1:
-                scores = prediction[1]
-        else:
-            masks = prediction
-
-        if masks is None:
-            _logger.debug("_extract_masks_from_prediction masks=None")
-            return (None, None)
-
-        masks_array = np.asarray(masks)
-        _logger.debug(_describe_debug_value("masks_array", masks_array))
-        if masks_array.ndim == 4 and masks_array.shape[1] == 1:
-            masks_array = masks_array[:, 0]
-            _logger.debug(
-                _describe_debug_value("masks_array_channel_squeezed", masks_array)
-            )
-        if masks_array.ndim == 2:
-            masks_array = masks_array.reshape(
-                1, masks_array.shape[0], masks_array.shape[1]
-            )
-            _logger.debug(
-                _describe_debug_value("masks_array_single_expanded", masks_array)
-            )
-        if masks_array.ndim != 3:
-            _logger.debug(
-                f"_extract_masks_from_prediction unsupported_ndim={masks_array.ndim}"
-            )
-            return (None, None)
-
-        masks_result = np.array(masks_array > 0, dtype=np.uint8, copy=True)
-        score_array: np.ndarray | None = None
-        if scores is not None:
-            score_array = np.asarray(scores).reshape(-1)
-            _logger.debug(_describe_debug_value("score_array", score_array))
-            if score_array.size >= masks_result.shape[0]:
-                score_array = score_array[: masks_result.shape[0]]
-            elif score_array.size == 0:
-                score_array = None
-            else:
-                # Keep score alignment strict; partial score vectors are ignored.
-                score_array = None
-
-        _logger.debug(_describe_debug_value("masks_result", masks_result))
-        return (masks_result, score_array)
 
     def _select_no_model(self, *, stop_process: bool = True) -> bool:
         """Deselect the current model."""
@@ -822,8 +719,7 @@ class SAMManager(QObject):
             if coreml_first_load:
                 self._loading_label.setText(
                     f"Loading SAM model: {model_name}\n"
-                    "The first load may take several minutes while the model is "
-                    "compiled for CoreML execution."
+                    "Compiling this model for CoreML execution may take several minutes."
                 )
             self._loading_label.setToolTip(self._loading_label.text())
         self._loading_status.show()
@@ -849,11 +745,6 @@ class SAMManager(QObject):
         self._show_loading_status(
             window,
             _model_loading_label(model_spec, variant_spec),
-            coreml_first_load=(
-                sys.platform == "darwin"
-                and model_spec.architecture_id == "sam3"
-                and self._backend == ONNX_BACKEND_ID
-            ),
         )
         self.model_loading.emit(model_spec.model_id, variant_spec.variant_id)
 
@@ -880,6 +771,11 @@ class SAMManager(QObject):
                     raise TypeError(
                         "Preparation worker returned an invalid runtime spec"
                     )
+                self._show_loading_status(
+                    window,
+                    _model_loading_label(model_spec, variant_spec),
+                    coreml_first_load=payload.get("coreml_first_load") is True,
+                )
                 controller = provider.create_proxy(model_spec)
                 self._process_loading = (window, controller, model_spec, variant_spec)
                 resolved_model = ResolvedModelSpec(
@@ -1048,13 +944,29 @@ class SAMManager(QObject):
         self.model_canceled.emit()
 
     def _on_process_result(self, request_id: int, result: dict[str, Any]) -> None:
+        perf.event(
+            "sam.result_received",
+            request_id=request_id,
+            stale=request_id != self._process_request_id,
+        )
         if request_id != self._process_request_id:
             return
         self._process_request_id = None
         masks = result.get("masks")
-        if not isinstance(masks, np.ndarray) or masks.ndim != 3:
+        if "mask_crop_pixels" in result:
+            try:
+                masks = CroppedPreviewMasks.from_outputs(result)
+            except (KeyError, ValueError, TypeError):
+                _logger.exception("SAM inference returned invalid cropped masks")
+                return
+        if not isinstance(masks, (np.ndarray, CroppedPreviewMasks)) or (
+            isinstance(masks, np.ndarray) and masks.ndim != 3
+        ):
             _logger.warning("SAM inference returned invalid masks")
             return
+        if perf.enabled():
+            self._trace_preview = weakref.ref(masks)
+            self._trace_preview_request_id = request_id
         raw_scores = result.get("scores")
         scores = []
         if isinstance(raw_scores, np.ndarray) and raw_scores.size == len(masks):
@@ -1069,3 +981,20 @@ class SAMManager(QObject):
         self._app_state.sam.sam_current_scores = (
             scores if len(scores) == len(masks) else []
         )
+        if not len(masks):
+            window = self.parent()
+            if isinstance(window, QMainWindow):
+                window.statusBar().showMessage("SAM inference: No masks found", 5000)
+        perf.event("sam.result_applied", request_id=request_id, mask_count=len(masks))
+
+    def trace_preview_request_id(
+        self, masks: np.ndarray | CroppedPreviewMasks | None
+    ) -> int | None:
+        """Return the request ID only for the exact most recently received preview."""
+        if (
+            masks is not None
+            and self._trace_preview is not None
+            and self._trace_preview() is masks
+        ):
+            return self._trace_preview_request_id
+        return None

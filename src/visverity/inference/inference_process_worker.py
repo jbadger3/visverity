@@ -14,6 +14,7 @@ from typing import Any, BinaryIO
 from uuid import uuid4
 
 from visverity.app_support.logging_runtime import JsonLogFormatter, _SafeStreamHandler
+from visverity.app_support import performance_trace as perf
 
 from visverity.inference.adapter import InferenceAdapter, ONNXRUNTIME_ADAPTER_ID
 from visverity.inference.backend_ids import ONNX_BACKEND_ID
@@ -191,8 +192,17 @@ class InferenceProcessWorker:
             }
             adapter = None
             try:
-                adapter = self._factory(model_spec)
-                adapter.initialize()
+                with perf.span(
+                    "worker.model_load",
+                    request_id=request.id,
+                    model_id=model_spec.model_id,
+                    variant_id=model_spec.variant_id,
+                    architecture=model_spec.architecture_id,
+                    backend=model_spec.runtime.backend,
+                    device=model_spec.runtime.device,
+                ):
+                    adapter = self._factory(model_spec)
+                    adapter.initialize()
             except Exception as exc:
                 _logger.exception(
                     "Inference model load failed",
@@ -249,25 +259,39 @@ class InferenceProcessWorker:
 
         from visverity.inference.shared_inference_output import SharedInferenceOutput
 
-        named_outputs = self._adapter.predict(request.media, request.prompts)
+        with perf.request_context(request.id):
+            with perf.span("worker.predict"):
+                named_outputs = self._adapter.predict(request.media, request.prompts)
         if any(not isinstance(name, str) or not name for name in named_outputs):
             raise InferenceProtocolError("Adapter output names must be non-empty text")
         outputs = []
         try:
-            for name, array in named_outputs.items():
-                output = SharedInferenceOutput(
-                    directory=request.output_directory,
-                    request_id=request.id,
-                    name=name,
+            with perf.span(
+                "worker.output_write",
+                request_id=request.id,
+                output_count=len(named_outputs),
+                output_bytes=sum(
+                    value.nbytes
+                    for value in named_outputs.values()
+                    if isinstance(value, np.ndarray)
                 )
-                try:
-                    descriptor = SharedInferenceOutput.write(
-                        output.to_dict(), np.asarray(array)
+                if perf.enabled()
+                else 0,
+            ):
+                for name, array in named_outputs.items():
+                    output = SharedInferenceOutput(
+                        directory=request.output_directory,
+                        request_id=request.id,
+                        name=name,
                     )
-                    outputs.append(SharedInferenceOutput.from_dict(descriptor))
-                except Exception:
-                    output.close()
-                    raise
+                    try:
+                        descriptor = SharedInferenceOutput.write(
+                            output.to_dict(), np.asarray(array)
+                        )
+                        outputs.append(SharedInferenceOutput.from_dict(descriptor))
+                    except Exception:
+                        output.close()
+                        raise
         except Exception:
             for output in outputs:
                 output.close()

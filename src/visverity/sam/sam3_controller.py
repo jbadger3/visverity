@@ -2,6 +2,9 @@ from __future__ import annotations
 
 import gc
 import logging
+from concurrent.futures import ThreadPoolExecutor
+from math import ceil, floor
+from visverity.app_support import performance_trace as perf
 from pathlib import Path
 from typing import Any
 
@@ -18,6 +21,7 @@ from visverity.app_support.runtime.onnx_runtime import (
 )
 from visverity.sam.text_tokenizer import SimpleTokenizer
 from visverity.sam.sam_controller import SamController
+from visverity.state.sam_preview_masks import CroppedPreviewMasks
 
 BoxPrompt = tuple[float, float, float, float]
 BoxPromptWithLabel = tuple[BoxPrompt, str]
@@ -198,7 +202,20 @@ class SAM3Controller(SamController):
                 "decoder",
                 self.decoder_data_path,
                 "MLProgram",
+                "CPUAndGPU",
             )
+            if perf.enabled():
+                for label, session in (
+                    ("image_encoder", self.image_encoder_model),
+                    ("language_encoder", self.language_encoder_model),
+                    ("decoder", self.decoder_model),
+                ):
+                    if session is not None:
+                        perf.event(
+                            "sam.providers",
+                            stage=label,
+                            providers=",".join(session.get_providers()),
+                        )
             self.model = self.decoder_model
             self._image_encoder_outputs = None
             self._log_model_signatures()
@@ -278,7 +295,8 @@ class SAM3Controller(SamController):
             return
         self._current_image_path = image_path
 
-        self.current_image = self.load_image_from_path(image_path)
+        with perf.span("sam.image_load"):
+            self.current_image = self.load_image_from_path(image_path)
         self._image_encoder_outputs = None
         self._original_image_height: int = 0
         self._original_image_width: int = 0
@@ -331,6 +349,7 @@ class SAM3Controller(SamController):
         _emit_signature(self.language_encoder_model, "sam3_text_encoder_mixed")
         _emit_signature(self.decoder_model, "sam3_decoder_mixed")
 
+    @perf.timed("sam3.image_encoder")
     def _run_image_encoder(self) -> dict[str, np.ndarray]:
         if self.image_encoder_model is None:
             raise RuntimeError("Image encoder ONNX model has not been initialized")
@@ -346,6 +365,7 @@ class SAM3Controller(SamController):
         self._original_image_width = image_array.shape[1]
         orig_h = self._original_image_height
         orig_w = self._original_image_width
+        perf.event("sam3.image_dimensions", width=orig_w, height=orig_h)
 
         encoder_size = int(self._ENCODER_IMAGE_SIZE)
         scale = min(encoder_size / float(orig_w), encoder_size / float(orig_h))
@@ -390,9 +410,10 @@ class SAM3Controller(SamController):
         _logger.debug(_describe_debug_value("image_encoder_input", encoder_input))
 
         try:
-            image_encoder_outputs_raw = self.image_encoder_model.run(
-                None, {"images": encoder_input}
-            )
+            with perf.span("sam3.image_encoder_onnx"):
+                image_encoder_outputs_raw = self.image_encoder_model.run(
+                    None, {"images": encoder_input}
+                )
         except Exception as exc:
             _logger.debug(
                 f"_run_image_encoder ONNX Runtime exception {type(exc).__name__}: {exc}"
@@ -438,10 +459,14 @@ class SAM3Controller(SamController):
         attention_mask = (input_ids != 0).astype(np.int64)
         return (input_ids, attention_mask)
 
+    @perf.timed("sam3.language_encoder")
     def _run_language_encoder(self) -> dict[str, np.ndarray]:
         if self.language_encoder_model is None:
             raise RuntimeError("Language encoder ONNX model has not been initialized")
 
+        perf.event(
+            "sam3.language_cache", hit=self._language_encoder_outputs is not None
+        )
         if self._language_encoder_outputs is not None:
             return self._language_encoder_outputs
 
@@ -449,13 +474,14 @@ class SAM3Controller(SamController):
         _logger.debug(_describe_debug_value("language_input_ids", input_ids))
         _logger.debug(_describe_debug_value("language_attention_mask", attention_mask))
         try:
-            language_outputs_raw = self.language_encoder_model.run(
-                None,
-                {
-                    "input_ids": input_ids,
-                    "attention_mask": attention_mask,
-                },
-            )
+            with perf.span("sam3.language_encoder_onnx"):
+                language_outputs_raw = self.language_encoder_model.run(
+                    None,
+                    {
+                        "input_ids": input_ids,
+                        "attention_mask": attention_mask,
+                    },
+                )
         except Exception as exc:
             _logger.debug(
                 f"_run_language_encoder ONNX Runtime exception {type(exc).__name__}: {exc}"
@@ -574,6 +600,7 @@ class SAM3Controller(SamController):
         )
         return (input_boxes, input_boxes_labels)
 
+    @perf.timed("sam3.decoder")
     def _run_decoder(
         self,
         image_outputs: dict[str, np.ndarray],
@@ -673,7 +700,8 @@ class SAM3Controller(SamController):
         )
 
         try:
-            decoder_outputs_raw = self.decoder_model.run(None, decoder_inputs)
+            with perf.span("sam3.decoder_onnx"):
+                decoder_outputs_raw = self.decoder_model.run(None, decoder_inputs)
         except Exception as exc:
             _logger.debug(
                 f"_run_decoder ONNX Runtime exception {type(exc).__name__}: {exc}"
@@ -779,103 +807,63 @@ class SAM3Controller(SamController):
             array = np.expand_dims(array, axis=0)
         return array
 
-    def _resize_masks_linear_to_original(self, masks: np.ndarray) -> np.ndarray:
-        if self.current_image is None:
-            return np.asarray(masks, dtype=np.float32)
-
-        out_h = int(self.current_image.shape[0])
-        out_w = int(self.current_image.shape[1])
-        masks_array = np.asarray(masks, dtype=np.float32)
-        if masks_array.ndim != 3:
-            return np.zeros((0, out_h, out_w), dtype=np.float32)
-        if masks_array.shape[1] == out_h and masks_array.shape[2] == out_w:
-            return np.asarray(masks_array, dtype=np.float32, copy=True)
-
-        # Decoder outputs may be in square encoder space; remove letterbox padding
-        # before resizing back to original image dimensions.
-        mask_h = int(masks_array.shape[1])
-        mask_w = int(masks_array.shape[2])
+    def _mask_content_bounds(
+        self, mask_h: int, mask_w: int
+    ) -> tuple[int, int, int, int]:
         encoder_size = float(self._ENCODER_IMAGE_SIZE)
         if (
-            self._preprocess_resized_width > 0
-            and self._preprocess_resized_height > 0
-            and mask_h > 0
-            and mask_w > 0
-            and encoder_size > 0
+            self._preprocess_resized_width <= 0
+            or self._preprocess_resized_height <= 0
+            or mask_h <= 0
+            or mask_w <= 0
+            or encoder_size <= 0
         ):
-            scale_to_mask_x = float(mask_w) / encoder_size
-            scale_to_mask_y = float(mask_h) / encoder_size
-            crop_left = int(round(float(self._preprocess_pad_x) * scale_to_mask_x))
-            crop_top = int(round(float(self._preprocess_pad_y) * scale_to_mask_y))
-            crop_right = int(
-                round(
-                    float(self._preprocess_pad_x + self._preprocess_resized_width)
-                    * scale_to_mask_x
-                )
+            return (0, 0, mask_w, mask_h)
+        scale_x = float(mask_w) / encoder_size
+        scale_y = float(mask_h) / encoder_size
+        left = int(round(float(self._preprocess_pad_x) * scale_x))
+        top = int(round(float(self._preprocess_pad_y) * scale_y))
+        right = int(
+            round(
+                float(self._preprocess_pad_x + self._preprocess_resized_width) * scale_x
             )
-            crop_bottom = int(
-                round(
-                    float(self._preprocess_pad_y + self._preprocess_resized_height)
-                    * scale_to_mask_y
-                )
+        )
+        bottom = int(
+            round(
+                float(self._preprocess_pad_y + self._preprocess_resized_height)
+                * scale_y
             )
+        )
+        left = max(0, min(mask_w - 1, left))
+        top = max(0, min(mask_h - 1, top))
+        right = max(left + 1, min(mask_w, right))
+        bottom = max(top + 1, min(mask_h, bottom))
+        return (left, top, right, bottom)
 
-            crop_left = max(0, min(mask_w - 1, crop_left))
-            crop_top = max(0, min(mask_h - 1, crop_top))
-            crop_right = max(crop_left + 1, min(mask_w, crop_right))
-            crop_bottom = max(crop_top + 1, min(mask_h, crop_bottom))
-
-            if crop_left < crop_right and crop_top < crop_bottom:
-                masks_array = masks_array[:, crop_top:crop_bottom, crop_left:crop_right]
-                _logger.debug(
-                    "resize_masks_linear crop "
-                    f"in=({mask_w},{mask_h}) "
-                    f"crop=({crop_left},{crop_top})-({crop_right},{crop_bottom}) "
-                    f"cropped=({masks_array.shape[2]},{masks_array.shape[1]})"
-                )
-
-        try:
-            from PIL import Image as _PILImage  # type: ignore[import-not-found]
-
-            resized = np.empty((masks_array.shape[0], out_h, out_w), dtype=np.float32)
-            for index, mask in enumerate(masks_array):
-                pil_mask = _PILImage.fromarray(mask.astype(np.float32), mode="F")
-                pil_mask = pil_mask.resize((out_w, out_h), Resampling.BILINEAR)
-                resized[index] = np.asarray(pil_mask, dtype=np.float32)
-            return resized
-        except ImportError:
-            return self._resize_nearest_masks(
-                masks_array,
-                out_height=out_h,
-                out_width=out_w,
-            ).astype(np.float32)
-
-    def extract_masks_from_prediction(
-        self,
-        prediction: Any,
-    ) -> tuple[np.ndarray | None, np.ndarray | None]:
-        """Controller-owned SAM3 postprocessing and mask extraction."""
+    def _prediction_candidates(
+        self, prediction: Any
+    ) -> tuple[np.ndarray, np.ndarray, np.ndarray] | None:
         # TODO Clean this function up...many of these checks are redundant or unnecessary.
         if not isinstance(prediction, dict):
-            return (None, None)
+            return None
 
         pred_masks_raw = prediction.get("pred_masks")
         pred_logits_raw = prediction.get("pred_logits")
         presence_logits_raw = prediction.get("presence_logits")
 
         if pred_masks_raw is None:
-            return (None, None)
+            return None
 
         pred_masks = self._ensure_batch_first(
             np.asarray(pred_masks_raw), expected_ndim=4
         )
         if pred_masks.ndim != 4 or pred_masks.shape[0] == 0:
-            return (None, None)
+            return None
 
         pred_masks = np.asarray(pred_masks[0], dtype=np.float32)
         query_count = int(pred_masks.shape[0])  # From DETR style model is always 200?
         if query_count <= 0:
-            return (None, None)
+            return None
 
         if pred_logits_raw is not None:
             pred_logits = self._ensure_batch_first(
@@ -905,18 +893,106 @@ class SAM3Controller(SamController):
 
         scores = self._sigmoid(pred_logits) * presence_score
         keep = scores > float(self._POSTPROCESS_CONF_THRESHOLD)
-        if not np.any(keep):
-            keep = np.ones((query_count,), dtype=bool)
+        kept_masks = pred_masks if np.all(keep) else pred_masks[keep]
+        return kept_masks, np.asarray(scores[keep], dtype=np.float32), keep
 
-        kept_masks = pred_masks[keep]
-        resized_masks = self._resize_masks_linear_to_original(kept_masks)
-        masks_bool = resized_masks > 0.0
+    def extract_masks_from_prediction(
+        self,
+        prediction: Any,
+    ) -> tuple[np.ndarray | None, np.ndarray | None]:
+        """Return full-image masks for callers requiring a dense representation."""
+        outputs = self._cropped_prediction_outputs(prediction)
+        previews = CroppedPreviewMasks.from_outputs(outputs)
+        if not len(previews):
+            return (None, None)
+        masks = np.zeros((len(previews), *previews.image_shape), dtype=np.uint8)
+        for index, (crop, (x, y)) in enumerate(
+            zip(previews.crops, previews.origins, strict=True)
+        ):
+            masks[index, y : y + crop.shape[0], x : x + crop.shape[1]] = crop
+        return masks, outputs["scores"]
 
-        scores_kept = np.asarray(scores[keep], dtype=np.float32)
-        return (
-            np.asarray(masks_bool, dtype=np.uint8, copy=True),
-            scores_kept,
+    def _cropped_prediction_outputs(self, prediction: Any) -> dict[str, np.ndarray]:
+        if self.current_image is None:
+            raise RuntimeError("SAM3 cropped output requires an image")
+        height, width = self.current_image.shape[:2]
+        candidates = self._prediction_candidates(prediction)
+        if candidates is None:
+            return {
+                "mask_crop_pixels": np.empty(0, dtype=np.uint8),
+                "mask_crop_bounds": np.empty((0, 4), dtype=np.int32),
+                "mask_image_shape": np.asarray((height, width), dtype=np.int32),
+                "scores": np.empty(0, dtype=np.float32),
+            }
+        masks, scores, _ = candidates
+        mask_h, mask_w = masks.shape[1:]
+        left, top, right, bottom = self._mask_content_bounds(mask_h, mask_w)
+        content_width, content_height = right - left, bottom - top
+
+        def process_crop(
+            mask: np.ndarray,
+        ) -> tuple[np.ndarray, tuple[int, int, int, int], int]:
+            content = mask[top:bottom, left:right]
+            foreground = content > 0.0
+            ys = np.flatnonzero(np.any(foreground, axis=1))
+            if not ys.size:
+                return np.empty(0, dtype=np.uint8), (0, 0, 0, 0), 0
+            xs = np.flatnonzero(np.any(foreground, axis=0))
+            # Bilinear support grows when reducing the source image.
+            halo_x = max(1, ceil(content_width / width))
+            halo_y = max(1, ceil(content_height / height))
+            x0 = max(0, floor((int(xs[0]) - halo_x) * width / content_width))
+            x1 = min(width, ceil((int(xs[-1]) + 1 + halo_x) * width / content_width))
+            y0 = max(0, floor((int(ys[0]) - halo_y) * height / content_height))
+            y1 = min(height, ceil((int(ys[-1]) + 1 + halo_y) * height / content_height))
+            source_box = (
+                x0 * content_width / width,
+                y0 * content_height / height,
+                x1 * content_width / width,
+                y1 * content_height / height,
+            )
+            resized = Image.fromarray(content).resize(
+                (x1 - x0, y1 - y0), Resampling.BILINEAR, box=source_box
+            )
+            binary = np.asarray(resized) > 0.0
+            ys = np.flatnonzero(np.any(binary, axis=1))
+            if not ys.size:
+                return np.empty(0, dtype=np.uint8), (0, 0, 0, 0), binary.size
+            xs = np.flatnonzero(np.any(binary, axis=0))
+            min_x, max_x = int(xs[0]), int(xs[-1]) + 1
+            min_y, max_y = int(ys[0]), int(ys[-1]) + 1
+            return (
+                np.asarray(binary[min_y:max_y, min_x:max_x], dtype=np.uint8).ravel(),
+                (x0 + min_x, y0 + min_y, x0 + max_x, y0 + max_y),
+                binary.size,
+            )
+
+        worker_count = min(4, len(masks))
+        if worker_count > 1:
+            with ThreadPoolExecutor(
+                max_workers=worker_count, thread_name_prefix="sam3-crop"
+            ) as executor:
+                results = list(executor.map(process_crop, masks))
+        else:
+            results = list(map(process_crop, masks))
+        crops = [crop for crop, _, _ in results]
+        bounds = [box for _, box, _ in results]
+        interpolated_pixels = sum(pixel_count for _, _, pixel_count in results)
+        perf.event(
+            "sam3.cropped_interpolation",
+            candidate_count=len(masks),
+            interpolated_pixels=interpolated_pixels,
+            full_image_pixels=len(masks) * height * width,
+            worker_count=worker_count,
         )
+        return {
+            "mask_crop_pixels": np.concatenate(crops)
+            if crops
+            else np.empty(0, dtype=np.uint8),
+            "mask_crop_bounds": np.asarray(bounds, dtype=np.int32).reshape(-1, 4),
+            "mask_image_shape": np.asarray((height, width), dtype=np.int32),
+            "scores": scores,
+        }
 
     def predict(self) -> Any:
         if self.current_image is None:
@@ -978,24 +1054,4 @@ class SAM3Controller(SamController):
         }
 
     def get_prediction_outputs(self, prediction: Any) -> dict[str, np.ndarray]:
-        masks, scores = self.extract_masks_from_prediction(prediction)
-        outputs = {
-            "masks": np.asarray(
-                masks if masks is not None else np.empty((0, 1, 1), dtype=np.uint8)
-            ),
-            "scores": np.asarray(
-                scores if scores is not None else np.empty((0,), dtype=np.float32)
-            ),
-        }
-        raw_outputs = (
-            prediction.get("outputs", {}) if isinstance(prediction, dict) else {}
-        )
-        if isinstance(raw_outputs, dict):
-            outputs.update(
-                {
-                    f"decoder:{name}": np.asarray(value)
-                    for name, value in raw_outputs.items()
-                    if isinstance(value, np.ndarray)
-                }
-            )
-        return outputs
+        return self._cropped_prediction_outputs(prediction)

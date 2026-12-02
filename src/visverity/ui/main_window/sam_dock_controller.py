@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
 
 from visverity.state.sam_state import SAMState
 from visverity.sam.model_registry import MODEL_REGISTRY
+from visverity.state.sam_preview_masks import iter_preview_masks
 from visverity.inference.inference_model_spec import ModelCatalogEntry
 from visverity.sam.sam_manager import (
     SAMManager,
@@ -112,6 +113,7 @@ class SamDockController(QDockWidget):
             self.model_combo_box.blockSignals(was_blocked)
         self._sync_input_mode_controls(self._sam_state.sam_input_mode)
         self._sync_prompt_enabled_state()
+        self._sync_score_threshold_minimum()
 
     def bind_and_wire(self, sam_state: SAMState) -> None:
         """Bind SAMState and ensure dock UI controls are wired."""
@@ -366,13 +368,11 @@ class SamDockController(QDockWidget):
         slider = self.score_threshold_slider
         if slider is None:
             return 0.0
-        minimum = int(slider.minimum())
         maximum = int(slider.maximum())
         value = int(slider.value())
-        denominator = maximum - minimum
-        if denominator <= 0:
+        if maximum <= 0:
             return 0.0
-        normalized = (value - minimum) / float(denominator)
+        normalized = value / float(maximum)
         return float(min(1.0, max(0.0, normalized)))
 
     def _require_sam_state(self) -> SAMState:
@@ -484,6 +484,7 @@ class SamDockController(QDockWidget):
             self._enforce_sam3_input_mode_constraints()
             self._sync_input_mode_controls(self._require_sam_state().sam_input_mode)
             self._sync_prompt_enabled_state()
+            self._sync_score_threshold_minimum()
         except RuntimeError:
             return
 
@@ -531,18 +532,17 @@ class SamDockController(QDockWidget):
             return
         label.setText(f"Score Threshold: {self.score_threshold():.2f}")
 
+    def _sync_score_threshold_minimum(self) -> None:
+        slider = self.score_threshold_slider
+        if slider is None:
+            return
+        slider.setMinimum(30 if self._is_sam3_model_selected() else 0)
+
     def _has_pending_sam_review_masks(self) -> bool:
         masks = self._require_sam_state().sam_current_masks
-        if not isinstance(masks, np.ndarray):
-            return False
-        if masks.ndim == 2:
+        if isinstance(masks, np.ndarray) and masks.ndim == 2:
             return bool(np.any(masks > 0))
-        if masks.ndim != 3 or masks.shape[0] == 0:
-            return False
-        for mask in masks:
-            if isinstance(mask, np.ndarray) and mask.ndim == 2 and np.any(mask > 0):
-                return True
-        return False
+        return any(np.any(mask > 0) for _, mask, _ in iter_preview_masks(masks))
 
     def _sync_review_widgets_visibility(self, *_args: object) -> None:
         show_review_widgets = self._has_pending_sam_review_masks()

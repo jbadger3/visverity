@@ -229,6 +229,37 @@ def media(tmp_path):
     return FileInput.from_path(path)
 
 
+def test_inference_trace_covers_request_lifecycle(
+    manager_factory, session, media, monkeypatch, caplog
+) -> None:
+    import logging
+
+    monkeypatch.setenv("VISVERITY_PERFORMANCE_TRACE", "1")
+    caplog.set_level(logging.INFO, logger="visverity.performance")
+    manager = manager_factory()
+    select_model(manager, session)
+    wait_until(lambda: manager.state == "ready")
+    results = []
+    manager.resultReady.connect(lambda *args: results.append(args))
+    request_id = manager.predict(media)
+    wait_until(lambda: bool(results))
+    events = [
+        record.fields
+        for record in caplog.records
+        if record.name == "visverity.performance"
+        and record.fields.get("request_id") == request_id
+    ]
+    assert [entry["event"] for entry in events] == [
+        "inference.submitted",
+        "inference.sent",
+        "inference.response_received",
+        "inference.output_read",
+        "inference.completed",
+    ]
+    assert all(entry["worker_pid"] > 0 for entry in events)
+    assert not events[-1]["discarded"]
+
+
 def test_reuses_session_and_round_trips_shared_masks(
     manager_factory, session, media
 ) -> None:
