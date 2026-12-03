@@ -3,7 +3,7 @@
 ################################################################################
 ## Form generated from reading UI file 'main_window.ui'
 ##
-## Created by: Qt User Interface Compiler version 6.11.0
+## Created by: Qt User Interface Compiler version 6.12.0
 ##
 ## WARNING! All changes made in this file will be lost when recompiling UI file!
 ################################################################################
@@ -464,13 +464,13 @@ class Ui_MainWindow(object):
         self.toolBarController.addAction(self.actionModeSAM)
 
         self.retranslateUi(MainWindow)
-        self.actionShowAnnotations.toggled.connect(self.annotationsDockController.setVisible)
+        self.actionShowAnnotations.triggered["bool"].connect(self.annotationsDockController.setVisible)
         self.annotationsDockController.visibilityChanged.connect(self.actionShowAnnotations.setChecked)
-        self.actionShowClasses.toggled.connect(self.classesDockWidget.setVisible)
+        self.actionShowClasses.triggered["bool"].connect(self.classesDockWidget.setVisible)
         self.classesDockWidget.visibilityChanged.connect(self.actionShowClasses.setChecked)
-        self.actionShowMedia.toggled.connect(self.mediaDockWidget.setVisible)
+        self.actionShowMedia.triggered["bool"].connect(self.mediaDockWidget.setVisible)
         self.mediaDockWidget.visibilityChanged.connect(self.actionShowMedia.setChecked)
-        self.actionShowSAM.toggled.connect(self.samDockController.setVisible)
+        self.actionShowSAM.triggered["bool"].connect(self.samDockController.setVisible)
         self.samDockController.visibilityChanged.connect(self.actionShowSAM.setChecked)
 
         QMetaObject.connectSlotsByName(MainWindow)

@@ -25,19 +25,19 @@ if TYPE_CHECKING:
 _DOCK_VISIBILITY_KEY_BY_OBJECT = {
     "mediaDockWidget": "window/docks/media_visible",
     "classesDockWidget": "window/docks/classes_visible",
-    "annotationsDockWidget": "window/docks/annotations_visible",
-    "samDockWidget": "window/docks/sam_visible",
+    "annotationsDockController": "window/docks/annotations_visible",
+    "samDockController": "window/docks/sam_visible",
 }
 
 _DOCK_ACTION_KEYS: tuple[tuple[str, str, str], ...] = (
     ("mediaDockWidget", "actionShowMedia", SettingKeys.dock_media_visible),
     ("classesDockWidget", "actionShowClasses", SettingKeys.dock_classes_visible),
     (
-        "annotationsDockWidget",
+        "annotationsDockController",
         "actionShowAnnotations",
         SettingKeys.dock_annotations_visible,
     ),
-    ("samDockWidget", "actionShowSAM", SettingKeys.dock_sam_visible),
+    ("samDockController", "actionShowSAM", SettingKeys.dock_sam_visible),
 )
 
 
@@ -150,7 +150,7 @@ class SettingsController:
             dock = cast(QDockWidget | None, find_child(QDockWidget, dock_name))
             if dock is None:
                 continue
-            self.save_setting(key, bool(dock.isVisible()))
+            self.save_setting(key, not dock.isHidden())
 
         self._save_oxen_view_settings(find_child)
 
@@ -256,8 +256,8 @@ class SettingsController:
     def _apply_default_dock_layout(self, window: QMainWindow) -> None:
         media_dock = window.findChild(QDockWidget, "mediaDockWidget")
         classes_dock = window.findChild(QDockWidget, "classesDockWidget")
-        annotations_dock = window.findChild(QDockWidget, "annotationsDockWidget")
-        sam_dock = window.findChild(QDockWidget, "samDockWidget")
+        annotations_dock = window.findChild(QDockWidget, "annotationsDockController")
+        sam_dock = window.findChild(QDockWidget, "samDockController")
         if sam_dock is None:
             sam_dock = window.findChild(QDockWidget, "sAMDockWidget")
 
