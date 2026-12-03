@@ -7,6 +7,8 @@
 - Make Oxen dataset versioning optional and allow it to be enabled later.
 - Require a versioned `.visverity` project marker; legacy `.slproj` and
   Oxen-only project formats are no longer supported.
+- Rebuild missing or unreadable project indexes in a cancelable background task
+  when opening a project.
 
 ## 0.2.0
 

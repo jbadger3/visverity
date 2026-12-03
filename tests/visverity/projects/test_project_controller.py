@@ -289,6 +289,147 @@ def test_open_project_path_rejects_non_project_folder(monkeypatch) -> None:
     assert warnings[0][0] == "Open Project"
 
 
+def test_open_project_uses_worker_only_for_unavailable_index(
+    tmp_path: Path, monkeypatch
+) -> None:
+    from visverity.projects import project_controller as module
+    from visverity.projects.project import Project
+
+    services, _window, _app_state, *_rest = _build_services()
+    controller = ProjectController(services)
+    project = Project.create(tmp_path / "demo")
+    activated = []
+    controller.set_active_project = activated.append
+    submissions = []
+    monkeypatch.setattr(
+        module,
+        "run_tracked_worker_with_progress",
+        lambda **kwargs: submissions.append(kwargs),
+    )
+
+    controller.open_project_path(project.path)
+    assert len(activated) == 1
+    assert submissions == []
+
+    project.index_path.unlink()
+    controller.open_project_path(project.path)
+    assert len(activated) == 1
+    assert controller._lifecycle_active
+    submission = submissions[0]
+    assert submission["title"] == "Loading project .."
+    worker = submission["worker"]
+    assert worker.cancelable
+    worker.finished.connect(submission["on_finished"])
+    worker.run()
+    assert not controller._lifecycle_active
+    assert len(activated) == 2
+    assert activated[-1].project_index_valid()
+
+
+def test_open_project_worker_cancellation_preserves_current_project(
+    tmp_path: Path, monkeypatch
+) -> None:
+    import pytest
+
+    from visverity.projects import project_controller as module
+    from visverity.projects.project import Project
+
+    services, _window, app_state, *_rest = _build_services()
+    controller = ProjectController(services)
+    project = Project.create(tmp_path / "demo")
+    project.index_path.unlink()
+    current = app_state.project.current_project
+    submissions = []
+    monkeypatch.setattr(
+        module,
+        "run_tracked_worker_with_progress",
+        lambda **kwargs: submissions.append(kwargs),
+    )
+    controller.open_project_path(project.path)
+    submission = submissions[0]
+    worker = submission["worker"]
+    worker.progress.connect(
+        lambda _value, _total, message: (
+            worker.request_cancel()
+            if message.startswith("Rehydrating classes table")
+            else None
+        )
+    )
+    with pytest.raises(InterruptedError, match="Job canceled"):
+        worker.run()
+    submission["on_failed"]("Job canceled by user.")
+
+    assert app_state.project.current_project is current
+    assert not project.index_path.exists()
+    assert not list(project.path.glob(".project_index.sqlite-*"))
+    assert not controller._lifecycle_active
+
+
+def test_open_project_recovery_runs_through_runtime_queue(
+    tmp_path: Path, qtbot
+) -> None:
+    from PySide6.QtWidgets import QMainWindow
+
+    from visverity.projects.project import Project
+    from visverity.services.runtime_jobs import RuntimeJobsService
+
+    services, _window, _app_state, *_rest = _build_services()
+    services.window = QMainWindow()
+    qtbot.addWidget(services.window)
+    services.runtime_jobs = RuntimeJobsService()
+    controller = ProjectController(services)
+    project = Project.create(tmp_path / "demo")
+    project.index_path.unlink()
+    activated = []
+    controller.set_active_project = activated.append
+
+    controller.open_project_path(project.path)
+    assert controller._lifecycle_active
+    qtbot.waitUntil(lambda: len(activated) == 1, timeout=10000)
+
+    assert activated[0].project_index_valid()
+    assert not controller._lifecycle_active
+
+
+def test_open_project_recovery_failure_preserves_existing_index(
+    tmp_path: Path, monkeypatch
+) -> None:
+    from visverity.projects import project_controller as module
+    from visverity.projects.project import Project
+
+    services, _window, app_state, *_rest = _build_services()
+    controller = ProjectController(services)
+    project = Project.create(tmp_path / "demo")
+    project.index_path.write_bytes(b"corrupt")
+    (project.metadata_dir / "classes.csv").write_text("id|name\ninvalid|class\n")
+    errors = []
+    submissions = []
+    monkeypatch.setattr(
+        module.QMessageBox,
+        "critical",
+        lambda _window, _title, text: errors.append(text),
+    )
+    monkeypatch.setattr(
+        module,
+        "run_tracked_worker_with_progress",
+        lambda **kwargs: submissions.append(kwargs),
+    )
+    current = app_state.project.current_project
+    controller.open_project_path(project.path)
+    submission = submissions[0]
+    try:
+        submission["worker"].run()
+    except Exception as exc:
+        submission["on_failed"](str(exc))
+    else:
+        raise AssertionError("Invalid metadata should fail recovery")
+
+    assert errors
+    assert app_state.project.current_project is current
+    assert project.index_path.read_bytes() == b"corrupt"
+    assert not controller._lifecycle_active
+
+
 def test_create_initial_oxen_commit_stages_project_paths() -> None:
     (
         services,

@@ -2,18 +2,17 @@
 
 from __future__ import annotations
 
+from contextlib import closing
 from dataclasses import dataclass, field
 import logging
 from pathlib import Path
 import sqlite3
 
 import orjson
-import polars as pl
 from typing import Any, Callable
 from visverity.annotation.codecs import annotation_from_json, annotation_to_json
 from visverity.annotation.types import Annotation
 from visverity.projects.project_index import ProjectIndex
-from visverity.projects.schema import TABLE_NAMES
 
 _logger = logging.getLogger(__name__)
 PROJECT_MARKER_NAME = ".visverity"
@@ -121,41 +120,18 @@ class Project:
                 f"Missing required VisVerity project directories: {self.path}"
             )
 
-    def _validate_project_data(self) -> None:
-        """Check the existing index and archived metadata without creating either."""
+    def project_index_valid(self) -> bool:
+        """Return whether the existing project index can be opened."""
         try:
-            with sqlite3.connect(
-                f"{self.index_path.resolve().as_uri()}?mode=ro", uri=True
+            with closing(
+                sqlite3.connect(
+                    f"{self.index_path.resolve().as_uri()}?mode=ro", uri=True
+                )
             ) as connection:
-                if connection.execute("PRAGMA quick_check").fetchone() != ("ok",):
-                    raise ValueError("integrity check failed")
-                columns = {
-                    table: [
-                        row[1]
-                        for row in connection.execute(f"PRAGMA table_xinfo({table})")
-                        if row[6] != 1
-                    ]
-                    for table in TABLE_NAMES
-                }
-                if any(not names for names in columns.values()):
-                    raise ValueError("required tables are missing")
-        except (OSError, sqlite3.Error, ValueError) as exc:
-            raise ValueError(
-                f"Invalid or missing project index: {self.index_path}"
-            ) from exc
-
-        for table, expected_columns in columns.items():
-            path = self.metadata_dir / f"{table}.csv"
-            try:
-                reader = pl.scan_csv(path, separator="|", infer_schema_length=0)
-                if reader.collect_schema().names() != expected_columns:
-                    raise ValueError("unexpected metadata columns")
-                for _ in reader.collect_batches(engine="streaming"):
-                    pass
-            except (OSError, pl.exceptions.PolarsError, ValueError) as exc:
-                raise ValueError(
-                    f"Invalid or missing project metadata: {path}"
-                ) from exc
+                connection.execute("SELECT 1 FROM sqlite_master LIMIT 1").fetchone()
+            return True
+        except (OSError, sqlite3.Error, ValueError):
+            return False
 
     @property
     def is_project_folder(self) -> bool:
@@ -394,11 +370,17 @@ class Project:
             pass
 
     @classmethod
-    def open(cls, project_path: Path | str) -> Project:
+    def open(
+        cls,
+        project_path: Path | str,
+        *,
+        progress: Callable[[int, int, str], None] | None = None,
+    ) -> Project:
         """Open an existing project.
 
         Args:
             project_path: Path to the VisVerity project folder.
+            progress: Optional callback for project index rehydration progress.
 
         Returns:
             Project instance with loaded classes.
@@ -409,7 +391,8 @@ class Project:
         path = Path(project_path)
         project = cls(path=path)
         project._validate_project_folder()
-        project._validate_project_data()
+        if not project.project_index_valid():
+            project.rehydrate_project_index(progress=progress)
         project.load_classes()
         return project
 
@@ -446,17 +429,25 @@ class Project:
         finally:
             index.close()
 
-    def rehydrate_project_index(self, metadata_dir: Path | None = None) -> None:
+    def rehydrate_project_index(
+        self,
+        metadata_dir: Path | None = None,
+        *,
+        progress: Callable[[int, int, str], None] | None = None,
+    ) -> None:
         """Rehydrates the project index from the specified path.
 
         Args:
             metadata_dir: Directory containing the exported project index tables.
+            progress: Optional callback for rehydration progress.
 
         """
         if metadata_dir is None:
             metadata_dir = self.metadata_dir
-        index = self.get_index()
-        index.rehydrate(metadata_dir)
-        index.close()
+        index = ProjectIndex(self.index_path)
+        try:
+            index.rehydrate(metadata_dir, progress=progress)
+        finally:
+            index.close()
         self.annotations_dir.mkdir(exist_ok=True)
         self.media_dir.mkdir(exist_ok=True)

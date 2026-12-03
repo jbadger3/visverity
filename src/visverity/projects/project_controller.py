@@ -20,7 +20,10 @@ from visverity.dataset.project_workspace_dataset_writer import (
 )
 from visverity.services.app_services import AppServices
 from visverity.projects.project import Project
-from visverity.projects.index_archive_worker import ProjectIndexArchiveWorker
+from visverity.projects.index_archive_worker import (
+    ProjectIndexArchiveWorker,
+    ProjectOpenWorker,
+)
 from visverity.projects.recent_projects_controller import RecentProjectsController
 from visverity.ui.dialogs import NewProjectDialog, OxenUserConfigInputDialog
 from visverity.services.runtime_jobs import run_tracked_worker_with_progress
@@ -155,20 +158,46 @@ class ProjectController(QObject):
             )
             return
 
+        def failed(message: str) -> None:
+            self._end_lifecycle()
+            if message != "Job canceled by user.":
+                QMessageBox.critical(
+                    window, "Open Project", f"Unable to open project:\n{message}"
+                )
+
+        def activate(project: Project) -> None:
+            self._end_lifecycle()
+            if (
+                project.path / ".oxen"
+            ).is_dir() and not self.require_oxen_user_configured(project):
+                return
+            self.set_active_project(project)
+
+        if Project(path=project_path).project_index_valid():
+            try:
+                project = Project.open(project_path)
+            except (OSError, ValueError, sqlite3.Error) as exc:
+                failed(str(exc))
+                return
+            activate(project)
+            return
+
+        self._begin_lifecycle()
         try:
-            project = Project.open(project_path)
-        except (OSError, ValueError, sqlite3.Error) as exc:
-            QMessageBox.critical(
-                window, "Open Project", f"Unable to open project:\n{exc}"
+            run_tracked_worker_with_progress(
+                window=window,
+                runtime_jobs=services.runtime_jobs,
+                worker=ProjectOpenWorker(str(project_path)),
+                category="project_open",
+                on_finished=lambda payload: activate(payload["project"]),
+                on_failed=failed,
+                title="Loading project ..",
+                preparing_message="Preparing project index...",
+                canceling_message="Canceling project loading...",
             )
-            return
-
-        if (project.path / ".oxen").is_dir() and not self.require_oxen_user_configured(
-            project
-        ):
-            return
-
-        self.set_active_project(project)
+        except Exception:
+            self._end_lifecycle()
+            raise
 
     def open_project(self) -> None:
         self._ensure_project_idle()

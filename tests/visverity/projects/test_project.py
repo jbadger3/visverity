@@ -92,25 +92,26 @@ def test_create_does_not_overwrite_existing_marker(tmp_path: Path) -> None:
     assert project.marker_path.read_bytes() == marker
 
 
-@pytest.mark.parametrize("damage", ["missing", "corrupt", "empty"])
-def test_open_rejects_invalid_index_without_replacing_it(
-    tmp_path: Path, damage: str
-) -> None:
+@pytest.mark.parametrize("damage", ["missing", "corrupt"])
+def test_open_rehydrates_unavailable_index(tmp_path: Path, damage: str) -> None:
     project = _new_project(tmp_path)
+    project.save_classes([{"id": 1, "name": "Archived", "color": "#123456"}])
+    project.archive_project_index()
     if damage == "missing":
         project.index_path.unlink()
     else:
-        project.index_path.write_bytes(b"corrupt" if damage == "corrupt" else b"")
-    before = project.index_path.read_bytes() if project.index_path.exists() else None
+        project.index_path.write_bytes(b"corrupt")
 
-    with pytest.raises(ValueError, match="project index"):
-        Project.open(project.path)
-    after = project.index_path.read_bytes() if project.index_path.exists() else None
-    assert after == before
+    assert not project.project_index_valid()
+    opened = Project.open(project.path)
+    assert opened.project_index_valid()
+    assert opened.classes == [{"id": 1, "name": "Archived", "color": "#123456"}]
 
 
 @pytest.mark.parametrize("damage", ["missing", "corrupt", "invalid_row"])
-def test_open_rejects_invalid_metadata(tmp_path: Path, damage: str) -> None:
+def test_open_does_not_read_metadata_with_valid_index(
+    tmp_path: Path, damage: str
+) -> None:
     project = _new_project(tmp_path)
     path = project.metadata_dir / "classes.csv"
     if damage == "missing":
@@ -121,8 +122,7 @@ def test_open_rejects_invalid_metadata(tmp_path: Path, damage: str) -> None:
         with path.open("a", encoding="utf-8") as file:
             file.write('1|"unterminated\n')
 
-    with pytest.raises(ValueError, match="project metadata"):
-        Project.open(project.path)
+    assert Project.open(project.path).path == project.path
 
 
 def test_save_class_colors_updates_cache_and_persisted_colors(tmp_path: Path) -> None:

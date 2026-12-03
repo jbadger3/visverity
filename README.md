@@ -43,6 +43,9 @@ dependencies, update the lockfile with `uv lock` and repeat the sync command.
 
 Switching SAM models or model variants discards pending SAM previews and prompts.
 
+When opening a project with a missing or unreadable local project index, VisVerity
+rebuilds it from the archived metadata in a cancelable background operation.
+
 ## Inference acceleration
 
 On macOS, SAM2 and SAM3 use ONNX Runtime's CoreML execution provider when it
