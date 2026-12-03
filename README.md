@@ -41,10 +41,7 @@ uv run --no-sync pyright
 Use `uv run --no-sync ruff format` to format Python files. After changing
 dependencies, update the lockfile with `uv lock` and repeat the sync command.
 
-Switching SAM models or model variants discards pending SAM previews and prompts.
 
-When opening a project with a missing or unreadable local project index, VisVerity
-rebuilds it from the archived metadata in a cancelable background operation.
 
 ## Inference acceleration
 
@@ -176,7 +173,7 @@ uv run --no-sync visverity
 ```
 
 Projects are identified by their `.visverity` file, which records their schema
-version. Projects in the older `.slproj` or Oxen-only formats are not supported.
+version.
 
 Oxen versioning is optional and is off by default. To enable it when creating a
 project, select **Version dataset using Oxen**; the default for new projects can
