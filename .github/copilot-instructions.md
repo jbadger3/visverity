@@ -53,5 +53,9 @@ Do not hand-edit generated files (`resources_rc.py`, `ui_main_window.py`); chang
 ## Housekeeping
 
 - Add notable changes under "Unreleased" in `CHANGELOG.md`.
-- Update `README.md` when user-facing behavior or setup changes.
+- Keep README.md concise and focused on GitHub visitors: what VisVerity
+  does, installation, and getting started.
+- Do not update README.md unless explicitly requested.
+- Record notable changes in CHANGELOG.md. Put detailed technical or
+  operational documentation in docs/ when appropriate.
 - Packaging uses Briefcase (`[tool.briefcase]` in `pyproject.toml`); platform-specific ONNX runtime packages differ per OS (macOS `onnxruntime`, Windows `onnxruntime-directml`; Linux GPU runtime is managed separately). Keep dependency lists in `project.dependencies` and `tool.briefcase` in sync where appropriate.
