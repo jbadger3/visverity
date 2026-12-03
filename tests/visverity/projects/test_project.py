@@ -294,6 +294,35 @@ def test_oxenignore_does_not_ignore_metadata_dir(tmp_path: Path) -> None:
     assert "metadata" not in contents
 
 
+def test_write_oxenignore_creates_defaults_if_missing(tmp_path: Path) -> None:
+    project = Project(tmp_path)
+
+    project.write_oxenignore()
+
+    assert project.oxenignore_path.read_bytes() == (
+        b"project_index.sqlite\nproject_index.sqlite-*\n*.sqlite\n*.sqlite-*\n"
+    )
+
+
+@pytest.mark.parametrize("ending", [b"", b"\n", b"\r\n"])
+def test_write_oxenignore_preserves_existing_rules_and_adds_missing_once(
+    tmp_path: Path, ending: bytes
+) -> None:
+    project = Project(tmp_path)
+    original = b"# User rules\r\nmedia/private/\r\n*.sqlite" + ending
+    project.oxenignore_path.write_bytes(original)
+
+    project.write_oxenignore()
+
+    expected = original + (b"\n" if not ending else b"") + (
+        b"project_index.sqlite\nproject_index.sqlite-*\n*.sqlite-*\n"
+    )
+    assert project.oxenignore_path.read_bytes() == expected
+
+    project.write_oxenignore()
+    assert project.oxenignore_path.read_bytes() == expected
+
+
 def test_archive_and_rehydrate_project_index_round_trip(tmp_path: Path) -> None:
     project = _new_project(tmp_path)
     index = project.get_index()

@@ -360,6 +360,7 @@ def test_enable_oxen_commits_existing_project_without_resetting_workspace(
     services, _window, app_state, *_rest = _build_services()
     project = Project.create(tmp_path / "untracked")
     (project.media_dir / "image.png").write_bytes(b"image")
+    project.oxenignore_path.write_text("media/private/\n*.sqlite\n")
     app_state.project.current_project = project
     controller = ProjectController(services)
     controller.require_oxen_user_configured = lambda _project=None: True
@@ -378,6 +379,10 @@ def test_enable_oxen_commits_existing_project_without_resetting_workspace(
     monkeypatch.setattr(module, "run_tracked_worker_with_progress", run_worker)
     controller.start_oxen_tracking()
 
+    assert project.oxenignore_path.read_text() == (
+        "media/private/\n*.sqlite\n"
+        "project_index.sqlite\nproject_index.sqlite-*\n*.sqlite-*\n"
+    )
     assert len(worker_options) == 1
     assert worker_options[0]["category"] == "project_index_archive"
     assert worker_options[0]["title"] == "Enable Oxen Tracking"

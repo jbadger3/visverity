@@ -181,9 +181,23 @@ class Project:
             marker_file.write(orjson.dumps({"version": PROJECT_FORMAT_VERSION}))
 
     def write_oxenignore(self) -> None:
-        self.oxenignore_path.write_text(
-            f"{self.index_path.name}\n{self.index_path.name}-*\n*.sqlite\n*.sqlite-*\n"
+        try:
+            contents = self.oxenignore_path.read_bytes()
+        except FileNotFoundError:
+            contents = b""
+        required = (
+            self.index_path.name.encode("utf-8"),
+            f"{self.index_path.name}-*".encode("utf-8"),
+            b"*.sqlite",
+            b"*.sqlite-*",
         )
+        existing = set(contents.splitlines())
+        missing = [line for line in required if line not in existing]
+        if missing:
+            with self.oxenignore_path.open("ab") as ignore_file:
+                if contents and not contents.endswith((b"\n", b"\r")):
+                    ignore_file.write(b"\n")
+                ignore_file.write(b"\n".join(missing) + b"\n")
 
     def get_index(self) -> ProjectIndex:
         """Return an initialized project index instance."""
