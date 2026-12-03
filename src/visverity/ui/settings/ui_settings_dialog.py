@@ -3,7 +3,7 @@
 ################################################################################
 ## Form generated from reading UI file 'settings_dialog.ui'
 ##
-## Created by: Qt User Interface Compiler version 6.11.0
+## Created by: Qt User Interface Compiler version 6.12.0
 ##
 ## WARNING! All changes made in this file will be lost when recompiling UI file!
 ################################################################################
@@ -44,6 +44,7 @@ class Ui_SettingsDialog(object):
         QTreeWidgetItem(__qtreewidgetitem)
         QTreeWidgetItem(self.categoryTree)
         __qtreewidgetitem1 = QTreeWidgetItem(self.categoryTree)
+        QTreeWidgetItem(__qtreewidgetitem1)
         QTreeWidgetItem(__qtreewidgetitem1)
         QTreeWidgetItem(self.categoryTree)
         self.categoryTree.setObjectName(u"categoryTree")
@@ -439,6 +440,38 @@ class Ui_SettingsDialog(object):
         self.oxenUserLayout.addItem(self.oxenUserSpacer)
 
         self.settingsPages.addWidget(self.oxenUserPage)
+        self.oxenGeneralPage = QWidget()
+        self.oxenGeneralPage.setObjectName(u"oxenGeneralPage")
+        self.oxenGeneralLayout = QVBoxLayout(self.oxenGeneralPage)
+        self.oxenGeneralLayout.setSpacing(20)
+        self.oxenGeneralLayout.setObjectName(u"oxenGeneralLayout")
+        self.oxenGeneralLayout.setContentsMargins(24, 9, -1, -1)
+        self.oxenGeneralHeading = QLabel(self.oxenGeneralPage)
+        self.oxenGeneralHeading.setObjectName(u"oxenGeneralHeading")
+        self.oxenGeneralHeading.setFont(font)
+
+        self.oxenGeneralLayout.addWidget(self.oxenGeneralHeading)
+
+        self.versionNewDatasetsLayout = QHBoxLayout()
+        self.versionNewDatasetsLayout.setObjectName(u"versionNewDatasetsLayout")
+        self.versionNewDatasetsUsingOxenCheckBox = QCheckBox(self.oxenGeneralPage)
+        self.versionNewDatasetsUsingOxenCheckBox.setObjectName(u"versionNewDatasetsUsingOxenCheckBox")
+
+        self.versionNewDatasetsLayout.addWidget(self.versionNewDatasetsUsingOxenCheckBox)
+
+        self.resetVersionNewDatasetsUsingOxenButton = QToolButton(self.oxenGeneralPage)
+        self.resetVersionNewDatasetsUsingOxenButton.setObjectName(u"resetVersionNewDatasetsUsingOxenButton")
+
+        self.versionNewDatasetsLayout.addWidget(self.resetVersionNewDatasetsUsingOxenButton)
+
+
+        self.oxenGeneralLayout.addLayout(self.versionNewDatasetsLayout)
+
+        self.oxenGeneralSpacer = QSpacerItem(20, 40, QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Expanding)
+
+        self.oxenGeneralLayout.addItem(self.oxenGeneralSpacer)
+
+        self.settingsPages.addWidget(self.oxenGeneralPage)
         self.diagnosticsPage = QWidget()
         self.diagnosticsPage.setObjectName(u"diagnosticsPage")
         self.diagnosticsLayout = QVBoxLayout(self.diagnosticsPage)
@@ -538,7 +571,9 @@ class Ui_SettingsDialog(object):
         QWidget.setTabOrder(self.resetPaletteButton, self.onnxRadioButton)
         QWidget.setTabOrder(self.onnxRadioButton, self.pytorchRadioButton)
         QWidget.setTabOrder(self.pytorchRadioButton, self.resetBackendButton)
-        QWidget.setTabOrder(self.resetBackendButton, self.debugLoggingCheckBox)
+        QWidget.setTabOrder(self.resetBackendButton, self.versionNewDatasetsUsingOxenCheckBox)
+        QWidget.setTabOrder(self.versionNewDatasetsUsingOxenCheckBox, self.resetVersionNewDatasetsUsingOxenButton)
+        QWidget.setTabOrder(self.resetVersionNewDatasetsUsingOxenButton, self.debugLoggingCheckBox)
         QWidget.setTabOrder(self.debugLoggingCheckBox, self.resetDebugLoggingButton)
         QWidget.setTabOrder(self.resetDebugLoggingButton, self.openLogsButton)
         QWidget.setTabOrder(self.openLogsButton, self.includeCrashTracesCheckBox)
@@ -568,8 +603,10 @@ class Ui_SettingsDialog(object):
         ___qtreewidgetitem5.setText(0, QCoreApplication.translate("SettingsDialog", u"Oxen", None))
         ___qtreewidgetitem6 = ___qtreewidgetitem5.child(0)
         ___qtreewidgetitem6.setText(0, QCoreApplication.translate("SettingsDialog", u"User", None))
-        ___qtreewidgetitem7 = self.categoryTree.topLevelItem(3)
-        ___qtreewidgetitem7.setText(0, QCoreApplication.translate("SettingsDialog", u"Diagnostics", None))
+        ___qtreewidgetitem7 = ___qtreewidgetitem5.child(1)
+        ___qtreewidgetitem7.setText(0, QCoreApplication.translate("SettingsDialog", u"General", None))
+        ___qtreewidgetitem8 = self.categoryTree.topLevelItem(3)
+        ___qtreewidgetitem8.setText(0, QCoreApplication.translate("SettingsDialog", u"Diagnostics", None))
         self.categoryTree.setSortingEnabled(__sortingEnabled)
 
 #if QT_CONFIG(accessibility)
@@ -622,6 +659,9 @@ class Ui_SettingsDialog(object):
         self.onnxRadioButton.setText(QCoreApplication.translate("SettingsDialog", u"ONNX", None))
         self.pytorchRadioButton.setText(QCoreApplication.translate("SettingsDialog", u"PyTorch", None))
         self.oxenUserHeading.setText(QCoreApplication.translate("SettingsDialog", u"Oxen User", None))
+        self.oxenGeneralHeading.setText(QCoreApplication.translate("SettingsDialog", u"Oxen", None))
+        self.versionNewDatasetsUsingOxenCheckBox.setText(QCoreApplication.translate("SettingsDialog", u"Version new datasets using Oxen", None))
+        self.resetVersionNewDatasetsUsingOxenButton.setText("")
         self.diagnosticsHeading.setText(QCoreApplication.translate("SettingsDialog", u"Diagnostics", None))
         self.debugLoggingCheckBox.setText(QCoreApplication.translate("SettingsDialog", u"Debug logging", None))
         self.resetDebugLoggingButton.setText("")
@@ -630,3 +670,4 @@ class Ui_SettingsDialog(object):
         self.exportDiagnosticsButton.setText(QCoreApplication.translate("SettingsDialog", u"Export Diagnostics", None))
         self.diagnosticsStatusLabel.setText("")
     # retranslateUi
+

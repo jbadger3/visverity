@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- Make Oxen dataset versioning optional and allow it to be enabled later.
+- Require a versioned `.visverity` project marker; legacy `.slproj` and
+  Oxen-only project formats are no longer supported.
+
 ## 0.2.0
 
 ### Added

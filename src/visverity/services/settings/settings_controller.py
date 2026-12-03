@@ -92,6 +92,18 @@ class SettingsController:
             return
         runtime.set_level("DEBUG" if enabled else "INFO")
 
+    def get_version_new_datasets_using_oxen(self) -> bool:
+        value = self.get_setting(
+            SettingKeys.version_new_datasets_using_oxen,
+            defaults.VERSION_NEW_DATASETS_USING_OXEN,
+        )
+        if isinstance(value, bool):
+            return value
+        return str(value).strip().lower() in {"1", "true", "yes", "on"}
+
+    def set_version_new_datasets_using_oxen(self, enabled: bool) -> None:
+        self.save_setting(SettingKeys.version_new_datasets_using_oxen, bool(enabled))
+
     def get_backend(self) -> BackendId:
         value = self.get_setting(SettingKeys.backend, self.DEFAULT_BACKEND)
         if value == TORCH_BACKEND_ID and not self.pytorch_available:

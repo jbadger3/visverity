@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 from pathlib import Path
+import sqlite3
+from typing import Callable
 
 from PySide6.QtWidgets import QDialog, QFileDialog, QMenu, QMessageBox
 from PySide6.QtCore import QObject, Signal
@@ -24,6 +26,7 @@ from visverity.ui.dialogs import NewProjectDialog, OxenUserConfigInputDialog
 
 class ProjectController(QObject):
     activeProjectChanged = Signal(object)  # Project | None
+    oxenTrackingChanged = Signal(object)  # Project
     """Coordinates project lifecycle actions for the main window."""
 
     def __init__(self, services: AppServices) -> None:
@@ -38,6 +41,22 @@ class ProjectController(QObject):
     def set_active_project(self, project: Project) -> None:
         self._ensure_project_idle()
         self._begin_lifecycle()
+        self._release_previous_repository(lambda: self._open_selected_project(project))
+
+    def _release_previous_repository(self, continuation: Callable[[], None]) -> None:
+        manager = self._services.oxen_manager
+        if manager.repository_ready:
+            manager.close(
+                on_finished=lambda payload: continuation(),
+                on_failed=self._lifecycle_failed,
+            )
+        else:
+            continuation()
+
+    def _open_selected_project(self, project: Project) -> None:
+        if not (project.path / ".oxen").is_dir():
+            self._activate_project(project)
+            return
         self._services.oxen_manager.open(
             project.path,
             on_finished=lambda payload: self._activate_project(project),
@@ -126,12 +145,7 @@ class ProjectController(QObject):
         _recent_projects = services.recent_projects
 
         project_path = Path(project_path)
-        is_legacy_project = project_path.suffix == ".slproj" and project_path.is_dir()
-        if not is_legacy_project and not (
-            (project_path / ".oxen").is_dir()
-            and (project_path / "annotations").is_dir()
-            and (project_path / "media").is_dir()
-        ):
+        if not Project(path=project_path).is_project_folder:
             QMessageBox.warning(
                 window,
                 "Open Project",
@@ -140,35 +154,19 @@ class ProjectController(QObject):
             return
 
         try:
-            if is_legacy_project:
-                project = Project(path=project_path)
-                migrated = project.migrate_legacy_project()
-                project.load_classes()
-            else:
-                project = Project.open(project_path)
-                migrated = False
-        except OSError as exc:
+            project = Project.open(project_path)
+        except (OSError, ValueError, sqlite3.Error) as exc:
             QMessageBox.critical(
                 window, "Open Project", f"Unable to open project:\n{exc}"
             )
             return
 
-        if not project.is_project_folder:
-            QMessageBox.warning(
-                window,
-                "Open Project",
-                f"Selected folder is not a valid VisVerity project:\n{project_path}",
-            )
+        if (project.path / ".oxen").is_dir() and not self.require_oxen_user_configured(
+            project
+        ):
             return
 
-        if not self.require_oxen_user_configured(project):
-            return
-
-        if migrated:
-            self._begin_lifecycle()
-            self._create_initial_oxen_commit(project)
-        else:
-            self.set_active_project(project)
+        self.set_active_project(project)
 
     def open_project(self) -> None:
         self._ensure_project_idle()
@@ -189,18 +187,15 @@ class ProjectController(QObject):
         window = services.window
         _recent_projects = services.recent_projects
 
-        if not self.require_oxen_user_configured():
-            QMessageBox.warning(
-                window,
-                "New Project",
-                "A valid Oxen user configuration (name and email) is required to create a project.",
-            )
-            return
-
-        dialog = NewProjectDialog(window)
+        dialog = NewProjectDialog(
+            window,
+            version_using_oxen=services.settings_controller.get_version_new_datasets_using_oxen(),
+        )
         if dialog.exec() != QDialog.DialogCode.Accepted:
             return
 
+        if dialog.version_using_oxen and not self.require_oxen_user_configured():
+            return
         project_name = dialog.project_name
         project_folder = dialog.project_location / project_name
         if project_folder.exists():
@@ -213,18 +208,46 @@ class ProjectController(QObject):
 
         try:
             project = Project.create(project_folder)
-            if not self.require_oxen_user_configured(project):
+            if dialog.version_using_oxen and not self.require_oxen_user_configured(
+                project
+            ):
                 return
-        except OSError as exc:
+            if dialog.version_using_oxen:
+                project.archive_project_index()
+        except (OSError, sqlite3.Error) as exc:
             QMessageBox.critical(
                 window, "New Project", f"Unable to create project:\n{exc}"
             )
             return
 
-        self._begin_lifecycle()
-        self._create_initial_oxen_commit(project)
+        if dialog.version_using_oxen:
+            self._begin_lifecycle()
+            self._release_previous_repository(
+                lambda: self._create_initial_oxen_commit(project)
+            )
+        else:
+            self.set_active_project(project)
 
-    def _create_initial_oxen_commit(self, project: Project) -> None:
+    def start_oxen_tracking(self) -> None:
+        """Initialize and commit the current untracked project to Oxen."""
+        self._ensure_project_idle()
+        project = self._services.app_state.project.current_project
+        if project is None or (project.path / ".oxen").exists():
+            return
+        if not self.require_oxen_user_configured(project):
+            return
+        try:
+            project.write_oxenignore()
+            project.archive_project_index()
+        except (OSError, sqlite3.Error) as exc:
+            QMessageBox.warning(self._services.window, "Enable Oxen", str(exc))
+            return
+        self._begin_lifecycle()
+        self._create_initial_oxen_commit(project, already_active=True)
+
+    def _create_initial_oxen_commit(
+        self, project: Project, *, already_active: bool = False
+    ) -> None:
         """Init the Oxen repo and commit .oxenignore so the branch exists before further add/commit calls."""
         commands = iter(
             [
@@ -232,6 +255,7 @@ class ProjectController(QObject):
                 *[
                     ("add", {"path": str(path)})
                     for path in (
+                        project.marker_path,
                         project.oxenignore_path,
                         project.metadata_dir,
                         project.annotations_dir,
@@ -245,14 +269,37 @@ class ProjectController(QObject):
         def advance(payload):
             command = next(commands, None)
             if command is None:
-                self._activate_project(project)
+                if already_active:
+                    self._end_lifecycle()
+                    self.oxenTrackingChanged.emit(project)
+                else:
+                    self._activate_project(project)
             else:
                 action, data = command
                 self._services.oxen_manager.request(
-                    action, data, on_finished=advance, on_failed=self._lifecycle_failed
+                    action,
+                    data,
+                    on_finished=advance,
+                    on_failed=self._tracking_failed
+                    if already_active
+                    else self._lifecycle_failed,
                 )
 
         advance({})
+
+    def _tracking_failed(self, message: str) -> None:
+        def finish(payload=None):
+            self._end_lifecycle()
+            project = self._services.app_state.project.current_project
+            if project is not None:
+                self.oxenTrackingChanged.emit(project)
+            QMessageBox.warning(self._services.window, "Enable Oxen Failed", message)
+
+        manager = self._services.oxen_manager
+        if manager.repository_ready:
+            manager.close(on_finished=finish, on_failed=lambda error: finish())
+        else:
+            finish()
 
     def close_active_project(self) -> None:
         self._ensure_project_idle()
@@ -266,10 +313,7 @@ class ProjectController(QObject):
             return
 
         self._begin_lifecycle()
-        services.oxen_manager.close(
-            on_finished=lambda payload: self._project_closed(project.path),
-            on_failed=self._lifecycle_failed,
-        )
+        self._release_previous_repository(lambda: self._project_closed(project.path))
 
     def _project_closed(self, closed_project_path: Path) -> None:
         services = self._services

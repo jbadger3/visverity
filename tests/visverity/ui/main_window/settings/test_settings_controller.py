@@ -2,7 +2,7 @@ from __future__ import annotations
 
 
 import pytest
-from PySide6.QtCore import QByteArray
+from PySide6.QtCore import QByteArray, QSettings
 from PySide6.QtWidgets import QApplication, QCheckBox, QMainWindow, QSlider
 
 import visverity.services.settings.settings_keys as settings_module
@@ -10,6 +10,25 @@ from visverity.services.settings import settings_defaults as defaults
 import visverity.services.settings.settings_controller as settings_controller_module
 from visverity.services.settings.settings_controller import SettingsController
 from visverity.state.app_state import AppState
+
+
+def test_oxen_versioning_setting_persists_and_reads_strings(tmp_path, monkeypatch):
+    path = str(tmp_path / "settings.ini")
+    monkeypatch.setattr(
+        settings_controller_module,
+        "QSettings",
+        lambda: QSettings(path, QSettings.Format.IniFormat),
+    )
+    controller = SettingsController()
+    assert controller.get_version_new_datasets_using_oxen() is False
+    controller.set_version_new_datasets_using_oxen(True)
+    assert SettingsController().get_version_new_datasets_using_oxen() is True
+    QSettings(path, QSettings.Format.IniFormat).setValue(
+        settings_module.SettingKeys.version_new_datasets_using_oxen, "false"
+    )
+    assert SettingsController().get_version_new_datasets_using_oxen() is False
+    controller.set_version_new_datasets_using_oxen(False)
+    assert SettingsController().get_version_new_datasets_using_oxen() is False
 
 
 def test_state_and_controller_defaults_share_settings_definitions() -> None:

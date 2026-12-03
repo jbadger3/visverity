@@ -3,6 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from PySide6.QtWidgets import (
+    QCheckBox,
     QDialog,
     QDialogButtonBox,
     QFileDialog,
@@ -60,7 +61,7 @@ class OxenUserConfigInputDialog(QDialog):
 class NewProjectDialog(QDialog):
     """Single dialog for naming and locating a new project."""
 
-    def __init__(self, parent=None) -> None:
+    def __init__(self, parent=None, *, version_using_oxen: bool = False) -> None:
         super().__init__(parent)
         self.setWindowTitle("New Project")
         self.setMinimumWidth(480)
@@ -78,6 +79,10 @@ class NewProjectDialog(QDialog):
         location_row.addWidget(self._location_edit)
         location_row.addWidget(self._browse_btn)
         layout.addRow("Location:", location_row)
+
+        self._version_using_oxen_checkbox = QCheckBox("Version dataset using Oxen")
+        self._version_using_oxen_checkbox.setChecked(version_using_oxen)
+        layout.addRow(self._version_using_oxen_checkbox)
 
         buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
@@ -106,6 +111,10 @@ class NewProjectDialog(QDialog):
     @property
     def project_location(self) -> Path:
         return Path(self._location_edit.text().strip())
+
+    @property
+    def version_using_oxen(self) -> bool:
+        return self._version_using_oxen_checkbox.isChecked()
 
 
 class LicenseAgreementDialog(QDialog):

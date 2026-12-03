@@ -102,6 +102,8 @@ class _FakeRuntimeServices:
         self.settings_controller = SimpleNamespace(
             get_debug_logging=lambda: False,
             set_debug_logging=lambda _value: None,
+            get_version_new_datasets_using_oxen=lambda: False,
+            set_version_new_datasets_using_oxen=lambda _value: None,
             get_backend=lambda: "onnx",
             get_color_palette=lambda: "glasbey",
             set_backend=lambda _value: None,

@@ -28,6 +28,7 @@ class SettingKeys:
     oxen_graph_expanded = "oxen/graph_expanded"
     oxen_branches_expanded = "oxen/branches_expanded"
     oxen_history_column_widths = "oxen/history_column_widths"
+    version_new_datasets_using_oxen = "oxen/version_new_datasets_using_oxen"
     brush_size = "tools/brush_size"
     eraser_size = "tools/eraser_size"
     sam_model = "tools/sam_model"

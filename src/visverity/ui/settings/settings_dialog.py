@@ -72,11 +72,14 @@ class SettingsDialog(QDialog):
         display = root.child(0)
         tools = root.child(1)
         oxen_user = oxen.child(0)
+        oxen_general = oxen.child(1)
         assert display is not None and tools is not None and oxen_user is not None
+        assert oxen_general is not None
         display.setData(0, Qt.ItemDataRole.UserRole, "displayPage")
         tools.setData(0, Qt.ItemDataRole.UserRole, "toolsPage")
         backend.setData(0, Qt.ItemDataRole.UserRole, "backendPage")
         oxen_user.setData(0, Qt.ItemDataRole.UserRole, "oxenUserPage")
+        oxen_general.setData(0, Qt.ItemDataRole.UserRole, "oxenGeneralPage")
         diagnostics.setData(0, Qt.ItemDataRole.UserRole, "diagnosticsPage")
         self.ui.categoryTree.expandAll()
         self.ui.categoryTree.currentItemChanged.connect(self._select_category)
@@ -239,6 +242,26 @@ class SettingsDialog(QDialog):
         tool_state.eraserSizeChanged.connect(self._sync_tools)
         self.ui.buttonBox.rejected.connect(self.reject)
         self._configure_reset_button(
+            self.ui.resetVersionNewDatasetsUsingOxenButton,
+            "versioning new datasets using Oxen",
+            defaults.VERSION_NEW_DATASETS_USING_OXEN,
+        )
+        version_new_datasets = (
+            self._settings_controller.get_version_new_datasets_using_oxen()
+        )
+        self.ui.versionNewDatasetsUsingOxenCheckBox.setChecked(version_new_datasets)
+        self.ui.resetVersionNewDatasetsUsingOxenButton.setEnabled(
+            version_new_datasets != defaults.VERSION_NEW_DATASETS_USING_OXEN
+        )
+        self.ui.versionNewDatasetsUsingOxenCheckBox.toggled.connect(
+            self._set_version_new_datasets_using_oxen
+        )
+        self.ui.resetVersionNewDatasetsUsingOxenButton.clicked.connect(
+            lambda: self.ui.versionNewDatasetsUsingOxenCheckBox.setChecked(
+                defaults.VERSION_NEW_DATASETS_USING_OXEN
+            )
+        )
+        self._configure_reset_button(
             self.ui.resetDebugLoggingButton, "debug logging", defaults.DEBUG_LOGGING
         )
         debug_enabled = (
@@ -272,6 +295,13 @@ class SettingsDialog(QDialog):
         )
         self.ui.openLogsButton.clicked.connect(self._open_logs)
         self.ui.exportDiagnosticsButton.clicked.connect(self._export_diagnostics)
+
+    @Slot(bool)
+    def _set_version_new_datasets_using_oxen(self, enabled: bool) -> None:
+        self._settings_controller.set_version_new_datasets_using_oxen(enabled)
+        self.ui.resetVersionNewDatasetsUsingOxenButton.setEnabled(
+            enabled != defaults.VERSION_NEW_DATASETS_USING_OXEN
+        )
 
     @Slot(bool)
     def _set_debug_logging(self, enabled: bool) -> None:

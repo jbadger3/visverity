@@ -91,6 +91,31 @@ def test_diagnostics_navigation_debug_persistence_and_reset(preferences):
     assert not dialog.ui.includeCrashTracesCheckBox.isChecked()
 
 
+def test_oxen_versioning_setting_navigation_persistence_and_reset(preferences):
+    state, dialog, saved = preferences
+    oxen = dialog.ui.categoryTree.topLevelItem(2)
+    dialog.ui.categoryTree.setCurrentItem(oxen.child(1))
+    assert dialog.ui.settingsPages.currentWidget() is dialog.ui.oxenGeneralPage
+    checkbox = dialog.ui.versionNewDatasetsUsingOxenCheckBox
+    reset = dialog.ui.resetVersionNewDatasetsUsingOxenButton
+    assert not checkbox.isChecked()
+    assert not reset.isEnabled()
+    checkbox.setChecked(True)
+    assert saved[-1] == ("oxen/version_new_datasets_using_oxen", True)
+    assert reset.isEnabled()
+
+    reopened = SettingsDialog(tool_state=state.tool, viewport_state=state.viewport)
+    try:
+        assert reopened.ui.versionNewDatasetsUsingOxenCheckBox.isChecked()
+        assert reopened.ui.resetVersionNewDatasetsUsingOxenButton.isEnabled()
+        reopened.ui.resetVersionNewDatasetsUsingOxenButton.click()
+        assert saved[-1] == ("oxen/version_new_datasets_using_oxen", False)
+        assert not reopened.ui.versionNewDatasetsUsingOxenCheckBox.isChecked()
+        assert not reopened.ui.resetVersionNewDatasetsUsingOxenButton.isEnabled()
+    finally:
+        reopened.deleteLater()
+
+
 def test_diagnostics_actions_cancel_and_tracked_export(
     preferences, tmp_path, monkeypatch
 ):
