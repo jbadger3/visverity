@@ -15,6 +15,7 @@
   Oxen-only project formats are no longer supported.
 - Rebuild missing or unreadable project indexes in a cancelable background task
   when opening a project.
+- License the public VisVerity core under MIT.
 
 ### Fixed
 

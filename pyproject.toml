@@ -7,9 +7,11 @@ name = "visverity"
 version = "0.2.0"
 description = "Cross platform computer vision labeling tool"
 readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
 requires-python = ">=3.12"
 dependencies = [
-    "PySide6-Essentials>=6.7",
+    "PySide6-Essentials==6.12.0",
     "pyqtdarktheme",
     "numpy>=1.26",
     "colorcet>=3.1.0",
@@ -78,8 +80,9 @@ project_name = "VisVerity"
 bundle = "com.dabblingbadgerllc"
 version = "0.2.0"
 url = "https://example.com/visverity"
-license = "LicenseRef-Proprietary"
-license-files = [
+license.file = "LICENSE"
+license_files = [
+    "LICENSE",
     "src/visverity/licensing/LICENSE_cctorch",
     "src/visverity/licensing/sam_2_license.txt",
     "src/visverity/licensing/sam_3_license.txt",
@@ -95,7 +98,7 @@ console_app = false
 icon = "src/visverity/resources/icon"
 sources = ["src/visverity"]
 requires = [
-    "PySide6-Essentials>=6.7",
+    "PySide6-Essentials==6.12.0",
     "pyqtdarktheme",
     "numpy>=1.26",
     "colorcet>=3.1.0",
