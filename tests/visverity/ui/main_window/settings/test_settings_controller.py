@@ -2,8 +2,8 @@ from __future__ import annotations
 
 
 import pytest
-from PySide6.QtCore import QByteArray, QSettings
-from PySide6.QtWidgets import QApplication, QCheckBox, QMainWindow, QSlider
+from PySide6.QtCore import QByteArray, QSettings, Qt
+from PySide6.QtWidgets import QApplication, QCheckBox, QDockWidget, QMainWindow, QSlider
 
 import visverity.services.settings.settings_keys as settings_module
 from visverity.services.settings import settings_defaults as defaults
@@ -438,6 +438,118 @@ def test_save_window_settings_persists_window_dimensions(monkeypatch) -> None:
     ]
 
 
+@pytest.mark.parametrize("explicitly_hidden", [False, True])
+@pytest.mark.parametrize(
+    ("dock_name", "visibility_key"),
+    [
+        ("mediaDockWidget", settings_module.SettingKeys.dock_media_visible),
+        ("classesDockWidget", settings_module.SettingKeys.dock_classes_visible),
+        (
+            "annotationsDockController",
+            settings_module.SettingKeys.dock_annotations_visible,
+        ),
+        ("samDockController", settings_module.SettingKeys.dock_sam_visible),
+    ],
+)
+def test_save_window_settings_preserves_dock_visibility_when_parent_hidden(
+    monkeypatch, explicitly_hidden: bool, dock_name: str, visibility_key: str
+) -> None:
+    app = QApplication.instance() or QApplication([])
+    saved: dict[str, object] = {}
+    monkeypatch.setattr(
+        SettingsController,
+        "save_setting",
+        lambda self, key, value: saved.__setitem__(key, value),
+    )
+    window = QMainWindow()
+    dock = QDockWidget("Media", window)
+    dock.setObjectName(dock_name)
+    window.addDockWidget(Qt.DockWidgetArea.LeftDockWidgetArea, dock)
+    try:
+        window.show()
+        app.processEvents()
+        dock.setVisible(not explicitly_hidden)
+        window.hide()
+
+        SettingsController().save_window_settings(window)
+
+        assert saved[visibility_key] is (not explicitly_hidden)
+    finally:
+        window.close()
+        window.deleteLater()
+
+
+@pytest.mark.parametrize(
+    ("dock_attribute", "action_attribute", "visibility_key"),
+    [
+        (
+            "mediaDockWidget",
+            "actionShowMedia",
+            settings_module.SettingKeys.dock_media_visible,
+        ),
+        (
+            "classesDockWidget",
+            "actionShowClasses",
+            settings_module.SettingKeys.dock_classes_visible,
+        ),
+        (
+            "annotationsDockController",
+            "actionShowAnnotations",
+            settings_module.SettingKeys.dock_annotations_visible,
+        ),
+        (
+            "samDockController",
+            "actionShowSAM",
+            settings_module.SettingKeys.dock_sam_visible,
+        ),
+    ],
+)
+def test_dock_menu_binding_preserves_visibility_when_parent_hidden(
+    tmp_path, dock_attribute: str, action_attribute: str, visibility_key: str
+) -> None:
+    from visverity.ui.main_window.ui_main_window import Ui_MainWindow
+
+    app = QApplication.instance() or QApplication([])
+    window = QMainWindow()
+    ui = Ui_MainWindow()
+    ui.setupUi(window)
+    dock = getattr(ui, dock_attribute)
+    action = getattr(ui, action_attribute)
+    settings = QSettings(str(tmp_path / "settings.ini"), QSettings.Format.IniFormat)
+    controller = SettingsController()
+    try:
+        window.show()
+        app.processEvents()
+        assert dock.isVisible()
+        window.hide()
+        assert not dock.isHidden()
+        window.show()
+        app.processEvents()
+        assert dock.isVisible()
+        assert action.isChecked()
+
+        action.trigger()
+        assert dock.isHidden()
+        window.hide()
+        window.show()
+        app.processEvents()
+        assert dock.isHidden()
+        assert not action.isChecked()
+
+        action.trigger()
+        assert dock.isVisible()
+        assert action.isChecked()
+
+        for visible in (False, True):
+            settings.setValue(visibility_key, visible)
+            controller._restore_explicit_dock_visibility(window, settings)
+            assert dock.isVisible() is visible
+            assert action.isChecked() is visible
+    finally:
+        window.close()
+        window.deleteLater()
+
+
 def test_restore_or_apply_default_dock_layout_restores_saved_state_when_present() -> (
     None
 ):
@@ -493,8 +605,8 @@ def test_restore_or_apply_default_dock_layout_applies_defaults_when_no_state() -
             self.docks = {
                 "mediaDockWidget": _FakeDock("media"),
                 "classesDockWidget": _FakeDock("classes"),
-                "annotationsDockWidget": _FakeDock("annotations"),
-                "samDockWidget": _FakeDock("sam"),
+                "annotationsDockController": _FakeDock("annotations"),
+                "samDockController": _FakeDock("sam"),
             }
             self.add_calls: list[tuple[object, str]] = []
             self.split_calls: list[tuple[str, str, object]] = []
@@ -521,8 +633,8 @@ def test_restore_or_apply_default_dock_layout_applies_defaults_when_no_state() -
     assert ("annotations", "sam") == window.split_calls[1][:2]
     assert window.docks["mediaDockWidget"].visible_values == [True]
     assert window.docks["classesDockWidget"].visible_values == [True]
-    assert window.docks["annotationsDockWidget"].visible_values == [True]
-    assert window.docks["samDockWidget"].visible_values == [True]
+    assert window.docks["annotationsDockController"].visible_values == [True]
+    assert window.docks["samDockController"].visible_values == [True]
 
 
 def test_restore_or_apply_default_dock_layout_applies_defaults_when_schema_changes() -> (

@@ -10,6 +10,11 @@
 - Rebuild missing or unreadable project indexes in a cancelable background task
   when opening a project.
 
+### Fixed
+
+- Preserve dock visibility when the main window is hidden and restore saved
+  visibility for all four docks without treating window hiding as a user action.
+
 ## 0.2.0
 
 ### Added
