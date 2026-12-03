@@ -441,7 +441,9 @@ def test_enable_oxen_failure_keeps_project_open(tmp_path: Path, monkeypatch) -> 
     controller.require_oxen_user_configured = lambda _project=None: True
     warnings: list[str] = []
     monkeypatch.setattr(
-        module.QMessageBox, "warning", lambda _window, _title, text: warnings.append(text)
+        module.QMessageBox,
+        "warning",
+        lambda _window, _title, text: warnings.append(text),
     )
     services.oxen_manager.request = lambda _action, _data, **callbacks: callbacks[
         "on_failed"
@@ -449,7 +451,37 @@ def test_enable_oxen_failure_keeps_project_open(tmp_path: Path, monkeypatch) -> 
 
     controller.start_oxen_tracking()
 
-    assert warnings == ["init failed"]
+    assert len(warnings) == 1
+    assert "init failed" in warnings[0]
+    assert app_state.project.current_project is project
+    assert not controller._lifecycle_active
+
+
+def test_enable_oxen_staging_failure_keeps_initialized_repository_open(
+    tmp_path: Path, monkeypatch
+) -> None:
+    from visverity.projects import project_controller as module
+    from visverity.projects.project import Project
+
+    services, _window, app_state, *_rest = _build_services()
+    project = Project.create(tmp_path / "untracked")
+    app_state.project.current_project = project
+    controller = ProjectController(services)
+    controller.require_oxen_user_configured = lambda _project=None: True
+    monkeypatch.setattr(module.QMessageBox, "warning", lambda *_args: None)
+
+    def request(action, _data, **callbacks):
+        if action == "init":
+            services.oxen_manager.repository_ready = True
+            callbacks["on_finished"]({})
+        else:
+            callbacks["on_failed"]("staging failed")
+
+    services.oxen_manager.request = request
+    controller.start_oxen_tracking()
+
+    assert services.oxen_manager.repository_ready
+    assert services.oxen_manager.close_calls == []
     assert app_state.project.current_project is project
     assert not controller._lifecycle_active
 

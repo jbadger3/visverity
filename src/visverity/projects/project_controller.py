@@ -288,18 +288,16 @@ class ProjectController(QObject):
         advance({})
 
     def _tracking_failed(self, message: str) -> None:
-        def finish(payload=None):
-            self._end_lifecycle()
-            project = self._services.app_state.project.current_project
-            if project is not None:
-                self.oxenTrackingChanged.emit(project)
-            QMessageBox.warning(self._services.window, "Enable Oxen Failed", message)
-
-        manager = self._services.oxen_manager
-        if manager.repository_ready:
-            manager.close(on_finished=finish, on_failed=lambda error: finish())
-        else:
-            finish()
+        self._end_lifecycle()
+        project = self._services.app_state.project.current_project
+        if project is not None:
+            self.oxenTrackingChanged.emit(project)
+        QMessageBox.warning(
+            self._services.window,
+            "Enable Oxen Failed",
+            f"{message}\n\nThe repository was left intact. Check its status before "
+            "retrying a commit. If the repository is unavailable, reopen the project.",
+        )
 
     def close_active_project(self) -> None:
         self._ensure_project_idle()
