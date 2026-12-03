@@ -15,7 +15,8 @@ from visverity.annotation.types import Annotation
 from visverity.projects.project_index import ProjectIndex
 
 _logger = logging.getLogger(__name__)
-PROJECT_MARKER_NAME = ".visverity"
+# Identifies a folder as a VisVerity project and stores its format version.
+PROJECT_FORMAT_MARKER_NAME = ".visverity"
 PROJECT_FORMAT_VERSION = 1
 
 
@@ -95,7 +96,7 @@ class Project:
     @property
     def marker_path(self) -> Path:
         """Return the project format marker path."""
-        return self.path / PROJECT_MARKER_NAME
+        return self.path / PROJECT_FORMAT_MARKER_NAME
 
     def _validate_project_folder(self) -> None:
         """Validate the marker and required project directories."""
