@@ -351,8 +351,10 @@ def test_open_tracked_project_opens_repository(tmp_path: Path) -> None:
 
 
 def test_enable_oxen_commits_existing_project_without_resetting_workspace(
-    tmp_path: Path,
+    tmp_path: Path, monkeypatch
 ) -> None:
+    from visverity.projects import project_controller as module
+    from visverity.projects.index_archive_worker import ProjectIndexArchiveWorker
     from visverity.projects.project import Project
 
     services, _window, app_state, *_rest = _build_services()
@@ -363,9 +365,22 @@ def test_enable_oxen_commits_existing_project_without_resetting_workspace(
     controller.require_oxen_user_configured = lambda _project=None: True
     enabled: list[object] = []
     controller.oxenTrackingChanged.connect(enabled.append)
+    worker_options: list[dict[str, Any]] = []
 
+    def run_worker(**kwargs: Any) -> None:
+        worker_options.append(kwargs)
+        assert controller._lifecycle_active
+        assert services.oxen_manager.init_calls == []
+        assert isinstance(kwargs["worker"], ProjectIndexArchiveWorker)
+        kwargs["worker"].run()
+        kwargs["on_finished"]({})
+
+    monkeypatch.setattr(module, "run_tracked_worker_with_progress", run_worker)
     controller.start_oxen_tracking()
 
+    assert len(worker_options) == 1
+    assert worker_options[0]["category"] == "project_index_archive"
+    assert worker_options[0]["title"] == "Enable Oxen Tracking"
     assert services.oxen_manager.init_calls == [project.path]
     assert services.oxen_manager.add_calls == [
         project.marker_path,
@@ -378,6 +393,36 @@ def test_enable_oxen_commits_existing_project_without_resetting_workspace(
     assert app_state.project.current_project is project
     assert services.workspace_dataset_view.provider_swap_calls == 0
     assert enabled == [project]
+
+
+def test_enable_oxen_archive_failure_does_not_initialize_repository(
+    tmp_path: Path, monkeypatch
+) -> None:
+    from visverity.projects import project_controller as module
+    from visverity.projects.project import Project
+
+    services, _window, app_state, *_rest = _build_services()
+    project = Project.create(tmp_path / "untracked")
+    app_state.project.current_project = project
+    controller = ProjectController(services)
+    controller.require_oxen_user_configured = lambda _project=None: True
+    warnings: list[str] = []
+    monkeypatch.setattr(
+        module.QMessageBox,
+        "warning",
+        lambda _window, _title, text: warnings.append(text),
+    )
+
+    def fail_archive(**kwargs: Any) -> None:
+        assert controller._lifecycle_active
+        kwargs["on_failed"]("archive failed")
+
+    monkeypatch.setattr(module, "run_tracked_worker_with_progress", fail_archive)
+    controller.start_oxen_tracking()
+
+    assert services.oxen_manager.init_calls == []
+    assert warnings == ["archive failed"]
+    assert not controller._lifecycle_active
 
 
 def test_enable_oxen_cancelled_configuration_does_not_initialize(

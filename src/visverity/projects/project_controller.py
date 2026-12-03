@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from pathlib import Path
 import sqlite3
-from typing import Callable
+from typing import Any, Callable
 
 from PySide6.QtWidgets import QDialog, QFileDialog, QMenu, QMessageBox
 from PySide6.QtCore import QObject, Signal
@@ -20,8 +20,10 @@ from visverity.dataset.project_workspace_dataset_writer import (
 )
 from visverity.services.app_services import AppServices
 from visverity.projects.project import Project
+from visverity.projects.index_archive_worker import ProjectIndexArchiveWorker
 from visverity.projects.recent_projects_controller import RecentProjectsController
 from visverity.ui.dialogs import NewProjectDialog, OxenUserConfigInputDialog
+from visverity.services.runtime_jobs import run_tracked_worker_with_progress
 
 
 class ProjectController(QObject):
@@ -238,12 +240,25 @@ class ProjectController(QObject):
             return
         try:
             project.write_oxenignore()
-            project.archive_project_index()
-        except (OSError, sqlite3.Error) as exc:
+        except OSError as exc:
             QMessageBox.warning(self._services.window, "Enable Oxen", str(exc))
             return
         self._begin_lifecycle()
-        self._create_initial_oxen_commit(project, already_active=True)
+
+        def archived(_payload: dict[str, Any]) -> None:
+            self._create_initial_oxen_commit(project, already_active=True)
+
+        run_tracked_worker_with_progress(
+            window=self._services.window,
+            runtime_jobs=self._services.runtime_jobs,
+            worker=ProjectIndexArchiveWorker(project),
+            category="project_index_archive",
+            on_finished=archived,
+            on_failed=self._tracking_failed,
+            title="Enable Oxen Tracking",
+            preparing_message="Exporting project index...",
+            canceling_message="Canceling project index export...",
+        )
 
     def _create_initial_oxen_commit(
         self, project: Project, *, already_active: bool = False
