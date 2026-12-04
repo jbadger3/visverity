@@ -29,6 +29,7 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = [
+    "cyclonedx-bom>=9.0.2,<10",
     "pyright>=1.1.407,<2",
     "pytest",
     "pytest-qt",
@@ -48,7 +49,7 @@ package-dir = {"" = "src"}
 where = ["src"]
 
 [tool.setuptools.package-data]
-visverity = ["ui/*.ui", "resources/*.qrc", "resources/icons/*.svg", "resources/icon.svg", "resources/icon-*.png", "resources/icon.ico", "resources/icon.icns", "resources/resources_rc.py"]
+visverity = ["ui/*.ui", "resources/*.qrc", "resources/icons/*.svg", "resources/icon.svg", "resources/icon-*.png", "resources/icon.ico", "resources/icon.icns", "resources/resources_rc.py", "licensing/*"]
 
 [tool.ruff]
 target-version = "py312"
@@ -84,6 +85,9 @@ license.file = "LICENSE"
 license_files = [
     "LICENSE",
     "src/visverity/licensing/LICENSE_cctorch",
+    "src/visverity/licensing/colorcet_attribution.txt",
+    "src/visverity/licensing/numpy_license.txt",
+    "src/visverity/licensing/pycocotools_license.txt",
     "src/visverity/licensing/sam_2_license.txt",
     "src/visverity/licensing/sam_3_license.txt",
 ]
@@ -119,6 +123,12 @@ requires = [
 
 [tool.briefcase.app.visverity.linux]
 requires = []
+cleanup_paths = [
+    "{app.app_name}-{app.version}/usr/lib/visverity/app_packages/PySide6/Qt/lib/libQt6WaylandCompositor.so*",
+    "{app.app_name}-{app.version}/usr/lib/visverity/app_packages/PySide6/Qt/lib/libQt6WaylandEglCompositorHwIntegration.so*",
+    "{app.app_name}-{app.version}/usr/lib/visverity/app_packages/PySide6/Qt/plugins/wayland-graphics-integration-server",
+    "{app.app_name}-{app.version}/usr/lib/visverity/app_packages/PySide6/Qt/qml/QtWayland/Compositor",
+]
 
 [tool.briefcase.app.visverity.linux.system]
 system_runtime_requires = [

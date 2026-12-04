@@ -17,9 +17,41 @@ def test_briefcase_bundles_existing_license_notices() -> None:
     root = WORKFLOW.parents[2]
     config = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))
     briefcase = config["tool"]["briefcase"]
-    notices = {root / name for name in briefcase["license-files"]}
-    assert notices == set((root / "src/visverity/licensing").iterdir())
+    notices = {root / name for name in briefcase["license_files"]}
+    assert notices == {root / "LICENSE", *(root / "src/visverity/licensing").iterdir()}
     assert all(notice.is_file() for notice in notices)
+
+
+def test_linux_cleanup_preserves_wayland_client(tmp_path: Path) -> None:
+    root = WORKFLOW.parents[2]
+    config = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))
+    cleanup_paths = config["tool"]["briefcase"]["app"]["visverity"]["linux"][
+        "cleanup_paths"
+    ]
+    app = type("App", (), {"app_name": "visverity", "version": "0.2.0"})()
+    qt = tmp_path / "visverity-0.2.0/usr/lib/visverity/app_packages/PySide6/Qt"
+    removed = [
+        qt / "lib/libQt6WaylandCompositor.so.6",
+        qt / "lib/libQt6WaylandEglCompositorHwIntegration.so.6",
+        qt / "plugins/wayland-graphics-integration-server",
+        qt / "qml/QtWayland/Compositor",
+    ]
+    preserved = [
+        qt / "lib/libQt6WaylandClient.so.6",
+        qt / "plugins/platforms/libqwayland.so",
+        qt / "plugins/wayland-graphics-integration-client",
+        qt / "qml/QtWayland/Client",
+    ]
+    for item in removed + preserved:
+        item.parent.mkdir(parents=True, exist_ok=True)
+        item.touch()
+    matched = {
+        item
+        for pattern in cleanup_paths
+        for item in tmp_path.glob(pattern.format(app=app))
+    }
+    assert matched == set(removed)
+    assert not matched.intersection(preserved)
 
 
 @pytest.fixture

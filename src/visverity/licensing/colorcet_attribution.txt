@@ -1,0 +1,29 @@
+Colorcet 3.2.1: Collection of perceptually uniform colormaps
+https://github.com/holoviz/colorcet
+https://colorcet.holoviz.org/
+
+Colorcet is based on perceptually uniform colormaps created by Peter Kovesi
+at the Centre for Exploration Targeting, University of Western Australia.
+The Colorcet distribution is licensed under the Creative Commons Attribution
+4.0 International Public License (CC BY 4.0):
+https://creativecommons.org/licenses/by/4.0/
+
+The license includes a disclaimer of warranties. The full license text is
+provided in the installed Colorcet distribution's dist-info/licenses directory.
+VisVerity redistributes the Colorcet package without modifying it.
+
+Colorcet's sineramp component includes the following notice:
+
+Copyright (c) 2013-2014 Peter Kovesi
+Centre for Exploration Targeting
+The University of Western Australia
+peter.kovesi at uwa edu au
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+The Software is provided "as is", without warranty of any kind.
