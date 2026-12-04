@@ -1,0 +1,82 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Create release
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+
+  build:
+    needs: release
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            target: linux system
+            package-options: -p deb --adhoc-sign
+          - os: windows-latest
+            target: windows app
+            package-options: -p zip --adhoc-sign
+          - os: macos-latest
+            target: macOS app
+            package-options: -p zip --adhoc-sign --no-notarize
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - name: Install Linux build and Qt libraries
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential pkg-config python3-dev dpkg-dev libegl1 libopengl0 \
+            libxcb-cursor0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 \
+            libxcb-render-util0 libxcb-xinerama0 libxcb-xkb1 libxkbcommon-x11-0 \
+            libgl1 libfontconfig1 libdbus-1-3
+      - name: Install locked dependencies
+        run: uv sync --locked --extra build --python 3.12
+      - name: Create application
+        run: uv run --no-sync python -m briefcase create ${{ matrix.target }} --no-input
+      - name: Build application
+        run: uv run --no-sync python -m briefcase build ${{ matrix.target }} --no-input
+      - name: Package application
+        run: uv run --no-sync python -m briefcase package ${{ matrix.target }} ${{ matrix.package-options }} --no-input
+      - name: Name release asset
+        shell: python
+        run: |
+          import os
+          from pathlib import Path
+          import shutil
+
+          target_os = os.environ["RUNNER_OS"].lower()
+          arch = os.environ["RUNNER_ARCH"].lower()
+          extension = ".deb" if target_os == "linux" else ".zip"
+          packages = list(Path("dist").glob(f"*{extension}"))
+          if len(packages) != 1:
+              raise RuntimeError(f"Expected one {extension} package, found {packages}")
+          output = Path("release")
+          output.mkdir(exist_ok=True)
+          shutil.copy2(packages[0], output / f"visverity-{target_os}-{arch}{extension}")
+      - name: Upload release asset
+        uses: softprops/action-gh-release@v2
+        with:
+          files: release/*
+          fail_on_unmatched_files: true

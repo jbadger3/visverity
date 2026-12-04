@@ -78,7 +78,12 @@ project_name = "VisVerity"
 bundle = "com.dabblingbadgerllc"
 version = "0.2.0"
 url = "https://example.com/visverity"
-license.text = "Proprietary"
+license = "LicenseRef-Proprietary"
+license-files = [
+    "src/visverity/licensing/LICENSE_cctorch",
+    "src/visverity/licensing/sam_2_license.txt",
+    "src/visverity/licensing/sam_3_license.txt",
+]
 author = "VisVerity"
 author_email = "dabblingbadger@gmail.com"
 
@@ -111,6 +116,23 @@ requires = [
 
 [tool.briefcase.app.visverity.linux]
 requires = []
+
+[tool.briefcase.app.visverity.linux.system]
+system_runtime_requires = [
+    "libegl1",
+    "libopengl0",
+    "libgl1",
+    "libfontconfig1",
+    "libdbus-1-3",
+    "libxcb-cursor0",
+    "libxcb-icccm4",
+    "libxcb-image0",
+    "libxcb-keysyms1",
+    "libxcb-render-util0",
+    "libxcb-xinerama0",
+    "libxcb-xkb1",
+    "libxkbcommon-x11-0",
+]
 
 [tool.briefcase.app.visverity.windows]
 allow_subprocesses = true
