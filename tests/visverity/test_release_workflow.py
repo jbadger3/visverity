@@ -55,6 +55,68 @@ def test_linux_cleanup_preserves_wayland_client(tmp_path: Path) -> None:
     assert not matched.intersection(preserved)
 
 
+@pytest.mark.parametrize(
+    ("platform", "package_path", "applications"),
+    [
+        (
+            "linux",
+            "visverity-0.2.0/usr/lib/visverity/app_packages/PySide6",
+            ("assistant", "designer", "linguist"),
+        ),
+        (
+            "macOS",
+            "VisVerity.app/Contents/Resources/app_packages/PySide6",
+            ("Assistant.app", "Designer.app", "Linguist.app"),
+        ),
+    ],
+)
+def test_cleanup_removes_qt_tools_without_runtime(
+    tmp_path: Path, platform: str, package_path: str, applications: tuple[str, ...]
+) -> None:
+    root = WORKFLOW.parents[2]
+    config = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))
+    cleanup_paths = config["tool"]["briefcase"]["app"]["visverity"][platform][
+        "cleanup_paths"
+    ]
+    app = type(
+        "App",
+        (),
+        {"app_name": "visverity", "formal_name": "VisVerity", "version": "0.2.0"},
+    )()
+    package = tmp_path / package_path
+    package.mkdir(parents=True)
+    removed = {package / name for name in applications}
+    removed.update(
+        package / name
+        for name in ("lrelease", "lupdate", "qmlformat", "qmllint", "qmlls", "svgtoqml")
+    )
+    removed.update(
+        package / "Qt/libexec" / name
+        for name in (
+            "qmlcachegen",
+            "qmlimportscanner",
+            "qmltyperegistrar",
+            "rcc",
+            "uic",
+        )
+    )
+    for item in removed:
+        item.parent.mkdir(parents=True, exist_ok=True)
+        if item.suffix == ".app":
+            item.mkdir()
+        else:
+            item.touch()
+    runtime = package / "QtCore.abi3.so"
+    runtime.touch()
+    matched = {
+        item
+        for pattern in cleanup_paths
+        for item in tmp_path.glob(pattern.format(app=app))
+    }
+    assert matched == removed
+    assert runtime not in matched
+
+
 @pytest.fixture
 def asset_script() -> str:
     workflow = WORKFLOW.read_text(encoding="utf-8")

@@ -120,10 +120,40 @@ universal_build = false
 requires = [
     "onnxruntime"
 ]
+cleanup_paths = [
+    "{app.formal_name}.app/Contents/Resources/app_packages/PySide6/Assistant.app",
+    "{app.formal_name}.app/Contents/Resources/app_packages/PySide6/Designer.app",
+    "{app.formal_name}.app/Contents/Resources/app_packages/PySide6/Linguist.app",
+    "{app.formal_name}.app/Contents/Resources/app_packages/PySide6/lrelease",
+    "{app.formal_name}.app/Contents/Resources/app_packages/PySide6/lupdate",
+    "{app.formal_name}.app/Contents/Resources/app_packages/PySide6/qmlformat",
+    "{app.formal_name}.app/Contents/Resources/app_packages/PySide6/qmllint",
+    "{app.formal_name}.app/Contents/Resources/app_packages/PySide6/qmlls",
+    "{app.formal_name}.app/Contents/Resources/app_packages/PySide6/svgtoqml",
+    "{app.formal_name}.app/Contents/Resources/app_packages/PySide6/Qt/libexec/qmlcachegen",
+    "{app.formal_name}.app/Contents/Resources/app_packages/PySide6/Qt/libexec/qmlimportscanner",
+    "{app.formal_name}.app/Contents/Resources/app_packages/PySide6/Qt/libexec/qmltyperegistrar",
+    "{app.formal_name}.app/Contents/Resources/app_packages/PySide6/Qt/libexec/rcc",
+    "{app.formal_name}.app/Contents/Resources/app_packages/PySide6/Qt/libexec/uic",
+]
 
 [tool.briefcase.app.visverity.linux]
 requires = []
 cleanup_paths = [
+    "{app.app_name}-{app.version}/usr/lib/visverity/app_packages/PySide6/assistant",
+    "{app.app_name}-{app.version}/usr/lib/visverity/app_packages/PySide6/designer",
+    "{app.app_name}-{app.version}/usr/lib/visverity/app_packages/PySide6/linguist",
+    "{app.app_name}-{app.version}/usr/lib/visverity/app_packages/PySide6/lrelease",
+    "{app.app_name}-{app.version}/usr/lib/visverity/app_packages/PySide6/lupdate",
+    "{app.app_name}-{app.version}/usr/lib/visverity/app_packages/PySide6/qmlformat",
+    "{app.app_name}-{app.version}/usr/lib/visverity/app_packages/PySide6/qmllint",
+    "{app.app_name}-{app.version}/usr/lib/visverity/app_packages/PySide6/qmlls",
+    "{app.app_name}-{app.version}/usr/lib/visverity/app_packages/PySide6/svgtoqml",
+    "{app.app_name}-{app.version}/usr/lib/visverity/app_packages/PySide6/Qt/libexec/qmlcachegen",
+    "{app.app_name}-{app.version}/usr/lib/visverity/app_packages/PySide6/Qt/libexec/qmlimportscanner",
+    "{app.app_name}-{app.version}/usr/lib/visverity/app_packages/PySide6/Qt/libexec/qmltyperegistrar",
+    "{app.app_name}-{app.version}/usr/lib/visverity/app_packages/PySide6/Qt/libexec/rcc",
+    "{app.app_name}-{app.version}/usr/lib/visverity/app_packages/PySide6/Qt/libexec/uic",
     "{app.app_name}-{app.version}/usr/lib/visverity/app_packages/PySide6/Qt/lib/libQt6WaylandCompositor.so*",
     "{app.app_name}-{app.version}/usr/lib/visverity/app_packages/PySide6/Qt/lib/libQt6WaylandEglCompositorHwIntegration.so*",
     "{app.app_name}-{app.version}/usr/lib/visverity/app_packages/PySide6/Qt/plugins/wayland-graphics-integration-server",
