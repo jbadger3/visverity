@@ -314,8 +314,10 @@ def test_write_oxenignore_preserves_existing_rules_and_adds_missing_once(
 
     project.write_oxenignore()
 
-    expected = original + (b"\n" if not ending else b"") + (
-        b"project_index.sqlite\nproject_index.sqlite-*\n*.sqlite-*\n"
+    expected = (
+        original
+        + (b"\n" if not ending else b"")
+        + (b"project_index.sqlite\nproject_index.sqlite-*\n*.sqlite-*\n")
     )
     assert project.oxenignore_path.read_bytes() == expected
 
