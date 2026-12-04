@@ -10,6 +10,15 @@ VisVerity Pro
 
 ### Executables (recommended)
 
+Download pre-built binaries from the [Releases page](https://github.com/jbadger3/visverity/releases).
+Choose the asset matching your OS and architecture (`x64` or `arm64`).
+Linux builds are Ubuntu/Debian `.deb` packages targeting the Ubuntu version used
+by `ubuntu-latest`; install with `sudo apt install ./visverity-linux-x64.deb`.
+macOS and Windows builds are ZIP archives. macOS builds require macOS 15 or newer
+and are ad-hoc signed, not notarized, so Gatekeeper may block them. Windows builds are
+unsigned and experimental; they may be unavailable while Windows support is in
+development.
+
 ### From PyPi
 
 ### Development setup

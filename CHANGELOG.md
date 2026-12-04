@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Added
+
+- Build Briefcase release packages on `v*` tags for Linux, macOS, and Windows,
+  with OS/architecture asset names and generated GitHub release notes.
+  Successful platform builds are published independently of Windows failures.
+
 ### Changed
 
 - Make Oxen dataset versioning optional and allow it to be enabled later.
