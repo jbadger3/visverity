@@ -25,19 +25,19 @@ if TYPE_CHECKING:
 _DOCK_VISIBILITY_KEY_BY_OBJECT = {
     "mediaDockWidget": "window/docks/media_visible",
     "classesDockWidget": "window/docks/classes_visible",
-    "annotationsDockWidget": "window/docks/annotations_visible",
-    "samDockWidget": "window/docks/sam_visible",
+    "annotationsDockController": "window/docks/annotations_visible",
+    "samDockController": "window/docks/sam_visible",
 }
 
 _DOCK_ACTION_KEYS: tuple[tuple[str, str, str], ...] = (
     ("mediaDockWidget", "actionShowMedia", SettingKeys.dock_media_visible),
     ("classesDockWidget", "actionShowClasses", SettingKeys.dock_classes_visible),
     (
-        "annotationsDockWidget",
+        "annotationsDockController",
         "actionShowAnnotations",
         SettingKeys.dock_annotations_visible,
     ),
-    ("samDockWidget", "actionShowSAM", SettingKeys.dock_sam_visible),
+    ("samDockController", "actionShowSAM", SettingKeys.dock_sam_visible),
 )
 
 
@@ -92,6 +92,18 @@ class SettingsController:
             return
         runtime.set_level("DEBUG" if enabled else "INFO")
 
+    def get_version_new_datasets_using_oxen(self) -> bool:
+        value = self.get_setting(
+            SettingKeys.version_new_datasets_using_oxen,
+            defaults.VERSION_NEW_DATASETS_USING_OXEN,
+        )
+        if isinstance(value, bool):
+            return value
+        return str(value).strip().lower() in {"1", "true", "yes", "on"}
+
+    def set_version_new_datasets_using_oxen(self, enabled: bool) -> None:
+        self.save_setting(SettingKeys.version_new_datasets_using_oxen, bool(enabled))
+
     def get_backend(self) -> BackendId:
         value = self.get_setting(SettingKeys.backend, self.DEFAULT_BACKEND)
         if value == TORCH_BACKEND_ID and not self.pytorch_available:
@@ -138,7 +150,7 @@ class SettingsController:
             dock = cast(QDockWidget | None, find_child(QDockWidget, dock_name))
             if dock is None:
                 continue
-            self.save_setting(key, bool(dock.isVisible()))
+            self.save_setting(key, not dock.isHidden())
 
         self._save_oxen_view_settings(find_child)
 
@@ -244,8 +256,8 @@ class SettingsController:
     def _apply_default_dock_layout(self, window: QMainWindow) -> None:
         media_dock = window.findChild(QDockWidget, "mediaDockWidget")
         classes_dock = window.findChild(QDockWidget, "classesDockWidget")
-        annotations_dock = window.findChild(QDockWidget, "annotationsDockWidget")
-        sam_dock = window.findChild(QDockWidget, "samDockWidget")
+        annotations_dock = window.findChild(QDockWidget, "annotationsDockController")
+        sam_dock = window.findChild(QDockWidget, "samDockController")
         if sam_dock is None:
             sam_dock = window.findChild(QDockWidget, "sAMDockWidget")
 

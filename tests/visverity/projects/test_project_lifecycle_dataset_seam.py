@@ -101,6 +101,7 @@ class _FakeServices:
         )
         self.undo_manager = _FakeUndoManager(self.trace)
         self.oxen_manager = SimpleNamespace(
+            repository_ready=False,
             open=lambda path, **callbacks: callbacks["on_finished"]({}),
             close=lambda **callbacks: callbacks["on_finished"]({}),
         )

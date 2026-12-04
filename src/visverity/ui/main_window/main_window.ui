@@ -872,7 +872,7 @@
  <connections>
   <connection>
    <sender>actionShowAnnotations</sender>
-   <signal>toggled(bool)</signal>
+    <signal>triggered(bool)</signal>
    <receiver>annotationsDockController</receiver>
    <slot>setVisible(bool)</slot>
    <hints>
@@ -904,7 +904,7 @@
   </connection>
   <connection>
    <sender>actionShowClasses</sender>
-   <signal>toggled(bool)</signal>
+    <signal>triggered(bool)</signal>
    <receiver>classesDockWidget</receiver>
    <slot>setVisible(bool)</slot>
    <hints>
@@ -936,7 +936,7 @@
   </connection>
   <connection>
    <sender>actionShowMedia</sender>
-   <signal>toggled(bool)</signal>
+    <signal>triggered(bool)</signal>
    <receiver>mediaDockWidget</receiver>
    <slot>setVisible(bool)</slot>
    <hints>
@@ -968,7 +968,7 @@
   </connection>
   <connection>
    <sender>actionShowSAM</sender>
-   <signal>toggled(bool)</signal>
+    <signal>triggered(bool)</signal>
    <receiver>samDockController</receiver>
    <slot>setVisible(bool)</slot>
    <hints>

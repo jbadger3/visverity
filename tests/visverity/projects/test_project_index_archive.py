@@ -416,13 +416,34 @@ def test_rehydrate_reports_phases_and_imported_rows(tmp_path: Path) -> None:
         progress=lambda value, total, message: messages.append((total, message)),
     )
 
-    assert (0, "Importing media: 1 rows") in messages
+    assert (1, "Rehydrating media table: 1/1 rows") in messages
     assert (0, "Building search index...") in messages
     assert (0, "Restoring triggers and rebuilding summary...") in messages
     assert (0, "Checking foreign keys...") in messages
     assert (0, "Checking SQLite integrity...") in messages
     assert (0, "Checking search index integrity...") in messages
     assert messages[-1] == (0, "Publishing rebuilt project index...")
+
+
+def test_rehydrate_can_be_interrupted_while_counting_rows(tmp_path: Path) -> None:
+    source = _index(tmp_path / "source.sqlite")
+    metadata = tmp_path / "metadata"
+    source.upsert_media(rel_path="media/a.png")
+    source.archive(metadata)
+    source.close()
+    path = tmp_path / "target.sqlite"
+    path.write_bytes(b"corrupt")
+    target = ProjectIndex(path)
+
+    def cancel(value: int, total: int, message: str) -> None:
+        if message.startswith("Counting media:"):
+            raise InterruptedError("Canceled")
+
+    with pytest.raises(InterruptedError, match="Canceled"):
+        target.rehydrate(metadata, progress=cancel)
+
+    assert path.read_bytes() == b"corrupt"
+    assert not list(tmp_path.glob(".target.sqlite-*"))
 
 
 @pytest.mark.large_data
@@ -447,10 +468,12 @@ def test_rehydrate_reports_import_batches_before_table_finishes(tmp_path: Path) 
         )
         assert target.total_media() == 5_001
         assert [
-            message for message in messages if message.startswith("Importing media:")
+            message
+            for message in messages
+            if message.startswith("Rehydrating media table:")
         ] == [
-            "Importing media: 5,000 rows",
-            "Importing media: 5,001 rows",
+            "Rehydrating media table: 5,000/5,001 rows",
+            "Rehydrating media table: 5,001/5,001 rows",
         ]
         assert any(
             message.startswith("Disabling ") and "triggers" in message

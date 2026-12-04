@@ -235,6 +235,9 @@ def test_progress_dialog_fits_updated_multiline_status_and_long_paths() -> None:
         window,
     )
     try:
+        window.resize(900, 900)
+        window.show()
+        app.processEvents()
         dialog.show()
         app.processEvents()
         initial_height = dialog.height()

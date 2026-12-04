@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from datetime import UTC, datetime
 import hashlib
 import logging
@@ -984,15 +984,23 @@ class ProjectIndex:
             replacement = type(self)(temporary_path)
             replacement._rehydrate(metadata_dir, progress=progress)
             if self._db_path.exists():
-                with sqlite3.connect(self._db_path, isolation_level=None) as previous:
-                    checkpoint = previous.execute(
-                        "PRAGMA wal_checkpoint(TRUNCATE)"
-                    ).fetchone()
-                    if checkpoint[0] != 0:
-                        raise sqlite3.OperationalError(
-                            "Project index is still in use; close readers before rebuilding."
-                        )
-                previous.close()
+                try:
+                    with closing(
+                        sqlite3.connect(self._db_path, isolation_level=None)
+                    ) as previous:
+                        checkpoint = previous.execute(
+                            "PRAGMA wal_checkpoint(TRUNCATE)"
+                        ).fetchone()
+                        if checkpoint[0] != 0:
+                            raise sqlite3.OperationalError(
+                                "Project index is still in use; close readers before rebuilding."
+                            )
+                except sqlite3.DatabaseError as exc:
+                    if exc.sqlite_errorcode not in (
+                        sqlite3.SQLITE_NOTADB,
+                        sqlite3.SQLITE_CORRUPT,
+                    ):
+                        raise
                 if any(
                     Path(f"{self._db_path}{suffix}").exists()
                     for suffix in ("-wal", "-shm")
@@ -1060,16 +1068,31 @@ class ProjectIndex:
                 if progress is None:
                     self.rehydrate_table(table_name, metadata_dir, cursor)
                 else:
-                    progress(0, 0, f"Importing {table_name}...")
+                    progress(0, 0, f"Rehydrating {table_name} table...")
+                    path = metadata_dir / f"{table_name}.csv"
+                    rows = 0
+                    if path.exists():
+                        reader = pl.scan_csv(path, separator="|", infer_schema_length=0)
+                        first_column = reader.collect_schema().names()[0]
+                        for batch in reader.select(first_column).collect_batches(
+                            chunk_size=5_000, engine="streaming"
+                        ):
+                            rows += batch.height
+                            progress(0, 0, f"Counting {table_name}: {rows:,} rows")
+                    progress(0, max(rows, 1), f"Rehydrating {table_name} table...")
                     self.rehydrate_table(
                         table_name,
                         metadata_dir,
                         cursor,
                         chunk_size=5_000,
-                        on_chunk=lambda count, name=table_name: progress(
-                            0, 0, f"Importing {name}: {count:,} rows"
+                        on_chunk=lambda count, name=table_name, total=rows: progress(
+                            count,
+                            max(total, 1),
+                            f"Rehydrating {name} table: {count:,}/{total:,} rows",
                         ),
                     )
+                    if rows == 0:
+                        progress(1, 1, f"Rehydrating {table_name} table: 0/0 rows")
             cursor.execute("COMMIT;")
             if progress is not None:
                 progress(0, 0, "Building secondary indexes...")

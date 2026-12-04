@@ -28,7 +28,7 @@ uv can install Python if needed. In VS Code, select the interpreter in `.venv`
 
 Run tests with `uv run --no-sync python -m pytest`. Some Oxen integration tests
 create commits and require an Oxen user name and email; configure these in
-VisVerity when creating or opening a project before running those tests.
+VisVerity before running those tests.
 
 Run the same quality checks as CI from the project root:
 
@@ -41,7 +41,7 @@ uv run --no-sync pyright
 Use `uv run --no-sync ruff format` to format Python files. After changing
 dependencies, update the lockfile with `uv lock` and repeat the sync command.
 
-Switching SAM models or model variants discards pending SAM previews and prompts.
+
 
 ## Inference acceleration
 
@@ -172,9 +172,15 @@ Start the desktop app:
 uv run --no-sync visverity
 ```
 
-When creating or opening a project for the first time, VisVerity prompts for
-an Oxen user name and email if they have not already been configured. These
-are used to identify commits; an Oxen account is not required for local work.
+Projects are identified by their `.visverity` file, which records their schema
+version.
+
+Oxen versioning is optional and is off by default. To enable it when creating a
+project, select **Version dataset using Oxen**; the default for new projects can
+be changed in Oxen settings. To enable it later, use the button in the Oxen tab.
+VisVerity creates an initial commit of the current dataset when tracking starts.
+Oxen requires a user name and email to identify commits; VisVerity prompts for
+these when needed, but an Oxen account is not required for local work.
 
 
 

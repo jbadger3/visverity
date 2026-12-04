@@ -31,12 +31,22 @@ class _ImportJob(SignalWorker):
 
     def _prepared(self, payload):
         self._payload = payload
-        if self._manager.active_repo_path != Path(payload["project_path"]).resolve():
-            self._staging_failed("The active repository changed during import.")
+        if self._manager is None:
+            self.progress.emit(0, 0, "Import complete.")
+            self.finished.emit(payload)
             return
         targets = payload.pop("oxen_stage_paths", [])
         self._targets = iter(targets)
         self._target_count = len(targets)
+        if self._manager.active_repo_path is None:
+            self._staging_failed("The Oxen repository is unavailable.")
+            return
+        if self._manager.active_repo_path != Path(payload["project_path"]).resolve():
+            self._staging_failed("The active repository changed during import.")
+            return
+        if not getattr(self._manager, "repository_ready", True):
+            self._staging_failed("The Oxen repository is unavailable.")
+            return
         self._stage_next({})
 
     def _stage_next(self, result):
@@ -89,12 +99,19 @@ def run_import_worker(
     on_finished: Callable[[dict[str, Any]], None],
     on_failed: Callable[[str], None],
 ) -> None:
-    worker.stage_with_oxen = True
+    services = getattr(window, "_require_services")()
+    project = services.app_state.project.current_project
+    if project is None:
+        on_failed("Open or create a project first.")
+        return
+    worker.stage_with_oxen = (project.path / ".oxen").is_dir()
     worker.cancelable = False
     run_tracked_worker_with_progress(
         window=window,
         runtime_jobs=runtime_jobs,
-        worker=_ImportJob(worker, getattr(window, "_require_services")().oxen_manager),
+        worker=_ImportJob(
+            worker, services.oxen_manager if worker.stage_with_oxen else None
+        ),
         category="import",
         on_finished=on_finished,
         on_failed=on_failed,

@@ -3,13 +3,126 @@ from __future__ import annotations
 from pathlib import Path
 
 import orjson
-from visverity.projects.project import Project
+import pytest
+
+from visverity.projects.project import PROJECT_FORMAT_VERSION, Project
 from visverity.projects.schema import TABLE_NAMES
 
 
 def _new_project(tmp_path: Path) -> Project:
-    project_path = tmp_path / "demo.slproj"
+    project_path = tmp_path / "demo"
     return Project.create(project_path)
+
+
+def test_create_writes_versioned_marker_without_creating_oxen(tmp_path: Path) -> None:
+    project = _new_project(tmp_path)
+
+    assert project.marker_path == project.path / ".visverity"
+    assert orjson.loads(project.marker_path.read_bytes()) == {
+        "version": PROJECT_FORMAT_VERSION
+    }
+    assert not (project.path / ".oxen").exists()
+    assert project.oxenignore_path.is_file()
+    assert project.is_project_folder
+    assert Project.open(project.path).path == project.path
+
+
+@pytest.mark.parametrize(
+    "contents",
+    [
+        b"",
+        b"not json",
+        b"[]",
+        b"null",
+        b"{}",
+        b'{"version":true}',
+        b'{"version":"1"}',
+        b'{"version":1.0}',
+        b'{"version":0}',
+        b'{"version":999}',
+    ],
+)
+def test_invalid_markers_are_rejected_without_modifying_project(
+    tmp_path: Path, contents: bytes
+) -> None:
+    project = _new_project(tmp_path)
+    project.marker_path.write_bytes(contents)
+    project.index_path.unlink()
+
+    assert not project.is_project_folder
+    with pytest.raises(ValueError, match="project marker"):
+        Project.open(project.path)
+    assert not project.index_path.exists()
+    with pytest.raises(FileExistsError):
+        Project.create(project.path)
+    assert project.marker_path.read_bytes() == contents
+
+
+def test_marker_is_required_even_for_legacy_folder_layout(tmp_path: Path) -> None:
+    path = tmp_path / "old.slproj"
+    path.mkdir()
+    for folder in (".oxen", "annotations", "media"):
+        (path / folder).mkdir()
+    project = Project(path)
+
+    assert not project.is_project_folder
+    with pytest.raises(ValueError, match="project marker"):
+        Project.open(path)
+    assert not project.index_path.exists()
+
+
+@pytest.mark.parametrize("missing", ["annotations", "media"])
+def test_marker_alone_does_not_validate_missing_directories(
+    tmp_path: Path, missing: str
+) -> None:
+    project = _new_project(tmp_path)
+    (project.path / missing).rmdir()
+
+    assert not project.is_project_folder
+    with pytest.raises(ValueError, match="required VisVerity project directories"):
+        Project.open(project.path)
+
+
+def test_create_does_not_overwrite_existing_marker(tmp_path: Path) -> None:
+    project = _new_project(tmp_path)
+    marker = project.marker_path.read_bytes()
+
+    with pytest.raises(FileExistsError):
+        Project.create(project.path)
+    assert project.marker_path.read_bytes() == marker
+
+
+@pytest.mark.parametrize("damage", ["missing", "corrupt"])
+def test_open_rehydrates_unavailable_index(tmp_path: Path, damage: str) -> None:
+    project = _new_project(tmp_path)
+    project.save_classes([{"id": 1, "name": "Archived", "color": "#123456"}])
+    project.archive_project_index()
+    if damage == "missing":
+        project.index_path.unlink()
+    else:
+        project.index_path.write_bytes(b"corrupt")
+
+    assert not project.project_index_valid()
+    opened = Project.open(project.path)
+    assert opened.project_index_valid()
+    assert opened.classes == [{"id": 1, "name": "Archived", "color": "#123456"}]
+
+
+@pytest.mark.parametrize("damage", ["missing", "corrupt", "invalid_row"])
+def test_open_does_not_read_metadata_with_valid_index(
+    tmp_path: Path, damage: str
+) -> None:
+    project = _new_project(tmp_path)
+    path = project.metadata_dir / "classes.csv"
+    if damage == "missing":
+        path.unlink()
+    elif damage == "corrupt":
+        path.write_text("invalid\n", encoding="utf-8")
+    else:
+        with path.open("a", encoding="utf-8") as file:
+            file.write('1|"unterminated\n')
+
+    assert Project.open(project.path).path == project.path
 
 
 def test_save_class_colors_updates_cache_and_persisted_colors(tmp_path: Path) -> None:
@@ -31,51 +144,6 @@ def test_save_class_colors_updates_cache_and_persisted_colors(tmp_path: Path) ->
         (1, "#FF0000"),
         (3, "#00FF00"),
     ]
-
-
-def test_migrate_legacy_media_folder_renames_and_rewrites_rel_paths(
-    tmp_path: Path,
-) -> None:
-    project = _new_project(tmp_path)
-    legacy_dir = project.path / "images"
-    project.media_dir.rmdir()
-    legacy_dir.mkdir()
-    legacy_image = legacy_dir / "sub" / "a.png"
-    legacy_image.parent.mkdir(parents=True, exist_ok=True)
-    legacy_image.write_bytes(b"img")
-
-    index = project.get_index()
-    try:
-        index.upsert_media(rel_path="images/sub/a.png")
-    finally:
-        index.close()
-
-    migrated = project.migrate_legacy_media_folder()
-
-    assert migrated is True
-    assert not legacy_dir.exists()
-    assert (project.media_dir / "sub" / "a.png").exists()
-
-    index = project.get_index()
-    try:
-        assert index.find_media_by_rel_path("images/sub/a.png") is None
-        media = index.find_media_by_rel_path("media/sub/a.png")
-        assert media is not None
-    finally:
-        index.close()
-
-
-def test_migrate_legacy_media_folder_is_noop_when_media_already_exists(
-    tmp_path: Path,
-) -> None:
-    project = _new_project(tmp_path)
-    legacy_dir = project.path / "images"
-    legacy_dir.mkdir()
-
-    migrated = project.migrate_legacy_media_folder()
-
-    assert migrated is False
-    assert legacy_dir.exists()
 
 
 def test_delete_image_removes_media_and_annotation_file(tmp_path: Path) -> None:
@@ -109,7 +177,7 @@ def test_delete_image_removes_media_and_annotation_file(tmp_path: Path) -> None:
     assert not annotation_path.exists()
 
 
-def test_delete_image_removes_nested_media_and_legacy_annotation_file(
+def test_delete_image_removes_nested_media_and_annotation_file(
     tmp_path: Path,
 ) -> None:
     project = _new_project(tmp_path)
@@ -130,8 +198,9 @@ def test_delete_image_removes_nested_media_and_legacy_annotation_file(
     finally:
         index.close()
 
-    legacy_annotation_path = project.annotation_path(copied_image_abs.name)
-    legacy_annotation_path.write_text("[]", encoding="utf-8")
+    annotation_path = project.annotation_path_for_image(copied_image_abs)
+    annotation_path.parent.mkdir(parents=True, exist_ok=True)
+    annotation_path.write_text("", encoding="utf-8")
 
     project.delete_image(copied_image_abs)
 
@@ -140,7 +209,7 @@ def test_delete_image_removes_nested_media_and_legacy_annotation_file(
         assert index.find_media_by_rel_path(copied_image_rel.as_posix()) is None
     finally:
         index.close()
-    assert not legacy_annotation_path.exists()
+    assert not annotation_path.exists()
 
 
 def test_list_annotations_finds_nested_files(tmp_path: Path) -> None:
@@ -223,6 +292,37 @@ def test_oxenignore_does_not_ignore_metadata_dir(tmp_path: Path) -> None:
 
     contents = project.oxenignore_path.read_text(encoding="utf-8")
     assert "metadata" not in contents
+
+
+def test_write_oxenignore_creates_defaults_if_missing(tmp_path: Path) -> None:
+    project = Project(tmp_path)
+
+    project.write_oxenignore()
+
+    assert project.oxenignore_path.read_bytes() == (
+        b"project_index.sqlite\nproject_index.sqlite-*\n*.sqlite\n*.sqlite-*\n"
+    )
+
+
+@pytest.mark.parametrize("ending", [b"", b"\n", b"\r\n"])
+def test_write_oxenignore_preserves_existing_rules_and_adds_missing_once(
+    tmp_path: Path, ending: bytes
+) -> None:
+    project = Project(tmp_path)
+    original = b"# User rules\r\nmedia/private/\r\n*.sqlite" + ending
+    project.oxenignore_path.write_bytes(original)
+
+    project.write_oxenignore()
+
+    expected = (
+        original
+        + (b"\n" if not ending else b"")
+        + (b"project_index.sqlite\nproject_index.sqlite-*\n*.sqlite-*\n")
+    )
+    assert project.oxenignore_path.read_bytes() == expected
+
+    project.write_oxenignore()
+    assert project.oxenignore_path.read_bytes() == expected
 
 
 def test_archive_and_rehydrate_project_index_round_trip(tmp_path: Path) -> None:

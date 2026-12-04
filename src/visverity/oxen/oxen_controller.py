@@ -23,7 +23,9 @@ from PySide6.QtWidgets import (
     QLabel,
     QMenu,
     QMessageBox,
+    QPushButton,
     QToolButton,
+    QVBoxLayout,
     QWidget,
 )
 
@@ -127,6 +129,16 @@ class OxenController(QWidget):
         self._refresh_message.setWordWrap(True)
         self._refresh_message.hide()
         self.ui.verticalLayout.addWidget(self._refresh_message)
+        self._tracking_prompt = QWidget(self)
+        prompt_layout = QVBoxLayout(self._tracking_prompt)
+        prompt_layout.setContentsMargins(0, 0, 0, 0)
+        prompt_label = QLabel("This project is not tracked by Oxen.", self)
+        prompt_label.setWordWrap(True)
+        self._start_tracking_button = QPushButton("Start tracking with Oxen", self)
+        prompt_layout.addWidget(prompt_label)
+        prompt_layout.addWidget(self._start_tracking_button)
+        self.ui.verticalLayout.insertWidget(1, self._tracking_prompt)
+        self._tracking_prompt.hide()
         self._refresh_retry = QTimer(self)
         self._refresh_retry.setSingleShot(True)
         self._refresh_retry.setInterval(150)
@@ -263,15 +275,15 @@ class OxenController(QWidget):
         services.project_controller.activeProjectChanged.connect(
             self._on_active_project_changed
         )
+        services.project_controller.oxenTrackingChanged.connect(
+            self._on_oxen_tracking_changed
+        )
+        self._start_tracking_button.clicked.connect(self._on_start_tracking_clicked)
         self._wired = True
+        self._on_active_project_changed(app_state.project.current_project)
 
     def showEvent(self, event):
         super().showEvent(event)
-        if (
-            self._app_state is not None
-            and self._app_state.project.current_project is not None
-        ):
-            self._set_refresh_busy(True)
         QTimer.singleShot(0, self._refresh_snapshot)
 
     @property
@@ -286,13 +298,65 @@ class OxenController(QWidget):
     def _refresh_snapshot(self) -> None:
         self._request_refresh(include_history=self._history_stale)
 
+    @staticmethod
+    def _is_tracked(project: Project) -> bool:
+        return (project.path / ".oxen").is_dir()
+
+    def _repository_ready(self, project: Project) -> bool:
+        manager = self._require_services().oxen_manager
+        return (
+            manager.repository_ready
+            and manager.active_repo_path is not None
+            and manager.active_repo_path == project.path.resolve()
+        )
+
+    def _set_tracking_ui(self, project: Project | None) -> None:
+        untracked = project is not None and not self._is_tracked(project)
+        self._tracking_prompt.setVisible(untracked)
+        self._start_tracking_button.setEnabled(
+            untracked and not self._project_operation_active and not self._closing
+        )
+        for widget in (
+            self.ui.messageLineEdit,
+            self.ui.refreshToolButton,
+            self.ui.commitPushButton,
+            self.ui.sectionsScrollArea,
+        ):
+            widget.setVisible(not untracked)
+
+    def _on_start_tracking_clicked(self) -> None:
+        if self._closing or self._project_operation_active or self._app_state is None:
+            return
+        project = self._app_state.project.current_project
+        if project is not None and not self._is_tracked(project):
+            self._require_services().project_controller.start_oxen_tracking()
+
+    def _on_oxen_tracking_changed(self, project: Project) -> None:
+        if (
+            not self._closing
+            and self._app_state is not None
+            and self._app_state.project.current_project is project
+        ):
+            self._on_active_project_changed(project)
+
     def _request_refresh(self, *, include_history: bool) -> None:
         if self._closing:
             return
         if self._services is None or self._app_state is None:
             return
         project = self._app_state.project.current_project
-        if project is None:
+        if (
+            project is not None
+            and not self._is_tracked(project)
+            and self._tracking_prompt.isHidden()
+        ):
+            self._on_active_project_changed(project)
+            return
+        if project is None or not self._is_tracked(project):
+            self._refresh_pending = False
+            self._refresh_pending_history = False
+            self._refresh_retry.stop()
+            self._set_tracking_ui(project)
             self._set_refresh_busy(False)
             return
         self._set_refresh_busy(True)
@@ -308,6 +372,11 @@ class OxenController(QWidget):
         ]
         if self._project_operation_active or conflicts:
             self._refresh_retry.start()
+            return
+        if not self._repository_ready(project):
+            self._refresh_pending = False
+            self._refresh_pending_history = False
+            self._set_refresh_busy(False)
             return
         include_history = self._refresh_pending_history
         self._refresh_pending = False
@@ -340,6 +409,9 @@ class OxenController(QWidget):
             self._app_state is not None
             and self._app_state.project.current_project is project
             and generation == self._refresh_generation
+            and self._is_tracked(project)
+            and self._repository_ready(project)
+            and not self._closing
         ):
             snapshot = payload["snapshot"]
             if "history" in payload:
@@ -364,6 +436,8 @@ class OxenController(QWidget):
             self._app_state is not None
             and self._app_state.project.current_project is project
             and generation == self._refresh_generation
+            and self._is_tracked(project)
+            and not self._closing
         ):
             self._refresh_message.setText(
                 f"Repository refresh failed: {message}. Use Refresh to retry."
@@ -390,12 +464,21 @@ class OxenController(QWidget):
 
     def _on_active_project_changed(self, project: Project | None) -> None:
         self._cancel_status_render()
+        self._refresh_retry.stop()
         self._refresh_generation += 1
         self._history_stale = True
         self._history_commit_id = None
         self._last_snapshot = None
         self._pending_snapshot = None
         self._discard_buttons = []
+        self._checkout_buttons = []
+        self._return_branch = None
+        self.ui.detachedBanner.hide()
+        self.ui.mergeBanner.hide()
+        self._refresh_message.hide()
+        self.ui.messageLineEdit.clear()
+        self._set_tracking_ui(project)
+        self._set_refresh_busy(False)
         for tree in (
             self.ui.statusTreeView,
             self.ui.historyTreeView,
@@ -405,13 +488,10 @@ class OxenController(QWidget):
             tree.setModel(None)
             if previous is not None and previous.parent() is self:
                 previous.deleteLater()
-        self._refresh_pending = project is not None
-        self._refresh_pending_history = project is not None
+        self._refresh_pending = False
+        self._refresh_pending_history = False
+        self._update_commit_enabled()
         if project is None:
-            self.ui.statusTreeView.setModel(None)
-            self.ui.historyTreeView.setModel(None)
-            self._last_snapshot = None
-            self._update_commit_enabled()
             return
         self._refresh_snapshot()
 
@@ -457,6 +537,14 @@ class OxenController(QWidget):
     def _on_snapshot_changed(self, snapshot: OxenStatusSnapshot) -> None:
         if self._closing:
             return
+        if self._app_state is not None:
+            project = self._app_state.project.current_project
+            if (
+                project is None
+                or not self._is_tracked(project)
+                or not self._repository_ready(project)
+            ):
+                return
         if self._project_operation_active:
             self._pending_snapshot = snapshot
             return
@@ -998,6 +1086,9 @@ class OxenController(QWidget):
 
     def set_project_operation_active(self, active: bool) -> None:
         self._project_operation_active = active
+        self._start_tracking_button.setEnabled(
+            not active and not self._closing and not self._tracking_prompt.isHidden()
+        )
         if active:
             self._cancel_status_render()
         self._update_commit_enabled()
@@ -1162,6 +1253,8 @@ class OxenController(QWidget):
     def prepare_shutdown(self) -> None:
         self._closing = True
         self._refresh_pending = False
+        self._set_refresh_busy(False)
+        self._start_tracking_button.setEnabled(False)
         self._refresh_retry.stop()
         self._cancel_status_render()
 

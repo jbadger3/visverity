@@ -153,6 +153,7 @@ def _build_services() -> tuple[Any, _FakeWindow, AppState, Any, Any, Any]:
     app_state.workspace_dataset_view = workspace_dataset_view  # type: ignore[assignment]
     oxen_manager = SimpleNamespace(
         oxen_configured=lambda: True,
+        repository_ready=False,
         init_calls=[],
         add_calls=[],
         commit_calls=[],
@@ -169,6 +170,10 @@ def _build_services() -> tuple[Any, _FakeWindow, AppState, Any, Any, Any]:
         data = data or {}
         value = Path(data["path"]) if "path" in data else data.get("message", True)
         getattr(oxen_manager, f"{action}_calls").append(value)
+        if action in ("init", "open"):
+            oxen_manager.repository_ready = True
+        elif action == "close":
+            oxen_manager.repository_ready = False
         callbacks["on_finished"]({})
         return 1
 
@@ -177,6 +182,15 @@ def _build_services() -> tuple[Any, _FakeWindow, AppState, Any, Any, Any]:
         "open", {"path": str(path)}, **callbacks
     )
     oxen_manager.close = lambda **callbacks: request("close", **callbacks)
+
+    def submit_worker_with_progress(**kwargs: Any) -> None:
+        try:
+            kwargs["worker"].run()
+        except Exception as exc:
+            kwargs["on_failed"](str(exc))
+        else:
+            kwargs["on_finished"]({})
+
     services = SimpleNamespace(
         window=window,
         app_state=app_state,
@@ -203,7 +217,10 @@ def _build_services() -> tuple[Any, _FakeWindow, AppState, Any, Any, Any]:
             clear=lambda: setattr(trace, "undo_clears", trace.undo_clears + 1)
         ),
         workspace_dataset_view=workspace_dataset_view,
-        runtime_jobs=SimpleNamespace(active_jobs=lambda: []),
+        runtime_jobs=SimpleNamespace(
+            active_jobs=lambda: [],
+            submit_worker_with_progress=submit_worker_with_progress,
+        ),
         oxen_manager=oxen_manager,
     )
     return services, window, app_state, media_controller, annotations_controller, trace
@@ -235,6 +252,7 @@ def test_set_active_project_updates_state_and_ui() -> None:
     assert services.workspace_dataset_view.writer_swap_calls == 1
     assert window.title == "Demo - VisVerity"
     assert "Opened project" in window.statusBar().messages[0][0]
+    assert services.oxen_manager.open_calls == []
 
 
 def test_close_active_project_clears_state_and_controllers() -> None:
@@ -283,6 +301,147 @@ def test_open_project_path_rejects_non_project_folder(monkeypatch) -> None:
     assert warnings[0][0] == "Open Project"
 
 
+def test_open_project_uses_worker_only_for_unavailable_index(
+    tmp_path: Path, monkeypatch
+) -> None:
+    from visverity.projects import project_controller as module
+    from visverity.projects.project import Project
+
+    services, _window, _app_state, *_rest = _build_services()
+    controller = ProjectController(services)
+    project = Project.create(tmp_path / "demo")
+    activated = []
+    controller.set_active_project = activated.append
+    submissions = []
+    monkeypatch.setattr(
+        module,
+        "run_tracked_worker_with_progress",
+        lambda **kwargs: submissions.append(kwargs),
+    )
+
+    controller.open_project_path(project.path)
+    assert len(activated) == 1
+    assert submissions == []
+
+    project.index_path.unlink()
+    controller.open_project_path(project.path)
+    assert len(activated) == 1
+    assert controller._lifecycle_active
+    submission = submissions[0]
+    assert submission["title"] == "Loading project .."
+    worker = submission["worker"]
+    assert worker.cancelable
+    worker.finished.connect(submission["on_finished"])
+    worker.run()
+    assert not controller._lifecycle_active
+    assert len(activated) == 2
+    assert activated[-1].project_index_valid()
+
+
+def test_open_project_worker_cancellation_preserves_current_project(
+    tmp_path: Path, monkeypatch
+) -> None:
+    import pytest
+
+    from visverity.projects import project_controller as module
+    from visverity.projects.project import Project
+
+    services, _window, app_state, *_rest = _build_services()
+    controller = ProjectController(services)
+    project = Project.create(tmp_path / "demo")
+    project.index_path.unlink()
+    current = app_state.project.current_project
+    submissions = []
+    monkeypatch.setattr(
+        module,
+        "run_tracked_worker_with_progress",
+        lambda **kwargs: submissions.append(kwargs),
+    )
+    controller.open_project_path(project.path)
+    submission = submissions[0]
+    worker = submission["worker"]
+    worker.progress.connect(
+        lambda _value, _total, message: (
+            worker.request_cancel()
+            if message.startswith("Rehydrating classes table")
+            else None
+        )
+    )
+    with pytest.raises(InterruptedError, match="Job canceled"):
+        worker.run()
+    submission["on_failed"]("Job canceled by user.")
+
+    assert app_state.project.current_project is current
+    assert not project.index_path.exists()
+    assert not list(project.path.glob(".project_index.sqlite-*"))
+    assert not controller._lifecycle_active
+
+
+def test_open_project_recovery_runs_through_runtime_queue(
+    tmp_path: Path, qtbot
+) -> None:
+    from PySide6.QtWidgets import QMainWindow
+
+    from visverity.projects.project import Project
+    from visverity.services.runtime_jobs import RuntimeJobsService
+
+    services, _window, _app_state, *_rest = _build_services()
+    services.window = QMainWindow()
+    qtbot.addWidget(services.window)
+    services.runtime_jobs = RuntimeJobsService()
+    controller = ProjectController(services)
+    project = Project.create(tmp_path / "demo")
+    project.index_path.unlink()
+    activated = []
+    controller.set_active_project = activated.append
+
+    controller.open_project_path(project.path)
+    assert controller._lifecycle_active
+    qtbot.waitUntil(lambda: len(activated) == 1, timeout=10000)
+
+    assert activated[0].project_index_valid()
+    assert not controller._lifecycle_active
+
+
+def test_open_project_recovery_failure_preserves_existing_index(
+    tmp_path: Path, monkeypatch
+) -> None:
+    from visverity.projects import project_controller as module
+    from visverity.projects.project import Project
+
+    services, _window, app_state, *_rest = _build_services()
+    controller = ProjectController(services)
+    project = Project.create(tmp_path / "demo")
+    project.index_path.write_bytes(b"corrupt")
+    (project.metadata_dir / "classes.csv").write_text("id|name\ninvalid|class\n")
+    errors = []
+    submissions = []
+    monkeypatch.setattr(
+        module.QMessageBox,
+        "critical",
+        lambda _window, _title, text: errors.append(text),
+    )
+    monkeypatch.setattr(
+        module,
+        "run_tracked_worker_with_progress",
+        lambda **kwargs: submissions.append(kwargs),
+    )
+    current = app_state.project.current_project
+    controller.open_project_path(project.path)
+    submission = submissions[0]
+    try:
+        submission["worker"].run()
+    except Exception as exc:
+        submission["on_failed"](str(exc))
+    else:
+        raise AssertionError("Invalid metadata should fail recovery")
+
+    assert errors
+    assert app_state.project.current_project is current
+    assert project.index_path.read_bytes() == b"corrupt"
+    assert not controller._lifecycle_active
+
+
 def test_create_initial_oxen_commit_stages_project_paths() -> None:
     (
         services,
@@ -297,6 +456,7 @@ def test_create_initial_oxen_commit_stages_project_paths() -> None:
     project_path = Path("/tmp/demo.slproj")
     project = SimpleNamespace(
         path=project_path,
+        marker_path=project_path / ".visverity",
         oxenignore_path=project_path / ".oxenignore",
         metadata_dir=project_path / "metadata",
         annotations_dir=project_path / "annotations",
@@ -308,12 +468,226 @@ def test_create_initial_oxen_commit_stages_project_paths() -> None:
     oxen_manager = services.oxen_manager
     assert oxen_manager.init_calls == [project_path]
     assert oxen_manager.add_calls == [
+        project.marker_path,
         project.oxenignore_path,
         project.metadata_dir,
         project.annotations_dir,
         project.media_dir,
     ]
     assert oxen_manager.commit_calls == ["Initial project commit."]
+
+
+def test_switch_from_tracked_to_untracked_releases_repository(tmp_path: Path) -> None:
+    services, _window, app_state, *_rest = _build_services()
+    controller = ProjectController(services)
+    services.oxen_manager.repository_ready = True
+    project = _FakeProject(tmp_path / "untracked")
+
+    controller.set_active_project(project)
+
+    assert services.oxen_manager.close_calls == [True]
+    assert services.oxen_manager.open_calls == []
+    assert app_state.project.current_project is project
+
+
+def test_open_tracked_project_opens_repository(tmp_path: Path) -> None:
+    services, _window, app_state, *_rest = _build_services()
+    controller = ProjectController(services)
+    project_path = tmp_path / "tracked"
+    (project_path / ".oxen").mkdir(parents=True)
+    project = _FakeProject(project_path)
+
+    controller.set_active_project(project)
+
+    assert services.oxen_manager.open_calls == [project_path]
+    assert app_state.project.current_project is project
+
+
+def test_enable_oxen_commits_existing_project_without_resetting_workspace(
+    tmp_path: Path, monkeypatch
+) -> None:
+    from visverity.projects import project_controller as module
+    from visverity.projects.index_archive_worker import ProjectIndexArchiveWorker
+    from visverity.projects.project import Project
+
+    services, _window, app_state, *_rest = _build_services()
+    project = Project.create(tmp_path / "untracked")
+    (project.media_dir / "image.png").write_bytes(b"image")
+    project.oxenignore_path.write_text("media/private/\n*.sqlite\n")
+    app_state.project.current_project = project
+    controller = ProjectController(services)
+    controller.require_oxen_user_configured = lambda _project=None: True
+    enabled: list[object] = []
+    controller.oxenTrackingChanged.connect(enabled.append)
+    worker_options: list[dict[str, Any]] = []
+
+    def run_worker(**kwargs: Any) -> None:
+        worker_options.append(kwargs)
+        assert controller._lifecycle_active
+        assert services.oxen_manager.init_calls == []
+        assert isinstance(kwargs["worker"], ProjectIndexArchiveWorker)
+        kwargs["worker"].run()
+        kwargs["on_finished"]({})
+
+    monkeypatch.setattr(module, "run_tracked_worker_with_progress", run_worker)
+    controller.start_oxen_tracking()
+
+    assert project.oxenignore_path.read_text() == (
+        "media/private/\n*.sqlite\n"
+        "project_index.sqlite\nproject_index.sqlite-*\n*.sqlite-*\n"
+    )
+    assert len(worker_options) == 1
+    assert worker_options[0]["category"] == "project_index_archive"
+    assert worker_options[0]["title"] == "Enable Oxen Tracking"
+    assert services.oxen_manager.init_calls == [project.path]
+    assert services.oxen_manager.add_calls == [
+        project.marker_path,
+        project.oxenignore_path,
+        project.metadata_dir,
+        project.annotations_dir,
+        project.media_dir,
+    ]
+    assert services.oxen_manager.commit_calls == ["Initial project commit."]
+    assert app_state.project.current_project is project
+    assert services.workspace_dataset_view.provider_swap_calls == 0
+    assert enabled == [project]
+
+
+def test_enable_oxen_archive_failure_does_not_initialize_repository(
+    tmp_path: Path, monkeypatch
+) -> None:
+    from visverity.projects import project_controller as module
+    from visverity.projects.project import Project
+
+    services, _window, app_state, *_rest = _build_services()
+    project = Project.create(tmp_path / "untracked")
+    app_state.project.current_project = project
+    controller = ProjectController(services)
+    controller.require_oxen_user_configured = lambda _project=None: True
+    warnings: list[str] = []
+    monkeypatch.setattr(
+        module.QMessageBox,
+        "warning",
+        lambda _window, _title, text: warnings.append(text),
+    )
+
+    def fail_archive(**kwargs: Any) -> None:
+        assert controller._lifecycle_active
+        kwargs["on_failed"]("archive failed")
+
+    monkeypatch.setattr(module, "run_tracked_worker_with_progress", fail_archive)
+    controller.start_oxen_tracking()
+
+    assert services.oxen_manager.init_calls == []
+    assert len(warnings) == 1
+    assert "archive failed" in warnings[0]
+    assert not controller._lifecycle_active
+
+
+def test_enable_oxen_cancelled_configuration_does_not_initialize(
+    tmp_path: Path,
+) -> None:
+    services, _window, app_state, *_rest = _build_services()
+    app_state.project.current_project = _FakeProject(tmp_path / "untracked")
+    controller = ProjectController(services)
+    controller.require_oxen_user_configured = lambda _project=None: False
+
+    controller.start_oxen_tracking()
+
+    assert services.oxen_manager.init_calls == []
+
+
+def test_create_untracked_project_uses_preference_without_requiring_oxen(
+    tmp_path: Path, monkeypatch
+) -> None:
+    from PySide6.QtWidgets import QDialog
+    from visverity.projects import project_controller as module
+
+    services, _window, app_state, *_rest = _build_services()
+    services.settings_controller = SimpleNamespace(
+        get_version_new_datasets_using_oxen=lambda: True
+    )
+    seen_defaults: list[bool] = []
+
+    class Dialog:
+        def __init__(self, _parent, *, version_using_oxen):
+            seen_defaults.append(version_using_oxen)
+            self.version_using_oxen = False
+            self.project_name = "new"
+            self.project_location = tmp_path
+
+        def exec(self):
+            return QDialog.DialogCode.Accepted
+
+    monkeypatch.setattr(module, "NewProjectDialog", Dialog)
+    controller = ProjectController(services)
+
+    def reject_configuration(_project=None):
+        raise AssertionError("Oxen configuration was requested")
+
+    controller.require_oxen_user_configured = reject_configuration
+    controller.create_new_project()
+
+    assert seen_defaults == [True]
+    assert app_state.project.current_project.path == tmp_path / "new"
+    assert services.oxen_manager.init_calls == []
+    assert services.oxen_manager.open_calls == []
+
+
+def test_enable_oxen_failure_keeps_project_open(tmp_path: Path, monkeypatch) -> None:
+    from visverity.projects import project_controller as module
+    from visverity.projects.project import Project
+
+    services, _window, app_state, *_rest = _build_services()
+    project = Project.create(tmp_path / "untracked")
+    app_state.project.current_project = project
+    controller = ProjectController(services)
+    controller.require_oxen_user_configured = lambda _project=None: True
+    warnings: list[str] = []
+    monkeypatch.setattr(
+        module.QMessageBox,
+        "warning",
+        lambda _window, _title, text: warnings.append(text),
+    )
+    services.oxen_manager.request = lambda _action, _data, **callbacks: callbacks[
+        "on_failed"
+    ]("init failed")
+
+    controller.start_oxen_tracking()
+
+    assert len(warnings) == 1
+    assert "init failed" in warnings[0]
+    assert app_state.project.current_project is project
+    assert not controller._lifecycle_active
+
+
+def test_enable_oxen_staging_failure_keeps_initialized_repository_open(
+    tmp_path: Path, monkeypatch
+) -> None:
+    from visverity.projects import project_controller as module
+    from visverity.projects.project import Project
+
+    services, _window, app_state, *_rest = _build_services()
+    project = Project.create(tmp_path / "untracked")
+    app_state.project.current_project = project
+    controller = ProjectController(services)
+    controller.require_oxen_user_configured = lambda _project=None: True
+    monkeypatch.setattr(module.QMessageBox, "warning", lambda *_args: None)
+
+    def request(action, _data, **callbacks):
+        if action == "init":
+            services.oxen_manager.repository_ready = True
+            callbacks["on_finished"]({})
+        else:
+            callbacks["on_failed"]("staging failed")
+
+    services.oxen_manager.request = request
+    controller.start_oxen_tracking()
+
+    assert services.oxen_manager.repository_ready
+    assert services.oxen_manager.close_calls == []
+    assert app_state.project.current_project is project
+    assert not controller._lifecycle_active
 
 
 def _project_with_real_index(tmp_path: Path) -> Any:
