@@ -82,6 +82,7 @@ class _FakeRuntimeServices:
         )
         self.project_controller = SimpleNamespace(
             activeProjectChanged=_FakeSignal(),
+            oxenTrackingChanged=_FakeSignal(),
             create_new_project=lambda: None,
             open_project=lambda: None,
             populate_open_recent_menu=lambda _menu: None,

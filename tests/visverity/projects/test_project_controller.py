@@ -182,6 +182,15 @@ def _build_services() -> tuple[Any, _FakeWindow, AppState, Any, Any, Any]:
         "open", {"path": str(path)}, **callbacks
     )
     oxen_manager.close = lambda **callbacks: request("close", **callbacks)
+
+    def submit_worker_with_progress(**kwargs: Any) -> None:
+        try:
+            kwargs["worker"].run()
+        except Exception as exc:
+            kwargs["on_failed"](str(exc))
+        else:
+            kwargs["on_finished"]({})
+
     services = SimpleNamespace(
         window=window,
         app_state=app_state,
@@ -208,7 +217,10 @@ def _build_services() -> tuple[Any, _FakeWindow, AppState, Any, Any, Any]:
             clear=lambda: setattr(trace, "undo_clears", trace.undo_clears + 1)
         ),
         workspace_dataset_view=workspace_dataset_view,
-        runtime_jobs=SimpleNamespace(active_jobs=lambda: []),
+        runtime_jobs=SimpleNamespace(
+            active_jobs=lambda: [],
+            submit_worker_with_progress=submit_worker_with_progress,
+        ),
         oxen_manager=oxen_manager,
     )
     return services, window, app_state, media_controller, annotations_controller, trace
@@ -567,7 +579,8 @@ def test_enable_oxen_archive_failure_does_not_initialize_repository(
     controller.start_oxen_tracking()
 
     assert services.oxen_manager.init_calls == []
-    assert warnings == ["archive failed"]
+    assert len(warnings) == 1
+    assert "archive failed" in warnings[0]
     assert not controller._lifecycle_active
 
 

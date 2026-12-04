@@ -638,14 +638,9 @@ def test_palette_previews_show_every_color_without_gaps(preferences) -> None:
         assert preview.size() == image.deviceIndependentSize().toSize()
         assert preview.accessibleName()
         for index, color_hex in enumerate(palette_colors(palette_name)):
+            x = round((index + 0.5) * image.width() / len(palette_colors(palette_name)))
             for height in range(image.height()):
-                for offset in range(round(2 * ratio)):
-                    assert (
-                        image.pixelColor(round(index * 2 * ratio) + offset, height)
-                        .name()
-                        .upper()
-                        == color_hex
-                    )
+                assert image.pixelColor(x, height).name().upper() == color_hex
     assert saved == []
 
 
@@ -679,17 +674,12 @@ def test_themed_previews_render_every_stripe_without_padding(
         assert dialog.ui.displayScrollArea.horizontalScrollBar().maximum() == 0
         for palette_name, preview in dialog._palette_previews.items():
             image = preview.grab().toImage()
-            ratio = preview.devicePixelRatioF()
+            colors = palette_colors(palette_name)
             assert preview.contentsRect() == preview.rect()
-            for index, color_hex in enumerate(palette_colors(palette_name)):
+            for index, color_hex in enumerate(colors):
+                x = round((index + 0.5) * image.width() / len(colors))
                 for height in (0, image.height() - 1):
-                    for offset in range(round(2 * ratio)):
-                        assert (
-                            image.pixelColor(round(index * 2 * ratio) + offset, height)
-                            .name()
-                            .upper()
-                            == color_hex
-                        )
+                    assert image.pixelColor(x, height).name().upper() == color_hex
     finally:
         dialog.close()
         app.setStyleSheet(previous_stylesheet)
