@@ -81,7 +81,7 @@ project_name = "VisVerity"
 bundle = "com.dabblingbadgerllc"
 version = "0.2.0"
 url = "https://example.com/visverity"
-license.file = "LICENSE"
+license = "MIT"
 license_files = [
     "LICENSE",
     "src/visverity/licensing/LICENSE_cctorch",

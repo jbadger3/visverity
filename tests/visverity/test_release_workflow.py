@@ -17,6 +17,7 @@ def test_briefcase_bundles_existing_license_notices() -> None:
     root = WORKFLOW.parents[2]
     config = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))
     briefcase = config["tool"]["briefcase"]
+    assert briefcase["license"] == config["project"]["license"] == "MIT"
     notices = {root / name for name in briefcase["license_files"]}
     assert notices == {root / "LICENSE", *(root / "src/visverity/licensing").iterdir()}
     assert all(notice.is_file() for notice in notices)
