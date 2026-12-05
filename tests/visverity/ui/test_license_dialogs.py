@@ -57,6 +57,9 @@ def test_license_browser_displays_selected_document_and_links(qtbot) -> None:
 def test_about_dialog_opens_license_browser(qtbot, monkeypatch) -> None:
     dialog = AboutDialog()
     qtbot.addWidget(dialog)
+    assert dialog.width() <= 500
+    assert dialog.mit_notice_label.wordWrap()
+    assert dialog.qt_notice_label.wordWrap()
     opened: list[bool] = []
 
     def fake_exec(_dialog: OpenSourceLicensesDialog) -> int:

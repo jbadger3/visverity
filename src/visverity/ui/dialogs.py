@@ -268,7 +268,9 @@ class AboutDialog(QDialog):
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
         self.setWindowTitle("About VisVerity")
-        self.setMinimumWidth(420)
+        self.setMinimumSize(390, 300)
+        self.setMaximumWidth(500)
+        self.resize(450, 340)
 
         layout = QVBoxLayout(self)
         heading = QLabel("VisVerity", self)
@@ -276,22 +278,22 @@ class AboutDialog(QDialog):
         layout.addWidget(heading)
         layout.addWidget(QLabel(f"Version {__version__}", self))
         layout.addWidget(QLabel("Copyright (c) 2026 DabblingBadger LLC", self))
-        layout.addWidget(
-            QLabel(
-                "VisVerity is licensed under the MIT License. Bundled libraries "
-                "and model weights retain their own licenses and terms.",
-                self,
-            )
+        self.mit_notice_label = QLabel(
+            "VisVerity is licensed under the MIT License. Bundled libraries "
+            "and model weights retain their own licenses and terms.",
+            self,
         )
-        layout.addWidget(
-            QLabel(
-                "This application uses Qt, PySide6 Essentials, and Shiboken6. "
-                "The LGPLv3 licensing option applies to these components; "
-                "individual Qt modules and third-party components may have "
-                "separate terms.",
-                self,
-            )
+        self.mit_notice_label.setWordWrap(True)
+        layout.addWidget(self.mit_notice_label)
+        self.qt_notice_label = QLabel(
+            "This application uses Qt, PySide6 Essentials, and Shiboken6. "
+            "The LGPLv3 licensing option applies to these components; "
+            "individual Qt modules and third-party components may have "
+            "separate terms.",
+            self,
         )
+        self.qt_notice_label.setWordWrap(True)
+        layout.addWidget(self.qt_notice_label)
 
         self.open_licenses_button = QPushButton("Open Source Licenses…", self)
         self.open_licenses_button.clicked.connect(self._open_licenses)
