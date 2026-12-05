@@ -39,7 +39,7 @@ from visverity.projects.project_index import ProjectIndex
 from visverity.services.runtime_jobs import BaseWorker
 from visverity.state.app_state import AppState
 from visverity.services.undo.undo_commands import DeleteProjectImageCommand
-from visverity.ui.dialogs import AboutDialog
+from visverity.ui.about_dialog import AboutDialog
 from visverity.ui.main_window.ui_main_window import Ui_MainWindow
 from visverity.ui.main_window.annotation_view.annotation_view_keyfilter import (
     AnnotationViewKeyFilter,

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from PySide6.QtWidgets import QLabel
 
-from visverity.ui.dialogs import (
+from visverity.ui.about_dialog import (
     AboutDialog,
     OpenSourceLicensesDialog,
     _license_documents,
