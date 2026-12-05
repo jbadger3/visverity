@@ -84,10 +84,13 @@ url = "https://example.com/visverity"
 license = "MIT"
 license_files = [
     "LICENSE",
+    "src/visverity/licensing/GPL-3.0-only.txt",
+    "src/visverity/licensing/LGPL-3.0-only.txt",
     "src/visverity/licensing/LICENSE_cctorch",
     "src/visverity/licensing/colorcet_attribution.txt",
     "src/visverity/licensing/numpy_license.txt",
     "src/visverity/licensing/pycocotools_license.txt",
+    "src/visverity/licensing/qt_pyside_notice.txt",
     "src/visverity/licensing/sam_2_license.txt",
     "src/visverity/licensing/sam_3_license.txt",
 ]
@@ -100,7 +103,7 @@ description = "Cross platform computer vision labeling tool"
 long_description = "VisVerity is a desktop computer vision labeling tool."
 console_app = false
 icon = "src/visverity/resources/icon"
-sources = ["src/visverity"]
+sources = ["src/visverity", "LICENSE"]
 requires = [
     "PySide6-Essentials==6.12.0",
     "pyqtdarktheme",

@@ -1,0 +1,28 @@
+Qt and Qt for Python
+
+VisVerity uses Qt 6.12.0, PySide6 Essentials 6.12.0, and Shiboken6 6.12.0.
+Qt and Qt for Python include work copyrighted by The Qt Company Ltd and
+other contributors; see the applicable source files for their notices.
+Portions of these components are available under the GNU Lesser General Public
+License version 3 (LGPLv3). Individual Qt components and their third-party
+dependencies can have different license terms; their applicable notices and
+licenses must also be provided.
+
+The LGPLv3 and the GNU General Public License version 3 (GPLv3), which is
+incorporated by LGPLv3, are included alongside this notice as
+LGPL-3.0-only.txt and GPL-3.0-only.txt. LGPLv3 permits modification of the
+covered libraries and reverse engineering of the application for debugging
+such modifications, subject to its terms.
+
+Qt 6.12.0 full source release:
+https://download.qt.io/official_releases/qt/6.12/6.12.0/single/qt-everywhere-src-6.12.0.tar.xz
+
+Qt 6.12.0 component source archives:
+https://download.qt.io/official_releases/qt/6.12/6.12.0/submodules/
+
+Qt for Python 6.12.0 source archive:
+https://download.qt.io/official_releases/QtForPython/pyside6/PySide6-6.12.0-src/pyside-setup-everywhere-src-6.12.0.tar.xz
+
+These upstream links are references to the source releases; the complete
+corresponding source for a particular distributed build must be verified
+against that build, including any applicable build scripts and modifications.

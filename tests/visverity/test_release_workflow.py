@@ -1,5 +1,6 @@
 """Exercise the release workflow's cross-platform asset naming step."""
 
+import hashlib
 import os
 from pathlib import Path
 import subprocess
@@ -21,6 +22,26 @@ def test_briefcase_bundles_existing_license_notices() -> None:
     notices = {root / name for name in briefcase["license_files"]}
     assert notices == {root / "LICENSE", *(root / "src/visverity/licensing").iterdir()}
     assert all(notice.is_file() for notice in notices)
+    assert "LICENSE" in briefcase["app"]["visverity"]["sources"]
+
+
+@pytest.mark.parametrize(
+    ("name", "expected"),
+    [
+        (
+            "LGPL-3.0-only.txt",
+            "da7eabb7bafdf7d3ae5e9f223aa5bdc1eece45ac569dc21b3b037520b4464768",
+        ),
+        (
+            "GPL-3.0-only.txt",
+            "8ceb4b9ee5adedde47b31e975c1d90c73ad27b6b165a1dcd80c7c545eb65b903",
+        ),
+    ],
+)
+def test_qt_license_texts_match_upstream(name: str, expected: str) -> None:
+    root = WORKFLOW.parents[2]
+    content = (root / "src/visverity/licensing" / name).read_bytes()
+    assert hashlib.sha256(content).hexdigest() == expected
 
 
 def test_linux_cleanup_preserves_wayland_client(tmp_path: Path) -> None:
@@ -175,3 +196,18 @@ def test_release_asset_requires_exactly_one_package(
     assert result.returncode != 0
     assert "Expected one .zip package" in result.stderr
     assert not (tmp_path / "release").exists()
+
+
+def test_public_release_waits_for_build_verification() -> None:
+    workflow = WORKFLOW.read_text(encoding="utf-8")
+    build_job = workflow.split("  build:\n", 1)[1].split("\n  release:\n", 1)[0]
+    release_job = workflow.split("  release:\n", 1)[1]
+
+    assert "needs: build" in release_job
+    assert "Create release after verification" in release_job
+    assert "Verify Qt release artifact" in build_job
+    assert "continue-on-error: ${{ matrix.os == 'windows-latest' }}" in workflow
+    assert build_job.index("Verify Qt release artifact") < build_job.index(
+        "Upload candidate package"
+    )
+    assert "if: runner.os != 'Windows'" in build_job

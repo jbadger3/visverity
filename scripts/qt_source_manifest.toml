@@ -1,0 +1,168 @@
+schema_version = 1
+qt_version = "6.12.0"
+pyside_version = "6.12.0"
+shiboken_version = "6.12.0"
+corresponding_source_status = "verified"
+
+[notices]
+"LICENSE" = "10c6f5a8de08bf62bf3882d979d74a29b389c45d334c73fd36cca22e2f59b851"
+"visverity/licensing/GPL-3.0-only.txt" = "8ceb4b9ee5adedde47b31e975c1d90c73ad27b6b165a1dcd80c7c545eb65b903"
+"visverity/licensing/LGPL-3.0-only.txt" = "da7eabb7bafdf7d3ae5e9f223aa5bdc1eece45ac569dc21b3b037520b4464768"
+"visverity/licensing/qt_pyside_notice.txt" = "cebcd192782406b3ab805e7b0aafd912b09e49ff8f240ec0a6243e960375a5b8"
+"visverity/licensing/numpy_license.txt" = "18bcc2616c9d8facbc3e01d918858d8c926a8e636d45487ad4b43cbd577997e3"
+"visverity/licensing/colorcet_attribution.txt" = "c560f551164e95047963f3aff8c3b019f7cead485e87daf6b9b4ed138741b36e"
+"visverity/licensing/pycocotools_license.txt" = "464eba6f63089bc3d862289944398f1c2ff50408911078a87e93bb0b7e891c26"
+
+[platforms.linux]
+launcher_path = "usr/bin/visverity"
+launcher_architectures = ["x86_64"]
+distribution_count = 35
+distribution_metadata_sha256 = "5949162cfe3e5adaedd388386f3d2b08cf0929123269658652429cca9932671c"
+wheel_tag = "cp310-abi3-manylinux_2_34_x86_64"
+wheel_metadata_sha256 = "87c4e16111acd6dd45bd8a870c5cff4a1f0e5b8da318eaf6cede4513f52c3481"
+qt_native_count = 252
+qt_native_paths_sha256 = "d75f4d0048dc0e73d3dc3fd643c7fe478cb319fc1830a985da61f52a88f32d90"
+qt_native_bytes_sha256 = "14f1613df3a8708b3e9e72a261b35bd43f0e6517bca5e02fbcc75e47ffc9934b"
+required_paths = [
+    "PySide6/QtCore.abi3.so",
+    "PySide6/QtWidgets.abi3.so",
+    "PySide6/Qt/lib/libQt6Core.so.6",
+    "PySide6/Qt/lib/libQt6WaylandClient.so.6",
+    "PySide6/Qt/plugins/platforms/libqwayland.so",
+    "PySide6/Qt/plugins/platforms/libqxcb.so",
+    "shiboken6/Shiboken.abi3.so",
+]
+forbidden_paths = [
+    "assistant", "designer", "linguist", "lrelease", "lupdate",
+    "qmlformat", "qmllint", "qmlls", "svgtoqml",
+    "Qt/libexec/qmlcachegen", "Qt/libexec/qmlimportscanner",
+    "Qt/libexec/qmltyperegistrar", "Qt/libexec/rcc", "Qt/libexec/uic",
+    "Qt/lib/libQt6WaylandCompositor.so.6",
+    "Qt/lib/libQt6WaylandEglCompositorHwIntegration.so.6",
+    "Qt/plugins/wayland-graphics-integration-server", "Qt/qml/QtWayland/Compositor",
+]
+
+[platforms.linux.license_trees]
+"numpy-2.5.5.dist-info/licenses" = "f6fbdbc70dd47566aa6556cc8b162d79c0a7d8abe89d8e9adc9f65952257c0fa"
+"colorcet-3.2.1.dist-info/licenses" = "96907589e10805fd27f50a49957d236023d8c8e270b2eb764c72854a0cddd3ec"
+
+[platforms.linux.required_hashes]
+"shiboken6/Shiboken.abi3.so" = "6195b9fac615bd9e5d9c3527819b844216b0f876dbfaafa5b3b314327b292d0c"
+"shiboken6/libshiboken6.abi3.so.6.12" = "2b3d9767d69da0afabe4a383dc241a110fac4c0bb63cdeb3d01314e9c702241e"
+
+[platforms.linux.pyside]
+metadata_sha256 = "68a36226bc8fdd63b54c51f35e8f52226e2e263881a102b23400056e2e689e60"
+record_sha256 = "44a29bba2ecc31d41cad3fccd15a36258ec01f763f366f14d21e4b61d09157c2"
+wheel_url = "https://files.pythonhosted.org/packages/7b/3c/7597d8dcb36aa8315427635ec6ec9d850ffbad4ce78b9118ac854889f2d3/pyside6_essentials-6.12.0-cp310-abi3-manylinux_2_34_x86_64.whl"
+wheel_sha256 = "16f4b5e41daf49235ae048458243da9efe5f3d8040f9cc5aa454ce69893d3bd9"
+
+[platforms.linux.shiboken]
+metadata_sha256 = "586ac5f74d295853db808e93852887297b813f133ce13df319c8f3ee0ffaa417"
+record_sha256 = "89a864bf8f6bbe0bad8ed56c83a6f9f413dadea770172f5d7d3517dd004126c9"
+wheel_url = "https://files.pythonhosted.org/packages/49/c2/a04fa003b4360e99d8e3fc2829abacf37396ace63ea1cd616402209ec7c6/shiboken6-6.12.0-cp310-abi3-manylinux_2_34_x86_64.whl"
+wheel_sha256 = "3bde565bb0890044b5c7f63808adddede5abc241e9395a2bfed61919884d6240"
+
+[platforms.macos]
+launcher_path = "Contents/MacOS/VisVerity"
+launcher_architectures = ["arm64"]
+distribution_count = 38
+distribution_metadata_sha256 = "1fc317344cf33be5f78c21a06f48b9cc1a81c309376d14178be4f6c610cb80f8"
+wheel_tag = "cp310-abi3-macosx_14_0_universal2"
+wheel_metadata_sha256 = "328f79e96f43a093e671b0a9cfa24d24181494c88e3e52f48a38c2bc65b21af1"
+qt_native_count = 219
+qt_native_paths_sha256 = "07ab83c045664651c022fd70316ab348672a219c8f4cf91a42614cfbf24448ec"
+required_paths = [
+    "PySide6/QtCore.abi3.so",
+    "PySide6/QtWidgets.abi3.so",
+    "PySide6/Qt/lib/QtCore.framework",
+    "PySide6/Qt/lib/QtWidgets.framework",
+    "PySide6/Qt/plugins/platforms/libqcocoa.dylib",
+    "shiboken6/Shiboken.abi3.so",
+]
+forbidden_paths = [
+    "Assistant.app", "Designer.app", "Linguist.app", "lrelease", "lupdate",
+    "qmlformat", "qmllint", "qmlls", "svgtoqml",
+    "Qt/libexec/qmlcachegen", "Qt/libexec/qmlimportscanner",
+    "Qt/libexec/qmltyperegistrar", "Qt/libexec/rcc", "Qt/libexec/uic",
+]
+
+[platforms.macos.license_trees]
+"numpy-2.5.5.dist-info/licenses" = "045716787d72039c4b41350ebff9ec0e0b65c34d2318f03d981bec6d941b2f6b"
+"colorcet-3.2.1.dist-info/licenses" = "96907589e10805fd27f50a49957d236023d8c8e270b2eb764c72854a0cddd3ec"
+
+[platforms.macos.pyside]
+metadata_sha256 = "68a36226bc8fdd63b54c51f35e8f52226e2e263881a102b23400056e2e689e60"
+record_sha256 = "8d0f2e72f0315cb4b8694cbb9e3a046cd61f78a86744a27985b0525a4a1a6bb9"
+wheel_url = "https://files.pythonhosted.org/packages/e1/90/d528f8dd3f9f20712bc719e10c698d27c998e1dd76ed3f33b6fb606d0972/pyside6_essentials-6.12.0-cp310-abi3-macosx_14_0_universal2.whl"
+wheel_sha256 = "0867b709a724db28b161227c7d6ecb5ed10cc09226a53542417ac6dee1308239"
+
+[platforms.macos.shiboken]
+metadata_sha256 = "586ac5f74d295853db808e93852887297b813f133ce13df319c8f3ee0ffaa417"
+record_sha256 = "7f8e2fc141d61fd92b6989633c8f7e3986cc58bf1378ab1491b92e229f714b24"
+wheel_url = "https://files.pythonhosted.org/packages/b5/45/11536fba5f50a57671eb14441c6098096f3e57074e54c9d7d66039a5831e/shiboken6-6.12.0-cp310-abi3-macosx_14_0_universal2.whl"
+wheel_sha256 = "47105e05baf57d35453e07d240bbe59cb4b8d9565377ea5134ff9fb37d4f5c02"
+
+[[sources]]
+name = "pyside-setup"
+url = "https://download.qt.io/official_releases/QtForPython/pyside6/PySide6-6.12.0-src/pyside-setup-everywhere-src-6.12.0.tar.xz"
+sha256 = "099c1a597cf33c1b000e11cf68a0b82d216fb802bf81726efc720394f10c7751"
+archive_root = "pyside-setup-everywhere-src-6.12.0"
+release_tag = "v6.12.0"
+release_commit = "f50facb83fc3dc5f3240c854668c7a6dd93871b2"
+required_paths = [
+    "CMakeLists.txt",
+    "setup.py",
+    "create_wheels.py",
+    "dependencies.yaml",
+    "build_scripts/wheel_files.py",
+    "build_scripts/wheel_override.py",
+    "coin_build_instructions.py",
+    "coin/instructions/execute_desktop_instructions.yaml",
+    "sources/pyside6/CMakeLists.txt",
+    "sources/shiboken6/CMakeLists.txt",
+    "LICENSES/LGPL-3.0-only.txt",
+]
+required_text = { "dependencies.yaml" = ["  ../../qt/qtwayland:\n    ref: c4f85cd060e3e80a7d71829defac9cf5a40e8ffa"] }
+
+[sources.required_file_sha256]
+"setup.py" = "17be28239e1a8139f83066832a97f2343fe76d6b16ed1dcb71086309f347d4f7"
+"create_wheels.py" = "c177d635390d3dca9a17b18dc9c4c0e5a13a078f46dd263aeb055cfc6b1dd6d1"
+"build_scripts/wheel_files.py" = "4af9f591cfdb6b937735218703229f0673aa82af65318312dbef53a3ae917fb6"
+"build_scripts/wheel_override.py" = "891d143559762e10bd75c339cb0692a2428454bf4025a905edda1f0804903a5a"
+"coin_build_instructions.py" = "833106184c70756b6abc8152666a85f9a3ea2f5f0dd7bf8ba516432dca703ae4"
+"coin/instructions/execute_desktop_instructions.yaml" = "d5c05d561f0d902cac1fbf5d5aa43e192296615aa29396b73b0783c4ece3194f"
+"dependencies.yaml" = "bae4b9d9902ccec365b404e96ce02385af1f2a7fbada4ccafc97d6ea049fceef"
+
+[[sources]]
+name = "qtbase"
+url = "https://download.qt.io/official_releases/qt/6.12/6.12.0/submodules/qtbase-everywhere-src-6.12.0.tar.xz"
+sha256 = "a951bd163c7b80fc6b8c88d7668fb56abf91c152373e13c10666763238131307"
+archive_root = "qtbase-everywhere-src-6.12.0"
+required_paths = [
+    "CMakeLists.txt",
+    "src/corelib/kernel/qobject.cpp",
+    "LICENSES/LGPL-3.0-only.txt",
+]
+
+[sources.required_file_sha256]
+"src/corelib/kernel/qobject.cpp" = "22b7c5e0f648de41ac59a3fcb5f4304d155003a820fc71165b6cec23d89d2ba8"
+
+[[sources]]
+name = "qt-everywhere"
+url = "https://download.qt.io/official_releases/qt/6.12/6.12.0/single/qt-everywhere-src-6.12.0.tar.xz"
+sha256 = "98ff4f44bac6ec3e1e62ee2a4316ae0e3d15badb015d753cc0268a20db52f165"
+archive_root = "qt-everywhere-src-6.12.0"
+required_paths = [
+    "qtbase/CMakeLists.txt",
+    "qtbase/src/3rdparty/freetype/patches/0001-Fix-compilation-with-Qt.patch",
+    "qtbase/src/3rdparty/zlib/patches/qtpatches.diff",
+    "qtdeclarative/CMakeLists.txt",
+    "qtlottie/CMakeLists.txt",
+    "qtquicktimeline/CMakeLists.txt",
+    "qtsvg/CMakeLists.txt",
+    "qttools/CMakeLists.txt",
+    "qtwayland/CMakeLists.txt",
+]
+
+[sources.required_file_sha256]
+"qtbase/src/corelib/kernel/qobject.cpp" = "22b7c5e0f648de41ac59a3fcb5f4304d155003a820fc71165b6cec23d89d2ba8"
