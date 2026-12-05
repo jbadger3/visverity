@@ -38,6 +38,7 @@ from visverity.projects.project_index import ProjectIndex
 from visverity.services.runtime_jobs import BaseWorker
 from visverity.state.app_state import AppState
 from visverity.services.undo.undo_commands import DeleteProjectImageCommand
+from visverity.ui.dialogs import AboutDialog, OpenSourceLicensesDialog
 from visverity.ui.main_window.ui_main_window import Ui_MainWindow
 from visverity.ui.main_window.annotation_view.annotation_view_keyfilter import (
     AnnotationViewKeyFilter,
@@ -208,6 +209,17 @@ class MainWindowController(QMainWindow):
         app = QApplication.instance()
         if app is not None:
             self.ui.actionQuit.triggered.connect(self.close)
+        self.action_about = QAction("About VisVerity", self)
+        self.action_about.setObjectName("actionAboutVisVerity")
+        self.action_about.setMenuRole(QAction.MenuRole.AboutRole)
+        self.action_about.triggered.connect(self.show_about_dialog)
+        self.ui.menuHelp.addAction(self.action_about)
+        self.action_open_source_licenses = QAction("Open Source Licenses…", self)
+        self.action_open_source_licenses.setObjectName("actionOpenSourceLicenses")
+        self.action_open_source_licenses.triggered.connect(
+            self.show_open_source_licenses_dialog
+        )
+        self.ui.menuHelp.addAction(self.action_open_source_licenses)
         # Edit menu
         undo_action = self.ui.actionUndo
         redo_action = self.ui.actionRedo
@@ -233,6 +245,20 @@ class MainWindowController(QMainWindow):
 
         # View menu
         # wired in .ui file
+
+    def show_about_dialog(self) -> None:
+        dialog = AboutDialog(parent=self)
+        try:
+            dialog.exec()
+        finally:
+            dialog.deleteLater()
+
+    def show_open_source_licenses_dialog(self) -> None:
+        dialog = OpenSourceLicensesDialog(parent=self)
+        try:
+            dialog.exec()
+        finally:
+            dialog.deleteLater()
 
     def show_settings_dialog(self) -> None:
         dialog = SettingsDialog(

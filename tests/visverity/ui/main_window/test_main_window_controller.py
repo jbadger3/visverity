@@ -242,6 +242,33 @@ def test_file_settings_opens_modal_dialog_without_project(monkeypatch) -> None:
     controller.deleteLater()
 
 
+def test_help_menu_opens_about_and_source_license_dialogs(monkeypatch) -> None:
+    controller = _new_controller()
+    controller._services = _FakeRuntimeServices()
+    controller._wire_menu_actions()
+    opened: list[str] = []
+
+    monkeypatch.setattr(
+        mw_module.AboutDialog,
+        "exec",
+        lambda _dialog: opened.append("about") or 0,
+    )
+    monkeypatch.setattr(
+        mw_module.OpenSourceLicensesDialog,
+        "exec",
+        lambda _dialog: opened.append("licenses") or 0,
+    )
+
+    actions = controller.ui.menuHelp.actions()
+    assert controller.action_about in actions
+    assert controller.action_open_source_licenses in actions
+    controller.action_about.trigger()
+    controller.action_open_source_licenses.trigger()
+
+    assert opened == ["about", "licenses"]
+    controller.deleteLater()
+
+
 def test_settings_map_classes_button_updates_and_saves_current_project(
     monkeypatch,
 ) -> None:
