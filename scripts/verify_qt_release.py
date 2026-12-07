@@ -202,29 +202,59 @@ def unpack_artifact(artifact: Path, platform: str) -> Iterator[Path]:
         return
     with tempfile.TemporaryDirectory(prefix="visverity-qt-audit-") as temporary:
         root = Path(temporary)
+        mounted = False
         if platform == "linux" and artifact.suffix == ".deb":
             command = ["dpkg-deb", "-x", str(artifact), str(root)]
         elif platform == "macos" and artifact.suffix == ".zip":
             if shutil.which("ditto") is None:
                 raise VerificationError("macOS ZIP inspection requires ditto on macOS")
             command = ["ditto", "-x", "-k", str(artifact), str(root)]
+        elif platform == "macos" and artifact.suffix == ".dmg":
+            if shutil.which("hdiutil") is None:
+                raise VerificationError(
+                    "macOS DMG inspection requires hdiutil on macOS"
+                )
+            command = [
+                "hdiutil",
+                "attach",
+                "-nobrowse",
+                "-readonly",
+                "-mountpoint",
+                str(root),
+                str(artifact),
+            ]
         else:
             raise VerificationError(
-                "expected a Linux .deb/extracted root or macOS .app/.zip"
+                "expected a Linux .deb/extracted root or macOS .app/.zip/.dmg"
             )
         try:
             subprocess.run(command, check=True, capture_output=True, text=True)
+            mounted = platform == "macos" and artifact.suffix == ".dmg"
         except (OSError, subprocess.CalledProcessError) as error:
             raise VerificationError(f"artifact extraction failed: {error}") from error
-        if platform == "macos":
-            apps = list(root.rglob("VisVerity.app"))
-            if len(apps) != 1:
-                raise VerificationError(
-                    f"expected one VisVerity.app in ZIP, found {len(apps)}"
-                )
-            yield apps[0]
-        else:
-            yield root
+        try:
+            if platform == "macos":
+                apps = list(root.rglob("VisVerity.app"))
+                if len(apps) != 1:
+                    raise VerificationError(
+                        f"expected one VisVerity.app in artifact, found {len(apps)}"
+                    )
+                yield apps[0]
+            else:
+                yield root
+        finally:
+            if mounted:
+                try:
+                    subprocess.run(
+                        ["hdiutil", "detach", str(root), "-force"],
+                        check=True,
+                        capture_output=True,
+                        text=True,
+                    )
+                except (OSError, subprocess.CalledProcessError) as error:
+                    raise VerificationError(
+                        f"DMG detachment failed: {error}"
+                    ) from error
 
 
 def artifact_paths(artifact: Path, platform: str) -> tuple[Path, Path]:

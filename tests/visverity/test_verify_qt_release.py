@@ -208,6 +208,28 @@ def test_macos_zip_requires_ditto_and_one_app(
         assert app.is_dir()
 
 
+def test_macos_dmg_is_mounted_and_detached(
+    tmp_path: Path, verifier: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    image = tmp_path / "application.dmg"
+    image.touch()
+    commands: list[list[str]] = []
+    monkeypatch.setattr(verifier["shutil"], "which", lambda _: "/usr/bin/hdiutil")
+
+    def fake_hdiutil(command: list[str], **kwargs: Any) -> None:
+        commands.append(command)
+        if command[1] == "attach":
+            (Path(command[command.index("-mountpoint") + 1]) / "VisVerity.app").mkdir()
+
+    monkeypatch.setattr(verifier["subprocess"], "run", fake_hdiutil)
+    with verifier["unpack_artifact"](image, "macos") as app:
+        assert app.name == "VisVerity.app"
+        assert app.is_dir()
+
+    assert commands[0][:3] == ["hdiutil", "attach", "-nobrowse"]
+    assert commands[1] == ["hdiutil", "detach", str(app.parent), "-force"]
+
+
 @pytest.mark.parametrize(
     ("change", "expected"),
     [

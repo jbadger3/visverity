@@ -16,6 +16,8 @@
 - Add a Qt/PySide release artifact and source-evidence verifier.
 - Attach verified Qt and PySide source archives to releases and link them in
   the license viewer.
+- Build macOS releases as drag-to-Applications DMGs, signed and notarized with
+  the configured Developer ID certificate and Apple notarization credentials.
 
 ### Changed
 
