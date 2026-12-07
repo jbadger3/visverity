@@ -34,4 +34,3 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 Additional notices for the NumPy distribution and its bundled components are
 provided in the installed NumPy distribution's dist-info/licenses directory.
-Review those files for each packaged platform and version.

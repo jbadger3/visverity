@@ -210,7 +210,7 @@ class MainWindowController(QMainWindow):
         app = QApplication.instance()
         if app is not None:
             self.ui.actionQuit.triggered.connect(self.close)
-        self.action_about = QAction("About VisVerity", self)
+        self.action_about = QAction("About", self)
         self.action_about.setObjectName("actionAboutVisVerity")
         self.action_about.setMenuRole(QAction.MenuRole.AboutRole)
         self.action_about.triggered.connect(self.show_about_dialog)

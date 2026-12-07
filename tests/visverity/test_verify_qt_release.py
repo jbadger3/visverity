@@ -264,6 +264,27 @@ def test_lockfile_wheel_drift_is_rejected(
     ](manifest, "linux", lockfile)
 
 
+def test_packaged_release_source_links_match_build(
+    artifact_case: tuple[Path, str, dict[str, Any], Path],
+    verifier: dict[str, Any],
+    tmp_path: Path,
+) -> None:
+    artifact, platform, _manifest, _packages = artifact_case
+    app, _packages = verifier["artifact_paths"](artifact, platform)
+    bundled = app / "visverity/licensing/qt_release_sources.json"
+    bundled.parent.mkdir(parents=True, exist_ok=True)
+    expected = tmp_path / "release_links.json"
+    expected.write_text('{"qt-everywhere": "https://example.com"}')
+    check = verifier["verify_release_source_links"]
+    assert check(artifact, platform, expected) == ["missing release-specific source links"]
+    bundled.write_bytes(expected.read_bytes())
+    assert check(artifact, platform, expected) == []
+    bundled.write_text("{}")
+    assert check(artifact, platform, expected) == [
+        "packaged release-specific source links differ from build"
+    ]
+
+
 def test_source_archive_hash_and_build_paths(
     tmp_path: Path, verifier: dict[str, Any]
 ) -> None:

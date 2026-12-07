@@ -7,15 +7,27 @@
 - Build Briefcase release packages on `v*` tags for Linux, macOS, and Windows,
   with OS/architecture asset names and generated GitHub release notes.
   Successful platform builds are published independently of Windows failures.
+- Start a third-party notices inventory for release license reviews.
+- Include the pycocotools license in application packaging.
+- Include NumPy licensing and Colorcet attribution in application packaging.
+- Include the MIT application license and Qt/PySide LGPLv3 and GPLv3 texts in
+  application resources.
+- Add a Qt/PySide release artifact and source-evidence verifier.
+- Attach verified Qt and PySide source archives to releases and link them in
+  the license viewer.
 
 ### Changed
 
+- Show the application icon in About and rename the license button to Licenses.
 - Make Oxen dataset versioning optional and allow it to be enabled later.
 - Require a versioned `.visverity` project marker; legacy `.slproj` and
   Oxen-only project formats are no longer supported.
 - Rebuild missing or unreadable project indexes in a cancelable background task
   when opening a project.
 - License the public VisVerity core under MIT.
+- Exclude unused Qt Wayland Compositor components from Linux packages while
+  retaining Wayland client support.
+- Exclude unused Qt developer tools from Linux and macOS packages.
 
 ### Fixed
 

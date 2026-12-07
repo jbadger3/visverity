@@ -1,10 +1,13 @@
 """Exercise the release workflow's cross-platform asset naming step."""
 
 import hashlib
+from io import BytesIO
+import json
 import os
 from pathlib import Path
 import subprocess
 import sys
+import tarfile
 import textwrap
 import tomllib
 
@@ -23,6 +26,14 @@ def test_briefcase_bundles_existing_license_notices() -> None:
     assert notices == {root / "LICENSE", *(root / "src/visverity/licensing").iterdir()}
     assert all(notice.is_file() for notice in notices)
     assert "LICENSE" in briefcase["app"]["visverity"]["sources"]
+
+
+def test_release_manifest_matches_bundled_notice_files() -> None:
+    root = WORKFLOW.parents[2]
+    manifest = tomllib.loads((root / "scripts/qt_source_manifest.toml").read_text())
+    for relative, expected in manifest["notices"].items():
+        notice = root / relative if relative == "LICENSE" else root / "src" / relative
+        assert hashlib.sha256(notice.read_bytes()).hexdigest() == expected
 
 
 @pytest.mark.parametrize(
@@ -204,10 +215,94 @@ def test_public_release_waits_for_build_verification() -> None:
     release_job = workflow.split("  release:\n", 1)[1]
 
     assert "needs: build" in release_job
-    assert "Create release after verification" in release_job
+    assert "Prepare verified Qt source archives" in release_job
+    assert "prepare_qt_release_sources.py --directory release-assets --fetch" in release_job
+    assert release_job.index("Prepare verified Qt source archives") < release_job.index(
+        "Upload release assets to draft"
+    ) < release_job.index("Publish release after asset upload")
+    assert "draft: true" in release_job
     assert "Verify Qt release artifact" in build_job
     assert "continue-on-error: ${{ matrix.os == 'windows-latest' }}" in workflow
     assert build_job.index("Verify Qt release artifact") < build_job.index(
         "Upload candidate package"
     )
+    package_upload = build_job.split("- name: Upload candidate package", 1)[1].split(
+        "- name:", 1
+    )[0]
+    assert "if: always() && runner.os != 'Windows'" in package_upload
     assert "if: runner.os != 'Windows'" in build_job
+    assert build_job.index("Embed release-specific Qt source links") < build_job.index(
+        "Create application"
+    )
+
+
+@pytest.mark.parametrize("failure", [None, "missing", "modified", "unreviewed"])
+def test_prepare_release_sources(tmp_path: Path, failure: str | None) -> None:
+    archive_dir = tmp_path / "archives"
+    archive_dir.mkdir()
+    source_entries = []
+    for name in ("qt-everywhere", "pyside-setup"):
+        archive = archive_dir / f"{name}.tar.xz"
+        with tarfile.open(archive, "w:xz") as tar:
+            content = b"verified source"
+            entry = tarfile.TarInfo(f"{name}/source.txt")
+            entry.size = len(content)
+            tar.addfile(entry, BytesIO(content))
+        digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+        source_entries.append(
+            f'[[sources]]\nname = "{name}"\n'
+            f'url = "https://example.invalid/{archive.name}"\n'
+            f'sha256 = "{digest}"\narchive_root = "{name}"\n'
+            'required_paths = ["source.txt"]\n'
+        )
+        if name == "qt-everywhere" and failure == "missing":
+            archive.unlink()
+        elif name == "qt-everywhere" and failure == "modified":
+            archive.write_bytes(b"modified")
+    manifest = tmp_path / "manifest.toml"
+    source_status = "unverified" if failure == "unreviewed" else "verified"
+    manifest.write_text(
+        f'schema_version = 1\ncorresponding_source_status = "{source_status}"\n'
+        + "\n".join(source_entries),
+        encoding="utf-8",
+    )
+    result = subprocess.run(
+        [
+            sys.executable,
+            str(WORKFLOW.parents[2] / "scripts/prepare_qt_release_sources.py"),
+            "--directory",
+            str(archive_dir),
+            "--manifest",
+            str(manifest),
+        ],
+        capture_output=True,
+        text=True,
+    )
+    if failure is None:
+        assert result.returncode == 0, result.stderr
+        assert result.stdout.count("Verified release source:") == 2
+    else:
+        assert result.returncode != 0
+        assert "ERROR:" in result.stderr
+
+
+def test_generate_release_source_links(tmp_path: Path) -> None:
+    output = tmp_path / "qt_release_sources.json"
+    command = [
+        sys.executable,
+        str(WORKFLOW.parents[2] / "scripts/prepare_qt_release_sources.py"),
+        "--links-output",
+        str(output),
+        "--repository",
+        "example/visverity",
+        "--tag",
+        "v0.2.0",
+    ]
+    result = subprocess.run(command, capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
+    links = json.loads(output.read_text(encoding="utf-8"))
+    assert links == {
+        "pyside-setup": "https://github.com/example/visverity/releases/download/v0.2.0/pyside-setup-everywhere-src-6.12.0.tar.xz",
+        "qt-everywhere": "https://github.com/example/visverity/releases/download/v0.2.0/qt-everywhere-src-6.12.0.tar.xz",
+    }
+    assert subprocess.run(command, capture_output=True).returncode != 0

@@ -386,6 +386,17 @@ def verify_artifact(
     return errors
 
 
+def verify_release_source_links(artifact: Path, platform: str, expected: Path) -> list[str]:
+    """Check that the packaged source links match the release build's links."""
+    app, _packages = artifact_paths(artifact, platform)
+    bundled = app / "visverity/licensing/qt_release_sources.json"
+    if not expected.is_file() or not bundled.is_file():
+        return ["missing release-specific source links"]
+    if bundled.read_bytes() != expected.read_bytes():
+        return ["packaged release-specific source links differ from build"]
+    return []
+
+
 def fetch_archive(source: dict[str, Any], directory: Path) -> Path:
     """Download a missing verified archive without overwriting existing files."""
     directory.mkdir(parents=True, exist_ok=True)
@@ -599,6 +610,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--fetch-sources", action="store_true")
     parser.add_argument("--wheel-dir", type=Path)
     parser.add_argument("--fetch-wheels", action="store_true")
+    parser.add_argument("--release-links", type=Path)
     parser.add_argument("--sbom-output", type=Path)
     parser.add_argument("--allow-unverified-source", action="store_true")
     args = parser.parse_args(argv)
@@ -644,6 +656,10 @@ def main(argv: list[str] | None = None) -> int:
         errors = verify_lock(manifest, args.platform, args.lockfile)
         with unpack_artifact(artifact, args.platform) as extracted:
             errors.extend(verify_artifact(extracted, args.platform, manifest))
+            if args.release_links is not None:
+                errors.extend(
+                    verify_release_source_links(extracted, args.platform, args.release_links)
+                )
             if args.sbom_output is not None:
                 _, packages = artifact_paths(extracted, args.platform)
                 generate_sbom(packages, args.sbom_output, ROOT / "pyproject.toml")

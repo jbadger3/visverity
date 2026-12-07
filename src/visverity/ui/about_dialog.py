@@ -5,14 +5,17 @@ from __future__ import annotations
 from dataclasses import dataclass
 import html
 from importlib.metadata import Distribution, distributions
+import json
 from pathlib import Path
 import re
 from typing import Any
 
 from PySide6.QtCore import Qt
+from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import (
     QDialog,
     QDialogButtonBox,
+    QHBoxLayout,
     QLabel,
     QPushButton,
     QSplitter,
@@ -26,6 +29,7 @@ from visverity import __version__
 
 
 _LICENSING_DIR = Path(__file__).resolve().parents[1] / "licensing"
+_RELEASE_SOURCE_LINKS = _LICENSING_DIR / "qt_release_sources.json"
 _QT_SOURCE_URLS = (
     (
         "Qt 6.12.0 full source archive",
@@ -40,6 +44,25 @@ _QT_SOURCE_URLS = (
         "https://download.qt.io/official_releases/QtForPython/pyside6/PySide6-6.12.0-src/pyside-setup-everywhere-src-6.12.0.tar.xz",
     ),
 )
+
+
+def _qt_source_urls() -> tuple[tuple[str, str], ...]:
+    try:
+        links = json.loads(_RELEASE_SOURCE_LINKS.read_text(encoding="utf-8"))
+        if not isinstance(links, dict):
+            return _QT_SOURCE_URLS
+        release_links = tuple(
+            (label, links[key])
+            for key, label in (
+                ("qt-everywhere", "Qt source for this VisVerity release"),
+                ("pyside-setup", "Qt for Python source for this VisVerity release"),
+            )
+            if isinstance(links.get(key), str)
+            and links[key].startswith("https://github.com/")
+        )
+    except (OSError, ValueError):
+        return _QT_SOURCE_URLS
+    return release_links + _QT_SOURCE_URLS
 
 
 @dataclass(frozen=True, slots=True)
@@ -127,9 +150,9 @@ def _license_documents() -> list[_LicenseDocument]:
         (
             "Libraries and runtimes",
             "Qt, PySide6 Essentials, and Shiboken6",
-            "6.12.0; LGPLv3 option selected",
+            "GNU LGPLv3",
             "qt_pyside_notice.txt",
-            _QT_SOURCE_URLS,
+            _qt_source_urls(),
         ),
         (
             "Libraries and runtimes",
@@ -223,19 +246,23 @@ def _license_documents() -> list[_LicenseDocument]:
         source_urls = _license_source_urls(metadata)
         if license_files:
             for license_file in license_files:
-                path = Path(distribution.locate_file(license_file))
-                if path.is_file():
-                    documents.append(
-                        _LicenseDocument(
-                            category="Libraries and runtimes",
-                            component=name,
-                            version=version,
-                            license_label=license_label,
-                            filename=Path(license_file).name,
-                            text=_read_license_file(path),
-                            source_urls=source_urls,
-                        )
+                try:
+                    license_text = license_file.read_text(encoding="utf-8")
+                except (FileNotFoundError, IsADirectoryError):
+                    continue
+                except OSError as error:
+                    license_text = f"Unable to read the bundled license text: {error}"
+                documents.append(
+                    _LicenseDocument(
+                        category="Libraries and runtimes",
+                        component=name,
+                        version=version,
+                        license_label=license_label,
+                        filename=license_file.name,
+                        text=license_text,
+                        source_urls=source_urls,
                     )
+                )
         else:
             documents.append(
                 _LicenseDocument(
@@ -245,9 +272,8 @@ def _license_documents() -> list[_LicenseDocument]:
                     license_label=license_label,
                     filename="No bundled license file detected",
                     text=(
-                        "No license text file was detected in this distribution. "
-                        "The license value below is package metadata and has not "
-                        "been independently reviewed.\n\n"
+                        "No license text was found in this distribution's "
+                        "license directory.\n\n"
                         f"Reported license metadata: {license_label}"
                     ),
                     source_urls=source_urls,
@@ -270,11 +296,20 @@ class AboutDialog(QDialog):
         self.resize(450, 340)
 
         layout = QVBoxLayout(self)
+        identity_layout = QHBoxLayout()
+        self.icon_label = QLabel(self)
+        self.icon_label.setFixedSize(72, 72)
+        self.icon_label.setPixmap(QIcon(":/icons/app.svg").pixmap(72, 72))
+        identity_layout.addWidget(self.icon_label)
+
+        identity_details = QVBoxLayout()
         heading = QLabel("VisVerity", self)
         heading.setStyleSheet("font-size: 20px; font-weight: 600")
-        layout.addWidget(heading)
-        layout.addWidget(QLabel(f"Version {__version__}", self))
-        layout.addWidget(QLabel("Copyright (c) 2026 DabblingBadger LLC", self))
+        identity_details.addWidget(heading)
+        identity_details.addWidget(QLabel(f"Version {__version__}", self))
+        identity_details.addWidget(QLabel("Copyright (c) 2026 DabblingBadger LLC", self))
+        identity_layout.addLayout(identity_details, 1)
+        layout.addLayout(identity_layout)
         self.mit_notice_label = QLabel(
             "VisVerity is licensed under the MIT License. Bundled libraries "
             "and model weights retain their own licenses and terms.",
@@ -283,16 +318,15 @@ class AboutDialog(QDialog):
         self.mit_notice_label.setWordWrap(True)
         layout.addWidget(self.mit_notice_label)
         self.qt_notice_label = QLabel(
-            "This application uses Qt, PySide6 Essentials, and Shiboken6. "
-            "The LGPLv3 licensing option applies to these components; "
-            "individual Qt modules and third-party components may have "
-            "separate terms.",
+            "VisVerity uses Qt and Qt for Python (PySide6 and Shiboken6), "
+            "including components licensed under the GNU LGPL version 3. "
+            "See Licenses for notices, license texts, and source information.",
             self,
         )
         self.qt_notice_label.setWordWrap(True)
         layout.addWidget(self.qt_notice_label)
 
-        self.open_licenses_button = QPushButton("Open Source Licenses…", self)
+        self.open_licenses_button = QPushButton("Licenses…", self)
         self.open_licenses_button.clicked.connect(self._open_licenses)
         layout.addWidget(self.open_licenses_button)
 
