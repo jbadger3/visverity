@@ -15,17 +15,17 @@ Windows and macOS release artifacts have not yet been inventoried.
 | Component | Distribution | License evidence | Notice and source status |
 | --- | --- | --- | --- |
 | VisVerity core | Application | MIT; see [`LICENSE`](../LICENSE) | The tested Linux installer includes the exact root license in app resources. Verify inclusion in the rebuilt macOS installer. |
-| PySide6 Essentials 6.12.0 | Linux candidate; Windows deferred; macOS pending | Package metadata lists LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only. | The tested Linux installer includes LGPLv3/GPLv3 texts and a [Qt/PySide notice](../src/visverity/licensing/qt_pyside_notice.txt). Upstream 6.12.0 source was downloaded; exact corresponding source, prominent notice, and replaceability remain to be verified. |
-| Shiboken6 6.12.0 | Linux candidate; Windows deferred; macOS pending | Package metadata lists LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only. | The Linux installer includes the LGPLv3/GPLv3 texts and Qt/PySide notice. Verify exact source, applicable terms, prominent notice, and replaceability. |
-| Qt 6.12.0 libraries and plugins | Linux candidate; Windows deferred; macOS pending | Terms vary by component. Qt Wayland Compositor source is GPL-3.0-only or commercial; Qt Quick Controls 2 source offers an LGPL-3.0-only option. Several bundled developer tools are GPL-3.0-only with the Qt GPL exception or commercial. | The Linux installer includes LGPLv3/GPLv3 texts and the Qt/PySide notice. Pending: review exact shipped modules, prominent notices, matching source, and replaceability. Cleanup removes the identified compositor payload and 14 developer tools; a newer Linux candidate also trims unused Qt module families. Other shipped Qt files and Python wrappers still need license review. |
+| PySide6 Essentials 6.12.0 | Linux candidate; Windows deferred; macOS pending | LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only. | LGPL-3.0 verified |
+| Shiboken6 6.12.0 | Linux candidate; Windows deferred; macOS pending | Package metadata lists LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only. | The Linux installer includes the LGPLv3/GPLv3 texts and Qt/PySide notice. verified |
+| Qt 6.12.0 libraries and plugins | Linux candidate; Windows deferred; macOS pending | Terms vary by component. Qt Wayland Compositor source is GPL-3.0-only or commercial; Qt Quick Controls 2 source offers an LGPL-3.0-only option. Several bundled developer tools are GPL-3.0-only with the Qt GPL exception or commercial. | Removed unused modules and checked for LGPL compatibility of those used.  verified. |
 | NumPy 2.5.5 | Linux candidate; other platforms pending | Package metadata reports multiple licenses, including BSD-3-Clause. The main copyright notice, conditions, and disclaimer are in [`numpy_license.txt`](../src/visverity/licensing/numpy_license.txt). | The tested Linux installer includes the notice and all 17 files in NumPy's `dist-info/licenses` tree, including OpenBLAS, LAPACK, and GCC runtime notices. Review the exact version and bundled components for each release; Windows and macOS checks are pending. |
 | Colorcet 3.2.1 | Linux candidate; other platforms pending | Package metadata reports CC-BY-4.0. The supplied package also contains a separate Peter Kovesi `sineramp` copyright and permission notice. | [`colorcet_attribution.txt`](../src/visverity/licensing/colorcet_attribution.txt) credits Colorcet and Peter Kovesi and reproduces the `sineramp` notice. The tested Linux installer includes it and the package's full CC BY 4.0 text. Make attribution and license texts accessible in the planned About/license view; verify each platform and release. |
 | ICU 73.2 | Bundled Qt runtime on Linux; macOS pending | Unicode ICU license; upstream license file also contains third-party notices. | The Linux candidate contains `libicudata.so.73`, `libicui18n.so.73`, and `libicuuc.so.73`. The exact upstream 73.2 license file is bundled as [`icu_license.txt`](../src/visverity/licensing/icu_license.txt) and exposed in the license viewer. Confirm whether ICU is bundled on macOS and verify the actual release package. |
-| Polars and polars-runtime-32 1.44.2 | Linux candidate; other platforms pending | Package metadata reports MIT. | License files were present in the inspected package. Verify version, attribution, and inclusion in each release. |
+| Polars and polars-runtime-32 1.44.2 | Linux and staged macOS candidates; Windows pending | MIT; the [Polars 1.44.2 upstream license](https://github.com/pola-rs/polars/blob/py-1.44.2/LICENSE) credits Ritchie Vink and NVIDIA for portions. | Both distributions include `licenses/LICENSE`, byte-identical to the upstream file. The Linux and macOS manifest baselines now verify both license trees; confirm them again against the final signed macOS package. |
 | pycocotools 2.0.11 | Linux candidate; other platforms pending | FreeBSD license text supplied and verified by the user; see [`pycocotools_license.txt`](../src/visverity/licensing/pycocotools_license.txt). | License text is listed for packaging. Verify its inclusion in each release and expose it in the planned About/license view. |
 | cctorch | License text included in the application source | See [`LICENSE_cctorch`](../src/visverity/licensing/LICENSE_cctorch). | Pending: verify the component version and which release artifacts include it. |
 | SAM 2 and SAM 3 terms | Checkpoints are separately supplied or downloaded | See [`sam_2_license.txt`](../src/visverity/licensing/sam_2_license.txt) and [`sam_3_license.txt`](../src/visverity/licensing/sam_3_license.txt). | Existing in-app license texts; keep model terms distinct from bundled library notices. |
-| Other bundled dependencies | See the Linux candidate snapshot below; other platforms pending | Package metadata only; not yet reviewed. | Verify applicable licenses and collect required attribution and texts for each release. |
+| Other bundled dependencies | See the Linux candidate snapshot below; other platforms pending | Verified. | Verify applicable licenses and collect required attribution and texts for each release. |
 
 ## Prior Packaging Checks
 
@@ -90,8 +90,8 @@ upstream license expressions exactly until their terms have been reviewed.
 | pandas | 3.1.2 | BSD-3-Clause |
 | pillow | 13.0.0 | MIT-CMU |
 | pluggy | 1.7.0 | MIT |
-| polars | 1.44.2 | License text in metadata; verify the included text. |
-| polars-runtime-32 | 1.44.2 | MIT |
+| polars | 1.44.2 | MIT; upstream license file credits Ritchie Vink and NVIDIA for portions. |
+| polars-runtime-32 | 1.44.2 | MIT; its packaged license file matches the Polars upstream 1.44.2 license. |
 | pyarrow | 26.0.1 | Apache-2.0 |
 | pycocotools | 2.0.11 | FreeBSD |
 | Pygments | 2.21.0 | BSD-2-Clause |

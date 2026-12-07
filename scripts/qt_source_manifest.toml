@@ -68,6 +68,8 @@ forbidden_paths = [
 [platforms.linux.license_trees]
 "numpy-2.5.5.dist-info/licenses" = "f6fbdbc70dd47566aa6556cc8b162d79c0a7d8abe89d8e9adc9f65952257c0fa"
 "colorcet-3.2.1.dist-info/licenses" = "96907589e10805fd27f50a49957d236023d8c8e270b2eb764c72854a0cddd3ec"
+"polars-1.44.2.dist-info/licenses" = "03329b31149cea81829ced0c84849ad2e8abad294046384ec8806d1037f8c698"
+"polars_runtime_32-1.44.2.dist-info/licenses" = "03329b31149cea81829ced0c84849ad2e8abad294046384ec8806d1037f8c698"
 
 [platforms.linux.required_hashes]
 "shiboken6/Shiboken.abi3.so" = "6195b9fac615bd9e5d9c3527819b844216b0f876dbfaafa5b3b314327b292d0c"
@@ -126,6 +128,8 @@ forbidden_paths = [
 [platforms.macos.license_trees]
 "numpy-2.5.5.dist-info/licenses" = "045716787d72039c4b41350ebff9ec0e0b65c34d2318f03d981bec6d941b2f6b"
 "colorcet-3.2.1.dist-info/licenses" = "96907589e10805fd27f50a49957d236023d8c8e270b2eb764c72854a0cddd3ec"
+"polars-1.44.2.dist-info/licenses" = "03329b31149cea81829ced0c84849ad2e8abad294046384ec8806d1037f8c698"
+"polars_runtime_32-1.44.2.dist-info/licenses" = "03329b31149cea81829ced0c84849ad2e8abad294046384ec8806d1037f8c698"
 
 [platforms.macos.pyside]
 metadata_sha256 = "68a36226bc8fdd63b54c51f35e8f52226e2e263881a102b23400056e2e689e60"

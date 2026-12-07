@@ -31,7 +31,8 @@ reviewed baselines. SBOM output must not already exist or be inside the app.
 The script checks:
 
 - The application architecture and bundled license/notice file hashes,
-  including the NumPy and Colorcet package license trees.
+  including the NumPy, Colorcet, Polars, and polars-runtime-32 package license
+  trees.
 - PySide/Shiboken package metadata, wheel tags, stable wheel RECORD entries,
   and the locked wheel URLs and hashes.
 - Qt native path inventory, required runtime files, forbidden developer tools,
