@@ -29,7 +29,7 @@ jobs:
             package-options: -p zip --adhoc-sign
           - os: macos-latest
             target: macOS app
-            package-options: -p zip --adhoc-sign --no-notarize
+            package-options: -p dmg
     steps:
       - uses: actions/checkout@v4
         with:
@@ -47,6 +47,56 @@ jobs:
             libgl1 libfontconfig1 libdbus-1-3
       - name: Install locked dependencies
         run: uv sync --locked --extra build --extra dev --python 3.12
+      - name: Configure macOS signing credentials
+        if: runner.os == 'macOS'
+        env:
+          MACOS_CERT_P12_BASE64: ${{ secrets.MACOS_CERT_P12_BASE64 }}
+          MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+          MACOS_KEYCHAIN_PASSWORD: ${{ secrets.MACOS_KEYCHAIN_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          MACOS_SIGNING_IDENTITY: ${{ secrets.MACOS_SIGNING_IDENTITY }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          : "${MACOS_CERT_P12_BASE64:?Missing required secret: MACOS_CERT_P12_BASE64}"
+          : "${MACOS_CERT_PASSWORD:?Missing required secret: MACOS_CERT_PASSWORD}"
+          : "${MACOS_KEYCHAIN_PASSWORD:?Missing required secret: MACOS_KEYCHAIN_PASSWORD}"
+          : "${APPLE_ID:?Missing required secret: APPLE_ID}"
+          : "${APPLE_APP_SPECIFIC_PASSWORD:?Missing required secret: APPLE_APP_SPECIFIC_PASSWORD}"
+          : "${APPLE_TEAM_ID:?Missing required secret: APPLE_TEAM_ID}"
+          : "${MACOS_SIGNING_IDENTITY:?Missing required secret: MACOS_SIGNING_IDENTITY}"
+
+          certificate="$RUNNER_TEMP/visverity-signing.p12"
+          keychain="$RUNNER_TEMP/visverity-signing.keychain-db"
+          profile="briefcase-macOS-$APPLE_TEAM_ID"
+
+          printf '%s' "$MACOS_CERT_P12_BASE64" | base64 -D > "$certificate"
+          security create-keychain -p "$MACOS_KEYCHAIN_PASSWORD" "$keychain"
+          security set-keychain-settings -lut 3600 "$keychain"
+          security unlock-keychain -p "$MACOS_KEYCHAIN_PASSWORD" "$keychain"
+          security import "$certificate" \
+            -k "$keychain" \
+            -P "$MACOS_CERT_PASSWORD" \
+            -A \
+            -t cert \
+            -f pkcs12
+          security set-key-partition-list \
+            -S apple-tool:,apple:,codesign: \
+            -s \
+            -k "$MACOS_KEYCHAIN_PASSWORD" \
+            "$keychain"
+          security list-keychains -d user -s "$keychain"
+
+          security find-identity -v -p codesigning "$keychain" \
+            | grep -Fq -- "$MACOS_SIGNING_IDENTITY"
+
+          xcrun notarytool store-credentials "$profile" \
+            --apple-id "$APPLE_ID" \
+            --team-id "$APPLE_TEAM_ID" \
+            --password "$APPLE_APP_SPECIFIC_PASSWORD" \
+            --keychain "$keychain"
       - name: Embed release-specific Qt source links
         shell: bash
         run: |
@@ -58,7 +108,18 @@ jobs:
       - name: Build application
         run: uv run --no-sync python -m briefcase build ${{ matrix.target }} --no-input
       - name: Package application
+        if: runner.os != 'macOS'
         run: uv run --no-sync python -m briefcase package ${{ matrix.target }} ${{ matrix.package-options }} --no-input
+      - name: Sign and notarize macOS application
+        if: runner.os == 'macOS'
+        env:
+          MACOS_SIGNING_IDENTITY: ${{ secrets.MACOS_SIGNING_IDENTITY }}
+        run: >-
+          uv run --no-sync python -m briefcase package
+          ${{ matrix.target }}
+          ${{ matrix.package-options }}
+          --identity "$MACOS_SIGNING_IDENTITY"
+          --no-input
       - name: Name release asset
         shell: python
         run: |
@@ -68,13 +129,33 @@ jobs:
 
           target_os = os.environ["RUNNER_OS"].lower()
           arch = os.environ["RUNNER_ARCH"].lower()
-          extension = ".deb" if target_os == "linux" else ".zip"
+          extension = {
+              "linux": ".deb",
+              "macos": ".dmg",
+              "windows": ".zip",
+          }[target_os]
           packages = list(Path("dist").glob(f"*{extension}"))
           if len(packages) != 1:
               raise RuntimeError(f"Expected one {extension} package, found {packages}")
           output = Path("release")
           output.mkdir(exist_ok=True)
           shutil.copy2(packages[0], output / f"visverity-{target_os}-{arch}{extension}")
+      - name: Verify macOS signing and notarization
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          set -euo pipefail
+          artifact=$(find release -maxdepth 1 -type f -name '*.dmg' -print -quit)
+          verify_dir="$RUNNER_TEMP/notarization-verification"
+          mkdir -p "$verify_dir"
+          hdiutil attach -nobrowse -readonly \
+            -mountpoint "$verify_dir" "$artifact"
+          trap 'hdiutil detach "$verify_dir" -force' EXIT
+          app="$verify_dir/VisVerity.app"
+          test -d "$app"
+          codesign --verify --deep --strict --verbose=2 "$app"
+          xcrun stapler validate "$artifact"
+          spctl --assess --type execute --verbose=4 "$app"
       - name: Verify Qt release artifact
         if: runner.os != 'Windows'
         shell: bash
@@ -106,6 +187,15 @@ jobs:
           name: evidence-${{ runner.os }}-${{ runner.arch }}
           path: release-evidence/*
           if-no-files-found: warn
+      - name: Remove macOS signing keychain
+        if: always() && runner.os == 'macOS'
+        shell: bash
+        run: |
+          keychain="$RUNNER_TEMP/visverity-signing.keychain-db"
+          if [[ -f "$keychain" ]]; then
+            security delete-keychain "$keychain"
+          fi
+          rm -f "$RUNNER_TEMP/visverity-signing.p12"
 
   release:
     needs: build

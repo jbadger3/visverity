@@ -161,8 +161,8 @@ def asset_script() -> str:
     [
         ("Linux", "X64", ".deb", "visverity-linux-x64.deb"),
         ("Windows", "X64", ".zip", "visverity-windows-x64.zip"),
-        ("macOS", "ARM64", ".zip", "visverity-macos-arm64.zip"),
-        ("macOS", "X64", ".zip", "visverity-macos-x64.zip"),
+        ("macOS", "ARM64", ".dmg", "visverity-macos-arm64.dmg"),
+        ("macOS", "X64", ".dmg", "visverity-macos-x64.dmg"),
     ],
 )
 def test_release_asset_name(
@@ -196,7 +196,7 @@ def test_release_asset_requires_exactly_one_package(
     dist = tmp_path / "dist"
     dist.mkdir()
     for index in range(package_count):
-        (dist / f"VisVerity-{index}.zip").write_bytes(b"package")
+        (dist / f"VisVerity-{index}.dmg").write_bytes(b"package")
     result = subprocess.run(
         [sys.executable, "-c", asset_script],
         cwd=tmp_path,
@@ -205,7 +205,7 @@ def test_release_asset_requires_exactly_one_package(
         text=True,
     )
     assert result.returncode != 0
-    assert "Expected one .zip package" in result.stderr
+    assert "Expected one .dmg package" in result.stderr
     assert not (tmp_path / "release").exists()
 
 
@@ -233,6 +233,36 @@ def test_public_release_waits_for_build_verification() -> None:
     assert "if: runner.os != 'Windows'" in build_job
     assert build_job.index("Embed release-specific Qt source links") < build_job.index(
         "Create application"
+    )
+
+
+def test_release_workflow_signs_and_notarizes_macos() -> None:
+    workflow = WORKFLOW.read_text(encoding="utf-8")
+    build_job = workflow.split("  build:\n", 1)[1].split("\n  release:\n", 1)[0]
+
+    for secret in (
+        "MACOS_CERT_P12_BASE64",
+        "MACOS_CERT_PASSWORD",
+        "MACOS_KEYCHAIN_PASSWORD",
+        "APPLE_ID",
+        "APPLE_APP_SPECIFIC_PASSWORD",
+        "APPLE_TEAM_ID",
+        "MACOS_SIGNING_IDENTITY",
+    ):
+        assert f"secrets.{secret}" in build_job
+
+    assert "package-options: -p dmg" in build_job
+    assert "package-options: -p zip --adhoc-sign --no-notarize" not in build_job
+    assert 'xcrun notarytool store-credentials "$profile"' in build_job
+    assert '--identity "$MACOS_SIGNING_IDENTITY"' in build_job
+    assert "xcrun stapler validate" in build_job
+    assert "spctl --assess --type execute" in build_job
+    assert "security delete-keychain" in build_job
+    assert build_job.index("Configure macOS signing credentials") < build_job.index(
+        "Sign and notarize macOS application"
+    )
+    assert build_job.index("Sign and notarize macOS application") < build_job.index(
+        "Verify macOS signing and notarization"
     )
 
 
