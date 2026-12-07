@@ -156,6 +156,13 @@ def _license_documents() -> list[_LicenseDocument]:
         ),
         (
             "Libraries and runtimes",
+            "ICU 73.2",
+            "Unicode ICU license and third-party notices",
+            "icu_license.txt",
+            (("ICU 73.2 license", "https://github.com/unicode-org/icu/blob/release-73-2/icu4c/LICENSE"),),
+        ),
+        (
+            "Libraries and runtimes",
             "GNU Lesser General Public License",
             "LGPL-3.0-only",
             "LGPL-3.0-only.txt",

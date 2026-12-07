@@ -56,6 +56,7 @@ def artifact_case(
     (packages / "shiboken6").mkdir()
     (packages / "shiboken6/Shiboken.abi3.so").write_bytes(b"shiboken")
     (app / "visverity/licensing").mkdir(parents=True)
+    (app / "visverity/app.py").write_text("from PySide6 import QtWidgets\n")
     (app / "LICENSE").write_bytes(b"application license")
     (app / "visverity/licensing/qt_pyside_notice.txt").write_bytes(b"qt notice")
     tag = "cp310-abi3-example"
@@ -66,7 +67,7 @@ def artifact_case(
         "wheel_tag": tag,
         "wheel_metadata_sha256": hashlib.sha256(wheel).hexdigest(),
         "required_paths": ["PySide6/QtCore.abi3.so", "shiboken6/Shiboken.abi3.so"],
-        "forbidden_paths": ["designer"],
+        "forbidden_paths": ["designer*", "Qt/lib/libQt6Quick*.so*"],
     }
     for key, stem, prefix in (
         ("pyside", "pyside6_essentials", "PySide6/"),
@@ -109,6 +110,7 @@ def artifact_case(
     manifest = {
         "pyside_version": "6.12.0",
         "shiboken_version": "6.12.0",
+        "forbidden_qt_imports": ["PySide6.QtQuick"],
         "platforms": {platform: settings},
         "notices": {
             "LICENSE": hashlib.sha256(b"application license").hexdigest(),
@@ -133,6 +135,34 @@ def test_artifact_baseline_matches(
             lambda _: None,
         )
     assert verifier["verify_artifact"](artifact, platform, manifest) == []
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "import PySide6.QtQuick\n",
+        "from PySide6.QtQuick import QQuickView\n",
+        "from PySide6 import QtQuick\n",
+    ],
+)
+def test_removed_qt_module_import_is_rejected(
+    artifact_case: tuple[Path, str, dict[str, Any], Path],
+    verifier: dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
+    source: str,
+) -> None:
+    artifact, platform, manifest, _packages = artifact_case
+    app, _ = verifier["artifact_paths"](artifact, platform)
+    (app / "visverity/app.py").write_text(source, encoding="utf-8")
+    if platform == "macos":
+        monkeypatch.setitem(
+            verifier["verify_artifact"].__globals__,
+            "verify_macos_signature",
+            lambda _: None,
+        )
+
+    errors = verifier["verify_artifact"](artifact, platform, manifest)
+    assert any("application imports removed Qt module PySide6.QtQuick" in error for error in errors)
 
 
 def test_record_fingerprint_ignores_generated_entries(
@@ -183,6 +213,7 @@ def test_macos_zip_requires_ditto_and_one_app(
     [
         ("notice", "missing or changed notice"),
         ("tool", "forbidden Qt component"),
+        ("forbidden-glob", "forbidden Qt component"),
         ("module", "Qt native inventory changed"),
         ("metadata", "missing or changed pyside6_essentials METADATA"),
         ("record", "missing or changed pyside6_essentials package RECORD"),
@@ -207,6 +238,8 @@ def test_artifact_drift_is_rejected(
         (app / "LICENSE").write_bytes(b"changed")
     elif change == "tool":
         (packages / "PySide6/designer").touch()
+    elif change == "forbidden-glob":
+        (packages / "PySide6/Qt/lib/libQt6QuickControls2.so.6").touch()
     elif change == "module":
         (packages / "PySide6/Qt/lib/libQt6Extra.so.6").touch()
     elif change == "metadata":

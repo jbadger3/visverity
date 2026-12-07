@@ -47,6 +47,10 @@ def test_release_manifest_matches_bundled_notice_files() -> None:
             "GPL-3.0-only.txt",
             "8ceb4b9ee5adedde47b31e975c1d90c73ad27b6b165a1dcd80c7c545eb65b903",
         ),
+        (
+            "icu_license.txt",
+            "f3005e195ff74d8812cc1f182a1c446fab678d70a10e3dada497585befee5416",
+        ),
     ],
 )
 def test_qt_license_texts_match_upstream(name: str, expected: str) -> None:
@@ -67,17 +71,21 @@ def test_linux_cleanup_preserves_wayland_client(tmp_path: Path) -> None:
         qt / "lib/libQt6WaylandCompositor.so.6",
         qt / "lib/libQt6WaylandEglCompositorHwIntegration.so.6",
         qt / "plugins/wayland-graphics-integration-server",
-        qt / "qml/QtWayland/Compositor",
+        qt / "qml",
     ]
     preserved = [
         qt / "lib/libQt6WaylandClient.so.6",
         qt / "plugins/platforms/libqwayland.so",
         qt / "plugins/wayland-graphics-integration-client",
-        qt / "qml/QtWayland/Client",
     ]
-    for item in removed + preserved:
+    for item in removed[:-1] + preserved:
         item.parent.mkdir(parents=True, exist_ok=True)
         item.touch()
+    qml_tree = qt / "qml"
+    (qml_tree / "QtCore").mkdir(parents=True)
+    (qml_tree / "QtCore/qmldir").touch()
+    (qml_tree / "QtWayland/Client").mkdir(parents=True)
+    (qml_tree / "QtWayland/Client/qmldir").touch()
     matched = {
         item
         for pattern in cleanup_paths

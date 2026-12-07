@@ -36,6 +36,8 @@ The script checks:
   and the locked wheel URLs and hashes.
 - Qt native path inventory, required runtime files, forbidden developer tools,
   and Linux Qt/Shiboken binary hashes.
+- Static imports of Qt modules listed in the manifest as excluded from the app
+  bundle. Dynamic imports and runtime plugin loads still require smoke tests.
 - All bundled Python distributions' names, versions, and metadata hashes.
 - The recorded source archive hashes, selected build/source files, and pinned
   source content when `--source-dir` is supplied.
@@ -47,6 +49,21 @@ Downloaded files are checksum-checked and existing cache files are never
 overwritten. A changed, missing, or unrecognized file fails the check. Review
 and update the manifest only after reviewing the new artifact and its sources;
 do not simply update hashes to make the check pass.
+
+## Packaged Qt Smoke Test
+
+After creating a Debian package, run the Qt runtime smoke test without
+installing it:
+
+```sh
+./.venv/bin/python scripts/smoke_test_qt_deb.py \
+  dist/visverity_0.2.0-1~ubuntu-noble_amd64.deb --qpa-platform offscreen
+```
+
+The test imports the packaged application and its core Qt modules, starts a
+widget, renders SVG, and loads JPEG through the bundled image plugin. Where
+available, repeat with `--qpa-platform xcb` or `--qpa-platform wayland`. These
+checks cover startup components, not complete application workflows.
 
 ## Qt Source Evidence
 
@@ -99,6 +116,11 @@ must not be used to approve a release. macOS verification requires a valid
 signature and checks the signed app's runtime inventory, but does not compare
 signature-stripped native bytes against an independently recorded macOS wheel
 baseline.
+
+The current macOS Qt path fingerprint is provisional: it was calculated by
+applying the cleanup patterns to the existing baseline-matched staging tree,
+not by verifying a newly packaged app. Confirm it with a fresh macOS package
+and the normal verifier before release.
 
 The tag-triggered release workflow runs the verifier on Linux and macOS before
 publishing; the public release is created only after the build matrix succeeds.

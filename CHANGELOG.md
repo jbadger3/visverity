@@ -10,6 +10,7 @@
 - Start a third-party notices inventory for release license reviews.
 - Include the pycocotools license in application packaging.
 - Include NumPy licensing and Colorcet attribution in application packaging.
+- Include the ICU 73.2 license and bundled third-party notices.
 - Include the MIT application license and Qt/PySide LGPLv3 and GPLv3 texts in
   application resources.
 - Add a Qt/PySide release artifact and source-evidence verifier.
@@ -28,6 +29,8 @@
 - Exclude unused Qt Wayland Compositor components from Linux packages while
   retaining Wayland client support.
 - Exclude unused Qt developer tools from Linux and macOS packages.
+- Trim unused Qt modules, remove bundled QML assets, and add a packaged Qt
+  runtime smoke test.
 
 ### Fixed
 

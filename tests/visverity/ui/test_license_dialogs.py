@@ -35,6 +35,10 @@ def test_license_catalog_contains_application_qt_and_model_terms() -> None:
     assert "GNU GENERAL PUBLIC LICENSE" in by_component[
         "GNU General Public License"
     ].text
+    icu = by_component["ICU 73.2"]
+    assert icu.license_label == "Unicode ICU license and third-party notices"
+    assert "Copyright © 1991-2023 Unicode, Inc." in icu.text
+    assert "Third-Party Software Licenses" in icu.text
     assert "Segment Anything Model 2" in by_component
     assert "Segment Anything Model 3" in by_component
     assert "cyclonedx-bom" not in runtime_components

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import ast
 from contextlib import contextmanager
 import csv
 import hashlib
@@ -264,6 +265,46 @@ def verify_lock(manifest: dict[str, Any], platform: str, lockfile: Path) -> list
     return errors
 
 
+def verify_forbidden_qt_imports(app: Path, forbidden_imports: list[str]) -> list[str]:
+    """Reject static imports of Qt modules intentionally omitted from the app."""
+    source_root = app / "visverity"
+    if not source_root.is_dir() or not forbidden_imports:
+        return []
+
+    errors: list[str] = []
+    for source_path in source_root.rglob("*.py"):
+        try:
+            tree = ast.parse(source_path.read_text(encoding="utf-8"), filename=str(source_path))
+        except (OSError, UnicodeError, SyntaxError) as error:
+            errors.append(f"unable to inspect application source {source_path}: {error}")
+            continue
+
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                imported_modules = [alias.name for alias in node.names]
+            elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
+                imported_modules = (
+                    [f"{node.module}.{alias.name}" for alias in node.names]
+                    if node.module == "PySide6"
+                    else [node.module]
+                )
+            else:
+                continue
+
+            for imported_module in imported_modules:
+                if any(
+                    imported_module == forbidden
+                    or imported_module.startswith(forbidden + ".")
+                    for forbidden in forbidden_imports
+                ):
+                    relative = source_path.relative_to(app).as_posix()
+                    errors.append(
+                        f"application imports removed Qt module {imported_module}: "
+                        f"{relative}:{node.lineno}"
+                    )
+    return errors
+
+
 def verify_artifact(
     artifact: Path, platform: str, manifest: dict[str, Any]
 ) -> list[str]:
@@ -271,6 +312,9 @@ def verify_artifact(
     app, packages = artifact_paths(artifact, platform)
     settings = manifest["platforms"][platform]
     errors: list[str] = []
+    errors.extend(
+        verify_forbidden_qt_imports(app, manifest.get("forbidden_qt_imports", []))
+    )
     distribution_entries, distribution_hash = distribution_metadata_inventory(packages)
     if (
         len(distribution_entries) != settings["distribution_count"]
@@ -317,9 +361,11 @@ def verify_artifact(
         errors.append("missing PySide6/Qt runtime directory")
         return errors
     for relative in settings["forbidden_paths"]:
-        target = pyside / relative
-        if target.exists() or target.is_symlink():
-            errors.append(f"forbidden Qt component present: {relative}")
+        for target in pyside.glob(relative):
+            if target.exists() or target.is_symlink():
+                errors.append(
+                    f"forbidden Qt component present: {target.relative_to(pyside)}"
+                )
     for item in pyside.iterdir():
         if item.name.endswith(".app") and item.is_dir():
             errors.append(f"unexpected Qt application bundle: {item.name}")
