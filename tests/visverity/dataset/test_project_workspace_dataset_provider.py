@@ -3,6 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import orjson
+import pytest
 from visverity.annotation.codecs import annotation_to_json
 from visverity.annotation.types import Annotation, ImageClassAnnotation
 from visverity.dataset.domain import DatasetQuery
@@ -67,6 +68,33 @@ def test_project_workspace_dataset_provider_matches_protocol(tmp_path: Path) -> 
     )
 
     assert provider.count_media(query=DatasetQuery()) == 0
+
+
+def test_annotation_load_failure_reports_path_without_returning_partial_data(
+    tmp_path: Path,
+) -> None:
+    project = _create_project(tmp_path)
+    media_path = project.path / "media" / "a.png"
+    media_id = _seed_media(
+        project,
+        rel_path="media/a.png",
+        source_path=media_path,
+        width=10,
+        height=10,
+        status="unstarted",
+        annotations=[ImageClassAnnotation(id=1, class_id=1)],
+    )
+    annotation_path = project.annotation_path_for_image(media_path)
+    with annotation_path.open("ab") as handle:
+        handle.write(b"invalid json\n")
+    provider = ProjectWorkspaceDatasetProvider(project=project)
+
+    with pytest.raises(ValueError) as exc_info:
+        provider.load_annotations_snapshot(media_id=media_id)
+    assert str(annotation_path) in str(exc_info.value)
+
+    annotation_path.write_bytes(b"")
+    assert provider.load_annotations_snapshot(media_id=media_id).annotations == ()
 
 
 def test_get_media_page_and_count_media_use_project_index(tmp_path: Path) -> None:

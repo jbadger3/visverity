@@ -60,6 +60,10 @@ SCHEMA = """
         tag_id INTEGER NOT NULL REFERENCES tags(id) ON DELETE CASCADE,
         PRIMARY KEY(media_id, tag_id)
     );
+    CREATE TABLE IF NOT EXISTS pending_annotation_reconciliation (
+        media_id INTEGER NOT NULL PRIMARY KEY REFERENCES media(id) ON DELETE CASCADE,
+        restore_sha256 TEXT
+    );
     CREATE TABLE IF NOT EXISTS classes (
         id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE, color TEXT, sort_order INTEGER NOT NULL DEFAULT 0,
         jsondata JSONB

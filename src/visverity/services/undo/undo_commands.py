@@ -3,10 +3,15 @@
 from __future__ import annotations
 
 import copy
+import hashlib
+import os
 from pathlib import Path
+import tempfile
 from typing import TYPE_CHECKING, Any, Callable, Literal
 
 from PySide6.QtGui import QUndoCommand
+
+from visverity.projects.index_archive import sync_directory
 
 if TYPE_CHECKING:
     from visverity.annotation.types import Annotation, RLEMask
@@ -441,8 +446,13 @@ class DeleteProjectImageCommand(VisverityCommand):
 
         self._media_snapshot: MediaRecord | None = None
         self._annotation_state_snapshot: MediaRecord | None = None
-        self._annotation_file_snapshots: dict[Path, str] = {}
-        self._capture_snapshot()
+        self._annotations_snapshot: list[Annotation] = []
+        self._annotation_payload_snapshot: bytes | None = None
+        self._had_annotation_file = False
+        self._skip_next_redo = False
+        self._skip_next_undo = False
+        with self._project.annotation_mutation():
+            self._capture_snapshot()
 
     @staticmethod
     def _normalize_path(path: Path) -> Path:
@@ -452,6 +462,15 @@ class DeleteProjectImageCommand(VisverityCommand):
             return path
 
     def _capture_snapshot(self) -> None:
+        load = self._project.load_annotations_for_image(
+            self._image_path, for_mutation=True
+        )
+        if not load.ok:
+            raise ValueError(load.error)
+        self._annotations_snapshot = copy.deepcopy(load.annotations)
+        self._had_annotation_file = load.annotation_path.is_file()
+        if self._had_annotation_file:
+            self._annotation_payload_snapshot = load.annotation_path.read_bytes()
         project_root = self._project.path.resolve()
         index = self._project.get_index()
         try:
@@ -466,45 +485,126 @@ class DeleteProjectImageCommand(VisverityCommand):
         finally:
             index.close()
 
-        annotation_path = self._project.annotation_path_for_image(self._image_path)
-        if annotation_path.exists() and annotation_path.is_file():
-            try:
-                self._annotation_file_snapshots[annotation_path] = (
-                    annotation_path.read_text(encoding="utf-8")
-                )
-            except OSError:
-                pass
-
     def _after_apply(self, phase: Literal["redo", "undo"]) -> None:
         if self._on_after_apply is not None:
             self._on_after_apply(phase)
 
+    def _restore_annotation_payload(self, annotation_path: Path) -> None:
+        payload = self._annotation_payload_snapshot
+        if payload is None:
+            return
+        temporary_path: Path | None = None
+        try:
+            missing_directories: list[Path] = []
+            directory = annotation_path.parent
+            while not directory.exists():
+                missing_directories.append(directory)
+                directory = directory.parent
+            annotation_path.parent.mkdir(parents=True, exist_ok=True)
+            for directory in reversed(missing_directories):
+                sync_directory(directory.parent)
+            with tempfile.NamedTemporaryFile(
+                mode="wb",
+                dir=annotation_path.parent,
+                prefix=f"{annotation_path.name}.tmp-",
+                delete=False,
+            ) as handle:
+                temporary_path = Path(handle.name)
+                handle.write(payload)
+                handle.flush()
+                os.fsync(handle.fileno())
+            temporary_path.replace(annotation_path)
+            sync_directory(annotation_path.parent)
+        finally:
+            if temporary_path is not None:
+                temporary_path.unlink(missing_ok=True)
+
+    def prepare_for_push(self) -> None:
+        """Perform the initial deletion before the undo stack changes."""
+        self.redo()
+        self._skip_next_redo = True
+
     def redo(self) -> None:
+        if self._skip_next_redo:
+            self._skip_next_redo = False
+            return
         self._project.delete_image(self._image_path)
         self._after_apply("redo")
 
-    def undo(self) -> None:
-        media = self._media_snapshot
-        if media is not None:
-            index = self._project.get_index()
-            try:
-                restored_media_id = index.restore_media(media)
-                annotation_state = self._annotation_state_snapshot
-                if annotation_state is not None:
-                    index.set_annotation_state(
-                        restored_media_id,
-                        status=annotation_state.annotation_status,
-                        has_annotations=annotation_state.object_count > 0,
-                        object_count=annotation_state.object_count,
-                    )
-            finally:
-                index.close()
+    def prepare_for_undo(self) -> None:
+        """Perform the undo before the undo stack changes."""
+        self.undo()
+        self._skip_next_undo = True
 
-        for annotation_path, payload in self._annotation_file_snapshots.items():
-            try:
-                annotation_path.parent.mkdir(parents=True, exist_ok=True)
-                annotation_path.write_text(payload, encoding="utf-8")
-            except OSError:
-                continue
+    def undo(self) -> None:
+        if self._skip_next_undo:
+            self._skip_next_undo = False
+            return
+        with self._project.annotation_mutation():
+            current = self._project.load_annotations_for_image(
+                self._image_path, for_mutation=True
+            )
+            if not current.ok:
+                raise ValueError(current.error)
+            media = self._media_snapshot
+            if media is not None:
+                index = self._project.get_index()
+                try:
+                    restored_annotations = (
+                        self._annotations_snapshot
+                        if self._had_annotation_file
+                        else current.annotations
+                    )
+                    class_ids = {record.id for record in index.list_classes()}
+                    missing_classes = {
+                        class_id
+                        for annotation in restored_annotations
+                        if (class_id := getattr(annotation, "class_id", None))
+                        is not None
+                        and class_id not in class_ids
+                    }
+                    if missing_classes:
+                        raise ValueError(
+                            f"Cannot restore {current.annotation_path}: annotations "
+                            f"reference missing classes {sorted(missing_classes)}"
+                        )
+                    if self._had_annotation_file:
+                        payload = self._annotation_payload_snapshot
+                        if payload is None:
+                            raise ValueError("Missing annotation snapshot")
+                        current_media = index.get_media(media.id, include_deleted=True)
+                        restore_sha256 = (
+                            hashlib.sha256(payload).hexdigest()
+                            if current_media is not None and current_media.is_deleted
+                            else None
+                        )
+                        index.mark_annotation_pending(
+                            media.id, restore_sha256=restore_sha256
+                        )
+                        self._restore_annotation_payload(current.annotation_path)
+                    with index.transaction():
+                        restored_media_id = index.restore_media(media)
+                        index.reconcile_annotation_counts(
+                            restored_media_id, restored_annotations
+                        )
+                        annotation_state = self._annotation_state_snapshot
+                        if annotation_state is not None:
+                            index.set_annotation_state(
+                                restored_media_id,
+                                status=annotation_state.annotation_status,
+                                has_annotations=bool(restored_annotations),
+                                object_count=len(restored_annotations),
+                                run_id=annotation_state.current_run_id,
+                                annotator_id=annotation_state.annotator_id,
+                            )
+                finally:
+                    index.close()
+            elif self._had_annotation_file:
+                result = self._project.save_annotations(
+                    current.annotation_path, copy.deepcopy(self._annotations_snapshot)
+                )
+                if not result.ok:
+                    raise ValueError(result.error)
+                self._restore_annotation_payload(result.annotation_path)
 
         self._after_apply("undo")

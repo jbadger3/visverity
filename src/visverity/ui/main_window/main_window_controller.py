@@ -221,8 +221,8 @@ class MainWindowController(QMainWindow):
         # Edit menu
         undo_action = self.ui.actionUndo
         redo_action = self.ui.actionRedo
-        self.ui.actionUndo.triggered.connect(self._require_services().undo_manager.undo)
-        self.ui.actionRedo.triggered.connect(self._require_services().undo_manager.redo)
+        self.ui.actionUndo.triggered.connect(lambda: self._run_history_action("undo"))
+        self.ui.actionRedo.triggered.connect(lambda: self._run_history_action("redo"))
 
         def _safe_set_enabled(action: QAction | None, enabled: bool) -> None:
             if action is None:
@@ -234,15 +234,40 @@ class MainWindowController(QMainWindow):
                 return
 
         # Update enabled states based on undo stack
-        self._require_services().undo_manager.undo_stack.canUndoChanged.connect(
-            lambda can, action=undo_action: _safe_set_enabled(action, can)
-        )
-        self._require_services().undo_manager.undo_stack.canRedoChanged.connect(
-            lambda can, action=redo_action: _safe_set_enabled(action, can)
-        )
+        undo_manager = self._require_services().undo_manager
+
+        def _update_undo_actions(*_args: object) -> None:
+            _safe_set_enabled(undo_action, undo_manager.can_undo())
+            _safe_set_enabled(redo_action, undo_manager.can_redo())
+
+        undo_manager.undo_stack.canUndoChanged.connect(_update_undo_actions)
+        undo_manager.undo_stack.canRedoChanged.connect(_update_undo_actions)
+        undo_manager.blockedChanged.connect(_update_undo_actions)
+        _update_undo_actions()
+
+        reload_annotations_action = QAction("Reload Annotations", self)
+        reload_annotations_action.setObjectName("actionReloadAnnotations")
+        reload_annotations_action.triggered.connect(self._reload_selected_annotations)
+        self.ui.menuEdit.addAction(reload_annotations_action)
 
         # View menu
         # wired in .ui file
+
+    def _reload_selected_annotations(self) -> None:
+        image_path = self._app_state.selection.selected_image_path
+        if image_path is not None:
+            self._handle_selected_image_path_changed(image_path)
+
+    def _run_history_action(self, action: str) -> None:
+        try:
+            manager = self._require_services().undo_manager
+            if action == "undo":
+                manager.undo()
+            else:
+                manager.redo()
+        except Exception as exc:
+            _logger.exception("Unable to %s", action)
+            self.statusBar().showMessage(f"Unable to {action}: {exc}", 0)
 
     def show_about_dialog(self) -> None:
         dialog = AboutDialog(parent=self)
@@ -1477,9 +1502,15 @@ class MainWindowController(QMainWindow):
 
             self.ui.mediaDockWidget.media_list_view.restore_image_path(path)
 
-        command = DeleteProjectImageCommand(
-            project=project,
-            image_path=path,
-            on_after_apply=_refresh_after_delete,
-        )
-        self._require_services().undo_manager.push_command(command)
+        try:
+            command = DeleteProjectImageCommand(
+                project=project,
+                image_path=path,
+                on_after_apply=_refresh_after_delete,
+            )
+            self._require_services().undo_manager.push_command(command)
+        except Exception as exc:
+            _logger.exception("Unable to delete image %s", deleted_path)
+            self.statusBar().showMessage(
+                f"Unable to delete image {deleted_path}: {exc}", 0
+            )

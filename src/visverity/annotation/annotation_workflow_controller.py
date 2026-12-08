@@ -49,6 +49,7 @@ from visverity.state.app_state import AppState
 from visverity.dataset.project_workspace_dataset_writer import (
     ProjectWorkspaceDatasetWriter,
 )
+from visverity.projects.external_mutation import ExternalMutationInProgress
 from visverity.projects.project import Project
 from visverity.sam.sam_manager import SAM_MODELS_BY_SELECTION
 from visverity.state.sam_preview_masks import CroppedPreviewMasks, iter_preview_masks
@@ -108,6 +109,8 @@ class AnnotationWorkflowController:
         self._pending_annotation_saves: dict[
             tuple[Path | None, Path | None], _PendingAnnotationSave
         ] = {}
+        self._annotation_load_errors: dict[tuple[Path | None, Path | None], str] = {}
+        self._editing_blocked = False
 
         self._wire()
         self.on_toolModeChanged(app_state.tool.current_tool_mode)
@@ -252,7 +255,10 @@ class AnnotationWorkflowController:
         self._app_services.annotation_sync.refresh_annotation_visibility()
 
     def on_request_add_bbox(self, x0: float, y0: float, x1: float, y1: float) -> None:
-        if self._app_state.selection.selected_image_path is None:
+        if (
+            self._editing_blocked
+            or self._app_state.selection.selected_image_path is None
+        ):
             return
 
         selected_class_id = self._selected_class_id()
@@ -299,7 +305,10 @@ class AnnotationWorkflowController:
         self._app_services.undo_manager.push_command(command)
 
     def on_request_start_polygon_draw(self) -> bool:
-        if self._app_state.selection.selected_image_path is None:
+        if (
+            self._editing_blocked
+            or self._app_state.selection.selected_image_path is None
+        ):
             return False
 
         selected_class_id = self._selected_class_id()
@@ -314,7 +323,10 @@ class AnnotationWorkflowController:
         return True
 
     def on_request_add_polygon(self, points: list[tuple[float, float]]) -> None:
-        if self._app_state.selection.selected_image_path is None:
+        if (
+            self._editing_blocked
+            or self._app_state.selection.selected_image_path is None
+        ):
             return
 
         if len(points) < 3:
@@ -359,6 +371,8 @@ class AnnotationWorkflowController:
         self._app_services.undo_manager.push_command(command)
 
     def allow_mask_tool_action(self, show_popup: bool = True) -> bool:
+        if self._editing_blocked:
+            return False
         controller = self._annotations_tableview_controller
         selected_keys = controller.selected_annotation_keys()
         if len(selected_keys) <= 1:
@@ -373,6 +387,8 @@ class AnnotationWorkflowController:
         return False
 
     def allow_mask_creation(self) -> bool:
+        if self._editing_blocked:
+            return False
         if self._selected_class_id() is not None:
             return True
 
@@ -398,6 +414,18 @@ class AnnotationWorkflowController:
     def has_pending_annotation_saves(self) -> bool:
         return bool(self._pending_annotation_saves)
 
+    def _block_after_annotation_load_failure(
+        self, key: tuple[Path | None, Path | None], error: str
+    ) -> None:
+        self._annotation_load_errors[key] = error
+        if key == self._annotation_save_key():
+            self._editing_blocked = True
+            self._app_services.undo_manager.set_blocked(True)
+            self._window.statusBar().showMessage(
+                f"{error} Editing is disabled. Use Edit > Reload Annotations after resolving the error.",
+                0,
+            )
+
     def _record_annotation_save_result(self, ok: bool, error: str | None) -> bool:
         key = self._annotation_save_key()
         if ok:
@@ -420,6 +448,8 @@ class AnnotationWorkflowController:
         errors: list[str] = []
         for key, pending in list(self._pending_annotation_saves.items()):
             try:
+                if key in self._annotation_load_errors:
+                    raise ValueError(self._annotation_load_errors[key])
                 if pending.project is None or pending.media_id is None:
                     raise ValueError(
                         "Unable to identify the project or image for unsaved annotations"
@@ -439,6 +469,18 @@ class AnnotationWorkflowController:
                         reason="Save pending annotations before closing",
                     )
                 if not result.ok:
+                    if getattr(result, "load_failed", False):
+                        self._block_after_annotation_load_failure(
+                            key, result.error or _WRITE_FAILURE_MESSAGE
+                        )
+                    if (
+                        getattr(result, "published", False)
+                        and not getattr(result, "load_failed", False)
+                        and key == self._annotation_save_key()
+                    ):
+                        self.load_selected_image_data(
+                            pending.image_path, prefer_pending=False
+                        )
                     raise OSError(result.error or _WRITE_FAILURE_MESSAGE)
             except Exception as exc:
                 pending.error = str(exc)
@@ -453,6 +495,8 @@ class AnnotationWorkflowController:
         return errors
 
     def _persist_annotations_replace(self, *, reason: str) -> bool:
+        if self._editing_blocked:
+            return False
         annotations = self._app_state.project.selected_image_annotations
         if annotations is None:
             return False
@@ -465,7 +509,20 @@ class AnnotationWorkflowController:
             )
         except Exception as exc:
             return self._record_annotation_save_result(False, str(exc))
-        return self._record_annotation_save_result(result.ok, result.error)
+        saved = self._record_annotation_save_result(result.ok, result.error)
+        if not saved and getattr(result, "load_failed", False):
+            self._block_after_annotation_load_failure(
+                self._annotation_save_key(), result.error or _WRITE_FAILURE_MESSAGE
+            )
+        if (
+            not saved
+            and getattr(result, "published", False)
+            and not getattr(result, "load_failed", False)
+        ):
+            self.load_selected_image_data(
+                self._app_state.selection.selected_image_path, prefer_pending=False
+            )
+        return saved
 
     def _persist_annotation_patch(
         self,
@@ -473,6 +530,8 @@ class AnnotationWorkflowController:
         annotation_key: str,
         annotation: Annotation,
     ) -> bool:
+        if self._editing_blocked:
+            return False
         if self._annotation_save_key() in self._pending_annotation_saves:
             return self._persist_annotations_replace(
                 reason="Save pending annotation changes"
@@ -485,13 +544,28 @@ class AnnotationWorkflowController:
             )
         except Exception as exc:
             return self._record_annotation_save_result(False, str(exc))
-        return self._record_annotation_save_result(result.ok, result.error)
+        saved = self._record_annotation_save_result(result.ok, result.error)
+        if not saved and getattr(result, "load_failed", False):
+            self._block_after_annotation_load_failure(
+                self._annotation_save_key(), result.error or _WRITE_FAILURE_MESSAGE
+            )
+        if (
+            not saved
+            and getattr(result, "published", False)
+            and not getattr(result, "load_failed", False)
+        ):
+            self.load_selected_image_data(
+                self._app_state.selection.selected_image_path, prefer_pending=False
+            )
+        return saved
 
     def _apply_annotations_snapshot(
         self,
         annotations: list[Annotation],
         selected_annotation_keys: list[str],
     ) -> bool:
+        if self._editing_blocked:
+            return False
         self._app_state.project.selected_image_annotations = list(annotations)
         self._app_state.selection.selected_annotation_keys = list(
             selected_annotation_keys
@@ -509,6 +583,8 @@ class AnnotationWorkflowController:
         selected_annotation_keys: list[str],
         restore: bool,
     ) -> bool:
+        if self._editing_blocked:
+            return False
         annotations = self._annotations()
 
         if restore:
@@ -546,6 +622,8 @@ class AnnotationWorkflowController:
         annotation_key: str,
         bbox: tuple[float, float, float, float],
     ) -> bool:
+        if self._editing_blocked:
+            return False
         annotation_index = self._find_selected_annotation_index(annotation_key)
         if annotation_index is None:
             return False
@@ -578,6 +656,8 @@ class AnnotationWorkflowController:
         annotation_key: str,
         segmentation_rle: RLEMask,
     ) -> bool:
+        if self._editing_blocked:
+            return False
         annotation_index = self._find_selected_annotation_index(annotation_key)
         if annotation_index is None:
             return False
@@ -637,6 +717,8 @@ class AnnotationWorkflowController:
         annotation_key: str,
         polygons: list[list[tuple[float, float]]],
     ) -> bool:
+        if self._editing_blocked:
+            return False
         annotation_index = self._find_selected_annotation_index(annotation_key)
         if annotation_index is None:
             return False
@@ -694,6 +776,8 @@ class AnnotationWorkflowController:
         annotation_key: str,
         after_mask: np.ndarray,
     ) -> None:
+        if self._editing_blocked:
+            return
         annotation_index = self._find_selected_annotation_index(annotation_key)
         if annotation_index is None:
             return
@@ -724,7 +808,7 @@ class AnnotationWorkflowController:
         old_bbox: tuple[float, float, float, float],
         new_bbox: tuple[float, float, float, float],
     ) -> None:
-        if old_bbox == new_bbox:
+        if self._editing_blocked or old_bbox == new_bbox:
             return
 
         command = UpdateAnnotationBBoxCommand(
@@ -742,7 +826,7 @@ class AnnotationWorkflowController:
         old_polygons: list[list[tuple[float, float]]],
         new_polygons: list[list[tuple[float, float]]],
     ) -> None:
-        if old_polygons == new_polygons:
+        if self._editing_blocked or old_polygons == new_polygons:
             return
 
         command = UpdateAnnotationPolygonCommand(
@@ -778,6 +862,8 @@ class AnnotationWorkflowController:
         before_mask: np.ndarray | None,
         after_mask: np.ndarray,
     ) -> str | None:
+        if self._editing_blocked:
+            return None
         if not isinstance(after_mask, np.ndarray) or after_mask.ndim != 2:
             return None
 
@@ -862,6 +948,8 @@ class AnnotationWorkflowController:
         return new_selected_key
 
     def on_request_add_sam_point(self, x: float, y: float, label: str) -> None:
+        if self._editing_blocked:
+            return
         model_spec = SAM_MODELS_BY_SELECTION.get(
             (self._app_state.sam.sam_model_id, self._app_state.sam.sam_variant_id)
         )
@@ -872,6 +960,8 @@ class AnnotationWorkflowController:
     def on_request_add_sam_box(
         self, x0: float, y0: float, x1: float, y1: float, label: str
     ) -> None:
+        if self._editing_blocked:
+            return
         self._app_services.sam_manager.add_box_prompt(x0, y0, x1, y1, label)
 
     def on_request_reset_sam_preview(self) -> None:
@@ -1275,40 +1365,64 @@ class AnnotationWorkflowController:
         queue_render_cache_rebuild()
 
     @perf.timed("annotation_load.selected_data")
-    def load_selected_image_data(self, image_path: Path | None) -> None:
+    def load_selected_image_data(
+        self, image_path: Path | None, *, prefer_pending: bool = True
+    ) -> None:
         self._app_state.project.selected_annotation_path = None
         self._app_state.project.selected_image_info = None
         self._app_state.project.selected_image_annotations = []
 
         project = self._app_state.project.current_project
-        if image_path is None or project is None:
+        if project is None:
+            self._editing_blocked = False
+            self._app_services.undo_manager.set_blocked(False)
+            return
+        if image_path is None:
             return
 
+        key = (Path(project.path), image_path)
         workspace_dataset_view = self._app_state.workspace_dataset_view
-        media_item = workspace_dataset_view.resolve_media(media_path=image_path)
-        if media_item is None:
-            return
-
+        resolved = False
         try:
+            media_item = workspace_dataset_view.resolve_media(media_path=image_path)
+            resolved = True
+            if media_item is None:
+                return
             snapshot = workspace_dataset_view.select_media(
                 media_item.media_id, reload=True
             )
-        except ValueError as exc:
-            self._window.statusBar().showMessage(str(exc), 5000)
+        except (ValueError, OSError, ExternalMutationInProgress) as exc:
+            if not resolved:
+                workspace_dataset_view.select_media(None)
+            error = str(exc)
+            self._block_after_annotation_load_failure(key, error)
+            pending = self._pending_annotation_saves.get(key)
+            if pending is not None:
+                self._app_state.project.selected_image_annotations = deepcopy(
+                    pending.annotations
+                )
             return
 
         if snapshot is None:
             return
 
+        had_error = self._editing_blocked
+        self._annotation_load_errors.pop(key, None)
+        self._editing_blocked = False
+        self._app_services.undo_manager.set_blocked(False)
+        if had_error:
+            self._window.statusBar().showMessage("", 0)
         self._app_state.project.selected_annotation_path = snapshot.annotation_path
         pending = self._pending_annotation_saves.get(self._annotation_save_key())
         selected_annotations = (
             deepcopy(pending.annotations)
-            if pending is not None
+            if pending is not None and prefer_pending
             else list(snapshot.annotations)
         )
         self._app_state.project.selected_image_annotations = selected_annotations
         self._app_state.project.selected_image_info = snapshot.image_info
+        if not prefer_pending:
+            self._rebuild_annotation_cache()
         if perf.enabled():
             perf.event(
                 "annotation_load.annotations_applied",
@@ -1321,6 +1435,8 @@ class AnnotationWorkflowController:
             )
 
     def change_selected_annotation_class(self) -> None:
+        if self._editing_blocked:
+            return
         selected_keys = (
             self._annotations_tableview_controller.selected_annotation_keys()
         )
@@ -1409,6 +1525,8 @@ class AnnotationWorkflowController:
         self._app_services.undo_manager.push_command(command)
 
     def commit_sam_preview_annotations(self) -> None:
+        if self._editing_blocked:
+            return
         preview_masks = self._app_state.sam.sam_current_masks
         preview_masks_with_scores: list[tuple[int, np.ndarray, float | None]] = []
         preview_scores = self._app_state.sam.sam_current_scores
@@ -1539,6 +1657,8 @@ class AnnotationWorkflowController:
         self._app_services.undo_manager.push_command(command)
 
     def replace_annotations(self, new_annotations: list[Annotation]) -> None:
+        if self._editing_blocked:
+            return
         old_annotations = self._annotations()
         old_selected_keys = list(self._app_state.selection.selected_annotation_keys)
         new_selected_keys: list[str] = []
@@ -1558,6 +1678,8 @@ class AnnotationWorkflowController:
         self._app_services.undo_manager.push_command(command)
 
     def delete_selected_annotations(self) -> None:
+        if self._editing_blocked:
+            return
         controller = self._annotations_tableview_controller
         selected_keys = [
             key for key in controller.selected_annotation_keys() if isinstance(key, str)

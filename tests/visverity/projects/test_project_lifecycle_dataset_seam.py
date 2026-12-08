@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from contextlib import nullcontext
 from dataclasses import dataclass
 from pathlib import Path
 from types import SimpleNamespace
@@ -73,6 +74,9 @@ class _FakeProject:
 
     def get_index(self) -> _FakeIndex:
         return self._index
+
+    def annotation_mutation(self) -> Any:
+        return nullcontext()
 
 
 @dataclass

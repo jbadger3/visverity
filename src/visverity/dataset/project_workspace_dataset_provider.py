@@ -115,6 +115,8 @@ class ProjectWorkspaceDatasetProvider:
 
         media_path = self._resolve_media_path(record)
         annotation_result = self._project.load_annotations_for_image(media_path)
+        if annotation_result.error is not None:
+            raise ValueError(annotation_result.error)
 
         image_info = record
         if (

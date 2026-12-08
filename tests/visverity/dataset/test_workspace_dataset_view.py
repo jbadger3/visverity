@@ -13,6 +13,7 @@ from visverity.dataset.domain import (
 )
 from visverity.dataset.workspace_dataset_protocols import WorkspaceDatasetWriteResult
 from visverity.dataset.workspace_dataset_view import WorkspaceDatasetView
+from visverity.projects.external_mutation import ExternalMutationInProgress
 
 
 class _RecordingProvider:
@@ -468,6 +469,45 @@ def test_workspace_dataset_view_select_media_reload_rereads_snapshot_for_same_me
     assert selected_ids == [7]
 
 
+def test_failed_selection_invalidates_previous_snapshot() -> None:
+    class _FailingProvider(_RecordingProvider):
+        def load_annotations_snapshot(
+            self, *, media_id: int
+        ) -> DatasetAnnotationsSnapshot:
+            if media_id == 8:
+                raise ValueError("bad annotations")
+            return super().load_annotations_snapshot(media_id=media_id)
+
+    view = WorkspaceDatasetView(provider=_FailingProvider())
+    snapshots: list[object] = []
+    view.annotationsSnapshotChanged.connect(snapshots.append)
+    view.select_media(7)
+    with pytest.raises(ValueError, match="bad annotations"):
+        view.select_media(8)
+    assert view.selected_media_id == 8
+    assert view.annotations_snapshot is None
+    assert snapshots[-1] is None
+    assert view.select_media(8) is None
+
+
+def test_failed_provider_swap_preserves_provider_and_selection() -> None:
+    class _FailingProvider(_RecordingProvider):
+        def get_media_page(self, **kwargs):
+            raise ValueError("unreadable annotation file")
+
+    original = _RecordingProvider()
+    view = WorkspaceDatasetView(provider=original)
+    snapshot = view.select_media(7)
+    changes: list[str] = []
+    view.changed.connect(changes.append)
+    with pytest.raises(ValueError, match="unreadable annotation file"):
+        view.set_provider(_FailingProvider())
+    assert view.selected_media_id == 7
+    assert view.annotations_snapshot is snapshot
+    assert view.get_media_page(limit=5)
+    assert changes == []
+
+
 def test_workspace_dataset_view_emits_write_completed_only_for_successful_writes() -> (
     None
 ):
@@ -498,3 +538,50 @@ def test_workspace_dataset_view_emits_write_completed_only_for_successful_writes
         reason="bad",
     )
     assert writes == [1]
+
+
+def test_published_write_failure_still_notifies_file_change() -> None:
+    class _PublishedWriter(_RecordingWriter):
+        def replace_annotations(self, **kwargs):
+            return WorkspaceDatasetWriteResult(
+                ok=False, error="index failed", published=True
+            )
+
+    view = WorkspaceDatasetView(
+        provider=_RecordingProvider(), writer=_PublishedWriter()
+    )
+    writes: list[int] = []
+    view.writeCompleted.connect(lambda: writes.append(1))
+    view.select_media(7)
+    result = view.replace_annotations(
+        annotations=[BBoxAnnotation(id=1, class_id=1, bbox=(0.0, 0.0, 1.0, 1.0))],
+        reason="test",
+    )
+    assert not result.ok
+    assert writes == [1]
+
+
+@pytest.mark.parametrize(
+    "error", [ValueError("bad annotations"), ExternalMutationInProgress("project busy")]
+)
+def test_snapshot_refresh_failure_after_write_reports_published_load_failure(
+    error: Exception,
+) -> None:
+    class _Provider(_RecordingProvider):
+        broken = False
+
+        def load_annotations_snapshot(
+            self, *, media_id: int
+        ) -> DatasetAnnotationsSnapshot:
+            if self.broken:
+                raise error
+            return super().load_annotations_snapshot(media_id=media_id)
+
+    provider = _Provider()
+    view = WorkspaceDatasetView(provider=provider, writer=_RecordingWriter())
+    view.select_media(7)
+    provider.broken = True
+    result = view.replace_annotations(annotations=[], reason="test")
+    assert not result.ok and result.published and result.load_failed
+    assert result.error == str(error)
+    assert view.annotations_snapshot is None

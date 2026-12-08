@@ -159,6 +159,89 @@ class ProjectIndex:
             is not None
         )
 
+    def pending_annotation_media(self) -> list[int]:
+        """Return media whose published annotations need count reconciliation."""
+        return [
+            int(row[0])
+            for row in self._get_connection().execute(
+                "SELECT media_id FROM pending_annotation_reconciliation ORDER BY media_id"
+            )
+        ]
+
+    def has_indexed_annotations(self, media_id: int) -> bool:
+        """Return whether derived counts require a published annotation file."""
+        conn = self._get_connection()
+        return (
+            conn.execute(
+                "SELECT 1 FROM media WHERE id = ? AND is_deleted = 0 AND "
+                "(object_count > 0 OR EXISTS (SELECT 1 FROM media_class_counts "
+                "WHERE media_id = ? AND count > 0))",
+                (media_id, media_id),
+            ).fetchone()
+            is not None
+        )
+
+    def mark_annotation_pending(
+        self, media_id: int, *, restore_sha256: str | None = None
+    ) -> None:
+        """Durably mark a media item before changing its annotation file."""
+        conn = self._get_connection()
+        if conn.in_transaction:
+            raise RuntimeError("Cannot mark annotations pending inside a transaction")
+        conn.execute(
+            "INSERT OR IGNORE INTO pending_annotation_reconciliation(media_id, restore_sha256) VALUES (?, ?)",
+            (media_id, restore_sha256),
+        )
+
+    def pending_restore_sha256(self, media_id: int) -> str | None:
+        """Return the expected digest for an interrupted deleted-media restore."""
+        row = (
+            self._get_connection()
+            .execute(
+                "SELECT restore_sha256 FROM pending_annotation_reconciliation WHERE media_id = ?",
+                (media_id,),
+            )
+            .fetchone()
+        )
+        return str(row[0]) if row is not None and row[0] is not None else None
+
+    def reconcile_annotation_counts(
+        self,
+        media_id: int,
+        annotations: Sequence[Annotation],
+        *,
+        include_deleted: bool = False,
+    ) -> None:
+        """Update derived counts and clear the pending marker atomically."""
+        counts: dict[int, int] = {}
+        for annotation in annotations:
+            class_id = getattr(annotation, "class_id", None)
+            if class_id is not None:
+                counts[class_id] = counts.get(class_id, 0) + 1
+        conn = self._get_connection()
+        with self.transaction():
+            media = self.get_media(media_id, include_deleted=include_deleted)
+            if media is None:
+                raise ValueError(f"Unknown media: {media_id}")
+            classes = {row[0] for row in conn.execute("SELECT id FROM classes")}
+            missing = set(counts) - classes
+            if missing:
+                raise ValueError(
+                    f"Annotations reference missing classes: {sorted(missing)}"
+                )
+            self.replace_media_class_counts(
+                media_id, counts, object_count=len(annotations)
+            )
+            if media.is_deleted:
+                conn.execute(
+                    "UPDATE media SET object_count = ? WHERE id = ?",
+                    (len(annotations), media_id),
+                )
+            conn.execute(
+                "DELETE FROM pending_annotation_reconciliation WHERE media_id = ?",
+                (media_id,),
+            )
+
     def close(self) -> None:
         if self._conn is not None:
             self._conn.close()
@@ -294,12 +377,14 @@ class ProjectIndex:
             )
         return len(rows)
 
-    def get_media(self, media_id: int) -> MediaRecord | None:
+    def get_media(
+        self, media_id: int, *, include_deleted: bool = False
+    ) -> MediaRecord | None:
         row = (
             self._get_connection()
             .execute(
-                "SELECT id, rel_path, width, height, media_type, annotation_status, current_run_id, annotator_id, object_count, is_deleted, deleted_at, deleted_in_run_id, deleted_commit_hash, deletion_reason, updated_at FROM media WHERE id = ? AND is_deleted = 0",
-                (media_id,),
+                "SELECT id, rel_path, width, height, media_type, annotation_status, current_run_id, annotator_id, object_count, is_deleted, deleted_at, deleted_in_run_id, deleted_commit_hash, deletion_reason, updated_at FROM media WHERE id = ? AND (is_deleted = 0 OR ?)",
+                (media_id, include_deleted),
             )
             .fetchone()
         )
@@ -1101,6 +1186,10 @@ class ProjectIndex:
                 self._get_connection().execute(
                     "UPDATE archive_dirty_tables SET table_name = table_name WHERE 0"
                 )
+                if self.pending_annotation_media():
+                    raise ArchiveRecoveryError(
+                        "Cannot publish archive: annotation reconciliation is pending"
+                    )
                 self._archive(
                     export_dir,
                     chunk_size,

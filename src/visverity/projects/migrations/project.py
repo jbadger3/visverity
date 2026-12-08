@@ -10,9 +10,11 @@ from visverity.projects.format_versions import PROJECT_FORMATS
 from visverity.projects.index_archive import ArchiveRecoveryError, write_json
 from visverity.projects.index_version import read_index_version
 from visverity.projects.migrations.project_v1_to_v2 import migrate_project_v1_to_v2
+from visverity.projects.migrations.project_v2_to_v3 import migrate_project_v2_to_v3
 
 PROJECT_MIGRATIONS: dict[int, Callable[[Path], None]] = {
     1: migrate_project_v1_to_v2,
+    2: migrate_project_v2_to_v3,
 }
 
 

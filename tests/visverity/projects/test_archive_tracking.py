@@ -4,6 +4,7 @@ import sqlite3
 import pytest
 
 from visverity.projects.archive_tracking import ensure_archive_tracking
+from visverity.projects.format_versions import INDEX_SCHEMA_VERSION
 from visverity.projects.index_version import read_index_version
 from visverity.projects.migrations.index import migrate_index
 from visverity.projects.project_index import ProjectIndex
@@ -153,6 +154,7 @@ def test_legacy_upgrade_preserves_data_and_marks_every_table(tmp_path, version):
     path = tmp_path / "index.sqlite"
     with sqlite3.connect(path) as connection:
         connection.executescript(SCHEMA)
+        connection.execute("DROP TABLE pending_annotation_reconciliation")
         connection.execute(f"PRAGMA user_version = {version}")
         connection.execute("INSERT INTO classes(id, name) VALUES (7, 'local')")
         assert read_index_version(connection, path) == 1
@@ -162,7 +164,10 @@ def test_legacy_upgrade_preserves_data_and_marks_every_table(tmp_path, version):
     try:
         assert index.list_classes()[0].name == "local"
         assert index.dirty_archive_tables() == frozenset(TABLE_NAMES)
-        assert index._get_connection().execute("PRAGMA user_version").fetchone()[0] == 2
+        assert (
+            index._get_connection().execute("PRAGMA user_version").fetchone()[0]
+            == INDEX_SCHEMA_VERSION
+        )
     finally:
         index.close()
 
@@ -235,7 +240,7 @@ def test_tracking_repair_never_stamps_a_schema_version(index):
     )
     try:
         ensure_archive_tracking(connection, index._db_path)
-        assert read_index_version(connection, index._db_path) == 2
+        assert read_index_version(connection, index._db_path) == INDEX_SCHEMA_VERSION
         assert index.dirty_archive_tables() == frozenset(TABLE_NAMES)
     finally:
         connection.set_authorizer(None)

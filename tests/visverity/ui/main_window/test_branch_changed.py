@@ -3,6 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 from types import SimpleNamespace
 import pytest
+from visverity.projects.format_versions import PROJECT_FORMAT_VERSION
 from visverity.services.runtime_jobs import SignalWorker
 from visverity.ui.main_window import main_window_controller as module
 
@@ -277,7 +278,7 @@ def test_checkout_handler_sequences_requests_and_preserves_recovery_state(
         metadata_dir=tmp_path / "metadata",
         annotations_dir=tmp_path / "annotations",
         media_dir=tmp_path / "media",
-        validate_project_descriptor=lambda: 2,
+        validate_project_descriptor=lambda: PROJECT_FORMAT_VERSION,
         upgrade_pending=False,
         rehydrate_project_index=lambda **kwargs: rebuilt.append(
             (tmp_path / "project_index.sqlite", tmp_path / "metadata")
@@ -379,7 +380,7 @@ def test_checkout_handler_rebuild_retry_does_not_repeat_repository_mutation(
         fake,
         SimpleNamespace(
             path=tmp_path,
-            validate_project_descriptor=lambda: 2,
+            validate_project_descriptor=lambda: PROJECT_FORMAT_VERSION,
             upgrade_pending=False,
         ),
         None,
@@ -505,7 +506,7 @@ def test_old_checkout_requires_upgrade_and_reminds_user_to_commit(
     if consent:
         assert completed == [True]
         assert failures == []
-        assert project.validate_project_descriptor() == 2
+        assert project.validate_project_descriptor() == PROJECT_FORMAT_VERSION
         assert not project.upgrade_pending
         assert "Commit" in notices[0]
     else:

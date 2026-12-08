@@ -7,6 +7,10 @@ import orjson
 import pytest
 
 from visverity.projects.project_index import ProjectIndex
+from visverity.projects.format_versions import (
+    INDEX_SCHEMA_VERSION,
+    PROJECT_FORMAT_VERSION,
+)
 from visverity.projects.schema import TABLE_NAMES
 from visverity.projects import index_archive as archives
 
@@ -486,8 +490,8 @@ def test_incremental_export_reuses_clean_files_and_exports_deletions(
         index.archive(metadata)
         assert (metadata / "tags.csv").read_text().splitlines() == ["id|name|color"]
         manifest = archives.validate_archive(metadata, allow_legacy=False)
-        assert manifest["project_format_version"] == 2
-        assert manifest["index_schema_version"] == 2
+        assert manifest["project_format_version"] == PROJECT_FORMAT_VERSION
+        assert manifest["index_schema_version"] == INDEX_SCHEMA_VERSION
         assert set(manifest["files"]) == {f"{table}.csv" for table in TABLE_NAMES}
     finally:
         index.close()

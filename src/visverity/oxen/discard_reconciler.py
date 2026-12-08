@@ -7,9 +7,9 @@ from typing import Sequence
 
 from PySide6.QtGui import QImageReader
 
-from visverity.annotation.shared.transform_utils import annotation_class_id
 from visverity.oxen.oxen_types import DiscardResult
 from visverity.services.runtime_jobs import BaseWorker, SignalWorker
+from visverity.projects.external_mutation import ExternalMutationLease
 from visverity.projects.project import Project
 from visverity.projects.project_index import ProjectIndex
 from visverity.projects.schema import VALID_STATUSES
@@ -52,19 +52,88 @@ class DiscardReconciler:
 
     def reconcile_many(self, results: Sequence[DiscardResult]) -> bool:
         """Reconcile a batch over one index connection and one read of the committed metadata CSV."""
-        index = self._project.get_index()
+        with self._project.annotation_mutation():
+            index = self._project.get_index()
+            try:
+                self._mark_pending(results, index, validate=False)
+                return self._reconcile_many(results, index)
+            finally:
+                index.close()
+
+    def _mark_pending(
+        self,
+        results: Sequence[DiscardResult],
+        index: ProjectIndex,
+        *,
+        validate: bool,
+        mark: bool = True,
+    ) -> None:
+        records = {}
+        for result in results:
+            kind = classify_repo_path(result.rel_path)
+            if kind == "annotation":
+                rel_path = media_rel_path_for_annotation(result.rel_path)
+            elif kind == "media" and result.letter in ("A", "U", "D"):
+                rel_path = result.rel_path.replace("\\", "/")
+            else:
+                continue
+            record = index.find_media_including_deleted(rel_path)
+            if record is not None:
+                records[record.id] = record
+        # Validate all inputs before creating any marker or changing any file.
+        # A tracked deletion is not an exception: indexed annotations must be
+        # repaired and successfully reloaded before discard may replace them.
+        if validate:
+            for record in records.values():
+                path = self._project.path / record.rel_path
+                load = self._project.load_annotations_for_image(path, for_mutation=True)
+                if not load.ok:
+                    raise ValueError(load.error)
+                if record.object_count and not load.annotation_path.is_file():
+                    raise ValueError(
+                        f"Missing required annotation JSONL: {load.annotation_path}"
+                    )
+            for result in results:
+                if (
+                    classify_repo_path(result.rel_path) == "annotation"
+                    and result.letter == "M"
+                ):
+                    path = self._project.path / media_rel_path_for_annotation(
+                        result.rel_path
+                    )
+                    annotation_path = self._project.annotation_path_for_image(path)
+                    if not annotation_path.is_file():
+                        raise ValueError(
+                            f"Missing required annotation JSONL: {annotation_path}"
+                        )
+        if mark:
+            for media_id in records:
+                index.mark_annotation_pending(media_id)
+
+    def _reconcile_many(
+        self, results: Sequence[DiscardResult], index: ProjectIndex
+    ) -> bool:
         self._committed_states = None
         changed = False
         try:
+            # File deletion cannot be rolled back, so markers are already durable.
             for result in results:
-                kind = classify_repo_path(result.rel_path)
-                if kind == "media":
-                    changed = self._reconcile_media(result, index) or changed
-                elif kind == "annotation":
-                    self._reconcile_annotation(result, index)
+                if classify_repo_path(result.rel_path) == "media" and result.letter in (
+                    "A",
+                    "U",
+                ):
+                    self._project.annotation_path_for_image(
+                        self._project.path / result.rel_path
+                    ).unlink(missing_ok=True)
+            with index.transaction():
+                for result in results:
+                    kind = classify_repo_path(result.rel_path)
+                    if kind == "media":
+                        changed = self._reconcile_media(result, index) or changed
+                    elif kind == "annotation":
+                        self._reconcile_annotation(result, index)
         finally:
             self._committed_states = None
-            index.close()
         return changed
 
     def _reconcile_media(self, result: DiscardResult, index: ProjectIndex) -> bool:
@@ -72,8 +141,6 @@ class DiscardReconciler:
         media_path = project.path / result.rel_path
         if result.letter in ("A", "U"):
             purged = index.purge_media_by_rel_path(result.rel_path)
-            # An uncommitted media file's annotation file has no meaning without it.
-            project.annotation_path_for_image(media_path).unlink(missing_ok=True)
             return purged
 
         if result.letter == "M":
@@ -103,25 +170,53 @@ class DiscardReconciler:
 
     def _reconcile_annotation(self, result: DiscardResult, index: ProjectIndex) -> None:
         media_rel_path = media_rel_path_for_annotation(result.rel_path)
-        record = index.find_media_by_rel_path(media_rel_path)
+        record = index.find_media_including_deleted(media_rel_path)
         if record is None:
             return
+        # The index reconciliation API requires active media. Temporarily expose
+        # the tombstone only inside the batch transaction, preserving its deletion
+        # metadata; rollback leaves both the tombstone and marker untouched.
+        if record.is_deleted:
+            index.undelete_media(record.id)
         self._apply_annotation_state(
-            index, record.id, media_rel_path, restored=result.letter in ("M", "D")
+            index,
+            record.id,
+            media_rel_path,
+            restored=result.letter in ("M", "D"),
+            require_file=result.letter in ("M", "D"),
         )
+        if record.is_deleted:
+            index._get_connection().execute(
+                "UPDATE media SET is_deleted = 1, deleted_at = ?, "
+                "deleted_in_run_id = ?, deleted_commit_hash = ?, deletion_reason = ? "
+                "WHERE id = ?",
+                (
+                    record.deleted_at,
+                    record.deleted_in_run_id,
+                    record.deleted_commit_hash,
+                    record.deletion_reason,
+                    record.id,
+                ),
+            )
 
     def _apply_annotation_state(
-        self, index: ProjectIndex, media_id: int, media_rel_path: str, *, restored: bool
+        self,
+        index: ProjectIndex,
+        media_id: int,
+        media_rel_path: str,
+        *,
+        restored: bool,
+        require_file: bool = False,
     ) -> None:
-        load = self._project.load_annotations_for_image(
-            self._project.path / media_rel_path
-        )
+        path = self._project.path / media_rel_path
+        annotation_path = self._project.annotation_path_for_image(path)
+        if require_file and not annotation_path.is_file():
+            raise ValueError(f"Missing restored annotation JSONL: {annotation_path}")
+        # A discarded uncommitted file is intentionally absent.
+        load = self._project._read_annotations(path, None)
+        if not load.ok:
+            raise ValueError(load.error)
         annotations = load.annotations
-        class_counts: dict[int, int] = {}
-        for annotation in annotations:
-            class_id = annotation_class_id(annotation)
-            if class_id is not None:
-                class_counts[class_id] = class_counts.get(class_id, 0) + 1
 
         committed = self._committed_media_state(media_rel_path)
         if committed is not None:
@@ -131,9 +226,7 @@ class DiscardReconciler:
         else:
             status, run_id = "unstarted", None
 
-        index.replace_media_class_counts(
-            media_id, class_counts, object_count=len(annotations)
-        )
+        index.reconcile_annotation_counts(media_id, annotations)
         index.set_annotation_state(
             media_id,
             status=status,
@@ -173,13 +266,44 @@ class DiscardReconciler:
         return states
 
 
+class _PrepareWorker(BaseWorker):
+    def __init__(self, project, items, lease):
+        super().__init__(cancelable=False)
+        self._project, self._items, self._lease = project, items, lease
+
+    def run(self):
+        reconciler = DiscardReconciler(self._project)
+        with self._project.annotation_mutation():
+            index = self._project.get_index()
+            try:
+                results = [DiscardResult(path, letter) for path, letter in self._items]
+                reconciler._mark_pending(results, index, validate=True, mark=False)
+                self._lease.begin()
+                try:
+                    reconciler._mark_pending(results, index, validate=False)
+                except Exception:
+                    self._lease.end()
+                    raise
+            finally:
+                index.close()
+        self.finished.emit({})
+
+
 class _ReconcileWorker(BaseWorker):
     def __init__(self, project, results):
         super().__init__(cancelable=False)
         self._project, self._results = project, results
 
     def run(self):
-        changed = DiscardReconciler(self._project).reconcile_many(self._results)
+        reconciler = DiscardReconciler(self._project)
+        # The external lease excludes ordinary project access during this phase.
+        index = ProjectIndex(self._project.index_path)
+        try:
+            index.initialize()
+            reconciler._mark_pending(self._results, index, validate=False)
+            changed = reconciler._reconcile_many(self._results, index)
+        finally:
+            index.close()
         self.finished.emit({"media_set_changed": changed})
 
 
@@ -191,44 +315,74 @@ class DiscardJob(SignalWorker):
         self._manager, self._project, self._items = manager, project, items
         self._results = []
         self._changed_files = False
+        self._discard_started = False
+        self._lease = ExternalMutationLease(project.path)
 
     def run(self):
-        self._manager.request(
-            "discard_many",
-            {"items": self._items},
-            on_finished=self._discarded,
+        self.run_local(
+            _PrepareWorker(self._project, self._items, self._lease),
+            on_finished=self._prepared,
             on_failed=self._fail,
         )
 
+    def _prepared(self, payload):
+        try:
+            self._discard_started = True
+            self._manager.request(
+                "discard_many",
+                {"items": self._items},
+                on_finished=self._discarded,
+                on_failed=self._manager_failed,
+            )
+        except Exception as exc:
+            self._manager_failed(str(exc))
+
     def _discarded(self, payload):
-        self._changed_files = True
-        self._results = payload["items"]
-        self._manager.request(
-            "modified_paths", on_finished=self._metadata_checked, on_failed=self._fail
-        )
+        try:
+            self._changed_files = True
+            self._results = payload["items"]
+            self._manager.request(
+                "modified_paths",
+                on_finished=self._metadata_checked,
+                on_failed=self._manager_failed,
+            )
+        except Exception as exc:
+            self._manager_failed(str(exc))
 
     def _metadata_checked(self, payload):
-        if _MEDIA_CSV in payload["paths"]:
-            self._manager.request(
-                "discard_changes",
-                {"rel_path": _MEDIA_CSV, "letter": "M"},
-                on_finished=self._reconcile,
-                on_failed=self._fail,
-            )
-        else:
-            self._reconcile({})
+        try:
+            if _MEDIA_CSV in payload["paths"]:
+                self._manager.request(
+                    "discard_changes",
+                    {"rel_path": _MEDIA_CSV, "letter": "M"},
+                    on_finished=self._reconcile,
+                    on_failed=self._manager_failed,
+                )
+            else:
+                self._reconcile({})
+        except Exception as exc:
+            self._manager_failed(str(exc))
 
     def _reconcile(self, payload):
         self.run_local(
             _ReconcileWorker(self._project, self._results),
-            on_finished=self.finished.emit,
+            on_finished=self._finished,
             on_failed=self._fail,
         )
 
+    def _finished(self, payload):
+        self._lease.end()
+        self.finished.emit(payload)
+
+    def _manager_failed(self, message):
+        self._fail(message)
+
     def _fail(self, message):
-        prefix = (
-            "Files changed, but project reconciliation did not finish.\n"
-            if self._changed_files
-            else "Discard may have partially changed files.\n"
-        )
+        self._lease.end()
+        if self._changed_files:
+            prefix = "Files changed, but project reconciliation did not finish.\n"
+        elif self._discard_started:
+            prefix = "Discard may have partially changed files.\n"
+        else:
+            prefix = "Discard preparation failed; files were not changed.\n"
         self.failed.emit(prefix + message)

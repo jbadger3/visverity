@@ -6,7 +6,7 @@ Schema: [src/visverity/projects/schema.py](src/visverity/projects/schema.py). Ac
 
 ## Versioning
 
-Project format 2 uses index schema 2 and annotation JSONL format 1. SQLite
+Project format 3 uses index schema 3 and annotation JSONL format 1. SQLite
 `PRAGMA user_version` identifies the index schema; validated legacy indexes
 upgrade transactionally. Unsupported versions or structures are rejected
 before writes. Older projects require upgrade consent before editing.
@@ -63,6 +63,7 @@ erDiagram
 | `dataset_summary_stats` | Single row of dataset totals and per-status counts, read in constant time. Derived from `media` by triggers, so it is always current and is not archived. | `id` (always 1), `total_media`, `total_active_media`, `total_annotations`, `*_count` per status | None (derived from `media`) |
 | `media_fts` | Contentless FTS5 trigram search table over path, filename, tags and classes. Only active media have search rows; it is kept in sync by triggers and is not archived. | `media_id`, `rel_path`, `filename`, `tags_concat`, `classes_concat` | `media` via triggers |
 | `archive_dirty_tables` | Local-only archive freshness markers; not archived. | `table_name` (primary key) | Maintained by triggers on archived tables |
+| `pending_annotation_reconciliation` | Persistent local pending-media markers, introduced in schema 3; not archived and therefore empty after an archive rebuild. | `media_id` (primary key), `restore_sha256` (nullable) | `media` (CASCADE) |
 
 ## Allowed values
 
@@ -86,5 +87,6 @@ erDiagram
 
 - Archives contain all `TABLE_NAMES` as pipe-separated CSVs, including header-only empty tables. `manifest.jsonl` is one newline-terminated JSON object containing project/index versions and each CSV's byte size and SHA-256 digest.
 - Export blocks SQLite writers through publication. Stable paths are replaced with a rollback journal under ignored `.visverity-recovery/`. Interrupted publication restores the previous archive, never resumes it; missing rollback data stops recovery. Without a previous complete archive, retain the live index and require a fresh export.
-- Restore requires every CSV and a manifest for format 2. Recognized legacy archives need no manifest. Project recovery requires consent, reconciles counts from JSONL, and validates foreign keys, SQLite and search integrity before replacing the index. Missing required JSONL, unmatched media files, or unknown class references stop recovery; unannotated or deleted media may lack JSONL. Media are matched by JSONL path because embedded image IDs may belong to a source dataset. Workflow metadata and JSONL are preserved.
+- Restore requires every CSV and a manifest for format 2 and later. Recognized legacy archives need no manifest. Project recovery requires consent, reconciles counts from JSONL, and validates foreign keys, SQLite and search integrity before replacing the index. Missing required JSONL, unmatched media files, or unknown class references stop recovery; unannotated or deleted media may lack JSONL. Media are matched by JSONL path because embedded image IDs may belong to a source dataset. Workflow metadata and JSONL are preserved.
 - Healthy indexes remain usable with incomplete archives. Temporary copies are deleted after success. Concurrent external readers or commits during publication are unsupported.
+- A local, non-archived pending row with `restore_sha256` records an undo restore of deleted media. On recovery, a missing or valid nonmatching JSONL leaves the tombstone and file unchanged and reconciles counts to the file (empty when absent); matching bytes are parsed and used to restore media and counts atomically. Malformed or unreadable files remain pending. A null digest denotes ordinary reconciliation, whose missing-required-active-file protection is unchanged.

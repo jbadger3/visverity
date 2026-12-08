@@ -20,6 +20,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import numpy as np
+import pytest
 
 from visverity.annotation.image_loader import ImageLoadResult
 from visverity.annotation import annotation_workflow_controller as workflow_module
@@ -40,6 +41,11 @@ from visverity.annotation.types import (
 )
 from visverity.projects.index_models import MediaRecord
 from visverity.projects.project import Project
+from visverity.projects.external_mutation import ExternalMutationLease
+from visverity.dataset.project_workspace_dataset_provider import (
+    ProjectWorkspaceDatasetProvider,
+)
+from visverity.dataset.workspace_dataset_view import WorkspaceDatasetView
 from visverity.sam.model_registry import MODEL_REGISTRY
 from visverity.state.sam_preview_masks import CroppedPreviewMasks
 from visverity.state.app_state import AppState, app_state
@@ -191,9 +197,14 @@ class _FakeAnnotationViewController:
 @dataclass
 class _FakeUndoManager:
     commands: list[Any] = field(default_factory=list)
+    blocked: bool = False
+
+    def set_blocked(self, blocked: bool) -> None:
+        self.blocked = blocked
 
     def push_command(self, command: Any) -> None:
-        self.commands.append(command)
+        if not self.blocked:
+            self.commands.append(command)
 
 
 @dataclass
@@ -263,6 +274,8 @@ class _FakeWorkspaceDatasetView:
     update_ok: bool = True
     delete_ok: bool = True
     replace_error: str | None = None
+    replace_published: bool = False
+    replace_load_failed: bool = False
     update_error: str | None = None
     delete_error: str | None = None
 
@@ -318,7 +331,12 @@ class _FakeWorkspaceDatasetView:
         reason: str,
     ) -> Any:
         self.replace_calls.append((media_id, list(annotations), reason))
-        return SimpleNamespace(ok=self.replace_ok, error=self.replace_error)
+        return SimpleNamespace(
+            ok=self.replace_ok,
+            error=self.replace_error,
+            published=self.replace_published,
+            load_failed=self.replace_load_failed,
+        )
 
     def update_annotation(
         self,
@@ -751,6 +769,189 @@ def test_reloading_an_image_preserves_its_failed_edits() -> None:
         CaptionAnnotation(id=1, caption="unsaved")
     ]
     assert controller.has_pending_annotation_saves
+
+
+def test_load_failure_blocks_edits_and_preserves_pending_until_reload() -> None:
+    state = AppState()
+    image_path = Path("/project/media/a.png")
+    annotation_path = Path("/project/annotations/a.png.jsonl")
+    state.project.current_project = SimpleNamespace(path=Path("/project"))
+    state.project.selected_image_info = SimpleNamespace(id=7)
+    state.selection.selected_image_path = image_path
+    pending = CaptionAnnotation(id=1, caption="unsaved")
+    state.project.selected_image_annotations = [pending]
+    view = _FakeWorkspaceDatasetView(
+        replace_ok=False,
+        replace_error="disk full",
+        resolved_media_by_path={image_path: SimpleNamespace(media_id=7)},
+    )
+    controller, services = _build_controller(state, workspace_dataset_view=view)
+    assert not controller._persist_annotations_replace(reason="Edit")
+
+    def failed_load(media_id: int | None, *, reload: bool = False) -> Any:
+        raise ValueError(f"Unable to load annotations: {annotation_path}")
+
+    view.select_media = failed_load  # type: ignore[method-assign]
+    controller.load_selected_image_data(image_path)
+    assert services.undo_manager.blocked
+    assert str(annotation_path) in controller._window.status_messages[-1][0]
+    assert state.project.selected_image_annotations == [pending]
+    controller.replace_annotations([CaptionAnnotation(id=2, caption="new")])
+    controller.on_request_add_bbox(0, 0, 10, 10)
+    assert services.undo_manager.commands == []
+    assert controller.save_pending_annotation_changes()
+    assert controller.has_pending_annotation_saves
+
+    view.select_media = lambda media_id, **kwargs: SimpleNamespace(  # type: ignore[method-assign]
+        annotation_path=annotation_path,
+        image_info=SimpleNamespace(id=7),
+        annotations=[],
+    )
+    controller.load_selected_image_data(image_path)
+    assert not services.undo_manager.blocked
+    assert state.project.selected_image_annotations == [pending]
+    view.replace_ok = True
+    assert controller.save_pending_annotation_changes() == []
+    assert not controller.has_pending_annotation_saves
+
+
+@pytest.mark.parametrize("failure", ["pending_jsonl", "external_mutation"])
+def test_resolution_error_blocks_edits_and_recovers_after_reload(
+    tmp_path: Path, failure: str
+) -> None:
+    project = Project.create(tmp_path / "project")
+    image_path = project.media_dir / "a.png"
+    index = project.get_index()
+    try:
+        media_id = index.upsert_media(rel_path="media/a.png")
+    finally:
+        index.close()
+    annotation_path = project.annotation_path_for_image(image_path)
+    annotation_path.write_bytes(b"")
+    view = WorkspaceDatasetView(
+        provider=ProjectWorkspaceDatasetProvider(project=project)
+    )
+    view.select_media(media_id)
+    state = AppState()
+    state.project.current_project = project
+    state.selection.selected_image_path = image_path
+    state.project.selected_image_info = _media_record(media_id)
+    pending = CaptionAnnotation(id=1, caption="unsaved")
+    state.project.selected_image_annotations = [pending]
+    controller, services = _build_controller(state)
+    state.workspace_dataset_view = view
+    assert not controller._record_annotation_save_result(False, "disk full")
+
+    lease = ExternalMutationLease(project.path)
+    if failure == "pending_jsonl":
+        index = project.get_index()
+        try:
+            index.mark_annotation_pending(media_id)
+        finally:
+            index.close()
+        annotation_path.write_bytes(b"invalid json\n")
+    else:
+        lease.begin()
+    try:
+        controller.load_selected_image_data(image_path)
+        assert services.undo_manager.blocked
+        message = controller._window.status_messages[-1][0]
+        assert (
+            str(annotation_path if failure == "pending_jsonl" else project.path)
+            in message
+        )
+        assert "Editing is disabled" in message
+        assert view.annotations_snapshot is None
+        assert view.selected_media_id is None
+        assert state.project.selected_image_annotations == [pending]
+        assert controller.has_pending_annotation_saves
+        controller.replace_annotations([])
+        controller.on_request_add_bbox(0, 0, 10, 10)
+        assert services.undo_manager.commands == []
+        assert controller.save_pending_annotation_changes()
+    finally:
+        lease.end()
+
+    annotation_path.write_bytes(b"")
+    controller.load_selected_image_data(image_path)
+    assert not services.undo_manager.blocked
+    assert state.project.selected_image_annotations == [pending]
+    assert controller.has_pending_annotation_saves
+
+
+def test_external_mutation_during_snapshot_load_blocks_editing() -> None:
+    from visverity.projects.external_mutation import ExternalMutationInProgress
+
+    image_path = Path("/project/media/a.png")
+    state = AppState()
+    state.project.current_project = _typed_project_stub(Path("/project"))
+    state.selection.selected_image_path = image_path
+    view = _FakeWorkspaceDatasetView(
+        resolved_media_by_path={image_path: SimpleNamespace(media_id=7)}
+    )
+    controller, services = _build_controller(state, workspace_dataset_view=view)
+
+    def failed_load(media_id: int | None, *, reload: bool = False) -> Any:
+        raise ExternalMutationInProgress("Project is being modified: /project")
+
+    view.select_media = failed_load  # type: ignore[method-assign]
+    controller.load_selected_image_data(image_path)
+    assert services.undo_manager.blocked
+    assert "/project" in controller._window.status_messages[-1][0]
+    controller.replace_annotations([CaptionAnnotation(id=1, caption="new")])
+    assert not services.undo_manager.commands
+
+
+def test_write_load_failure_blocks_further_edits_and_preserves_pending() -> None:
+    state = AppState()
+    image_path = Path("/project/media/a.png")
+    state.project.current_project = SimpleNamespace(path=Path("/project"))
+    state.project.selected_image_info = SimpleNamespace(id=7)
+    state.selection.selected_image_path = image_path
+    state.project.selected_image_annotations = [CaptionAnnotation(id=1, caption="new")]
+    view = _FakeWorkspaceDatasetView(
+        replace_ok=False,
+        replace_error="Unable to load annotations: /project/annotations/a.png.jsonl",
+        replace_load_failed=True,
+    )
+    controller, services = _build_controller(state, workspace_dataset_view=view)
+    assert not controller._persist_annotations_replace(reason="Edit")
+    assert services.undo_manager.blocked
+    assert controller.has_pending_annotation_saves
+    assert controller.save_pending_annotation_changes()
+    assert len(view.replace_calls) == 1
+
+
+def test_published_failure_reloads_and_retains_pending_changes() -> None:
+    state = AppState()
+    image_path = Path("/project/media/a.png")
+    state.project.current_project = SimpleNamespace(path=Path("/project"))
+    state.project.selected_image_info = SimpleNamespace(id=7)
+    state.selection.selected_image_path = image_path
+    pending = CaptionAnnotation(id=1, caption="new")
+    published = CaptionAnnotation(id=1, caption="published")
+    state.project.selected_image_annotations = [pending]
+    view = _FakeWorkspaceDatasetView(
+        replace_ok=False,
+        replace_error="index write failed",
+        replace_published=True,
+        resolved_media_by_path={image_path: SimpleNamespace(media_id=7)},
+        snapshot_by_media_id={
+            7: SimpleNamespace(
+                annotation_path=Path("/project/annotations/a.png.jsonl"),
+                annotations=[published],
+                image_info=SimpleNamespace(id=7),
+            )
+        },
+    )
+    controller, _ = _build_controller(state, workspace_dataset_view=view)
+    assert not controller._persist_annotations_replace(reason="Edit")
+    assert view.select_calls == [7]
+    assert state.project.selected_image_annotations == [published]
+    assert controller.has_pending_annotation_saves
+    assert controller._pending_annotation_saves[
+        (Path("/project"), image_path)
+    ].annotations == [pending]
 
 
 def test_retry_after_project_switch_uses_original_project(monkeypatch) -> None:

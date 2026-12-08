@@ -19,6 +19,7 @@ from visverity.dataset.workspace_dataset_protocols import (
     WorkspaceDatasetWriter,
     WorkspaceDatasetWriteResult,
 )
+from visverity.projects.external_mutation import ExternalMutationInProgress
 
 
 class WorkspaceDatasetView(QObject):
@@ -126,7 +127,13 @@ class WorkspaceDatasetView(QObject):
             self.refresh_media_page(limit=self._default_page_limit, offset=0)
 
     def set_provider(self, provider: WorkspaceDatasetProvider) -> None:
-
+        page = (
+            []
+            if self._suspended
+            else provider.get_media_page(
+                limit=self._default_page_limit, offset=0, query=self._active_query
+            )
+        )
         self._provider = provider
         if self._selected_media_id is not None:
             self._selected_media_id = None
@@ -139,7 +146,8 @@ class WorkspaceDatasetView(QObject):
             self.changed.emit("annotations_snapshot")
 
         self.changed.emit("provider")
-        self.refresh_media_page(limit=self._default_page_limit, offset=0)
+        self.mediaPageChanged.emit(page)
+        self.changed.emit("media_page")
 
     def set_writer(self, writer: WorkspaceDatasetWriter) -> None:
         if writer is self._writer:
@@ -215,9 +223,15 @@ class WorkspaceDatasetView(QObject):
             self.changed.emit("annotations_snapshot")
             return None
 
-        snapshot = self._provider.load_annotations_snapshot(
-            media_id=normalized_media_id
-        )
+        try:
+            snapshot = self._provider.load_annotations_snapshot(
+                media_id=normalized_media_id
+            )
+        except Exception:
+            self._annotations_snapshot = None
+            self.annotationsSnapshotChanged.emit(None)
+            self.changed.emit("annotations_snapshot")
+            raise
         self._annotations_snapshot = snapshot
         self.annotationsSnapshotChanged.emit(snapshot)
         self.changed.emit("annotations_snapshot")
@@ -258,10 +272,7 @@ class WorkspaceDatasetView(QObject):
             annotations=annotations,
             reason=reason,
         )
-        if result.ok:
-            self.writeCompleted.emit()
-            self._refresh_annotations_snapshot_for_selected_media(target_media_id)
-        return result
+        return self._complete_write(target_media_id, result)
 
     def update_annotation(
         self,
@@ -278,10 +289,7 @@ class WorkspaceDatasetView(QObject):
             annotation_key=annotation_key,
             annotation=annotation,
         )
-        if result.ok:
-            self.writeCompleted.emit()
-            self._refresh_annotations_snapshot_for_selected_media(target_media_id)
-        return result
+        return self._complete_write(target_media_id, result)
 
     def delete_annotations(
         self,
@@ -302,9 +310,23 @@ class WorkspaceDatasetView(QObject):
             annotation_keys=annotation_keys,
             reason=reason,
         )
-        if result.ok:
+        return self._complete_write(target_media_id, result)
+
+    def _complete_write(
+        self, media_id: int, result: WorkspaceDatasetWriteResult
+    ) -> WorkspaceDatasetWriteResult:
+        if result.ok or result.published:
             self.writeCompleted.emit()
-            self._refresh_annotations_snapshot_for_selected_media(target_media_id)
+        if result.ok:
+            try:
+                self._refresh_annotations_snapshot_for_selected_media(media_id)
+            except (ValueError, OSError, ExternalMutationInProgress) as exc:
+                self._annotations_snapshot = None
+                self.annotationsSnapshotChanged.emit(None)
+                self.changed.emit("annotations_snapshot")
+                return WorkspaceDatasetWriteResult(
+                    ok=False, error=str(exc), published=True, load_failed=True
+                )
         return result
 
     def _refresh_annotations_snapshot_for_selected_media(self, media_id: int) -> None:

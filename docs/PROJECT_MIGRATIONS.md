@@ -2,13 +2,13 @@
 
 Project format and index schema have separate ordered migration registries.
 `format_versions.py` maps each supported project format to its component
-versions; it does not execute migrations. Current versions remain project 2,
-index 2, and annotation JSONL 1.
+versions; it does not execute migrations. Current versions are project 3,
+index 3, and annotation JSONL 1.
 
 ## Code layout
 
 - `projects/versions/index_v*.py`: frozen durable table definitions, archive
-  columns, and read-only validators. Schema 2 reuses schema 1's durable tables.
+  columns, and read-only validators. Schemas 2 and 3 reuse schema 1's archived tables.
   Derived search indexes and summaries belong to the current runtime schema.
 - `projects/index_version.py`: version recognition and validator dispatch.
   Unversioned indexes must match schema 1; unknown versions are rejected.

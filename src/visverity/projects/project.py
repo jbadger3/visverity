@@ -2,21 +2,29 @@
 
 from __future__ import annotations
 
-from contextlib import closing
+from contextlib import closing, contextmanager
 from dataclasses import dataclass, field
+import hashlib
 import logging
 import os
 from pathlib import Path
 import shutil
 import sqlite3
 import tempfile
+from threading import RLock
 
 import orjson
-from typing import Any, Callable
+from typing import Any, Callable, Iterator
 from visverity.annotation.codecs import annotation_from_json, annotation_to_json
 from visverity.annotation.types import Annotation
 from visverity.projects.format_versions import PROJECT_FORMATS, PROJECT_FORMAT_VERSION
 from visverity.projects.project_index import ProjectIndex
+from visverity.projects.external_mutation import (
+    PROJECT_LOCK_FILENAME,
+    acquire_project_lock,
+    check_external_mutation,
+    release_project_lock,
+)
 from visverity.projects.index_version import read_index_version
 from visverity.projects.migrations.project import (
     check_project_migration_path,
@@ -37,8 +45,21 @@ from visverity.projects.index_archive import (
 )
 
 _logger = logging.getLogger(__name__)
+_annotation_locks: dict[Path, RLock] = {}
+_annotation_locks_guard = RLock()
+_annotation_load_errors: dict[Path, str] = {}
 # Identifies a folder as a VisVerity project and stores its format version.
 PROJECT_DESCRIPTOR_NAME = ".visverity"
+
+
+def _reset_annotation_locks_after_fork() -> None:
+    global _annotation_locks, _annotation_locks_guard
+    _annotation_locks = {}
+    _annotation_locks_guard = RLock()
+
+
+if hasattr(os, "register_at_fork"):
+    os.register_at_fork(after_in_child=_reset_annotation_locks_after_fork)
 
 
 class UnsupportedProjectVersionError(ValueError):
@@ -68,6 +89,8 @@ class AnnotationLoadResult:
 class SaveResult:
     annotation_path: Path
     error: str | None = None
+    published: bool = False
+    load_failed: bool = False
 
     @property
     def ok(self) -> bool:
@@ -226,6 +249,8 @@ class Project:
             b"*.sqlite",
             b"*.sqlite-*",
             b".visverity-recovery/",
+            PROJECT_LOCK_FILENAME.encode("utf-8"),
+            b"*.jsonl.tmp-*",
         )
         existing = set(contents.splitlines())
         missing = [line for line in required if line not in existing]
@@ -237,18 +262,100 @@ class Project:
 
     def get_index(self) -> ProjectIndex:
         """Return an initialized project index instance."""
-        if self.project_descriptor_path.exists():
-            if (
-                self.validate_project_descriptor() < PROJECT_FORMAT_VERSION
-                or self.upgrade_pending
-            ):
-                raise ProjectUpgradeRequired(
-                    f"Upgrade project before editing: {self.path}"
+        with self.annotation_mutation():
+            if self.project_descriptor_path.exists():
+                if (
+                    self.validate_project_descriptor() < PROJECT_FORMAT_VERSION
+                    or self.upgrade_pending
+                ):
+                    raise ProjectUpgradeRequired(
+                        f"Upgrade project before editing: {self.path}"
+                    )
+                recover_archive(self.metadata_dir)
+            index = ProjectIndex(self.index_path)
+            try:
+                index.initialize()
+                self._reconcile_pending_annotations(index)
+            except Exception:
+                index.close()
+                raise
+            return index
+
+    @contextmanager
+    def annotation_mutation(self, media_id: int | None = None) -> Iterator[None]:
+        """Serialize annotation and archive operations for a project."""
+        del media_id
+        key = self.path.resolve()
+        check_external_mutation(key)
+        with _annotation_locks_guard:
+            lock = _annotation_locks.setdefault(key, RLock())
+        with lock:
+            check_external_mutation(key)
+            acquire_project_lock(key)
+            try:
+                yield
+            finally:
+                release_project_lock(key)
+
+    def _reconcile_pending_annotations(self, index: ProjectIndex) -> None:
+        for media_id in index.pending_annotation_media():
+            media = index.get_media(media_id, include_deleted=True)
+            if media is None:
+                raise ValueError(
+                    f"Cannot reconcile pending media {media_id}: not active"
                 )
-            recover_archive(self.metadata_dir)
-        index = ProjectIndex(self.index_path)
-        index.initialize()
-        return index
+            if not media.rel_path:
+                raise ValueError(f"Cannot reconcile pending media {media_id}: no path")
+            restore_sha256 = index.pending_restore_sha256(media_id)
+            restore_matches = True
+            if restore_sha256 is not None:
+                if not media.is_deleted:
+                    raise ValueError(
+                        f"Cannot reconcile restore intent for active media {media_id}"
+                    )
+                annotation_path = self.annotation_path_for_image(
+                    self.path / media.rel_path
+                )
+                try:
+                    payload = annotation_path.read_bytes()
+                except FileNotFoundError:
+                    try:
+                        index.reconcile_annotation_counts(
+                            media_id, [], include_deleted=True
+                        )
+                    except Exception as exc:
+                        raise ValueError(
+                            f"Pending annotation reconciliation failed for {annotation_path}: {exc}"
+                        ) from exc
+                    continue
+                except OSError as exc:
+                    raise ValueError(
+                        f"Cannot read pending restore {annotation_path}: {exc}"
+                    ) from exc
+                restore_matches = hashlib.sha256(payload).hexdigest() == restore_sha256
+            result = self._read_annotations(self.path / media.rel_path, index)
+            if media.is_deleted and not result.annotation_path.is_file():
+                raise ValueError(
+                    f"Pending annotation reconciliation requires {result.annotation_path}"
+                )
+            if not result.ok:
+                _annotation_load_errors[result.annotation_path.resolve()] = (
+                    result.error or ""
+                )
+                raise ValueError(
+                    f"Pending annotation reconciliation failed: {result.error}"
+                )
+            try:
+                with index.transaction():
+                    if restore_sha256 is not None and restore_matches:
+                        index.restore_media(media)
+                    index.reconcile_annotation_counts(
+                        media_id, result.annotations, include_deleted=True
+                    )
+            except Exception as exc:
+                raise ValueError(
+                    f"Pending annotation reconciliation failed for {result.annotation_path}: {exc}"
+                ) from exc
 
     def load_classes(self) -> list[dict[str, Any]]:
         """Load classes from the project index and cache them on this instance."""
@@ -266,20 +373,22 @@ class Project:
 
     def save_classes(self, classes: list[dict[str, Any]]) -> None:
         """Persist the full class set to the project index."""
-        index = self.get_index()
-        try:
-            index.replace_classes(classes)
-        finally:
-            index.close()
+        with self.annotation_mutation():
+            index = self.get_index()
+            try:
+                index.replace_classes(classes)
+            finally:
+                index.close()
 
         self.classes = [dict(class_def) for class_def in classes]
 
     def save_class_colors(self, colors: dict[int, str]) -> None:
-        index = self.get_index()
-        try:
-            index.update_class_colors(colors)
-        finally:
-            index.close()
+        with self.annotation_mutation():
+            index = self.get_index()
+            try:
+                index.update_class_colors(colors)
+            finally:
+                index.close()
 
         for class_def in self.classes:
             color = colors.get(int(class_def["id"]))
@@ -356,15 +465,69 @@ class Project:
 
         return self.annotations_dir / f"{path_obj.name}.jsonl"
 
-    def load_annotations_for_image(self, image_path: Path) -> AnnotationLoadResult:
+    def load_annotations_for_image(
+        self, image_path: Path, *, for_mutation: bool = False
+    ) -> AnnotationLoadResult:
         """Load the JSONL annotation payload for a given image path."""
         annotation_path = self.annotation_path_for_image(image_path)
-        if not annotation_path.exists():
-            return AnnotationLoadResult(annotation_path=annotation_path, annotations=[])
+        key = annotation_path.resolve()
+        with self.annotation_mutation():
+            if for_mutation and key in _annotation_load_errors:
+                return AnnotationLoadResult(
+                    annotation_path=annotation_path, error=_annotation_load_errors[key]
+                )
+            try:
+                index = self.get_index() if self.index_path.exists() else None
+                try:
+                    result = self._read_annotations(image_path, index)
+                finally:
+                    if index is not None:
+                        index.close()
+            except Exception as exc:
+                result = AnnotationLoadResult(
+                    annotation_path=annotation_path,
+                    error=f"Unable to load annotations: {annotation_path} ({exc})",
+                )
+            if result.error:
+                _annotation_load_errors[key] = result.error
+            elif not for_mutation:
+                _annotation_load_errors.pop(key, None)
+            return result
+
+    def _read_annotations(
+        self, image_path: Path, index: ProjectIndex | None
+    ) -> AnnotationLoadResult:
+        annotation_path = self.annotation_path_for_image(image_path)
+        try:
+            handle = open(annotation_path, "r", encoding="utf-8")
+        except FileNotFoundError as exc:
+            media = None
+            if index is not None:
+                try:
+                    relative = image_path.resolve().relative_to(self.path.resolve())
+                    media = index.find_media_by_rel_path(relative.as_posix())
+                except ValueError:
+                    pass
+            if (
+                media is None
+                or index is None
+                or not index.has_indexed_annotations(media.id)
+            ):
+                return AnnotationLoadResult(annotation_path=annotation_path)
+            return AnnotationLoadResult(
+                annotation_path=annotation_path,
+                error=f"Missing required annotation JSONL: {annotation_path} ({exc})",
+            )
+        except Exception as exc:
+            _logger.exception("Annotation load failed")
+            return AnnotationLoadResult(
+                annotation_path=annotation_path,
+                error=f"Unable to load annotations: {annotation_path} ({exc})",
+            )
 
         try:
             annotations: list[Annotation] = []
-            with open(annotation_path, "r", encoding="utf-8") as handle:
+            with handle:
                 for line in handle:
                     stripped = line.strip()
                     if not stripped:
@@ -387,10 +550,21 @@ class Project:
     ) -> SaveResult:
         """Write the JSONL annotation payload for a given annotation path."""
         temporary_path: Path | None = None
+        published = False
         try:
+            missing_directories: list[Path] = []
+            directory = annotation_path.parent
+            while not directory.exists():
+                missing_directories.append(directory)
+                directory = directory.parent
             annotation_path.parent.mkdir(parents=True, exist_ok=True)
+            for directory in reversed(missing_directories):
+                sync_directory(directory.parent)
             with tempfile.NamedTemporaryFile(
-                mode="wb", dir=annotation_path.parent, delete=False
+                mode="wb",
+                dir=annotation_path.parent,
+                prefix=f"{annotation_path.name}.tmp-",
+                delete=False,
             ) as handle:
                 temporary_path = Path(handle.name)
                 for annotation in annotations:
@@ -398,12 +572,14 @@ class Project:
                 handle.flush()
                 os.fsync(handle.fileno())
             temporary_path.replace(annotation_path)
+            published = True
             sync_directory(annotation_path.parent)
         except (OSError, ValueError, TypeError) as exc:
             _logger.exception("Annotation save failed")
             return SaveResult(
                 annotation_path=annotation_path,
                 error=f"Unable to save annotations: {annotation_path} ({exc})",
+                published=published,
             )
         finally:
             if temporary_path is not None:
@@ -411,7 +587,75 @@ class Project:
                     temporary_path.unlink(missing_ok=True)
                 except OSError:
                     _logger.exception("Could not remove temporary annotation file")
-        return SaveResult(annotation_path=annotation_path)
+        return SaveResult(annotation_path=annotation_path, published=True)
+
+    def save_media_annotations(
+        self, media_id: int, annotations: list[Annotation]
+    ) -> SaveResult:
+        """Publish annotations with a durable pending marker and derived counts."""
+        with self.annotation_mutation(media_id):
+            index = self.get_index()
+            try:
+                media = index.get_media(media_id)
+                if media is None:
+                    return SaveResult(
+                        annotation_path=self.annotations_dir,
+                        error=f"Unknown media_id: {media_id}",
+                    )
+                if not media.rel_path:
+                    return SaveResult(
+                        annotation_path=self.annotations_dir,
+                        error=f"Media has no path: {media_id}",
+                    )
+                media_path = self.path / media.rel_path
+                current = self.load_annotations_for_image(media_path, for_mutation=True)
+                if not current.ok:
+                    return SaveResult(
+                        annotation_path=current.annotation_path,
+                        error=current.error,
+                        load_failed=True,
+                    )
+                class_ids = {record.id for record in index.list_classes()}
+                missing_classes = {
+                    class_id
+                    for annotation in annotations
+                    if (class_id := getattr(annotation, "class_id", None)) is not None
+                    and class_id not in class_ids
+                }
+                if missing_classes:
+                    return SaveResult(
+                        annotation_path=current.annotation_path,
+                        error=(
+                            f"Cannot save {current.annotation_path}: annotations reference "
+                            f"missing classes {sorted(missing_classes)}"
+                        ),
+                    )
+                index.mark_annotation_pending(media_id)
+                result = self.save_annotations(current.annotation_path, annotations)
+                if not result.ok:
+                    return result
+                published = self._read_annotations(media_path, index)
+                if not published.ok:
+                    _annotation_load_errors[current.annotation_path.resolve()] = (
+                        published.error or "Unable to load published annotations"
+                    )
+                    return SaveResult(
+                        annotation_path=current.annotation_path,
+                        error=published.error,
+                        published=True,
+                        load_failed=True,
+                    )
+                try:
+                    index.reconcile_annotation_counts(media_id, published.annotations)
+                except Exception as exc:
+                    return SaveResult(
+                        annotation_path=current.annotation_path,
+                        error=f"Published annotations but could not reconcile {current.annotation_path}: {exc}",
+                        published=True,
+                    )
+                return result
+            finally:
+                index.close()
 
     def list_annotations(self) -> list[Path]:
         """List all annotation JSONL files in the project.
@@ -433,21 +677,17 @@ class Project:
         except OSError:
             normalized_path = candidate
 
-        index = self.get_index()
-        try:
-            rel_path = normalized_path.relative_to(self.path.resolve()).as_posix()
-            index.delete_media_by_rel_path(rel_path)
-        except ValueError:
-            pass
-        finally:
-            index.close()
-
-        path = self.annotation_path_for_image(normalized_path)
-
-        try:
-            path.unlink(missing_ok=True)
-        except OSError:
-            pass
+        with self.annotation_mutation():
+            load = self.load_annotations_for_image(normalized_path, for_mutation=True)
+            if not load.ok:
+                raise ValueError(load.error)
+            index = self.get_index()
+            try:
+                rel_path = normalized_path.relative_to(self.path.resolve()).as_posix()
+                index.delete_media_by_rel_path(rel_path)
+            finally:
+                index.close()
+            load.annotation_path.unlink(missing_ok=True)
 
     @classmethod
     def open(
@@ -711,14 +951,15 @@ class Project:
         """Archives all tables in the project index to the specified path."""
         if metadata_dir is None:
             metadata_dir = self.metadata_dir
-        index = self.get_index()
-        try:
-            self.write_oxenignore()
-            index.archive(
-                export_dir=metadata_dir, chunk_size=chunk_size, progress=progress
-            )
-        finally:
-            index.close()
+        with self.annotation_mutation():
+            index = self.get_index()
+            try:
+                self.write_oxenignore()
+                index.archive(
+                    export_dir=metadata_dir, chunk_size=chunk_size, progress=progress
+                )
+            finally:
+                index.close()
 
     def rehydrate_project_index(
         self,

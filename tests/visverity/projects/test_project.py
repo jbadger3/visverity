@@ -107,6 +107,7 @@ def test_open_unversioned_index_preserves_live_data(
         (project.path / ".oxen").mkdir()
     project.save_classes([{"id": 7, "name": "local", "color": "#123456"}])
     with sqlite3.connect(project.index_path) as connection:
+        connection.execute("DROP TABLE pending_annotation_reconciliation")
         connection.execute("PRAGMA user_version = 0")
 
     opened = Project.open(project.path)
@@ -122,13 +123,14 @@ def test_open_unversioned_index_preserves_live_data(
 def test_unversioned_index_with_legacy_checksum_column_opens(tmp_path: Path) -> None:
     project = _new_project(tmp_path)
     with sqlite3.connect(project.index_path) as connection:
+        connection.execute("DROP TABLE pending_annotation_reconciliation")
         connection.execute("PRAGMA user_version = 0")
         connection.execute("ALTER TABLE media ADD COLUMN checksum TEXT")
 
     assert Project.open(project.path).path == project.path
 
 
-@pytest.mark.parametrize("version", [-1, 3, 999])
+@pytest.mark.parametrize("version", [-1, 4, 999])
 def test_unsupported_index_is_never_opened_or_replaced(
     tmp_path: Path, version: int
 ) -> None:
@@ -460,7 +462,7 @@ def test_write_oxenignore_creates_defaults_if_missing(tmp_path: Path) -> None:
 
     assert project.oxenignore_path.read_bytes() == (
         b"project_index.sqlite\nproject_index.sqlite-*\n*.sqlite\n*.sqlite-*\n"
-        b".visverity-recovery/\n"
+        b".visverity-recovery/\n.visverity-annotation.lock\n*.jsonl.tmp-*\n"
     )
 
 
@@ -478,7 +480,7 @@ def test_write_oxenignore_preserves_existing_rules_and_adds_missing_once(
         original
         + (b"\n" if not ending else b"")
         + (b"project_index.sqlite\nproject_index.sqlite-*\n*.sqlite-*\n")
-        + b".visverity-recovery/\n"
+        + b".visverity-recovery/\n.visverity-annotation.lock\n*.jsonl.tmp-*\n"
     )
     assert project.oxenignore_path.read_bytes() == expected
 
@@ -532,12 +534,14 @@ def test_legacy_upgrade_requires_consent_and_preserves_unarchived_data(
 
     assert upgraded.was_upgraded
     assert upgraded.classes == [{"id": 7, "name": "unarchived", "color": "#123456"}]
-    assert orjson.loads(project.project_descriptor_path.read_bytes()) == {"version": 2}
+    assert orjson.loads(project.project_descriptor_path.read_bytes()) == {
+        "version": PROJECT_FORMAT_VERSION
+    }
     assert (
         orjson.loads((project.metadata_dir / "manifest.jsonl").read_bytes())[
             "project_format_version"
         ]
-        == 2
+        == PROJECT_FORMAT_VERSION
     )
     assert not (project.path / ".visverity-recovery").exists()
     assert not Project.open(project.path).was_upgraded

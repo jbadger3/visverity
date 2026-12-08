@@ -59,6 +59,8 @@ class WorkspaceDatasetWriteResult:
 
     ok: bool
     error: str | None = None
+    published: bool = False
+    load_failed: bool = False
 
 
 class WorkspaceDatasetWriter(Protocol):

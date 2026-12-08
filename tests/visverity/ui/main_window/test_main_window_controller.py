@@ -132,6 +132,10 @@ class _FakeRuntimeServices:
             push_command=lambda *_args, **_kwargs: None,
             undo=lambda: None,
             redo=lambda: None,
+            can_undo=lambda: False,
+            can_redo=lambda: False,
+            set_blocked=lambda _blocked: None,
+            blockedChanged=_FakeSignal(),
             undo_stack=SimpleNamespace(
                 canUndoChanged=_FakeSignal(),
                 canRedoChanged=_FakeSignal(),
@@ -1096,3 +1100,39 @@ def test_on_delete_selected_image_pushes_undoable_command_and_refreshes(
     assert app_state.project.selected_image_annotations == []
     assert remove_calls == ["/tmp/frame-1.png"]
     assert services.refresh_calls == baseline_refresh_calls
+
+
+@pytest.mark.parametrize("failure_phase", ["constructor", "redo"])
+def test_delete_image_failure_reports_path_without_changing_selection(
+    monkeypatch, failure_phase: str
+) -> None:
+    app_state.project.current_project = None
+    controller = _new_controller()
+    monkeypatch.setattr(mw_module, "ImportWizard", _FakeImportWizard)
+    services = _FakeRuntimeServices()
+    controller.bind_and_wire(services)
+    app_state.project.current_project = object()
+    app_state.project.selected_image_annotations = [{"id": 1}]
+    app_state.selection.selected_annotation_keys = ["ann-1"]
+    path = "/project/media/frame.png"
+    annotation_path = "/project/annotations/frame.png.jsonl"
+
+    def fail() -> None:
+        raise ValueError(f"Unable to load annotations: {annotation_path}")
+
+    class _DeleteCommand:
+        def __init__(self, **kwargs: object) -> None:
+            if failure_phase == "constructor":
+                fail()
+
+    def push(command: object) -> None:
+        if failure_phase == "redo":
+            fail()
+
+    monkeypatch.setattr(mw_module, "DeleteProjectImageCommand", _DeleteCommand)
+    services.undo_manager.push_command = push
+    controller.on_deleteSelectedImage(path)
+    message = controller.statusBar().currentMessage()
+    assert path in message and annotation_path in message
+    assert app_state.project.selected_image_annotations == [{"id": 1}]
+    assert app_state.selection.selected_annotation_keys == ["ann-1"]

@@ -3,8 +3,8 @@ from __future__ import annotations
 from pathlib import Path
 
 from visverity.annotation.types import Annotation
-from visverity.projects.project import Project
 from visverity.dataset.workspace_dataset_protocols import WorkspaceDatasetWriteResult
+from visverity.projects.project import Project
 
 
 class ProjectWorkspaceDatasetWriter:
@@ -25,27 +25,45 @@ class ProjectWorkspaceDatasetWriter:
         reason: str,
     ) -> WorkspaceDatasetWriteResult:
         del reason
-        media_path = self._resolve_media_path(media_id)
-        if media_path is None:
-            return WorkspaceDatasetWriteResult(
-                ok=False, error=f"Unknown media_id: {media_id}"
-            )
+        try:
+            with self._project.annotation_mutation(media_id):
+                media_path = self._resolve_media_path(media_id)
+                if media_path is None:
+                    return WorkspaceDatasetWriteResult(
+                        ok=False, error=f"Unknown media_id: {media_id}"
+                    )
 
-        annotation_path = self._project.annotation_path_for_image(media_path)
-        normalized_annotations = list(annotations)
-        if any(
-            not isinstance(annotation, Annotation)
-            for annotation in normalized_annotations
-        ):
+                normalized_annotations = list(annotations)
+                if any(
+                    not isinstance(annotation, Annotation)
+                    for annotation in normalized_annotations
+                ):
+                    return WorkspaceDatasetWriteResult(
+                        ok=False,
+                        error="Annotations must use the typed annotation model",
+                    )
+                annotation_result = self._project.load_annotations_for_image(
+                    media_path, for_mutation=True
+                )
+                if not annotation_result.ok:
+                    return WorkspaceDatasetWriteResult(
+                        ok=False, error=annotation_result.error, load_failed=True
+                    )
+                save_result = self._project.save_media_annotations(
+                    media_id, normalized_annotations
+                )
+                return WorkspaceDatasetWriteResult(
+                    ok=save_result.ok,
+                    error=save_result.error,
+                    published=save_result.published,
+                    load_failed=save_result.load_failed,
+                )
+        except Exception as exc:
             return WorkspaceDatasetWriteResult(
-                ok=False, error="Annotations must use the typed annotation model"
+                ok=False,
+                error=f"Unable to replace annotations: {exc}",
+                load_failed=True,
             )
-        save_result = self._project.save_annotations(
-            annotation_path, normalized_annotations
-        )
-        if save_result.ok:
-            self._sync_index_counts(media_id, normalized_annotations)
-        return WorkspaceDatasetWriteResult(ok=save_result.ok, error=save_result.error)
 
     def update_annotation(
         self,
@@ -54,38 +72,55 @@ class ProjectWorkspaceDatasetWriter:
         annotation_key: str,
         annotation: Annotation,
     ) -> WorkspaceDatasetWriteResult:
-        media_path = self._resolve_media_path(media_id)
-        if (
-            media_path is None
-            or not isinstance(annotation_key, str)
-            or not annotation_key
-        ):
-            return WorkspaceDatasetWriteResult(
-                ok=False, error=f"Unknown media_id: {media_id}"
-            )
         if not isinstance(annotation, Annotation):
             return WorkspaceDatasetWriteResult(
                 ok=False, error="Replacement must use the typed annotation model"
             )
 
-        annotation_result = self._project.load_annotations_for_image(media_path)
-        annotations = list(annotation_result.annotations)
-        target_index = self._resolve_annotation_index(annotations, annotation_key)
-        if target_index is None:
+        try:
+            with self._project.annotation_mutation(media_id):
+                media_path = self._resolve_media_path(media_id)
+                if (
+                    media_path is None
+                    or not isinstance(annotation_key, str)
+                    or not annotation_key
+                ):
+                    return WorkspaceDatasetWriteResult(
+                        ok=False, error=f"Unknown media_id: {media_id}"
+                    )
+                annotation_result = self._project.load_annotations_for_image(
+                    media_path, for_mutation=True
+                )
+                if not annotation_result.ok:
+                    return WorkspaceDatasetWriteResult(
+                        ok=False, error=annotation_result.error, load_failed=True
+                    )
+                annotations = list(annotation_result.annotations)
+                target_index = self._resolve_annotation_index(
+                    annotations, annotation_key
+                )
+                if target_index is None:
+                    return WorkspaceDatasetWriteResult(
+                        ok=False, error=f"Unknown annotation key: {annotation_key}"
+                    )
+                if annotations[target_index].id != annotation.id:
+                    return WorkspaceDatasetWriteResult(
+                        ok=False, error="Replacement annotation must preserve its ID"
+                    )
+                annotations[target_index] = annotation
+                save_result = self._project.save_media_annotations(
+                    media_id, annotations
+                )
+                return WorkspaceDatasetWriteResult(
+                    ok=save_result.ok,
+                    error=save_result.error,
+                    published=save_result.published,
+                    load_failed=save_result.load_failed,
+                )
+        except Exception as exc:
             return WorkspaceDatasetWriteResult(
-                ok=False, error=f"Unknown annotation key: {annotation_key}"
+                ok=False, error=f"Unable to update annotation: {exc}", load_failed=True
             )
-        if annotations[target_index].id != annotation.id:
-            return WorkspaceDatasetWriteResult(
-                ok=False, error="Replacement annotation must preserve its ID"
-            )
-        annotations[target_index] = annotation
-        save_result = self._project.save_annotations(
-            annotation_result.annotation_path, annotations
-        )
-        if save_result.ok:
-            self._sync_index_counts(media_id, annotations)
-        return WorkspaceDatasetWriteResult(ok=save_result.ok, error=save_result.error)
 
     def delete_annotations(
         self,
@@ -95,58 +130,56 @@ class ProjectWorkspaceDatasetWriter:
         reason: str,
     ) -> WorkspaceDatasetWriteResult:
         del reason
-        media_path = self._resolve_media_path(media_id)
-        if media_path is None:
-            return WorkspaceDatasetWriteResult(
-                ok=False, error=f"Unknown media_id: {media_id}"
-            )
         if not annotation_keys:
             return WorkspaceDatasetWriteResult(
                 ok=False, error="No annotation keys provided"
             )
 
-        annotation_result = self._project.load_annotations_for_image(media_path)
-        annotations = list(annotation_result.annotations)
-
-        indices_to_remove: set[int] = set()
-        for key in annotation_keys:
-            index = self._resolve_annotation_index(annotations, key)
-            if index is not None:
-                indices_to_remove.add(index)
-
-        if not indices_to_remove:
-            return WorkspaceDatasetWriteResult(
-                ok=False, error="No matching annotations found"
-            )
-
-        remaining_annotations = [
-            annotation
-            for index, annotation in enumerate(annotations)
-            if index not in indices_to_remove
-        ]
-        save_result = self._project.save_annotations(
-            annotation_result.annotation_path,
-            remaining_annotations,
-        )
-        if save_result.ok:
-            self._sync_index_counts(media_id, remaining_annotations)
-        return WorkspaceDatasetWriteResult(ok=save_result.ok, error=save_result.error)
-
-    def _sync_index_counts(self, media_id: int, annotations: list[Annotation]) -> None:
-        class_counts: dict[int, int] = {}
-        for annotation in annotations:
-            class_id = getattr(annotation, "class_id", None)
-            if class_id is None:
-                continue
-            class_counts[class_id] = class_counts.get(class_id, 0) + 1
-
-        index = self._project.get_index()
         try:
-            index.replace_media_class_counts(
-                int(media_id), class_counts, object_count=len(annotations)
+            with self._project.annotation_mutation(media_id):
+                media_path = self._resolve_media_path(media_id)
+                if media_path is None:
+                    return WorkspaceDatasetWriteResult(
+                        ok=False, error=f"Unknown media_id: {media_id}"
+                    )
+                annotation_result = self._project.load_annotations_for_image(
+                    media_path, for_mutation=True
+                )
+                if not annotation_result.ok:
+                    return WorkspaceDatasetWriteResult(
+                        ok=False, error=annotation_result.error, load_failed=True
+                    )
+                annotations = list(annotation_result.annotations)
+
+                indices_to_remove: set[int] = set()
+                for key in annotation_keys:
+                    index = self._resolve_annotation_index(annotations, key)
+                    if index is not None:
+                        indices_to_remove.add(index)
+
+                if not indices_to_remove:
+                    return WorkspaceDatasetWriteResult(
+                        ok=False, error="No matching annotations found"
+                    )
+
+                remaining_annotations = [
+                    annotation
+                    for index, annotation in enumerate(annotations)
+                    if index not in indices_to_remove
+                ]
+                save_result = self._project.save_media_annotations(
+                    media_id, remaining_annotations
+                )
+                return WorkspaceDatasetWriteResult(
+                    ok=save_result.ok,
+                    error=save_result.error,
+                    published=save_result.published,
+                    load_failed=save_result.load_failed,
+                )
+        except Exception as exc:
+            return WorkspaceDatasetWriteResult(
+                ok=False, error=f"Unable to delete annotations: {exc}", load_failed=True
             )
-        finally:
-            index.close()
 
     def _resolve_media_path(self, media_id: int) -> Path | None:
         index = self._project.get_index()

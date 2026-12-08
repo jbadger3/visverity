@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from contextlib import nullcontext
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -117,6 +118,9 @@ class _FakeProject:
 
     def get_index(self) -> _FakeIndex:
         return self._index
+
+    def annotation_mutation(self) -> Any:
+        return nullcontext()
 
 
 class _FakeWorkspaceDatasetView:
@@ -272,6 +276,131 @@ def test_set_active_project_updates_state_and_ui() -> None:
     assert services.oxen_manager.open_calls == []
 
 
+@pytest.mark.parametrize("failure_phase", ["lock", "index", "provider"])
+def test_failed_activation_preserves_previous_workspace(
+    monkeypatch, failure_phase: str
+) -> None:
+    from contextlib import contextmanager
+
+    from visverity.projects import project_controller as module
+    from visverity.projects.external_mutation import ExternalMutationInProgress
+
+    services, window, state, _, _, trace = _build_services()
+    previous_project = SimpleNamespace(path=Path("/project/old"))
+    state.project.current_project = previous_project
+    state.selection.selected_image_path = Path("/project/old/media/a.png")
+    state.project.selected_image_annotations = [{"id": 7}]
+    state.project.is_dirty = True
+    target = _FakeProject(Path("/project/new"))
+    errors: list[str] = []
+    monkeypatch.setattr(
+        module.QMessageBox,
+        "critical",
+        lambda _window, _title, text: errors.append(text),
+    )
+
+    def fail() -> None:
+        raise ExternalMutationInProgress("/project/new is being modified")
+
+    @contextmanager
+    def failed_lock():
+        fail()
+        yield
+
+    if failure_phase == "lock":
+        target.annotation_mutation = failed_lock
+    elif failure_phase == "index":
+        target.get_index = fail
+    else:
+        services.workspace_dataset_view.set_provider = lambda _provider: fail()
+
+    controller = ProjectController(services)
+    controller.set_active_project(target)
+
+    assert errors and "/project/new" in errors[0]
+    assert state.project.current_project is previous_project
+    assert state.selection.selected_image_path == Path("/project/old/media/a.png")
+    assert state.project.selected_image_annotations == [{"id": 7}]
+    assert state.project.is_dirty
+    assert trace.cache_clears == 0
+    assert services.workspace_dataset_view.writer_swap_calls == 0
+    assert not controller._lifecycle_active
+    assert window.title == ""
+
+
+def test_activation_preflights_provider_and_index_under_project_lock() -> None:
+    from contextlib import contextmanager
+
+    services, _, state, *_ = _build_services()
+    target = _FakeProject(Path("/project/new"))
+    events: list[str] = []
+    locked = False
+
+    @contextmanager
+    def lock():
+        nonlocal locked
+        locked = True
+        events.append("enter")
+        try:
+            yield
+        finally:
+            events.append("exit")
+            locked = False
+
+    original_get_index = target.get_index
+
+    def get_index():
+        assert locked
+        events.append("index")
+        return original_get_index()
+
+    original_set_provider = services.workspace_dataset_view.set_provider
+
+    def set_provider(provider):
+        assert locked
+        events.append("provider")
+        original_set_provider(provider)
+
+    target.annotation_mutation = lock
+    target.get_index = get_index
+    services.workspace_dataset_view.set_provider = set_provider
+    ProjectController(services).set_active_project(target)
+    assert events == ["enter", "index", "provider", "exit"]
+    assert state.project.current_project is target
+
+
+def test_activation_failure_closes_new_repository_without_discarding_workspace(
+    monkeypatch,
+) -> None:
+    from visverity.projects import project_controller as module
+    from visverity.projects.external_mutation import ExternalMutationInProgress
+
+    services, _, state, *_ = _build_services()
+    original = SimpleNamespace(path=Path("/project/old"))
+    state.project.current_project = original
+    state.project.is_dirty = True
+    services.oxen_manager.repository_ready = True
+    target = _FakeProject(Path("/project/new"))
+
+    def failed_index():
+        raise ExternalMutationInProgress("project busy")
+
+    target.get_index = failed_index
+    errors: list[str] = []
+    monkeypatch.setattr(
+        module.QMessageBox,
+        "critical",
+        lambda _window, _title, text: errors.append(text),
+    )
+    controller = ProjectController(services)
+    controller._activate_project(target)
+    assert services.oxen_manager.close_calls
+    assert not services.oxen_manager.repository_ready
+    assert state.project.current_project is original
+    assert state.project.is_dirty
+    assert errors and "previous workspace was retained" in errors[0]
+
+
 def test_close_active_project_clears_state_and_controllers() -> None:
     services, window, app_state, media_controller, annotations_controller, trace = (
         _build_services()
@@ -339,6 +468,32 @@ def test_open_project_reports_future_project_version(
     assert len(warnings) == 1
     assert "version 999" in warnings[0]
     assert "update VisVerity" in warnings[0]
+
+
+def test_open_project_reports_external_mutation(tmp_path: Path, monkeypatch) -> None:
+    from visverity.projects import project_controller as module
+    from visverity.projects.external_mutation import ExternalMutationLease
+    from visverity.projects.project import Project
+
+    services, _window, app_state, *_rest = _build_services()
+    previous_project = app_state.project.current_project
+    project = Project.create(tmp_path / "demo")
+    errors: list[str] = []
+    monkeypatch.setattr(
+        module.QMessageBox,
+        "critical",
+        lambda _window, _title, text: errors.append(text),
+    )
+    lease = ExternalMutationLease(project.path)
+    lease.begin()
+    try:
+        ProjectController(services).open_project_path(project.path)
+    finally:
+        lease.end()
+    assert len(errors) == 1
+    assert str(project.path) in errors[0]
+    assert "external operation" in errors[0]
+    assert app_state.project.current_project is previous_project
 
 
 def test_open_project_reports_future_index_without_recovery(
@@ -712,7 +867,7 @@ def test_enable_oxen_commits_existing_project_without_resetting_workspace(
     assert project.oxenignore_path.read_text() == (
         "media/private/\n*.sqlite\n"
         "project_index.sqlite\nproject_index.sqlite-*\n*.sqlite-*\n"
-        ".visverity-recovery/\n"
+        ".visverity-recovery/\n.visverity-annotation.lock\n*.jsonl.tmp-*\n"
     )
     assert len(worker_options) == 1
     assert worker_options[0]["category"] == "project_index_archive"

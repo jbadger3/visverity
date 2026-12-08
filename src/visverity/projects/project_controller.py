@@ -19,6 +19,7 @@ from visverity.dataset.project_workspace_dataset_writer import (
     ProjectWorkspaceDatasetWriter,
 )
 from visverity.services.app_services import AppServices
+from visverity.projects.external_mutation import ExternalMutationInProgress
 from visverity.projects.project import Project
 from visverity.projects.format_versions import PROJECT_FORMAT_VERSION
 from visverity.projects.index_archive_worker import (
@@ -73,12 +74,21 @@ class ProjectController(QObject):
         services = self._services
         window = services.window
         app_state = services.app_state
-        self._end_lifecycle()
-        app_state.workspace_dataset_view.set_provider(
-            ProjectWorkspaceDatasetProvider(
-                project=project,
-            )
-        )
+        try:
+            with project.annotation_mutation():
+                index = project.get_index()
+                try:
+                    counts = index.counts_by_status()
+                    total = index.total_media()
+                finally:
+                    index.close()
+                self._end_lifecycle()
+                app_state.workspace_dataset_view.set_provider(
+                    ProjectWorkspaceDatasetProvider(project=project)
+                )
+        except (OSError, ValueError, sqlite3.Error, ExternalMutationInProgress) as exc:
+            self._activation_failed(project, str(exc))
+            return
         app_state.workspace_dataset_view.set_writer(
             ProjectWorkspaceDatasetWriter(
                 project=project,
@@ -94,11 +104,6 @@ class ProjectController(QObject):
         services.annotation_sync.clear_annotation_render_cache()
         app_state.project.is_dirty = False
 
-        index = project.get_index()
-        counts = index.counts_by_status()
-        total = index.total_media()
-        index.close()
-
         window.setWindowTitle(f"{project.name} - {app_state.display_name}")
         window.statusBar().showMessage(
             (
@@ -109,6 +114,23 @@ class ProjectController(QObject):
         )
         self.activeProjectChanged.emit(project)
         services.recent_projects.add_project(project.path)
+
+    def _activation_failed(self, project: Project, message: str) -> None:
+        def finish(_payload: object = None) -> None:
+            self._end_lifecycle()
+            QMessageBox.critical(
+                self._services.window,
+                "Open Project",
+                f"Unable to activate project {project.path}:\n{message}\n\n"
+                "The previous workspace was retained. If it uses Oxen, reopen "
+                "the project before using repository operations.",
+            )
+
+        manager = self._services.oxen_manager
+        if manager.repository_ready:
+            manager.close(on_finished=finish, on_failed=finish)
+        else:
+            finish()
 
     def populate_open_recent_menu(self, menu: QMenu) -> None:
         recent_projects = self._services.recent_projects
@@ -204,9 +226,18 @@ class ProjectController(QObject):
 
         def activate(project: Project) -> None:
             self._end_lifecycle()
-            if (
-                project.path / ".oxen"
-            ).is_dir() and not self.require_oxen_user_configured(project):
+            try:
+                if (
+                    project.path / ".oxen"
+                ).is_dir() and not self.require_oxen_user_configured(project):
+                    return
+            except (
+                OSError,
+                ValueError,
+                sqlite3.Error,
+                ExternalMutationInProgress,
+            ) as exc:
+                failed(str(exc))
                 return
             self.set_active_project(project)
             if project.was_upgraded and (project.path / ".oxen").is_dir():
@@ -219,7 +250,12 @@ class ProjectController(QObject):
         if not needs_recovery and not needs_upgrade:
             try:
                 project = Project.open(project_path)
-            except (OSError, ValueError, sqlite3.Error) as exc:
+            except (
+                OSError,
+                ValueError,
+                sqlite3.Error,
+                ExternalMutationInProgress,
+            ) as exc:
                 failed(str(exc))
                 return
             activate(project)

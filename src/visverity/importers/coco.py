@@ -2,18 +2,17 @@ from __future__ import annotations
 import logging
 
 import shutil
-from collections import Counter, defaultdict
+from collections import defaultdict
 from pathlib import Path
 from typing import Any
 
 import orjson
 from PySide6.QtCore import Slot
 
-from visverity.annotation.codecs import annotation_to_json
+from visverity.annotation.types import Annotation
 from visverity.importers.base import (
     IMAGE_EXTENSIONS,
     ImportWorkerBase,
-    parallel_import_map,
 )
 from visverity.importers.coco_annotations import annotation_from_coco
 from visverity.projects.project import Project
@@ -49,15 +48,6 @@ def _copy_coco_image(job):
     if not destination.exists():
         shutil.copy2(source, destination)
     return image, destination
-
-
-def _write_coco_annotations(job) -> None:
-    path, annotations = job
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("wb") as handle:
-        for new_id, annotation in enumerate(annotations, start=1):
-            typed_annotation = annotation_from_coco({**annotation, "id": new_id})
-            handle.write(orjson.dumps(annotation_to_json(typed_annotation)) + b"\n")
 
 
 class CocoImportWorker(ImportWorkerBase):
@@ -102,25 +92,10 @@ class CocoImportWorker(ImportWorkerBase):
             missing_count = 0
             canceled = False
 
-            annotation_counts_by_image: dict[int, int] = defaultdict(int)
-            class_counts_by_image: dict[int, Counter[int]] = defaultdict(Counter)
-            for annotation in annotations:
-                if isinstance(annotation, dict):
-                    image_id = annotation.get("image_id")
-                    if isinstance(image_id, int):
-                        annotation_counts_by_image[image_id] += 1
-                        class_id = annotation.get("category_id")
-                        if isinstance(class_id, int) and not isinstance(class_id, bool):
-                            class_counts_by_image[image_id][class_id] += 1
-
-            index = project.get_index()
             # Nest copies under the selected images root's own name so imports
             # from different batches don't collide and stay easy to trace.
             import_root = project.media_dir / self._images_root.name
             resolved_import_root = import_root.resolve()
-            import_root.mkdir(parents=True, exist_ok=True)
-
-            annotation_file_by_image_id: dict[int, Path] = {}
             jobs = []
             destinations = set()
             image_ids = set()
@@ -155,17 +130,74 @@ class CocoImportWorker(ImportWorkerBase):
             normalized_classes = [
                 class_def for class_def in categories if isinstance(class_def, dict)
             ]
-            try:
-                with index.transaction():
+            # Hold the same mutation guard as interactive saves and archives.
+            # Preflight every target before copying media or changing the index.
+            with project.annotation_mutation():
+                index = project.get_index()
+                try:
+                    for _, _, destination in jobs:
+                        current = project.load_annotations_for_image(
+                            destination, for_mutation=True
+                        )
+                        if not current.ok:
+                            raise ValueError(current.error)
+
+                    annotations_by_image_id: dict[int, list[Annotation]] = defaultdict(
+                        list
+                    )
+                    for annotation in annotations:
+                        if not isinstance(annotation, dict):
+                            continue
+                        image_id = annotation.get("image_id")
+                        if isinstance(image_id, bool):
+                            continue
+                        if isinstance(image_id, float):
+                            image_id = int(image_id)
+                        if not isinstance(image_id, int) or image_id not in image_ids:
+                            continue
+                        converted = annotation_from_coco(
+                            {
+                                **annotation,
+                                "id": len(annotations_by_image_id[image_id]) + 1,
+                                "image_id": image_id,
+                            }
+                        )
+                        annotations_by_image_id[image_id].append(converted)
+
+                    # Retain classes used by other media: deleting them would
+                    # cascade-delete counts without publishing those files.
+                    imported_class_ids = {
+                        int(class_def["id"]) for class_def in normalized_classes
+                    }
+                    normalized_classes = [
+                        record.to_dict()
+                        for record in index.list_classes()
+                        if record.id not in imported_class_ids
+                    ] + normalized_classes
+                    available_class_ids = {
+                        int(class_def["id"]) for class_def in normalized_classes
+                    }
+                    missing_class_ids = {
+                        class_id
+                        for image_annotations in annotations_by_image_id.values()
+                        for annotation in image_annotations
+                        if (class_id := getattr(annotation, "class_id", None))
+                        is not None
+                        and class_id not in available_class_ids
+                    }
+                    if missing_class_ids:
+                        raise ValueError(
+                            "COCO annotations reference missing classes: "
+                            f"{sorted(missing_class_ids)}"
+                        )
                     index.replace_classes(normalized_classes)
                     total = len(jobs)
-                    for offset, (image, destination) in enumerate(
-                        parallel_import_map(_copy_coco_image, jobs), start=1
-                    ):
+                    for offset, job in enumerate(jobs, start=1):
                         if self._is_canceled():
                             canceled = True
                             break
 
+                        image, destination = _copy_coco_image(job)
                         self.progress.emit(
                             offset, total, f"Processing COCO image {offset}/{total}"
                         )
@@ -187,73 +219,34 @@ class CocoImportWorker(ImportWorkerBase):
                         )
 
                         rel_path = str(destination.relative_to(project.path).as_posix())
-                        indexed_image_path = str(destination)
                         copied_count += 1
-
-                        object_count = annotation_counts_by_image.get(image_id, 0)
-                        status = "done" if object_count > 0 else "unstarted"
 
                         media_id = index.upsert_media(
                             rel_path=rel_path,
                             width=width_value,
                             height=height_value,
                         )
-                        index.replace_media_class_counts(
-                            media_id,
-                            class_counts_by_image.get(image_id, {}),
-                            object_count=object_count,
+                        result = project.save_media_annotations(
+                            media_id, annotations_by_image_id.get(image_id, [])
                         )
+                        if not result.ok:
+                            raise ValueError(result.error)
+                        published_media = index.get_media(media_id)
+                        if published_media is None:
+                            raise ValueError(f"Imported media disappeared: {media_id}")
+                        object_count = published_media.object_count
                         index.set_annotation_state(
                             media_id,
-                            status=status,
+                            status="done" if object_count else "unstarted",
                             has_annotations=object_count > 0,
                             object_count=object_count,
                         )
-                        annotation_file_by_image_id[image_id] = (
-                            project.annotation_path_for_image(Path(indexed_image_path))
-                        )
                         imported_count += 1
 
-                annotations_by_image_id: dict[int, list[dict[str, Any]]] = defaultdict(
-                    list
-                )
-
-                for annotation in annotations:
-                    if not isinstance(annotation, dict):
-                        continue
-                    image_id = annotation.get("image_id")
-                    if isinstance(image_id, bool):
-                        continue
-                    if isinstance(image_id, float):
-                        image_id = int(image_id)
-                    if not isinstance(image_id, int):
-                        continue
-                    if image_id not in annotation_file_by_image_id:
-                        continue
-                    annotations_by_image_id[image_id].append(annotation)
-
-                project.annotations_dir.mkdir(exist_ok=True)
-                write_total = len(annotation_file_by_image_id)
-                writes = [
-                    (path, annotations_by_image_id.get(image_id, []))
-                    for image_id, path in annotation_file_by_image_id.items()
-                ]
-                for offset, _ in enumerate(
-                    parallel_import_map(_write_coco_annotations, writes), start=1
-                ):
-                    if self._is_canceled():
-                        canceled = True
-                        break
-                    self.progress.emit(
-                        offset,
-                        write_total,
-                        f"Writing annotations {offset}/{write_total}",
-                    )
-
-                counts = index.counts_by_status()
-                total_media = index.total_media()
-            finally:
-                index.close()
+                    counts = index.counts_by_status()
+                    total_media = index.total_media()
+                finally:
+                    index.close()
 
             self._complete_import(
                 project,

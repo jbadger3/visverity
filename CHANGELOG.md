@@ -4,6 +4,8 @@
 
 ### Added
 
+- Add project/index schema 3 with persistent local pending annotation
+  reconciliation markers and migrations from earlier versions.
 - Add frozen index definitions and ordered project/index migrations, with
   transactional schema steps and resumable project upgrade checkpoints.
 - Track which project-index tables may need a fresh CSV archive using persistent,
@@ -32,6 +34,7 @@
 
 ### Fixed
 
+- Reset in-process annotation locks after fork to avoid inherited thread deadlocks.
 - Avoid truncating existing annotation JSONL when preparing a save fails.
 - Include index-only changes in Oxen checkout checks, stage matching project
   metadata together, and keep temporary recovery files out of tracking.

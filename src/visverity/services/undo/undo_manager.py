@@ -2,15 +2,20 @@
 
 from __future__ import annotations
 
+from PySide6.QtCore import QObject, Signal
 from PySide6.QtGui import QUndoCommand, QUndoStack
 
+from visverity.services.undo.undo_commands import DeleteProjectImageCommand
 
-class UndoManager:
+
+class UndoManager(QObject):
     """Manages undo/redo operations for the application.
 
     This manager wraps QUndoStack and provides a centralized way to
     push commands and manage undo/redo state.
     """
+
+    blockedChanged = Signal(bool)
 
     def __init__(self, undo_limit: int = 100):
         """Initialize the undo manager.
@@ -18,8 +23,16 @@ class UndoManager:
         Args:
             undo_limit: Maximum number of commands to keep in the stack.
         """
+        super().__init__()
+        self._blocked = False
         self.undo_stack = QUndoStack()
         self.undo_stack.setUndoLimit(undo_limit)
+
+    def set_blocked(self, blocked: bool) -> None:
+        """Block command execution without altering the undo history."""
+        if blocked != self._blocked:
+            self._blocked = blocked
+            self.blockedChanged.emit(blocked)
 
     def push_command(self, command: QUndoCommand) -> None:
         """Push a command onto the undo stack.
@@ -29,15 +42,30 @@ class UndoManager:
         Args:
             command: The command to execute and push.
         """
-        self.undo_stack.push(command)
+        if not self._blocked:
+            if isinstance(command, DeleteProjectImageCommand):
+                command.prepare_for_push()
+            self.undo_stack.push(command)
 
     def undo(self) -> None:
         """Undo the last command."""
-        self.undo_stack.undo()
+        if not self._blocked:
+            index = self.undo_stack.index()
+            if index:
+                command = self.undo_stack.command(index - 1)
+                if isinstance(command, DeleteProjectImageCommand):
+                    command.prepare_for_undo()
+            self.undo_stack.undo()
 
     def redo(self) -> None:
         """Redo the last undone command."""
-        self.undo_stack.redo()
+        if not self._blocked:
+            index = self.undo_stack.index()
+            if index < self.undo_stack.count():
+                command = self.undo_stack.command(index)
+                if isinstance(command, DeleteProjectImageCommand):
+                    command.prepare_for_push()
+            self.undo_stack.redo()
 
     def can_undo(self) -> bool:
         """Check if undo is available.
@@ -45,7 +73,7 @@ class UndoManager:
         Returns:
             True if there are commands to undo.
         """
-        return self.undo_stack.canUndo()
+        return not self._blocked and self.undo_stack.canUndo()
 
     def can_redo(self) -> bool:
         """Check if redo is available.
@@ -53,7 +81,7 @@ class UndoManager:
         Returns:
             True if there are commands to redo.
         """
-        return self.undo_stack.canRedo()
+        return not self._blocked and self.undo_stack.canRedo()
 
     def undo_text(self) -> str:
         """Get the text describing the undo command.

@@ -26,7 +26,9 @@
 
  - .visverity-recovery/
   Temporary, Oxen-ignored export/rebuild/upgrade files. Removed after success; unresolved recovery copies are retained.
-  
+
+ - .visverity-annotation.lock
+  An Oxen-ignored lock file used to serialize annotation operations across app processes.
 
  - project_index.sqlite
 
@@ -40,9 +42,9 @@
 ## Format versions
 
 The `.visverity` JSON project descriptor records the project format version,
-independently of the application release. Project format 2 uses index schema 2 and annotation
-JSONL format 1. Format 1 projects require an explicitly accepted upgrade before
-editing, including after historical Oxen checkout. Upgrades retain temporary
+independently of the application release. Project format 3 uses index schema 3
+and annotation JSONL format 1. Older projects require an explicitly accepted
+upgrade before editing, including after historical Oxen checkout. Upgrades retain temporary
 recovery copies until completion; Oxen users are reminded to commit afterward.
 The component mapping is defined in
 [`format_versions.py`](../src/visverity/projects/format_versions.py). Newer
@@ -58,4 +60,3 @@ at a different stage from the project or an archived snapshot. See
 [`PROJECT_INDEX_SPEC.md`](PROJECT_INDEX_SPEC.md) for legacy index detection.
 The archive manifest identifies its snapshot's versions. Annotation JSONL has no
 per-file version marker.
-
