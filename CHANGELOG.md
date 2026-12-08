@@ -32,6 +32,7 @@
 
 ### Fixed
 
+- Avoid truncating existing annotation JSONL when preparing a save fails.
 - Include index-only changes in Oxen checkout checks, stage matching project
   metadata together, and keep temporary recovery files out of tracking.
 - Fail tests on unexpected message boxes instead of blocking for user input.

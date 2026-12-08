@@ -5,9 +5,11 @@ from __future__ import annotations
 from contextlib import closing
 from dataclasses import dataclass, field
 import logging
+import os
 from pathlib import Path
 import shutil
 import sqlite3
+import tempfile
 
 import orjson
 from typing import Any, Callable
@@ -384,20 +386,31 @@ class Project:
         self, annotation_path: Path, annotations: list[Annotation]
     ) -> SaveResult:
         """Write the JSONL annotation payload for a given annotation path."""
+        temporary_path: Path | None = None
         try:
             annotation_path.parent.mkdir(parents=True, exist_ok=True)
-            with open(annotation_path, "w", encoding="utf-8") as handle:
+            with tempfile.NamedTemporaryFile(
+                mode="wb", dir=annotation_path.parent, delete=False
+            ) as handle:
+                temporary_path = Path(handle.name)
                 for annotation in annotations:
-                    handle.write(
-                        orjson.dumps(annotation_to_json(annotation)).decode("utf-8")
-                    )
-                    handle.write("\n")
+                    handle.write(orjson.dumps(annotation_to_json(annotation)) + b"\n")
+                handle.flush()
+                os.fsync(handle.fileno())
+            temporary_path.replace(annotation_path)
+            sync_directory(annotation_path.parent)
         except (OSError, ValueError, TypeError) as exc:
             _logger.exception("Annotation save failed")
             return SaveResult(
                 annotation_path=annotation_path,
                 error=f"Unable to save annotations: {annotation_path} ({exc})",
             )
+        finally:
+            if temporary_path is not None:
+                try:
+                    temporary_path.unlink(missing_ok=True)
+                except OSError:
+                    _logger.exception("Could not remove temporary annotation file")
         return SaveResult(annotation_path=annotation_path)
 
     def list_annotations(self) -> list[Path]:

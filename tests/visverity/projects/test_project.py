@@ -6,6 +6,8 @@ import sqlite3
 import orjson
 import pytest
 
+from visverity.annotation.types import BBoxAnnotation
+from visverity.projects import project as project_module
 from visverity.projects.format_versions import INDEX_SCHEMA_VERSION
 from visverity.projects.index_archive import validate_archive
 from visverity.projects.index_version import IndexVersionError
@@ -22,6 +24,58 @@ from visverity.projects.schema import TABLE_NAMES
 def _new_project(tmp_path: Path) -> Project:
     project_path = tmp_path / "demo"
     return Project.create(project_path)
+
+
+def test_annotation_save_failure_preserves_published_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project = _new_project(tmp_path)
+    path = project.annotations_dir / "image.png.jsonl"
+    path.write_bytes(b"previous contents\n")
+
+    def fail_replace(self: Path, target: Path) -> Path:
+        raise OSError("injected replacement failure")
+
+    monkeypatch.setattr(Path, "replace", fail_replace)
+    result = project.save_annotations(
+        path, [BBoxAnnotation(id=1, class_id=1, bbox=(0.0, 0.0, 1.0, 1.0))]
+    )
+
+    assert not result.ok
+    assert str(path) in (result.error or "")
+    assert path.read_bytes() == b"previous contents\n"
+    assert list(path.parent.iterdir()) == [path]
+
+
+def test_annotation_serialization_failure_preserves_published_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project = _new_project(tmp_path)
+    path = project.annotations_dir / "image.png.jsonl"
+    path.write_bytes(b"previous contents\n")
+
+    original = project_module.annotation_to_json
+    calls = 0
+
+    def fail_serialization(annotation: BBoxAnnotation) -> dict:
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            raise ValueError("injected serialization failure")
+        return original(annotation)
+
+    monkeypatch.setattr(project_module, "annotation_to_json", fail_serialization)
+    result = project.save_annotations(
+        path,
+        [
+            BBoxAnnotation(id=1, class_id=1, bbox=(0.0, 0.0, 1.0, 1.0)),
+            BBoxAnnotation(id=2, class_id=1, bbox=(0.0, 0.0, 1.0, 1.0)),
+        ],
+    )
+
+    assert not result.ok
+    assert path.read_bytes() == b"previous contents\n"
+    assert list(path.parent.iterdir()) == [path]
 
 
 def test_create_writes_versioned_descriptor_without_creating_oxen(
