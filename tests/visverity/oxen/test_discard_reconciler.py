@@ -21,6 +21,11 @@ from visverity.projects.external_mutation import (
     ExternalMutationLease,
     check_external_mutation,
 )
+from visverity.projects.project_index import (
+    DISCARD_DELETED_ABSENT,
+    DISCARD_DELETED_MEDIA,
+    DISCARD_DELETED_MEDIA_ABSENT,
+)
 
 
 def _project(tmp_path: Path) -> Project:
@@ -598,3 +603,489 @@ def test_interrupted_uncommitted_media_discard_keeps_unresolved_marker(
     with pytest.raises(ValueError, match="Missing required annotation"):
         project.get_index()
     assert _pending(project) == [media_id]
+
+
+def _delete_annotated_media(project: Project) -> tuple[int, Path, bytes]:
+    media_id = _add_media(project, "media/a.png")
+    media_path = project.media_dir / "a.png"
+    media_path.write_bytes(b"image")
+    annotation = project.annotations_dir / "a.png.jsonl"
+    payload = (
+        orjson.dumps(
+            {
+                "id": 1,
+                "image_id": media_id,
+                "annotation_type": "bbox",
+                "class_id": 0,
+                "bbox": [1.0, 2.0, 3.0, 4.0],
+            }
+        )
+        + b"\n"
+    )
+    annotation.write_bytes(payload)
+    index = project.get_index()
+    try:
+        index.upsert_class(class_id=0, name="object", color=None)
+        index.replace_media_class_counts(media_id, {0: 1}, object_count=1)
+    finally:
+        index.close()
+    project.delete_image(media_path)
+    return media_id, annotation, payload
+
+
+@pytest.mark.parametrize("published", [False, True])
+def test_deleted_source_discard_recovers_across_restart(
+    tmp_path: Path, published: bool
+) -> None:
+    project = _project(tmp_path)
+    media_id, annotation, payload = _delete_annotated_media(project)
+    lease = ExternalMutationLease(project.path)
+    _PrepareWorker(project, [["annotations/a.png.jsonl", "D"]], lease).run()
+    index = ProjectIndex(project.index_path)
+    try:
+        assert index.pending_restore_sha256(media_id) == DISCARD_DELETED_ABSENT
+    finally:
+        index.close()
+    if published:
+        annotation.write_bytes(payload)
+    lease.end()
+
+    index = Project(project.path).get_index()
+    try:
+        record = index.get_media(media_id, include_deleted=True)
+        assert record.is_deleted
+        assert record.object_count == int(published)
+        assert index.pending_annotation_media() == []
+        counts = (
+            index._get_connection()
+            .execute(
+                "SELECT class_id, count FROM media_class_counts WHERE media_id = ?",
+                (media_id,),
+            )
+            .fetchall()
+        )
+        assert [tuple(row) for row in counts] == ([(0, 1)] if published else [])
+    finally:
+        index.close()
+
+
+@pytest.mark.parametrize("published", [False, True])
+def test_paired_media_discard_interruption_recovery(
+    tmp_path: Path, published: bool
+) -> None:
+    project = _project(tmp_path)
+    media_id, annotation, payload = _delete_annotated_media(project)
+    media_path = project.media_dir / "a.png"
+    media_path.unlink()
+    lease = ExternalMutationLease(project.path)
+    _PrepareWorker(
+        project, [["media/a.png", "D"], ["annotations/a.png.jsonl", "D"]], lease
+    ).run()
+    if published:
+        media_path.write_bytes(b"restored")
+        annotation.write_bytes(payload)
+    lease.end()
+
+    if not published:
+        with pytest.raises(ValueError, match="Pending media discard"):
+            Project(project.path).get_index()
+    index = (
+        Project(project.path).get_index()
+        if published
+        else ProjectIndex(project.index_path)
+    )
+    try:
+        assert index.pending_restore_sha256(media_id) == (
+            None if published else DISCARD_DELETED_MEDIA_ABSENT
+        )
+        assert (
+            index.get_media(media_id, include_deleted=True).is_deleted is not published
+        )
+        assert index.get_media(media_id, include_deleted=True).object_count == 1
+    finally:
+        index.close()
+
+
+def test_paired_media_discard_with_preexisting_media_remains_ambiguous(
+    tmp_path: Path,
+) -> None:
+    project = _project(tmp_path)
+    media_id, annotation, payload = _delete_annotated_media(project)
+    lease = ExternalMutationLease(project.path)
+    _PrepareWorker(
+        project, [["media/a.png", "D"], ["annotations/a.png.jsonl", "D"]], lease
+    ).run()
+    annotation.write_bytes(payload)
+    lease.end()
+    with pytest.raises(ValueError, match="Pending media discard"):
+        Project(project.path).get_index()
+    index = ProjectIndex(project.index_path)
+    try:
+        assert index.pending_restore_sha256(media_id) == DISCARD_DELETED_MEDIA
+        assert index.get_media(media_id, include_deleted=True).is_deleted
+    finally:
+        index.close()
+
+
+@pytest.mark.parametrize("published_file", ["media", "annotation"])
+def test_paired_media_discard_partial_publication_stays_pending(
+    tmp_path: Path, published_file: str
+) -> None:
+    project = _project(tmp_path)
+    media_id, annotation, payload = _delete_annotated_media(project)
+    media_path = project.media_dir / "a.png"
+    media_path.unlink()
+    lease = ExternalMutationLease(project.path)
+    _PrepareWorker(
+        project, [["media/a.png", "D"], ["annotations/a.png.jsonl", "D"]], lease
+    ).run()
+    if published_file == "media":
+        media_path.write_bytes(b"restored")
+    else:
+        annotation.write_bytes(payload)
+    lease.end()
+    with pytest.raises(ValueError, match="Pending media discard"):
+        Project(project.path).get_index()
+    assert _pending(project) == [media_id]
+
+
+def test_paired_media_discard_recovery_rolls_back_on_invalid_annotation(
+    tmp_path: Path,
+) -> None:
+    project = _project(tmp_path)
+    media_id, annotation, _ = _delete_annotated_media(project)
+    media_path = project.media_dir / "a.png"
+    media_path.unlink()
+    lease = ExternalMutationLease(project.path)
+    _PrepareWorker(
+        project, [["media/a.png", "D"], ["annotations/a.png.jsonl", "D"]], lease
+    ).run()
+    media_path.write_bytes(b"restored")
+    annotation.write_bytes(b"bad json\n")
+    lease.end()
+    with pytest.raises(ValueError, match="Pending media discard"):
+        project.get_index()
+    index = ProjectIndex(project.index_path)
+    try:
+        assert index.get_media(media_id, include_deleted=True).is_deleted
+        assert index.get_media(media_id, include_deleted=True).object_count == 1
+        assert index.pending_annotation_media() == [media_id]
+    finally:
+        index.close()
+
+
+def test_paired_media_discard_recovery_clear_failure_rolls_back(
+    tmp_path: Path,
+) -> None:
+    project = _project(tmp_path)
+    media_id, annotation, payload = _delete_annotated_media(project)
+    media_path = project.media_dir / "a.png"
+    media_path.unlink()
+    lease = ExternalMutationLease(project.path)
+    _PrepareWorker(
+        project, [["media/a.png", "D"], ["annotations/a.png.jsonl", "D"]], lease
+    ).run()
+    media_path.write_bytes(b"restored")
+    annotation.write_bytes(payload)
+    lease.end()
+    index = ProjectIndex(project.index_path)
+    try:
+        index._get_connection().execute(
+            "CREATE TRIGGER fail_pending_clear BEFORE DELETE ON "
+            "pending_annotation_reconciliation BEGIN "
+            "SELECT RAISE(ABORT, 'clear failed'); END"
+        )
+    finally:
+        index.close()
+    with pytest.raises(ValueError, match="clear failed"):
+        project.get_index()
+    index = ProjectIndex(project.index_path)
+    try:
+        assert index.get_media(media_id, include_deleted=True).is_deleted
+        assert index.get_media(media_id, include_deleted=True).object_count == 1
+        assert index.pending_annotation_media() == [media_id]
+    finally:
+        index.close()
+
+
+def test_paired_media_and_annotation_discard_finishes_normally(tmp_path: Path) -> None:
+    project = _project(tmp_path)
+    media_id, annotation, payload = _delete_annotated_media(project)
+    items = [["media/a.png", "D"], ["annotations/a.png.jsonl", "D"]]
+    lease = ExternalMutationLease(project.path)
+    _PrepareWorker(project, items, lease).run()
+    try:
+        annotation.write_bytes(payload)
+        _ReconcileWorker(
+            project, [DiscardResult(path, status) for path, status in items]
+        ).run()
+    finally:
+        lease.end()
+    index = project.get_index()
+    try:
+        assert not index.get_media(media_id).is_deleted
+        assert index.get_media(media_id).object_count == 1
+        assert index.pending_annotation_media() == []
+    finally:
+        index.close()
+
+
+def test_deleted_annotation_discard_finishes_transactionally(tmp_path: Path) -> None:
+    project = _project(tmp_path)
+    media_id, annotation, payload = _delete_annotated_media(project)
+    lease = ExternalMutationLease(project.path)
+    _PrepareWorker(project, [["annotations/a.png.jsonl", "D"]], lease).run()
+    try:
+        annotation.write_bytes(payload)
+        _ReconcileWorker(project, [DiscardResult("annotations/a.png.jsonl", "D")]).run()
+    finally:
+        lease.end()
+    index = project.get_index()
+    try:
+        assert index.get_media(media_id, include_deleted=True).is_deleted
+        assert index.get_media(media_id, include_deleted=True).object_count == 1
+        assert index.pending_annotation_media() == []
+    finally:
+        index.close()
+
+
+def test_deleted_media_only_discard_rejects_missing_required_annotations(
+    tmp_path: Path,
+) -> None:
+    project = _project(tmp_path)
+    media_id, annotation, _ = _delete_annotated_media(project)
+    lease = ExternalMutationLease(project.path)
+    with pytest.raises(ValueError, match="Missing required annotation"):
+        _PrepareWorker(project, [["media/a.png", "D"]], lease).run()
+    assert _pending(project) == []
+    assert not annotation.exists()
+    index = project.get_index()
+    try:
+        assert index.get_media(media_id, include_deleted=True).object_count == 1
+    finally:
+        index.close()
+
+
+def test_deleted_media_reconcile_rolls_back_if_required_file_disappears(
+    tmp_path: Path,
+) -> None:
+    project = _project(tmp_path)
+    media_id, annotation, payload = _delete_annotated_media(project)
+    annotation.write_bytes(payload)
+    lease = ExternalMutationLease(project.path)
+    _PrepareWorker(project, [["media/a.png", "D"]], lease).run()
+    try:
+        annotation.unlink()
+        with pytest.raises(ValueError, match="Missing restored annotation"):
+            _ReconcileWorker(project, [DiscardResult("media/a.png", "D")]).run()
+    finally:
+        lease.end()
+    index = ProjectIndex(project.index_path)
+    try:
+        assert index.get_media(media_id, include_deleted=True).is_deleted
+        assert index.get_media(media_id, include_deleted=True).object_count == 1
+        assert index.pending_annotation_media() == [media_id]
+    finally:
+        index.close()
+
+
+def test_deleted_discard_previously_present_file_missing_stays_pending(
+    tmp_path: Path,
+) -> None:
+    project = _project(tmp_path)
+    media_id, annotation, payload = _delete_annotated_media(project)
+    annotation.write_bytes(payload)
+    lease = ExternalMutationLease(project.path)
+    _PrepareWorker(project, [["annotations/a.png.jsonl", "D"]], lease).run()
+    annotation.unlink()
+    lease.end()
+    with pytest.raises(ValueError, match="requires"):
+        Project(project.path).get_index()
+    assert _pending(project) == [media_id]
+
+
+@pytest.mark.parametrize("intent", ["discard-deleted-absent", "a" * 64])
+def test_pending_deleted_intent_dangling_symlink_stays_pending(
+    tmp_path: Path, intent: str
+) -> None:
+    project = _project(tmp_path)
+    media_id, annotation, _ = _delete_annotated_media(project)
+    index = project.get_index()
+    try:
+        index.mark_annotation_pending(media_id, restore_sha256=intent)
+    finally:
+        index.close()
+    annotation.symlink_to(annotation.parent / "missing-target")
+    with pytest.raises(ValueError, match="pending|Pending"):
+        Project(project.path).get_index()
+    assert _pending(project) == [media_id]
+
+
+def test_deleted_discard_recovery_malformed_file_stays_pending(tmp_path: Path) -> None:
+    project = _project(tmp_path)
+    media_id, annotation, _ = _delete_annotated_media(project)
+    lease = ExternalMutationLease(project.path)
+    _PrepareWorker(project, [["annotations/a.png.jsonl", "D"]], lease).run()
+    annotation.write_bytes(b"bad json\n")
+    lease.end()
+    with pytest.raises(ValueError, match="Unable to load annotations"):
+        Project(project.path).get_index()
+    index = ProjectIndex(project.index_path)
+    try:
+        assert index.get_media(media_id, include_deleted=True).object_count == 1
+        assert index.pending_annotation_media() == [media_id]
+    finally:
+        index.close()
+
+
+def test_deleted_discard_recovery_clear_failure_rolls_back_counts(
+    tmp_path: Path,
+) -> None:
+    project = _project(tmp_path)
+    media_id, _, _ = _delete_annotated_media(project)
+    lease = ExternalMutationLease(project.path)
+    _PrepareWorker(project, [["annotations/a.png.jsonl", "D"]], lease).run()
+    lease.end()
+    index = ProjectIndex(project.index_path)
+    try:
+        index._get_connection().execute(
+            "CREATE TRIGGER fail_pending_clear BEFORE DELETE ON "
+            "pending_annotation_reconciliation BEGIN "
+            "SELECT RAISE(ABORT, 'clear failed'); END"
+        )
+    finally:
+        index.close()
+    with pytest.raises(ValueError, match="clear failed"):
+        Project(project.path).get_index()
+    index = ProjectIndex(project.index_path)
+    try:
+        assert index.get_media(media_id, include_deleted=True).object_count == 1
+        assert index.pending_annotation_media() == [media_id]
+        assert (
+            index._get_connection()
+            .execute(
+                "SELECT count FROM media_class_counts WHERE media_id = ?", (media_id,)
+            )
+            .fetchone()[0]
+            == 1
+        )
+    finally:
+        index.close()
+
+
+def test_unrecognized_pending_intent_stays_pending(tmp_path: Path) -> None:
+    project = _project(tmp_path)
+    media_id, _, _ = _delete_annotated_media(project)
+    index = project.get_index()
+    try:
+        index.mark_annotation_pending(media_id, restore_sha256="unknown")
+    finally:
+        index.close()
+    with pytest.raises(ValueError, match="Unknown pending annotation intent"):
+        Project(project.path).get_index()
+    assert _pending(project) == [media_id]
+
+
+def test_deleted_discard_rejects_dangling_symlink_and_stale_error(
+    tmp_path: Path,
+) -> None:
+    project = _project(tmp_path)
+    media_id, annotation, payload = _delete_annotated_media(project)
+    annotation.write_bytes(b"bad json\n")
+    assert not project.load_annotations_for_image(project.media_dir / "a.png").ok
+    annotation.unlink()
+    lease = ExternalMutationLease(project.path)
+    worker = _PrepareWorker(project, [["annotations/a.png.jsonl", "D"]], lease)
+    with pytest.raises(ValueError, match="Unable to load"):
+        worker.run()
+    annotation.symlink_to(annotation.parent / "missing-target")
+    with pytest.raises(OSError):
+        worker.run()
+    annotation.unlink()
+    annotation.write_bytes(payload)
+    assert project.load_annotations_for_image(project.media_dir / "a.png").ok
+    worker.run()
+    lease.end()
+    assert _pending(project) == [media_id]
+
+
+def test_deleted_discard_inspection_error_does_not_mark(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project = _project(tmp_path)
+    media_id, annotation, _ = _delete_annotated_media(project)
+    original = Path.lstat
+
+    def fail_lstat(path: Path):
+        if path == annotation:
+            raise PermissionError("inspection denied")
+        return original(path)
+
+    monkeypatch.setattr(Path, "lstat", fail_lstat)
+    lease = ExternalMutationLease(project.path)
+    with pytest.raises(PermissionError, match="inspection denied"):
+        _PrepareWorker(project, [["annotations/a.png.jsonl", "D"]], lease).run()
+    assert _pending(project) == []
+    assert media_id > 0
+
+
+def test_unknown_discard_status_does_not_mark(tmp_path: Path) -> None:
+    project = _project(tmp_path)
+    _delete_annotated_media(project)
+    lease = ExternalMutationLease(project.path)
+    with pytest.raises(ValueError, match="Unknown discard status"):
+        _PrepareWorker(project, [["media/a.png", "?"]], lease).run()
+    assert _pending(project) == []
+
+
+def test_dangling_annotation_link_is_not_an_empty_load(tmp_path: Path) -> None:
+    project = _project(tmp_path)
+    _add_media(project, "media/a.png")
+    annotation = project.annotations_dir / "a.png.jsonl"
+    annotation.symlink_to(annotation.parent / "missing-target")
+    result = project.load_annotations_for_image(project.media_dir / "a.png")
+    assert not result.ok
+    assert str(annotation) in result.error
+    assert "Unable to load" in result.error
+
+
+@pytest.mark.parametrize("intent", [None, DISCARD_DELETED_ABSENT, "a" * 64])
+def test_dangling_ancestor_is_not_a_missing_pending_file(
+    tmp_path: Path, intent: str | None
+) -> None:
+    project = _project(tmp_path)
+    media_id = _add_media(project, "media/sub/a.png")
+    index = project.get_index()
+    try:
+        index.delete_media(media_id)
+        index.mark_annotation_pending(media_id, restore_sha256=intent)
+    finally:
+        index.close()
+    (project.annotations_dir / "sub").symlink_to(
+        project.annotations_dir / "missing-dir", target_is_directory=True
+    )
+    with pytest.raises(ValueError, match="pending|Pending"):
+        project.get_index()
+    assert _pending(project) == [media_id]
+
+
+def test_dangling_ancestor_rejected_by_load_and_discard(tmp_path: Path) -> None:
+    project = _project(tmp_path)
+    media_id = _add_media(project, "media/sub/a.png")
+    link = project.annotations_dir / "sub"
+    link.symlink_to(project.annotations_dir / "missing-dir", target_is_directory=True)
+    result = project.load_annotations_for_image(project.media_dir / "sub" / "a.png")
+    assert not result.ok
+    assert str(link / "a.png.jsonl") in result.error
+    index = project.get_index()
+    try:
+        index.delete_media(media_id)
+    finally:
+        index.close()
+    with pytest.raises(OSError):
+        _PrepareWorker(
+            project,
+            [["annotations/sub/a.png.jsonl", "D"]],
+            ExternalMutationLease(project.path),
+        ).run()
+    assert _pending(project) == []

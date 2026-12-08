@@ -34,6 +34,9 @@
 
 ### Fixed
 
+- Allow tracked annotation deletions for tombstoned media to be discarded safely,
+  including recovery across interrupted publication without masking missing files.
+
 - Reset in-process annotation locks after fork to avoid inherited thread deadlocks.
 - Avoid truncating existing annotation JSONL when preparing a save fails.
 - Include index-only changes in Oxen checkout checks, stage matching project

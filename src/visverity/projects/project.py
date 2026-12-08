@@ -10,6 +10,7 @@ import os
 from pathlib import Path
 import shutil
 import sqlite3
+import stat
 import tempfile
 from threading import RLock
 
@@ -18,7 +19,12 @@ from typing import Any, Callable, Iterator
 from visverity.annotation.codecs import annotation_from_json, annotation_to_json
 from visverity.annotation.types import Annotation
 from visverity.projects.format_versions import PROJECT_FORMATS, PROJECT_FORMAT_VERSION
-from visverity.projects.project_index import ProjectIndex
+from visverity.projects.project_index import (
+    DISCARD_DELETED_ABSENT,
+    DISCARD_DELETED_MEDIA,
+    DISCARD_DELETED_MEDIA_ABSENT,
+    ProjectIndex,
+)
 from visverity.projects.external_mutation import (
     PROJECT_LOCK_FILENAME,
     acquire_project_lock,
@@ -50,6 +56,24 @@ _annotation_locks_guard = RLock()
 _annotation_load_errors: dict[Path, str] = {}
 # Identifies a folder as a VisVerity project and stores its format version.
 PROJECT_DESCRIPTOR_NAME = ".visverity"
+
+
+def annotation_entry_missing(path: Path) -> bool:
+    """Check absence without treating a dangling ancestor symlink as absence."""
+    try:
+        path.lstat()
+    except FileNotFoundError:
+        for parent in path.parents:
+            try:
+                parent.lstat()
+            except FileNotFoundError:
+                continue
+            if not stat.S_ISDIR(parent.stat().st_mode):
+                raise NotADirectoryError(
+                    f"Annotation parent is not a directory: {parent}"
+                )
+        return True
+    return False
 
 
 def _reset_annotation_locks_after_fork() -> None:
@@ -308,7 +332,69 @@ class Project:
                 raise ValueError(f"Cannot reconcile pending media {media_id}: no path")
             restore_sha256 = index.pending_restore_sha256(media_id)
             restore_matches = True
-            if restore_sha256 is not None:
+            if restore_sha256 == DISCARD_DELETED_MEDIA_ABSENT:
+                media_path = self.path / media.rel_path
+                annotation_path = self.annotation_path_for_image(media_path)
+                try:
+                    if not media.is_deleted:
+                        raise ValueError(f"Media {media_id} is not deleted")
+                    if annotation_entry_missing(media_path) or annotation_entry_missing(
+                        annotation_path
+                    ):
+                        raise ValueError("restored files are not both present")
+                    if not stat.S_ISREG(media_path.stat().st_mode):
+                        raise ValueError("restored media is not a regular file")
+                    with media_path.open("rb") as handle:
+                        while handle.read(1024 * 1024):
+                            pass
+                    result = self._read_annotations(media_path, None)
+                    if not result.ok:
+                        raise ValueError(result.error)
+                    with index.transaction():
+                        index.undelete_media(media_id)
+                        index.reconcile_annotation_counts(media_id, result.annotations)
+                except (OSError, ValueError, sqlite3.Error) as exc:
+                    raise ValueError(
+                        f"Pending media discard for {media.rel_path} requires explicit "
+                        f"reconciliation: {exc}"
+                    ) from exc
+                continue
+            if restore_sha256 == DISCARD_DELETED_MEDIA:
+                raise ValueError(
+                    f"Pending media discard for {media.rel_path} requires explicit "
+                    "reconciliation; media restoration may have been interrupted"
+                )
+            if restore_sha256 == DISCARD_DELETED_ABSENT:
+                if not media.is_deleted:
+                    raise ValueError(
+                        f"Cannot reconcile deleted discard intent for active media {media_id}"
+                    )
+                annotation_path = self.annotation_path_for_image(
+                    self.path / media.rel_path
+                )
+                try:
+                    missing = annotation_entry_missing(annotation_path)
+                except OSError as exc:
+                    raise ValueError(
+                        f"Cannot inspect pending annotation {annotation_path}: {exc}"
+                    ) from exc
+                if missing:
+                    try:
+                        index.reconcile_annotation_counts(
+                            media_id, [], include_deleted=True
+                        )
+                    except Exception as exc:
+                        raise ValueError(
+                            f"Pending annotation reconciliation failed for {annotation_path}: {exc}"
+                        ) from exc
+                    continue
+            elif restore_sha256 is not None:
+                if len(restore_sha256) != 64 or any(
+                    char not in "0123456789abcdef" for char in restore_sha256
+                ):
+                    raise ValueError(
+                        f"Unknown pending annotation intent for media {media_id}"
+                    )
                 if not media.is_deleted:
                     raise ValueError(
                         f"Cannot reconcile restore intent for active media {media_id}"
@@ -318,7 +404,17 @@ class Project:
                 )
                 try:
                     payload = annotation_path.read_bytes()
-                except FileNotFoundError:
+                except FileNotFoundError as exc:
+                    try:
+                        missing = annotation_entry_missing(annotation_path)
+                    except OSError as inspect_exc:
+                        raise ValueError(
+                            f"Cannot inspect pending restore {annotation_path}: {inspect_exc}"
+                        ) from inspect_exc
+                    if not missing:
+                        raise ValueError(
+                            f"Cannot read pending restore {annotation_path}: {exc}"
+                        ) from exc
                     try:
                         index.reconcile_annotation_counts(
                             media_id, [], include_deleted=True
@@ -334,10 +430,6 @@ class Project:
                     ) from exc
                 restore_matches = hashlib.sha256(payload).hexdigest() == restore_sha256
             result = self._read_annotations(self.path / media.rel_path, index)
-            if media.is_deleted and not result.annotation_path.is_file():
-                raise ValueError(
-                    f"Pending annotation reconciliation requires {result.annotation_path}"
-                )
             if not result.ok:
                 _annotation_load_errors[result.annotation_path.resolve()] = (
                     result.error or ""
@@ -345,9 +437,20 @@ class Project:
                 raise ValueError(
                     f"Pending annotation reconciliation failed: {result.error}"
                 )
+            if media.is_deleted:
+                try:
+                    result.annotation_path.stat()
+                except OSError as exc:
+                    raise ValueError(
+                        f"Pending annotation reconciliation requires {result.annotation_path}: {exc}"
+                    ) from exc
             try:
                 with index.transaction():
-                    if restore_sha256 is not None and restore_matches:
+                    if (
+                        restore_sha256 is not None
+                        and restore_sha256 != DISCARD_DELETED_ABSENT
+                        and restore_matches
+                    ):
                         index.restore_media(media)
                     index.reconcile_annotation_counts(
                         media_id, result.annotations, include_deleted=True
@@ -501,6 +604,18 @@ class Project:
         try:
             handle = open(annotation_path, "r", encoding="utf-8")
         except FileNotFoundError as exc:
+            try:
+                missing = annotation_entry_missing(annotation_path)
+            except OSError as inspect_exc:
+                return AnnotationLoadResult(
+                    annotation_path=annotation_path,
+                    error=f"Unable to inspect annotations: {annotation_path} ({inspect_exc})",
+                )
+            if not missing:
+                return AnnotationLoadResult(
+                    annotation_path=annotation_path,
+                    error=f"Unable to load annotations: {annotation_path} ({exc})",
+                )
             media = None
             if index is not None:
                 try:

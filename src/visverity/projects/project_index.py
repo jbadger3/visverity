@@ -63,6 +63,10 @@ from visverity.projects.index_archive import (
 )
 
 _logger = logging.getLogger(__name__)
+
+DISCARD_DELETED_ABSENT = "discard-deleted-absent"
+DISCARD_DELETED_MEDIA = "discard-deleted-media"
+DISCARD_DELETED_MEDIA_ABSENT = "discard-deleted-media-and-annotation-absent"
 if TYPE_CHECKING:
     from visverity.dataset.domain import DatasetQuery
 
@@ -194,7 +198,7 @@ class ProjectIndex:
         )
 
     def pending_restore_sha256(self, media_id: int) -> str | None:
-        """Return the expected digest for an interrupted deleted-media restore."""
+        """Return the durable restore digest or other recognized recovery intent."""
         row = (
             self._get_connection()
             .execute(

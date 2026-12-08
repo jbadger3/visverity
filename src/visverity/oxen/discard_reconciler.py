@@ -10,8 +10,13 @@ from PySide6.QtGui import QImageReader
 from visverity.oxen.oxen_types import DiscardResult
 from visverity.services.runtime_jobs import BaseWorker, SignalWorker
 from visverity.projects.external_mutation import ExternalMutationLease
-from visverity.projects.project import Project
-from visverity.projects.project_index import ProjectIndex
+from visverity.projects.project import Project, annotation_entry_missing
+from visverity.projects.project_index import (
+    DISCARD_DELETED_ABSENT,
+    DISCARD_DELETED_MEDIA,
+    DISCARD_DELETED_MEDIA_ABSENT,
+    ProjectIndex,
+)
 from visverity.projects.schema import VALID_STATUSES
 
 _MEDIA_PREFIX = "media/"
@@ -67,10 +72,20 @@ class DiscardReconciler:
         *,
         validate: bool,
         mark: bool = True,
+        record_absence: bool = False,
     ) -> None:
         records = {}
+        deleted_paths = set()
+        deleted_media = set()
         for result in results:
             kind = classify_repo_path(result.rel_path)
+            if kind in ("media", "annotation") and result.letter not in (
+                "A",
+                "U",
+                "M",
+                "D",
+            ):
+                raise ValueError(f"Unknown discard status: {result.letter}")
             if kind == "annotation":
                 rel_path = media_rel_path_for_annotation(result.rel_path)
             elif kind == "media" and result.letter in ("A", "U", "D"):
@@ -80,16 +95,43 @@ class DiscardReconciler:
             record = index.find_media_including_deleted(rel_path)
             if record is not None:
                 records[record.id] = record
+                if kind == "annotation" and result.letter == "D":
+                    deleted_paths.add(record.id)
+                if kind == "media" and result.letter == "D" and record.is_deleted:
+                    deleted_media.add(record.id)
         # Validate all inputs before creating any marker or changing any file.
-        # A tracked deletion is not an exception: indexed annotations must be
-        # repaired and successfully reloaded before discard may replace them.
+        initially_absent = set()
+        media_initially_absent = set()
+        missing = set()
+        if validate or record_absence:
+            for record in records.values():
+                annotation_path = self._project.annotation_path_for_image(
+                    self._project.path / record.rel_path
+                )
+                if annotation_entry_missing(annotation_path):
+                    missing.add(record.id)
+                    if record.is_deleted and record.id in deleted_paths:
+                        initially_absent.add(record.id)
+                else:
+                    # In particular, reject broken links and inspection errors.
+                    annotation_path.stat()
+                if (
+                    record.id in deleted_media
+                    and record.id in initially_absent
+                    and annotation_entry_missing(self._project.path / record.rel_path)
+                ):
+                    media_initially_absent.add(record.id)
         if validate:
             for record in records.values():
                 path = self._project.path / record.rel_path
                 load = self._project.load_annotations_for_image(path, for_mutation=True)
                 if not load.ok:
                     raise ValueError(load.error)
-                if record.object_count and not load.annotation_path.is_file():
+                if (
+                    record.object_count
+                    and record.id not in initially_absent
+                    and record.id in missing
+                ):
                     raise ValueError(
                         f"Missing required annotation JSONL: {load.annotation_path}"
                     )
@@ -98,17 +140,30 @@ class DiscardReconciler:
                     classify_repo_path(result.rel_path) == "annotation"
                     and result.letter == "M"
                 ):
-                    path = self._project.path / media_rel_path_for_annotation(
-                        result.rel_path
+                    rel_path = media_rel_path_for_annotation(result.rel_path)
+                    annotation_path = self._project.annotation_path_for_image(
+                        self._project.path / rel_path
                     )
-                    annotation_path = self._project.annotation_path_for_image(path)
-                    if not annotation_path.is_file():
+                    try:
+                        annotation_path.stat()
+                    except FileNotFoundError:
                         raise ValueError(
                             f"Missing required annotation JSONL: {annotation_path}"
-                        )
+                        ) from None
         if mark:
             for media_id in records:
-                index.mark_annotation_pending(media_id)
+                index.mark_annotation_pending(
+                    media_id,
+                    restore_sha256=(
+                        DISCARD_DELETED_MEDIA_ABSENT
+                        if media_id in media_initially_absent
+                        else DISCARD_DELETED_MEDIA
+                        if media_id in deleted_media
+                        else DISCARD_DELETED_ABSENT
+                        if media_id in initially_absent
+                        else None
+                    ),
+                )
 
     def _reconcile_many(
         self, results: Sequence[DiscardResult], index: ProjectIndex
@@ -165,7 +220,13 @@ class DiscardReconciler:
             media_id = record.id
             if record.is_deleted:
                 index.undelete_media(media_id)
-        self._apply_annotation_state(index, media_id, result.rel_path, restored=True)
+        self._apply_annotation_state(
+            index,
+            media_id,
+            result.rel_path,
+            restored=True,
+            require_file=record is not None and record.object_count > 0,
+        )
         return record is None or record.is_deleted
 
     def _reconcile_annotation(self, result: DiscardResult, index: ProjectIndex) -> None:
@@ -280,7 +341,9 @@ class _PrepareWorker(BaseWorker):
                 reconciler._mark_pending(results, index, validate=True, mark=False)
                 self._lease.begin()
                 try:
-                    reconciler._mark_pending(results, index, validate=False)
+                    reconciler._mark_pending(
+                        results, index, validate=False, record_absence=True
+                    )
                 except Exception:
                     self._lease.end()
                     raise
