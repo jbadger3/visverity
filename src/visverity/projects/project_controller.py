@@ -166,6 +166,45 @@ class ProjectController(QObject):
         no_recent = menu.addAction("No recent projects")
         no_recent.setEnabled(False)
 
+    def _offer_pending_media_discard_recovery(self, project: Project) -> str:
+        try:
+            recoveries = project.pending_media_discard_recoveries()
+        except (OSError, ValueError, sqlite3.Error, ExternalMutationInProgress):
+            return "not-applicable"
+        if not recoveries:
+            return "not-applicable"
+
+        for media_id, rel_path in recoveries:
+            choice = QMessageBox.question(
+                self._services.window,
+                "Recover Interrupted Media Discard",
+                f"An interrupted discard for {rel_path} needs a decision.\n\n"
+                "Choose Yes to restore the media and annotations from the files "
+                "currently on disk. Choose No to keep the media deleted and reconcile "
+                "counts from the current annotation file. Cancel leaves the recovery "
+                "pending and keeps the project unopened.",
+                QMessageBox.StandardButton.Yes
+                | QMessageBox.StandardButton.No
+                | QMessageBox.StandardButton.Cancel,
+                QMessageBox.StandardButton.Cancel,
+            )
+            if choice == QMessageBox.StandardButton.Cancel:
+                return "cancelled"
+            try:
+                project.resolve_pending_media_discard(
+                    media_id, restore_media=choice == QMessageBox.StandardButton.Yes
+                )
+            except (OSError, ValueError, sqlite3.Error, ExternalMutationInProgress) as exc:
+                QMessageBox.critical(
+                    self._services.window,
+                    "Media Discard Recovery",
+                    f"Unable to recover {rel_path}:\n{exc}\n\n"
+                    "The pending recovery was preserved. Repair the source files and "
+                    "try opening the project again.",
+                )
+                return "failed"
+        return "resolved"
+
     def open_project_path(self, project_path: Path) -> None:
         self._ensure_project_idle()
         services = self._services
@@ -219,6 +258,31 @@ class ProjectController(QObject):
 
         def failed(message: str) -> None:
             self._end_lifecycle()
+            recovery = self._offer_pending_media_discard_recovery(candidate)
+            if recovery == "resolved":
+                try:
+                    recovered_project = Project.open(
+                        project_path,
+                        allow_upgrade=needs_upgrade,
+                        allow_recovery=needs_recovery,
+                    )
+                except (
+                    OSError,
+                    ValueError,
+                    sqlite3.Error,
+                    ExternalMutationInProgress,
+                ) as exc:
+                    QMessageBox.critical(
+                        window,
+                        "Open Project",
+                        f"Media recovery completed, but the project still cannot be "
+                        f"opened:\n{exc}",
+                    )
+                else:
+                    activate(recovered_project)
+                return
+            if recovery in ("cancelled", "failed"):
+                return
             if message != "Job canceled by user.":
                 QMessageBox.critical(
                     window, "Open Project", f"Unable to open project:\n{message}"

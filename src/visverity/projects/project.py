@@ -465,6 +465,87 @@ class Project:
                     f"Pending annotation reconciliation failed for {result.annotation_path}: {exc}"
                 ) from exc
 
+    def pending_media_discard_recoveries(self) -> list[tuple[int, str]]:
+        """Return deleted-media discard intents that need an explicit choice."""
+        with self.annotation_mutation():
+            index = ProjectIndex(self.index_path)
+            try:
+                index.initialize()
+                recoveries = []
+                for media_id in index.pending_annotation_media():
+                    if (
+                        index.pending_restore_sha256(media_id) != DISCARD_DELETED_MEDIA
+                    ):
+                        continue
+                    media = index.get_media(media_id, include_deleted=True)
+                    if media is not None and media.is_deleted and media.rel_path:
+                        recoveries.append((media_id, media.rel_path))
+                return recoveries
+            finally:
+                index.close()
+
+    def resolve_pending_media_discard(
+        self, media_id: int, *, restore_media: bool
+    ) -> None:
+        """Resolve an interrupted media discard from existing published files.
+
+        When ``restore_media`` is false, the media remains deleted and its
+        derived counts are reconciled from the current JSONL (or cleared when
+        the deleted media has no JSONL). No source files are modified.
+        """
+        with self.annotation_mutation(media_id):
+            index = ProjectIndex(self.index_path)
+            try:
+                index.initialize()
+                media = index.get_media(media_id, include_deleted=True)
+                if media is None or not media.is_deleted:
+                    raise ValueError(f"Media {media_id} is not deleted")
+                if index.pending_restore_sha256(media_id) != DISCARD_DELETED_MEDIA:
+                    raise ValueError(
+                        f"Media {media_id} has no recoverable media-discard intent"
+                    )
+                if not media.rel_path:
+                    raise ValueError(f"Media {media_id} has no path")
+
+                media_path = self.path / media.rel_path
+                annotation_path = self.annotation_path_for_image(media_path)
+                annotations: list[Annotation] = []
+                annotation_missing = annotation_entry_missing(annotation_path)
+                if annotation_missing:
+                    if restore_media and media.object_count:
+                        raise ValueError(
+                            f"Missing required annotation JSONL: {annotation_path}"
+                        )
+                else:
+                    loaded = self._read_annotations(media_path, None)
+                    if not loaded.ok:
+                        raise ValueError(loaded.error)
+                    annotations = loaded.annotations
+
+                if restore_media:
+                    try:
+                        media_missing = annotation_entry_missing(media_path)
+                        if media_missing or not stat.S_ISREG(media_path.stat().st_mode):
+                            raise ValueError(
+                                f"Restored media file is missing or not a regular file: {media_path}"
+                            )
+                        with media_path.open("rb") as handle:
+                            while handle.read(1024 * 1024):
+                                pass
+                    except OSError as exc:
+                        raise ValueError(
+                            f"Cannot read restored media file {media_path}: {exc}"
+                        ) from exc
+
+                with index.transaction():
+                    if restore_media:
+                        index.restore_media(media)
+                    index.reconcile_annotation_counts(
+                        media_id, annotations, include_deleted=not restore_media
+                    )
+            finally:
+                index.close()
+
     def load_classes(self) -> list[dict[str, Any]]:
         """Load classes from the project index and cache them on this instance."""
         index = self.get_index()
