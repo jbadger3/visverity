@@ -213,15 +213,11 @@ def test_interrupted_media_discard_can_be_restored_from_published_files(
     index = project.get_index()
     try:
         index.delete_media(media_id)
-        index.mark_annotation_pending(
-            media_id, restore_sha256=DISCARD_DELETED_MEDIA
-        )
+        index.mark_annotation_pending(media_id, restore_sha256=DISCARD_DELETED_MEDIA)
     finally:
         index.close()
 
-    assert project.pending_media_discard_recoveries() == [
-        (media_id, "media/image.png")
-    ]
+    assert project.pending_media_discard_recoveries() == [(media_id, "media/image.png")]
     project.resolve_pending_media_discard(media_id, restore_media=True)
 
     index = project.get_index()
@@ -243,9 +239,7 @@ def test_interrupted_media_discard_can_remain_deleted_with_absent_jsonl(
     index = project.get_index()
     try:
         index.delete_media(media_id)
-        index.mark_annotation_pending(
-            media_id, restore_sha256=DISCARD_DELETED_MEDIA
-        )
+        index.mark_annotation_pending(media_id, restore_sha256=DISCARD_DELETED_MEDIA)
     finally:
         index.close()
 
@@ -269,9 +263,7 @@ def test_failed_interrupted_discard_recovery_preserves_pending_state(
     index = project.get_index()
     try:
         index.delete_media(media_id)
-        index.mark_annotation_pending(
-            media_id, restore_sha256=DISCARD_DELETED_MEDIA
-        )
+        index.mark_annotation_pending(media_id, restore_sha256=DISCARD_DELETED_MEDIA)
     finally:
         index.close()
     project.annotation_path_for_image(image).write_text(

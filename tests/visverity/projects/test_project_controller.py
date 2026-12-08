@@ -533,9 +533,7 @@ def test_open_project_offers_recovery_for_interrupted_media_discard(
     index = project.get_index()
     try:
         index.delete_media(media_id)
-        index.mark_annotation_pending(
-            media_id, restore_sha256=DISCARD_DELETED_MEDIA
-        )
+        index.mark_annotation_pending(media_id, restore_sha256=DISCARD_DELETED_MEDIA)
     finally:
         index.close()
 
@@ -563,11 +561,7 @@ def test_open_project_offers_recovery_for_interrupted_media_discard(
     assert "image.png" in prompts[0]
     assert bool(activated) is should_activate
     assert errors == []
-    index = (
-        project.get_index()
-        if should_activate
-        else ProjectIndex(project.index_path)
-    )
+    index = project.get_index() if should_activate else ProjectIndex(project.index_path)
     try:
         if should_activate:
             assert index.pending_annotation_media() == []
