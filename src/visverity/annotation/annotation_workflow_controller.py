@@ -2,10 +2,11 @@ from __future__ import annotations
 
 from visverity.app_support import performance_trace as perf
 
+from contextlib import contextmanager, ExitStack
 from copy import deepcopy
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Any, Callable, TYPE_CHECKING
+from typing import Any, Callable, Iterator, TYPE_CHECKING
 
 import numpy as np
 from pycocotools import mask as coco_mask
@@ -116,6 +117,9 @@ class AnnotationWorkflowController:
         self.on_toolModeChanged(app_state.tool.current_tool_mode)
 
     def _wire(self) -> None:
+        self._app_services.undo_manager.set_annotation_guard(
+            self._annotation_command_guard
+        )
         self._app_state.tool.toolModeChanged.connect(self.on_toolModeChanged)
         # Set up this controller to manage annotation render calls from annotation sync.
         self._app_services.annotation_sync.set_render_annotation_visibility_callback(
@@ -409,6 +413,32 @@ class AnnotationWorkflowController:
             Path(project.path) if project is not None else None,
             self._app_state.selection.selected_image_path,
         )
+
+    @contextmanager
+    def _annotation_command_guard(self) -> Iterator[bool]:
+        project = self._app_state.project.current_project
+        image_path = self._app_state.selection.selected_image_path
+        media_id = self._selected_media_id_for_writes()
+        if not isinstance(project, Project) or image_path is None or media_id is None:
+            yield True
+            return
+
+        with ExitStack() as stack:
+            try:
+                stack.enter_context(project.annotation_mutation(media_id))
+                result = project.load_annotations_for_image(
+                    image_path, for_mutation=True
+                )
+                error = result.error
+            except Exception as exc:
+                error = f"Unable to load annotations: {project.annotation_path_for_image(image_path)} ({exc})"
+            if error:
+                self._block_after_annotation_load_failure(
+                    self._annotation_save_key(), error
+                )
+                yield False
+            else:
+                yield True
 
     @property
     def has_pending_annotation_saves(self) -> bool:

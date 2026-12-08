@@ -2,10 +2,16 @@
 
 from __future__ import annotations
 
+from contextlib import AbstractContextManager, nullcontext
+from typing import Callable
+
 from PySide6.QtCore import QObject, Signal
 from PySide6.QtGui import QUndoCommand, QUndoStack
 
-from visverity.services.undo.undo_commands import DeleteProjectImageCommand
+from visverity.services.undo.undo_commands import (
+    AnnotationCommand,
+    DeleteProjectImageCommand,
+)
 
 
 class UndoManager(QObject):
@@ -25,8 +31,22 @@ class UndoManager(QObject):
         """
         super().__init__()
         self._blocked = False
+        self._annotation_guard: Callable[[], AbstractContextManager[bool]] = lambda: (
+            nullcontext(True)
+        )
         self.undo_stack = QUndoStack()
         self.undo_stack.setUndoLimit(undo_limit)
+
+    def set_annotation_guard(
+        self, guard: Callable[[], AbstractContextManager[bool]]
+    ) -> None:
+        """Set the guard held around annotation history transitions."""
+        self._annotation_guard = guard
+
+    def _guard(self, command: QUndoCommand | None) -> AbstractContextManager[bool]:
+        if isinstance(command, AnnotationCommand):
+            return self._annotation_guard()
+        return nullcontext(True)
 
     def set_blocked(self, blocked: bool) -> None:
         """Block command execution without altering the undo history."""
@@ -43,29 +63,37 @@ class UndoManager(QObject):
             command: The command to execute and push.
         """
         if not self._blocked:
-            if isinstance(command, DeleteProjectImageCommand):
-                command.prepare_for_push()
-            self.undo_stack.push(command)
+            with self._guard(command) as allowed:
+                if allowed and not self._blocked:
+                    if isinstance(command, DeleteProjectImageCommand):
+                        command.prepare_for_push()
+                    self.undo_stack.push(command)
 
     def undo(self) -> None:
         """Undo the last command."""
         if not self._blocked:
             index = self.undo_stack.index()
-            if index:
-                command = self.undo_stack.command(index - 1)
-                if isinstance(command, DeleteProjectImageCommand):
-                    command.prepare_for_undo()
-            self.undo_stack.undo()
+            command = self.undo_stack.command(index - 1) if index else None
+            with self._guard(command) as allowed:
+                if allowed and not self._blocked:
+                    if isinstance(command, DeleteProjectImageCommand):
+                        command.prepare_for_undo()
+                    self.undo_stack.undo()
 
     def redo(self) -> None:
         """Redo the last undone command."""
         if not self._blocked:
             index = self.undo_stack.index()
-            if index < self.undo_stack.count():
-                command = self.undo_stack.command(index)
-                if isinstance(command, DeleteProjectImageCommand):
-                    command.prepare_for_push()
-            self.undo_stack.redo()
+            command = (
+                self.undo_stack.command(index)
+                if index < self.undo_stack.count()
+                else None
+            )
+            with self._guard(command) as allowed:
+                if allowed and not self._blocked:
+                    if isinstance(command, DeleteProjectImageCommand):
+                        command.prepare_for_push()
+                    self.undo_stack.redo()
 
     def can_undo(self) -> bool:
         """Check if undo is available.
