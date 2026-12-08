@@ -1,9 +1,13 @@
 """Exercise the release workflow's cross-platform asset naming step."""
 
+import hashlib
+from io import BytesIO
+import json
 import os
 from pathlib import Path
 import subprocess
 import sys
+import tarfile
 import textwrap
 import tomllib
 
@@ -17,9 +21,140 @@ def test_briefcase_bundles_existing_license_notices() -> None:
     root = WORKFLOW.parents[2]
     config = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))
     briefcase = config["tool"]["briefcase"]
-    notices = {root / name for name in briefcase["license-files"]}
-    assert notices == set((root / "src/visverity/licensing").iterdir())
+    assert briefcase["license"] == config["project"]["license"] == "MIT"
+    notices = {root / name for name in briefcase["license_files"]}
+    assert notices == {root / "LICENSE", *(root / "src/visverity/licensing").iterdir()}
     assert all(notice.is_file() for notice in notices)
+    assert "LICENSE" in briefcase["app"]["visverity"]["sources"]
+
+
+def test_release_manifest_matches_bundled_notice_files() -> None:
+    root = WORKFLOW.parents[2]
+    manifest = tomllib.loads((root / "scripts/qt_source_manifest.toml").read_text())
+    for relative, expected in manifest["notices"].items():
+        notice = root / relative if relative == "LICENSE" else root / "src" / relative
+        assert hashlib.sha256(notice.read_bytes()).hexdigest() == expected
+
+
+@pytest.mark.parametrize(
+    ("name", "expected"),
+    [
+        (
+            "LGPL-3.0-only.txt",
+            "da7eabb7bafdf7d3ae5e9f223aa5bdc1eece45ac569dc21b3b037520b4464768",
+        ),
+        (
+            "GPL-3.0-only.txt",
+            "8ceb4b9ee5adedde47b31e975c1d90c73ad27b6b165a1dcd80c7c545eb65b903",
+        ),
+        (
+            "icu_license.txt",
+            "f3005e195ff74d8812cc1f182a1c446fab678d70a10e3dada497585befee5416",
+        ),
+    ],
+)
+def test_qt_license_texts_match_upstream(name: str, expected: str) -> None:
+    root = WORKFLOW.parents[2]
+    content = (root / "src/visverity/licensing" / name).read_bytes()
+    assert hashlib.sha256(content).hexdigest() == expected
+
+
+def test_linux_cleanup_preserves_wayland_client(tmp_path: Path) -> None:
+    root = WORKFLOW.parents[2]
+    config = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))
+    cleanup_paths = config["tool"]["briefcase"]["app"]["visverity"]["linux"][
+        "cleanup_paths"
+    ]
+    app = type("App", (), {"app_name": "visverity", "version": "0.2.0"})()
+    qt = tmp_path / "visverity-0.2.0/usr/lib/visverity/app_packages/PySide6/Qt"
+    removed = [
+        qt / "lib/libQt6WaylandCompositor.so.6",
+        qt / "lib/libQt6WaylandEglCompositorHwIntegration.so.6",
+        qt / "plugins/wayland-graphics-integration-server",
+        qt / "qml",
+    ]
+    preserved = [
+        qt / "lib/libQt6WaylandClient.so.6",
+        qt / "plugins/platforms/libqwayland.so",
+        qt / "plugins/wayland-graphics-integration-client",
+    ]
+    for item in removed[:-1] + preserved:
+        item.parent.mkdir(parents=True, exist_ok=True)
+        item.touch()
+    qml_tree = qt / "qml"
+    (qml_tree / "QtCore").mkdir(parents=True)
+    (qml_tree / "QtCore/qmldir").touch()
+    (qml_tree / "QtWayland/Client").mkdir(parents=True)
+    (qml_tree / "QtWayland/Client/qmldir").touch()
+    matched = {
+        item
+        for pattern in cleanup_paths
+        for item in tmp_path.glob(pattern.format(app=app))
+    }
+    assert matched == set(removed)
+    assert not matched.intersection(preserved)
+
+
+@pytest.mark.parametrize(
+    ("platform", "package_path", "applications"),
+    [
+        (
+            "linux",
+            "visverity-0.2.0/usr/lib/visverity/app_packages/PySide6",
+            ("assistant", "designer", "linguist"),
+        ),
+        (
+            "macOS",
+            "VisVerity.app/Contents/Resources/app_packages/PySide6",
+            ("Assistant.app", "Designer.app", "Linguist.app"),
+        ),
+    ],
+)
+def test_cleanup_removes_qt_tools_without_runtime(
+    tmp_path: Path, platform: str, package_path: str, applications: tuple[str, ...]
+) -> None:
+    root = WORKFLOW.parents[2]
+    config = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))
+    cleanup_paths = config["tool"]["briefcase"]["app"]["visverity"][platform][
+        "cleanup_paths"
+    ]
+    app = type(
+        "App",
+        (),
+        {"app_name": "visverity", "formal_name": "VisVerity", "version": "0.2.0"},
+    )()
+    package = tmp_path / package_path
+    package.mkdir(parents=True)
+    removed = {package / name for name in applications}
+    removed.update(
+        package / name
+        for name in ("lrelease", "lupdate", "qmlformat", "qmllint", "qmlls", "svgtoqml")
+    )
+    removed.update(
+        package / "Qt/libexec" / name
+        for name in (
+            "qmlcachegen",
+            "qmlimportscanner",
+            "qmltyperegistrar",
+            "rcc",
+            "uic",
+        )
+    )
+    for item in removed:
+        item.parent.mkdir(parents=True, exist_ok=True)
+        if item.suffix == ".app":
+            item.mkdir()
+        else:
+            item.touch()
+    runtime = package / "QtCore.abi3.so"
+    runtime.touch()
+    matched = {
+        item
+        for pattern in cleanup_paths
+        for item in tmp_path.glob(pattern.format(app=app))
+    }
+    assert matched == removed
+    assert runtime not in matched
 
 
 @pytest.fixture
@@ -34,8 +169,8 @@ def asset_script() -> str:
     [
         ("Linux", "X64", ".deb", "visverity-linux-x64.deb"),
         ("Windows", "X64", ".zip", "visverity-windows-x64.zip"),
-        ("macOS", "ARM64", ".zip", "visverity-macos-arm64.zip"),
-        ("macOS", "X64", ".zip", "visverity-macos-x64.zip"),
+        ("macOS", "ARM64", ".dmg", "visverity-macos-arm64.dmg"),
+        ("macOS", "X64", ".dmg", "visverity-macos-x64.dmg"),
     ],
 )
 def test_release_asset_name(
@@ -69,7 +204,7 @@ def test_release_asset_requires_exactly_one_package(
     dist = tmp_path / "dist"
     dist.mkdir()
     for index in range(package_count):
-        (dist / f"VisVerity-{index}.zip").write_bytes(b"package")
+        (dist / f"VisVerity-{index}.dmg").write_bytes(b"package")
     result = subprocess.run(
         [sys.executable, "-c", asset_script],
         cwd=tmp_path,
@@ -78,5 +213,139 @@ def test_release_asset_requires_exactly_one_package(
         text=True,
     )
     assert result.returncode != 0
-    assert "Expected one .zip package" in result.stderr
+    assert "Expected one .dmg package" in result.stderr
     assert not (tmp_path / "release").exists()
+
+
+def test_public_release_waits_for_build_verification() -> None:
+    workflow = WORKFLOW.read_text(encoding="utf-8")
+    build_job = workflow.split("  build:\n", 1)[1].split("\n  release:\n", 1)[0]
+    release_job = workflow.split("  release:\n", 1)[1]
+
+    assert "needs: build" in release_job
+    assert "Prepare verified Qt source archives" in release_job
+    assert (
+        "prepare_qt_release_sources.py --directory release-assets --fetch"
+        in release_job
+    )
+    assert (
+        release_job.index("Prepare verified Qt source archives")
+        < release_job.index("Upload release assets to draft")
+        < release_job.index("Publish release after asset upload")
+    )
+    assert "draft: true" in release_job
+    assert "Verify Qt release artifact" in build_job
+    assert "continue-on-error: ${{ matrix.os == 'windows-latest' }}" in workflow
+    assert build_job.index("Verify Qt release artifact") < build_job.index(
+        "Upload candidate package"
+    )
+    package_upload = build_job.split("- name: Upload candidate package", 1)[1].split(
+        "- name:", 1
+    )[0]
+    assert "if: always() && runner.os != 'Windows'" in package_upload
+    assert "if: runner.os != 'Windows'" in build_job
+    assert build_job.index("Embed release-specific Qt source links") < build_job.index(
+        "Create application"
+    )
+
+
+def test_release_workflow_signs_and_notarizes_macos() -> None:
+    workflow = WORKFLOW.read_text(encoding="utf-8")
+    build_job = workflow.split("  build:\n", 1)[1].split("\n  release:\n", 1)[0]
+
+    for secret in (
+        "MACOS_CERT_P12_BASE64",
+        "MACOS_CERT_PASSWORD",
+        "MACOS_KEYCHAIN_PASSWORD",
+        "APPLE_ID",
+        "APPLE_APP_SPECIFIC_PASSWORD",
+        "APPLE_TEAM_ID",
+        "MACOS_SIGNING_IDENTITY",
+    ):
+        assert f"secrets.{secret}" in build_job
+
+    assert "package-options: -p dmg" in build_job
+    assert "package-options: -p zip --adhoc-sign --no-notarize" not in build_job
+    assert 'xcrun notarytool store-credentials "$profile"' in build_job
+    assert '--identity "$MACOS_SIGNING_IDENTITY"' in build_job
+    assert "xcrun stapler validate" in build_job
+    assert "spctl --assess --type execute" in build_job
+    assert "security delete-keychain" in build_job
+    assert build_job.index("Configure macOS signing credentials") < build_job.index(
+        "Sign and notarize macOS application"
+    )
+    assert build_job.index("Sign and notarize macOS application") < build_job.index(
+        "Verify macOS signing and notarization"
+    )
+
+
+@pytest.mark.parametrize("failure", [None, "missing", "modified", "unreviewed"])
+def test_prepare_release_sources(tmp_path: Path, failure: str | None) -> None:
+    archive_dir = tmp_path / "archives"
+    archive_dir.mkdir()
+    source_entries = []
+    for name in ("qt-everywhere", "pyside-setup"):
+        archive = archive_dir / f"{name}.tar.xz"
+        with tarfile.open(archive, "w:xz") as tar:
+            content = b"verified source"
+            entry = tarfile.TarInfo(f"{name}/source.txt")
+            entry.size = len(content)
+            tar.addfile(entry, BytesIO(content))
+        digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+        source_entries.append(
+            f'[[sources]]\nname = "{name}"\n'
+            f'url = "https://example.invalid/{archive.name}"\n'
+            f'sha256 = "{digest}"\narchive_root = "{name}"\n'
+            'required_paths = ["source.txt"]\n'
+        )
+        if name == "qt-everywhere" and failure == "missing":
+            archive.unlink()
+        elif name == "qt-everywhere" and failure == "modified":
+            archive.write_bytes(b"modified")
+    manifest = tmp_path / "manifest.toml"
+    source_status = "unverified" if failure == "unreviewed" else "verified"
+    manifest.write_text(
+        f'schema_version = 1\ncorresponding_source_status = "{source_status}"\n'
+        + "\n".join(source_entries),
+        encoding="utf-8",
+    )
+    result = subprocess.run(
+        [
+            sys.executable,
+            str(WORKFLOW.parents[2] / "scripts/prepare_qt_release_sources.py"),
+            "--directory",
+            str(archive_dir),
+            "--manifest",
+            str(manifest),
+        ],
+        capture_output=True,
+        text=True,
+    )
+    if failure is None:
+        assert result.returncode == 0, result.stderr
+        assert result.stdout.count("Verified release source:") == 2
+    else:
+        assert result.returncode != 0
+        assert "ERROR:" in result.stderr
+
+
+def test_generate_release_source_links(tmp_path: Path) -> None:
+    output = tmp_path / "qt_release_sources.json"
+    command = [
+        sys.executable,
+        str(WORKFLOW.parents[2] / "scripts/prepare_qt_release_sources.py"),
+        "--links-output",
+        str(output),
+        "--repository",
+        "example/visverity",
+        "--tag",
+        "v0.2.0",
+    ]
+    result = subprocess.run(command, capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
+    links = json.loads(output.read_text(encoding="utf-8"))
+    assert links == {
+        "pyside-setup": "https://github.com/example/visverity/releases/download/v0.2.0/pyside-setup-everywhere-src-6.12.0.tar.xz",
+        "qt-everywhere": "https://github.com/example/visverity/releases/download/v0.2.0/qt-everywhere-src-6.12.0.tar.xz",
+    }
+    assert subprocess.run(command, capture_output=True).returncode != 0

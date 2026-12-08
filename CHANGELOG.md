@@ -4,17 +4,21 @@
 
 ### Added
 
-- Build Briefcase release packages on `v*` tags for Linux, macOS, and Windows,
-  with OS/architecture asset names and generated GitHub release notes.
-  Successful platform builds are published independently of Windows failures.
+- Automate Linux and macOS releases, including signed and notarized macOS DMGs;
+  keep Windows builds non-blocking and exclude Windows packages from releases.
+- Bundle and surface application, Qt/PySide, ICU, and third-party license
+  notices, with an inventory for dependency and model terms.
+- Verify and publish versioned Qt and PySide source archives with release-
+  specific links in the license viewer.
+- Add release artifact verification and packaged Qt runtime smoke tests.
 
 ### Changed
 
-- Make Oxen dataset versioning optional and allow it to be enabled later.
-- Require a versioned `.visverity` project marker; legacy `.slproj` and
-  Oxen-only project formats are no longer supported.
-- Rebuild missing or unreadable project indexes in a cancelable background task
-  when opening a project.
+- License the public VisVerity core under MIT and update the About/license views.
+- Remove unused Qt compositor components, developer tools, modules, and QML
+  while preserving Wayland client support.
+- Make Oxen versioning optional, require `.visverity` project markers, and
+  rebuild missing indexes in a cancelable background task.
 
 ### Fixed
 

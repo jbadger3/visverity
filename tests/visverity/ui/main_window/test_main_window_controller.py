@@ -242,6 +242,35 @@ def test_file_settings_opens_modal_dialog_without_project(monkeypatch) -> None:
     controller.deleteLater()
 
 
+@pytest.mark.parametrize("platform", ["linux", "darwin"])
+def test_about_menu_uses_platform_placement_and_opens_license_browser(
+    monkeypatch, platform: str
+) -> None:
+    controller = _new_controller()
+    controller._services = _FakeRuntimeServices()
+    monkeypatch.setattr(mw_module.sys, "platform", platform)
+    controller._wire_menu_actions()
+    opened: list[str] = []
+
+    monkeypatch.setattr(
+        mw_module.AboutDialog,
+        "exec",
+        lambda _dialog: opened.append("about") or 0,
+    )
+    actions = controller.ui.menuHelp.actions()
+    if platform == "darwin":
+        assert controller.action_about in controller.ui.menubar.actions()
+        assert controller.action_about not in actions
+        assert actions == []
+    else:
+        assert controller.action_about in actions
+        assert len(actions) == 1
+    controller.action_about.trigger()
+
+    assert opened == ["about"]
+    controller.deleteLater()
+
+
 def test_settings_map_classes_button_updates_and_saves_current_project(
     monkeypatch,
 ) -> None:

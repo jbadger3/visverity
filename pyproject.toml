@@ -7,9 +7,11 @@ name = "visverity"
 version = "0.2.0"
 description = "Cross platform computer vision labeling tool"
 readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
 requires-python = ">=3.12"
 dependencies = [
-    "PySide6-Essentials>=6.7",
+    "PySide6-Essentials==6.12.0",
     "pyqtdarktheme",
     "numpy>=1.26",
     "colorcet>=3.1.0",
@@ -27,6 +29,7 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = [
+    "cyclonedx-bom>=9.0.2,<10",
     "pyright>=1.1.407,<2",
     "pytest",
     "pytest-qt",
@@ -46,7 +49,7 @@ package-dir = {"" = "src"}
 where = ["src"]
 
 [tool.setuptools.package-data]
-visverity = ["ui/*.ui", "resources/*.qrc", "resources/icons/*.svg", "resources/icon.svg", "resources/icon-*.png", "resources/icon.ico", "resources/icon.icns", "resources/resources_rc.py"]
+visverity = ["ui/*.ui", "resources/*.qrc", "resources/icons/*.svg", "resources/icon.svg", "resources/icon-*.png", "resources/icon.ico", "resources/icon.icns", "resources/resources_rc.py", "licensing/*"]
 
 [tool.ruff]
 target-version = "py312"
@@ -78,9 +81,17 @@ project_name = "VisVerity"
 bundle = "com.dabblingbadgerllc"
 version = "0.2.0"
 url = "https://example.com/visverity"
-license = "LicenseRef-Proprietary"
-license-files = [
+license = "MIT"
+license_files = [
+    "LICENSE",
+    "src/visverity/licensing/GPL-3.0-only.txt",
+    "src/visverity/licensing/icu_license.txt",
+    "src/visverity/licensing/LGPL-3.0-only.txt",
     "src/visverity/licensing/LICENSE_cctorch",
+    "src/visverity/licensing/colorcet_attribution.txt",
+    "src/visverity/licensing/numpy_license.txt",
+    "src/visverity/licensing/pycocotools_license.txt",
+    "src/visverity/licensing/qt_pyside_notice.txt",
     "src/visverity/licensing/sam_2_license.txt",
     "src/visverity/licensing/sam_3_license.txt",
 ]
@@ -93,9 +104,9 @@ description = "Cross platform computer vision labeling tool"
 long_description = "VisVerity is a desktop computer vision labeling tool."
 console_app = false
 icon = "src/visverity/resources/icon"
-sources = ["src/visverity"]
+sources = ["src/visverity", "LICENSE"]
 requires = [
-    "PySide6-Essentials>=6.7",
+    "PySide6-Essentials==6.12.0",
     "pyqtdarktheme",
     "numpy>=1.26",
     "colorcet>=3.1.0",
@@ -113,9 +124,124 @@ universal_build = false
 requires = [
     "onnxruntime"
 ]
+cleanup_paths = [
+    "{app.formal_name}.app/Contents/Resources/app_packages/PySide6/Assistant.app",
+    "{app.formal_name}.app/Contents/Resources/app_packages/PySide6/Designer.app",
+    "{app.formal_name}.app/Contents/Resources/app_packages/PySide6/Linguist.app",
+    "{app.formal_name}.app/Contents/Resources/app_packages/PySide6/lrelease",
+    "{app.formal_name}.app/Contents/Resources/app_packages/PySide6/lupdate",
+    "{app.formal_name}.app/Contents/Resources/app_packages/PySide6/qmlformat",
+    "{app.formal_name}.app/Contents/Resources/app_packages/PySide6/qmllint",
+    "{app.formal_name}.app/Contents/Resources/app_packages/PySide6/qmlls",
+    "{app.formal_name}.app/Contents/Resources/app_packages/PySide6/svgtoqml",
+    "{app.formal_name}.app/Contents/Resources/app_packages/PySide6/Qt/libexec/qmlcachegen",
+    "{app.formal_name}.app/Contents/Resources/app_packages/PySide6/Qt/libexec/qmlimportscanner",
+    "{app.formal_name}.app/Contents/Resources/app_packages/PySide6/Qt/libexec/qmltyperegistrar",
+    "{app.formal_name}.app/Contents/Resources/app_packages/PySide6/Qt/libexec/rcc",
+    "{app.formal_name}.app/Contents/Resources/app_packages/PySide6/Qt/libexec/uic",
+    "{app.formal_name}.app/Contents/Resources/app_packages/PySide6/Qt/lib/QtConcurrent.framework",
+    "{app.formal_name}.app/Contents/Resources/app_packages/PySide6/Qt/lib/QtDesigner*.framework",
+    "{app.formal_name}.app/Contents/Resources/app_packages/PySide6/Qt/lib/QtHelp.framework",
+    "{app.formal_name}.app/Contents/Resources/app_packages/PySide6/Qt/lib/QtLabs*.framework",
+    "{app.formal_name}.app/Contents/Resources/app_packages/PySide6/Qt/lib/QtLottie*.framework",
+    "{app.formal_name}.app/Contents/Resources/app_packages/PySide6/Qt/lib/QtNetwork.framework",
+    "{app.formal_name}.app/Contents/Resources/app_packages/PySide6/Qt/lib/QtOpenGL*.framework",
+    "{app.formal_name}.app/Contents/Resources/app_packages/PySide6/Qt/lib/QtPrintSupport.framework",
+    "{app.formal_name}.app/Contents/Resources/app_packages/PySide6/Qt/lib/QtQml*.framework",
+    "{app.formal_name}.app/Contents/Resources/app_packages/PySide6/Qt/lib/QtQuick*.framework",
+    "{app.formal_name}.app/Contents/Resources/app_packages/PySide6/Qt/lib/QtSql.framework",
+    "{app.formal_name}.app/Contents/Resources/app_packages/PySide6/Qt/lib/QtSvgWidgets.framework",
+    "{app.formal_name}.app/Contents/Resources/app_packages/PySide6/Qt/lib/QtTest.framework",
+    "{app.formal_name}.app/Contents/Resources/app_packages/PySide6/Qt/lib/QtUiTools.framework",
+    "{app.formal_name}.app/Contents/Resources/app_packages/PySide6/Qt/lib/QtXml.framework",
+    "{app.formal_name}.app/Contents/Resources/app_packages/PySide6/Qt/plugins/designer",
+    "{app.formal_name}.app/Contents/Resources/app_packages/PySide6/Qt/plugins/imageformats/libqpdf.*",
+    "{app.formal_name}.app/Contents/Resources/app_packages/PySide6/Qt/plugins/networkinformation",
+    "{app.formal_name}.app/Contents/Resources/app_packages/PySide6/Qt/plugins/printsupport",
+    "{app.formal_name}.app/Contents/Resources/app_packages/PySide6/Qt/plugins/qmltooling",
+    "{app.formal_name}.app/Contents/Resources/app_packages/PySide6/Qt/plugins/sqldrivers",
+    "{app.formal_name}.app/Contents/Resources/app_packages/PySide6/Qt/plugins/tls",
+    "{app.formal_name}.app/Contents/Resources/app_packages/PySide6/Qt/plugins/vectorimageformats",
+    "{app.formal_name}.app/Contents/Resources/app_packages/PySide6/Qt/qml",
+    "{app.formal_name}.app/Contents/Resources/app_packages/PySide6/QtConcurrent.*",
+    "{app.formal_name}.app/Contents/Resources/app_packages/PySide6/QtDesigner*",
+    "{app.formal_name}.app/Contents/Resources/app_packages/PySide6/QtHelp.*",
+    "{app.formal_name}.app/Contents/Resources/app_packages/PySide6/QtLabs*",
+    "{app.formal_name}.app/Contents/Resources/app_packages/PySide6/QtLottie*",
+    "{app.formal_name}.app/Contents/Resources/app_packages/PySide6/QtNetwork.*",
+    "{app.formal_name}.app/Contents/Resources/app_packages/PySide6/QtOpenGL*",
+    "{app.formal_name}.app/Contents/Resources/app_packages/PySide6/QtPrintSupport.*",
+    "{app.formal_name}.app/Contents/Resources/app_packages/PySide6/QtQml*",
+    "{app.formal_name}.app/Contents/Resources/app_packages/PySide6/QtQuick*",
+    "{app.formal_name}.app/Contents/Resources/app_packages/PySide6/QtSql.*",
+    "{app.formal_name}.app/Contents/Resources/app_packages/PySide6/QtSvgWidgets.*",
+    "{app.formal_name}.app/Contents/Resources/app_packages/PySide6/QtTest.*",
+    "{app.formal_name}.app/Contents/Resources/app_packages/PySide6/QtUiTools.*",
+    "{app.formal_name}.app/Contents/Resources/app_packages/PySide6/QtXml.*",
+    "{app.formal_name}.app/Contents/Resources/app_packages/PySide6/libpyside6qml.abi3.6.12.dylib",
+]
 
 [tool.briefcase.app.visverity.linux]
 requires = []
+cleanup_paths = [
+    "{app.app_name}-{app.version}/usr/lib/visverity/app_packages/PySide6/assistant",
+    "{app.app_name}-{app.version}/usr/lib/visverity/app_packages/PySide6/designer",
+    "{app.app_name}-{app.version}/usr/lib/visverity/app_packages/PySide6/linguist",
+    "{app.app_name}-{app.version}/usr/lib/visverity/app_packages/PySide6/lrelease",
+    "{app.app_name}-{app.version}/usr/lib/visverity/app_packages/PySide6/lupdate",
+    "{app.app_name}-{app.version}/usr/lib/visverity/app_packages/PySide6/qmlformat",
+    "{app.app_name}-{app.version}/usr/lib/visverity/app_packages/PySide6/qmllint",
+    "{app.app_name}-{app.version}/usr/lib/visverity/app_packages/PySide6/qmlls",
+    "{app.app_name}-{app.version}/usr/lib/visverity/app_packages/PySide6/svgtoqml",
+    "{app.app_name}-{app.version}/usr/lib/visverity/app_packages/PySide6/Qt/libexec/qmlcachegen",
+    "{app.app_name}-{app.version}/usr/lib/visverity/app_packages/PySide6/Qt/libexec/qmlimportscanner",
+    "{app.app_name}-{app.version}/usr/lib/visverity/app_packages/PySide6/Qt/libexec/qmltyperegistrar",
+    "{app.app_name}-{app.version}/usr/lib/visverity/app_packages/PySide6/Qt/libexec/rcc",
+    "{app.app_name}-{app.version}/usr/lib/visverity/app_packages/PySide6/Qt/libexec/uic",
+    "{app.app_name}-{app.version}/usr/lib/visverity/app_packages/PySide6/Qt/lib/libQt6WaylandCompositor.so*",
+    "{app.app_name}-{app.version}/usr/lib/visverity/app_packages/PySide6/Qt/lib/libQt6WaylandEglCompositorHwIntegration.so*",
+    "{app.app_name}-{app.version}/usr/lib/visverity/app_packages/PySide6/Qt/plugins/wayland-graphics-integration-server",
+    "{app.app_name}-{app.version}/usr/lib/visverity/app_packages/PySide6/Qt/lib/libQt6Concurrent.so*",
+    "{app.app_name}-{app.version}/usr/lib/visverity/app_packages/PySide6/Qt/lib/libQt6Designer*.so*",
+    "{app.app_name}-{app.version}/usr/lib/visverity/app_packages/PySide6/Qt/lib/libQt6Help.so*",
+    "{app.app_name}-{app.version}/usr/lib/visverity/app_packages/PySide6/Qt/lib/libQt6Labs*.so*",
+    "{app.app_name}-{app.version}/usr/lib/visverity/app_packages/PySide6/Qt/lib/libQt6Lottie*.so*",
+    "{app.app_name}-{app.version}/usr/lib/visverity/app_packages/PySide6/Qt/lib/libQt6Network.so*",
+    "{app.app_name}-{app.version}/usr/lib/visverity/app_packages/PySide6/Qt/lib/libQt6OpenGL*.so*",
+    "{app.app_name}-{app.version}/usr/lib/visverity/app_packages/PySide6/Qt/lib/libQt6PrintSupport.so*",
+    "{app.app_name}-{app.version}/usr/lib/visverity/app_packages/PySide6/Qt/lib/libQt6Qml*.so*",
+    "{app.app_name}-{app.version}/usr/lib/visverity/app_packages/PySide6/Qt/lib/libQt6Quick*.so*",
+    "{app.app_name}-{app.version}/usr/lib/visverity/app_packages/PySide6/Qt/lib/libQt6Sql.so*",
+    "{app.app_name}-{app.version}/usr/lib/visverity/app_packages/PySide6/Qt/lib/libQt6SvgWidgets.so*",
+    "{app.app_name}-{app.version}/usr/lib/visverity/app_packages/PySide6/Qt/lib/libQt6Test.so*",
+    "{app.app_name}-{app.version}/usr/lib/visverity/app_packages/PySide6/Qt/lib/libQt6UiTools.so*",
+    "{app.app_name}-{app.version}/usr/lib/visverity/app_packages/PySide6/Qt/lib/libQt6Xml.so*",
+    "{app.app_name}-{app.version}/usr/lib/visverity/app_packages/PySide6/Qt/plugins/designer",
+    "{app.app_name}-{app.version}/usr/lib/visverity/app_packages/PySide6/Qt/plugins/imageformats/libqpdf.so",
+    "{app.app_name}-{app.version}/usr/lib/visverity/app_packages/PySide6/Qt/plugins/networkinformation",
+    "{app.app_name}-{app.version}/usr/lib/visverity/app_packages/PySide6/Qt/plugins/printsupport",
+    "{app.app_name}-{app.version}/usr/lib/visverity/app_packages/PySide6/Qt/plugins/qmltooling",
+    "{app.app_name}-{app.version}/usr/lib/visverity/app_packages/PySide6/Qt/plugins/sqldrivers",
+    "{app.app_name}-{app.version}/usr/lib/visverity/app_packages/PySide6/Qt/plugins/tls",
+    "{app.app_name}-{app.version}/usr/lib/visverity/app_packages/PySide6/Qt/plugins/vectorimageformats",
+    "{app.app_name}-{app.version}/usr/lib/visverity/app_packages/PySide6/Qt/qml",
+    "{app.app_name}-{app.version}/usr/lib/visverity/app_packages/PySide6/QtConcurrent.*",
+    "{app.app_name}-{app.version}/usr/lib/visverity/app_packages/PySide6/QtDesigner*",
+    "{app.app_name}-{app.version}/usr/lib/visverity/app_packages/PySide6/QtHelp.*",
+    "{app.app_name}-{app.version}/usr/lib/visverity/app_packages/PySide6/QtLabs*",
+    "{app.app_name}-{app.version}/usr/lib/visverity/app_packages/PySide6/QtLottie*",
+    "{app.app_name}-{app.version}/usr/lib/visverity/app_packages/PySide6/QtNetwork.*",
+    "{app.app_name}-{app.version}/usr/lib/visverity/app_packages/PySide6/QtOpenGL*",
+    "{app.app_name}-{app.version}/usr/lib/visverity/app_packages/PySide6/QtPrintSupport.*",
+    "{app.app_name}-{app.version}/usr/lib/visverity/app_packages/PySide6/QtQml*",
+    "{app.app_name}-{app.version}/usr/lib/visverity/app_packages/PySide6/QtQuick*",
+    "{app.app_name}-{app.version}/usr/lib/visverity/app_packages/PySide6/QtSql.*",
+    "{app.app_name}-{app.version}/usr/lib/visverity/app_packages/PySide6/QtSvgWidgets.*",
+    "{app.app_name}-{app.version}/usr/lib/visverity/app_packages/PySide6/QtTest.*",
+    "{app.app_name}-{app.version}/usr/lib/visverity/app_packages/PySide6/QtUiTools.*",
+    "{app.app_name}-{app.version}/usr/lib/visverity/app_packages/PySide6/QtXml.*",
+    "{app.app_name}-{app.version}/usr/lib/visverity/app_packages/PySide6/libpyside6qml.abi3.so.6.12",
+]
 
 [tool.briefcase.app.visverity.linux.system]
 system_runtime_requires = [
