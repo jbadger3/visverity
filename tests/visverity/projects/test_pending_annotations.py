@@ -10,7 +10,7 @@ import pytest
 from visverity.annotation.types import BBoxAnnotation
 from visverity.projects.index_archive import ArchiveRecoveryError
 from visverity.projects.project import Project
-from visverity.projects.project_index import ProjectIndex
+from visverity.projects.project_index import DISCARD_DELETED_MEDIA, ProjectIndex
 
 
 def _project_and_media(tmp_path: Path) -> tuple[Project, int, Path]:
@@ -163,6 +163,92 @@ def test_deleted_media_pending_file_is_reconciled_without_undeleting(
         media = index.get_media(media_id, include_deleted=True)
         assert media is not None and media.is_deleted and media.object_count == 0
         assert index.pending_annotation_media() == []
+    finally:
+        index.close()
+
+
+def test_interrupted_media_discard_can_be_restored_from_published_files(
+    tmp_path: Path,
+) -> None:
+    project, media_id, image = _project_and_media(tmp_path)
+    image.write_bytes(b"media")
+    assert project.save_media_annotations(media_id, [_box(1)]).ok
+    index = project.get_index()
+    try:
+        index.delete_media(media_id)
+        index.mark_annotation_pending(
+            media_id, restore_sha256=DISCARD_DELETED_MEDIA
+        )
+    finally:
+        index.close()
+
+    assert project.pending_media_discard_recoveries() == [
+        (media_id, "media/image.png")
+    ]
+    project.resolve_pending_media_discard(media_id, restore_media=True)
+
+    index = project.get_index()
+    try:
+        media = index.get_media(media_id)
+        assert media is not None and not media.is_deleted and media.object_count == 1
+        assert index.pending_annotation_media() == []
+    finally:
+        index.close()
+
+
+def test_interrupted_media_discard_can_remain_deleted_with_absent_jsonl(
+    tmp_path: Path,
+) -> None:
+    project, media_id, image = _project_and_media(tmp_path)
+    image.write_bytes(b"media")
+    assert project.save_media_annotations(media_id, [_box(1)]).ok
+    project.annotation_path_for_image(image).unlink()
+    index = project.get_index()
+    try:
+        index.delete_media(media_id)
+        index.mark_annotation_pending(
+            media_id, restore_sha256=DISCARD_DELETED_MEDIA
+        )
+    finally:
+        index.close()
+
+    project.resolve_pending_media_discard(media_id, restore_media=False)
+
+    index = project.get_index()
+    try:
+        media = index.get_media(media_id, include_deleted=True)
+        assert media is not None and media.is_deleted and media.object_count == 0
+        assert index.pending_annotation_media() == []
+    finally:
+        index.close()
+
+
+def test_failed_interrupted_discard_recovery_preserves_pending_state(
+    tmp_path: Path,
+) -> None:
+    project, media_id, image = _project_and_media(tmp_path)
+    image.write_bytes(b"media")
+    assert project.save_media_annotations(media_id, [_box(1)]).ok
+    index = project.get_index()
+    try:
+        index.delete_media(media_id)
+        index.mark_annotation_pending(
+            media_id, restore_sha256=DISCARD_DELETED_MEDIA
+        )
+    finally:
+        index.close()
+    project.annotation_path_for_image(image).write_text(
+        '{"malformed":\n', encoding="utf-8"
+    )
+
+    with pytest.raises(ValueError, match="image.png.jsonl"):
+        project.resolve_pending_media_discard(media_id, restore_media=False)
+
+    index = ProjectIndex(project.index_path)
+    try:
+        media = index.get_media(media_id, include_deleted=True)
+        assert media is not None and media.is_deleted and media.object_count == 1
+        assert index.pending_annotation_media() == [media_id]
     finally:
         index.close()
 

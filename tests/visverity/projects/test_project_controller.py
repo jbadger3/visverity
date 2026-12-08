@@ -496,6 +496,87 @@ def test_open_project_reports_external_mutation(tmp_path: Path, monkeypatch) -> 
     assert app_state.project.current_project is previous_project
 
 
+@pytest.mark.parametrize(
+    ("choice", "should_activate"),
+    [
+        ("No", True),
+        ("Cancel", False),
+    ],
+)
+def test_open_project_offers_recovery_for_interrupted_media_discard(
+    tmp_path: Path, monkeypatch, choice: str, should_activate: bool
+) -> None:
+    from visverity.annotation.types import BBoxAnnotation
+    from visverity.projects import project_controller as module
+    from visverity.projects.project import Project
+    from visverity.projects.project_index import (
+        DISCARD_DELETED_MEDIA,
+        ProjectIndex,
+    )
+
+    services, *_rest = _build_services()
+    controller = ProjectController(services)
+    project = Project.create(tmp_path / "demo")
+    project.save_classes([{"id": 1, "name": "item", "color": None}])
+    image = project.media_dir / "image.png"
+    image.parent.mkdir(parents=True, exist_ok=True)
+    image.write_bytes(b"media")
+    index = project.get_index()
+    try:
+        media_id = index.upsert_media(rel_path="media/image.png")
+    finally:
+        index.close()
+    assert project.save_media_annotations(
+        media_id,
+        [BBoxAnnotation(id=1, class_id=1, bbox=(0.0, 0.0, 1.0, 1.0))],
+    ).ok
+    index = project.get_index()
+    try:
+        index.delete_media(media_id)
+        index.mark_annotation_pending(
+            media_id, restore_sha256=DISCARD_DELETED_MEDIA
+        )
+    finally:
+        index.close()
+
+    prompts: list[str] = []
+    errors: list[str] = []
+    activated: list[Project] = []
+    monkeypatch.setattr(
+        module.QMessageBox,
+        "question",
+        lambda _window, title, text, *_args: (
+            prompts.append(f"{title}: {text}"),
+            getattr(module.QMessageBox.StandardButton, choice),
+        )[1],
+    )
+    monkeypatch.setattr(
+        module.QMessageBox,
+        "critical",
+        lambda _window, _title, text: errors.append(text),
+    )
+    controller.set_active_project = activated.append
+
+    controller.open_project_path(project.path)
+
+    assert len(prompts) == 1
+    assert "image.png" in prompts[0]
+    assert bool(activated) is should_activate
+    assert errors == []
+    index = (
+        project.get_index()
+        if should_activate
+        else ProjectIndex(project.index_path)
+    )
+    try:
+        if should_activate:
+            assert index.pending_annotation_media() == []
+        else:
+            assert index.pending_annotation_media() == [media_id]
+    finally:
+        index.close()
+
+
 def test_open_project_reports_future_index_without_recovery(
     tmp_path: Path, monkeypatch
 ) -> None:

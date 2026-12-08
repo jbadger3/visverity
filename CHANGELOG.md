@@ -12,6 +12,8 @@
   transactional triggers and a compatible index-schema-2 upgrade.
 - Add project-format-2 archive manifests, recoverable incremental CSV exports,
   explicit upgrade/recovery confirmation, and JSONL-validated index restoration.
+- Offer an explicit open-time recovery choice for ambiguous interrupted media
+  discards, preserving pending state when source files cannot be validated.
 - Automate Linux and macOS releases, including signed and notarized macOS DMGs;
   keep Windows builds non-blocking and exclude Windows packages from releases.
 - Bundle and surface application, Qt/PySide, ICU, and third-party license

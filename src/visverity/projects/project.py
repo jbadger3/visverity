@@ -530,8 +530,7 @@ class Project:
                                 f"Restored media file is missing or not a regular file: {media_path}"
                             )
                         with media_path.open("rb") as handle:
-                            while handle.read(1024 * 1024):
-                                pass
+                            handle.read(1)
                     except OSError as exc:
                         raise ValueError(
                             f"Cannot read restored media file {media_path}: {exc}"
