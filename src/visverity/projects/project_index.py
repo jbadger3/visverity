@@ -8,6 +8,7 @@ import hashlib
 import logging
 from pathlib import Path
 import re
+import shutil
 import sqlite3
 from tempfile import TemporaryDirectory
 from typing import TYPE_CHECKING, Any, Callable, Iterator, Sequence
@@ -30,6 +31,35 @@ from visverity.projects.index_models import (
     DatasetSummaryStatsRecord,
     MediaRecord,
     UserRecord,
+)
+from visverity.projects.archive_tracking import (
+    ensure_archive_tracking,
+    initialize_archive_tracking,
+)
+from visverity.projects.index_version import (
+    get_index_schema,
+    read_index_version,
+    validate_index,
+)
+from visverity.projects.migrations.index import migrate_index
+from visverity.projects.format_versions import (
+    INDEX_SCHEMA_VERSION,
+    PROJECT_FORMAT_VERSION,
+    PROJECT_FORMATS,
+)
+from visverity.projects.index_archive import (
+    MANIFEST_NAME,
+    UnsupportedArchiveVersionError,
+    ArchiveRecoveryError,
+    archive_lock,
+    file_record,
+    preparing_archive,
+    publish_archive,
+    recover_archive,
+    sync_file,
+    sync_directory,
+    validate_archive,
+    write_json,
 )
 
 _logger = logging.getLogger(__name__)
@@ -64,7 +94,7 @@ def _utc_now_iso() -> str:
 
 
 class ProjectIndex:
-    """Stores the local, rebuildable SQLite index for an Oxen-versioned project."""
+    """Stores the local, rebuildable SQLite index for a project."""
 
     def __init__(self, db_path: Path | str) -> None:
         self._db_path = Path(db_path)
@@ -74,12 +104,31 @@ class ProjectIndex:
     def initialize(self) -> None:
         self._db_path.parent.mkdir(parents=True, exist_ok=True)
         conn = self._get_connection()
+        fresh = (
+            conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type = 'table' LIMIT 1"
+            ).fetchone()
+            is None
+        )
         placeholders = ",".join("?" for _ in SUMMARY_TRIGGER_NAMES)
         existing_triggers = conn.execute(
             f"SELECT COUNT(*) FROM sqlite_master WHERE type = 'trigger' AND name IN ({placeholders})",
             SUMMARY_TRIGGER_NAMES,
         ).fetchone()[0]
-        conn.executescript(SCHEMA)
+        if fresh:
+            try:
+                conn.executescript("BEGIN IMMEDIATE;\n" + SCHEMA)
+                initialize_archive_tracking(conn, self._db_path)
+                conn.commit()
+            except Exception:
+                if conn.in_transaction:
+                    conn.rollback()
+                self.close()
+                self._db_path.unlink(missing_ok=True)
+                raise
+        else:
+            conn.executescript(SCHEMA)
+            ensure_archive_tracking(conn, self._db_path)
         has_summary_row = (
             conn.execute("SELECT 1 FROM dataset_summary_stats WHERE id = 1").fetchone()
             is not None
@@ -87,6 +136,28 @@ class ProjectIndex:
         # Triggers only track changes made after they exist, so existing data needs a one-time backfill.
         if not has_summary_row or existing_triggers < len(SUMMARY_TRIGGER_NAMES):
             self.recompute_summary_stats()
+
+    def dirty_archive_tables(self) -> frozenset[str]:
+        """Return archived tables that may have changes not safely exported.
+
+        Markers persist across reopen and are cleared after successful canonical
+        archive publication.
+        """
+        return frozenset(
+            row[0]
+            for row in self._get_connection().execute(
+                "SELECT table_name FROM archive_dirty_tables"
+            )
+        )
+
+    def archive_needs_refresh(self) -> bool:
+        """Return whether any table is marked as needing a fresh CSV archive."""
+        return (
+            self._get_connection()
+            .execute("SELECT 1 FROM archive_dirty_tables LIMIT 1")
+            .fetchone()
+            is not None
+        )
 
     def close(self) -> None:
         if self._conn is not None:
@@ -733,6 +804,105 @@ class ProjectIndex:
                 hydrated += 1
         return hydrated
 
+    def reconcile_archive_annotations(
+        self,
+        annotations_dir: Path,
+        *,
+        progress: Callable[[int, int, str], None] | None = None,
+    ) -> int:
+        """Validate recovery JSONL and repair only derived annotation counts.
+
+        Missing files for unannotated or deleted media are allowed. Unknown
+        media/class references and unreadable required annotation data abort
+        recovery without publishing a partial replacement.
+        """
+        connection = self._get_connection()
+        media_rows = connection.execute(
+            "SELECT id, rel_path, is_deleted, object_count FROM media ORDER BY id"
+        ).fetchall()
+        known_paths: set[Path] = set()
+        classes = {record.id for record in self.list_classes()}
+        corrections = 0
+        with self.transaction():
+            for position, media in enumerate(media_rows):
+                relative = Path(media["rel_path"])
+                if (
+                    relative.is_absolute()
+                    or ".." in relative.parts
+                    or not relative.parts
+                    or relative.parts[0] != "media"
+                ):
+                    raise ValueError(
+                        f"Unmatched media path during recovery: {relative}"
+                    )
+                path = annotations_dir / relative.relative_to("media")
+                path = path.with_name(path.name + ".jsonl")
+                if not path.resolve().is_relative_to(annotations_dir.resolve()):
+                    raise ValueError(f"Annotation path escapes its project: {path}")
+                known_paths.add(path.resolve())
+                counts: dict[int, int] = {}
+                count = 0
+                stored_counts = {
+                    row[0]: row[1]
+                    for row in connection.execute(
+                        "SELECT class_id, count FROM media_class_counts WHERE media_id = ?",
+                        (media["id"],),
+                    )
+                }
+                if not path.exists():
+                    if not media["is_deleted"] and (
+                        media["object_count"] or any(stored_counts.values())
+                    ):
+                        raise ValueError(
+                            f"Missing required annotation JSONL for media {media['id']}: {path}"
+                        )
+                else:
+                    try:
+                        with path.open("rb") as handle:
+                            for line in handle:
+                                if not line.strip():
+                                    continue
+                                annotation = annotation_from_json(orjson.loads(line))
+                                class_id = getattr(annotation, "class_id", None)
+                                if class_id is not None:
+                                    if class_id not in classes:
+                                        raise ValueError(
+                                            f"Annotation {annotation.id} references missing class {class_id}"
+                                        )
+                                    counts[class_id] = counts.get(class_id, 0) + 1
+                                count += 1
+                    except (OSError, ValueError, TypeError) as exc:
+                        raise ValueError(
+                            f"Cannot recover media {media['id']} from {path}: {exc}"
+                        ) from exc
+                if count != media["object_count"] or counts != stored_counts:
+                    connection.execute(
+                        "UPDATE media SET object_count = ? WHERE id = ?",
+                        (count, media["id"]),
+                    )
+                    self.replace_media_class_counts(
+                        media["id"], counts, object_count=count
+                    )
+                    corrections += 1
+                if progress is not None:
+                    progress(
+                        position + 1,
+                        len(media_rows),
+                        f"Reconciled {path}: {count} annotations; "
+                        f"{corrections} media counts corrected",
+                    )
+            for path in annotations_dir.rglob("*.jsonl"):
+                if path.resolve() not in known_paths:
+                    raise ValueError(
+                        f"Annotation JSONL has no matching archived media: {path}"
+                    )
+        if corrections:
+            _logger.warning(
+                "Project recovery corrected annotation counts for %d media items from JSONL",
+                corrections,
+            )
+        return corrections
+
     def list_classes(self) -> list[ClassRecord]:
         rows = (
             self._get_connection()
@@ -839,9 +1009,25 @@ class ProjectIndex:
 
     def _get_connection(self) -> sqlite3.Connection:
         if self._conn is None:
-            self._conn = sqlite3.connect(str(self._db_path), isolation_level=None)
-            self._conn.row_factory = sqlite3.Row
-            self._conn.execute("PRAGMA foreign_keys = ON")
+            existing_database = self._db_path.exists()
+            if existing_database:
+                with closing(
+                    sqlite3.connect(
+                        f"{self._db_path.resolve().as_uri()}?mode=ro", uri=True
+                    )
+                ) as existing:
+                    read_index_version(existing, self._db_path)
+            connection = sqlite3.connect(str(self._db_path), isolation_level=None)
+            connection.row_factory = sqlite3.Row
+            try:
+                connection.execute("PRAGMA foreign_keys = ON")
+                if existing_database:
+                    migrate_index(connection, self._db_path)
+                    ensure_archive_tracking(connection, self._db_path)
+            except Exception:
+                connection.close()
+                raise
+            self._conn = connection
         return self._conn
 
     def export_table(
@@ -884,35 +1070,145 @@ class ProjectIndex:
         export_dir: Path,
         chunk_size: int = 100_000,
         progress: Callable[[int, int, str], None] | None = None,
+        *,
+        project_format_version: int = PROJECT_FORMAT_VERSION,
+        verify_checksums: bool = False,
     ) -> None:
-        """Archives all tables in the project index to the specified directory.
+        """Publish a validated, incremental CSV snapshot at stable paths.
 
+        Existing CSVs get lightweight checks unless verify_checksums is enabled
+        for an upgrade. Newly exported CSVs are always hashed for the manifest.
         progress, when given, is called with (tables_done, total_tables, message).
         """
-        cursor = self._get_connection().cursor()
-        total_tables = len(TABLE_NAMES)
-        for table_index, table_name in enumerate(TABLE_NAMES):
-            on_chunk: Callable[[int, int], None] | None = None
-            if progress is not None:
-                progress(table_index, total_tables, f"Exporting {table_name}...")
-
-                def report_chunk(
-                    done: int,
-                    rows: int,
-                    *,
-                    _i: int = table_index,
-                    _name: str = table_name,
-                ) -> None:
-                    progress(
-                        _i, total_tables, f"Exporting {_name}: {done:,}/{rows:,} rows"
-                    )
-
-                on_chunk = report_chunk
-
-            self.export_table(
-                table_name, export_dir, cursor, chunk_size=chunk_size, on_chunk=on_chunk
+        if chunk_size < 1:
+            raise ValueError("Archive chunk_size must be positive")
+        if self._get_connection().in_transaction:
+            raise RuntimeError("Cannot publish an archive inside an index transaction")
+        index_version = read_index_version(self._get_connection(), self._db_path)
+        if (
+            type(project_format_version) is not int
+            or project_format_version not in PROJECT_FORMATS
+            or index_version
+            not in PROJECT_FORMATS[project_format_version].compatible_index_schemas
+        ):
+            raise UnsupportedArchiveVersionError(
+                "Unsupported project/index archive version pair"
             )
-        cursor.close()
+        with archive_lock(export_dir):
+            recover_archive(export_dir)
+            with self.transaction():
+                # Reserve the writer lock before reading any export data.
+                self._get_connection().execute(
+                    "UPDATE archive_dirty_tables SET table_name = table_name WHERE 0"
+                )
+                self._archive(
+                    export_dir,
+                    chunk_size,
+                    progress,
+                    project_format_version,
+                    verify_checksums=verify_checksums,
+                )
+
+    def _archive(
+        self,
+        export_dir: Path,
+        chunk_size: int,
+        progress: Callable[[int, int, str], None] | None,
+        project_format_version: int,
+        *,
+        verify_checksums: bool,
+    ) -> None:
+        try:
+            manifest = validate_archive(
+                export_dir, allow_legacy=False, verify_checksums=verify_checksums
+            )
+        except UnsupportedArchiveVersionError:
+            raise
+        except ArchiveRecoveryError as exc:
+            _logger.info("A full archive refresh is required: %s", exc)
+            manifest = None
+        dirty = (
+            self.dirty_archive_tables()
+            if manifest is not None
+            and export_dir.resolve() == (self._db_path.parent / "metadata").resolve()
+            else frozenset(TABLE_NAMES)
+        )
+        total_tables = len(TABLE_NAMES)
+        if (
+            manifest is not None
+            and not dirty
+            and manifest["project_format_version"] == project_format_version
+        ):
+            if progress is not None:
+                progress(total_tables, total_tables, "Project index export complete")
+            return
+        cursor = self._get_connection().cursor()
+        try:
+            with preparing_archive(export_dir) as prepared:
+                files: dict[str, dict[str, int | str]] = {}
+                for table_index, table_name in enumerate(TABLE_NAMES):
+                    on_chunk: Callable[[int, int], None] | None = None
+                    if progress is not None:
+                        progress(
+                            table_index, total_tables, f"Exporting {table_name}..."
+                        )
+
+                        def report_chunk(
+                            done: int,
+                            rows: int,
+                            *,
+                            _i: int = table_index,
+                            _name: str = table_name,
+                        ) -> None:
+                            progress(
+                                _i,
+                                total_tables,
+                                f"Exporting {_name}: {done:,}/{rows:,} rows",
+                            )
+
+                        on_chunk = report_chunk
+                    target = prepared / f"{table_name}.csv"
+                    if table_name in dirty:
+                        self.export_table(
+                            table_name,
+                            prepared,
+                            cursor,
+                            chunk_size=chunk_size,
+                            on_chunk=on_chunk,
+                        )
+                    else:
+                        shutil.copyfile(export_dir / target.name, target)
+                    sync_file(target)
+                    if table_name in dirty:
+                        files[target.name] = file_record(target)
+                    else:
+                        assert manifest is not None
+                        files[target.name] = manifest["files"][target.name]
+                write_json(
+                    prepared / MANIFEST_NAME,
+                    {
+                        "project_format_version": project_format_version,
+                        "index_schema_version": read_index_version(
+                            self._get_connection(), self._db_path
+                        ),
+                        "files": files,
+                    },
+                )
+                publish_archive(
+                    export_dir,
+                    prepared,
+                    reused_files=frozenset(
+                        f"{table}.csv" for table in TABLE_NAMES if table not in dirty
+                    ),
+                    verify_checksums=verify_checksums,
+                )
+                if (
+                    export_dir.resolve()
+                    == (self._db_path.parent / "metadata").resolve()
+                ):
+                    cursor.execute("DELETE FROM archive_dirty_tables")
+        finally:
+            cursor.close()
         if progress is not None:
             progress(total_tables, total_tables, "Project index export complete")
 
@@ -924,7 +1220,12 @@ class ProjectIndex:
         chunk_size: int = 100_000,
         on_chunk: Callable[[int], None] | None = None,
     ) -> None:
-        assert table_name in TABLE_NAMES, f"Invalid table name: {table_name}"
+        assert (
+            table_name
+            in get_index_schema(
+                read_index_version(cursor.connection, self._db_path)
+            ).tables
+        ), f"Invalid table name: {table_name}"
         import_path = import_dir / f"{table_name}.csv"
 
         if not import_path.exists():
@@ -938,13 +1239,14 @@ class ProjectIndex:
             separator="|",
             has_header=True,
             infer_schema_length=0,
-            null_values=["", "NULL", "null", "None"],
         )
         # generated columns (e.g. media.has_annotations) are computed by SQLite and cannot be inserted
         generated_columns = _GENERATED_COLUMNS.get(table_name, frozenset())
         # CSVs archived by older versions may carry columns that no longer exist (e.g. media.checksum).
-        table_columns = {
-            str(row[1]) for row in cursor.execute(f"PRAGMA table_info({table_name})")
+        table_info = cursor.execute(f"PRAGMA table_info({table_name})").fetchall()
+        table_columns = {str(row[1]) for row in table_info}
+        numeric_columns = {
+            row[1] for row in table_info if row[2].upper() in {"INTEGER", "REAL"}
         }
         columns = [
             name
@@ -956,9 +1258,14 @@ class ProjectIndex:
         insert_query = f"INSERT INTO {table_name} ({col_name}) VALUES ({placeholders})"
 
         imported = 0
-        for df_chunk in csv_reader.select(columns).collect_batches(
-            chunk_size=chunk_size, engine="streaming"
-        ):
+        for df_chunk in csv_reader.select(
+            [
+                pl.col(name).replace(["NULL", "null", "None"], None)
+                if name in numeric_columns
+                else pl.col(name)
+                for name in columns
+            ]
+        ).collect_batches(chunk_size=chunk_size, engine="streaming"):
             cursor.executemany(insert_query, df_chunk.iter_rows())
             imported += df_chunk.height
             if on_chunk is not None:
@@ -969,20 +1276,76 @@ class ProjectIndex:
         metadata_dir: Path,
         *,
         progress: Callable[[int, int, str], None] | None = None,
+        annotations_dir: Path | None = None,
+        require_manifest: bool = False,
     ) -> None:
         """Build and validate a replacement index before publishing it."""
+        with archive_lock(metadata_dir):
+            self._restore_archive(
+                metadata_dir,
+                progress=progress,
+                annotations_dir=annotations_dir,
+                require_manifest=require_manifest,
+            )
+
+    def _restore_archive(
+        self,
+        metadata_dir: Path,
+        *,
+        progress: Callable[[int, int, str], None] | None,
+        annotations_dir: Path | None,
+        require_manifest: bool,
+    ) -> None:
         if not metadata_dir.is_dir():
             raise FileNotFoundError(
                 f"Project metadata directory does not exist: {metadata_dir}"
             )
+        recover_archive(metadata_dir)
+        manifest = validate_archive(metadata_dir, allow_legacy=not require_manifest)
         self.close()
+        if self._db_path.exists():
+            try:
+                with closing(
+                    sqlite3.connect(
+                        f"{self._db_path.resolve().as_uri()}?mode=ro", uri=True
+                    )
+                ) as existing:
+                    read_index_version(existing, self._db_path)
+            except sqlite3.DatabaseError as exc:
+                if exc.sqlite_errorcode not in (
+                    sqlite3.SQLITE_NOTADB,
+                    sqlite3.SQLITE_CORRUPT,
+                ):
+                    raise
         self._db_path.parent.mkdir(parents=True, exist_ok=True)
-        with TemporaryDirectory(
-            prefix=f".{self._db_path.name}-", dir=self._db_path.parent
-        ) as directory:
+        recovery_root = self._db_path.parent / ".visverity-recovery"
+        if recovery_root.is_symlink():
+            raise ArchiveRecoveryError(
+                f"Recovery workspace must not be a symlink: {recovery_root}"
+            )
+        recovery_root.mkdir(exist_ok=True)
+        with TemporaryDirectory(prefix="rebuild-", dir=recovery_root) as directory:
             temporary_path = Path(directory) / "index.sqlite"
             replacement = type(self)(temporary_path)
-            replacement._rehydrate(metadata_dir, progress=progress)
+            replacement._rehydrate(
+                metadata_dir,
+                progress=progress,
+                index_schema_version=manifest["index_schema_version"]
+                if manifest is not None
+                else 1,
+            )
+            if annotations_dir is not None:
+                try:
+                    replacement.reconcile_archive_annotations(
+                        annotations_dir, progress=progress
+                    )
+                    connection = replacement._get_connection()
+                    if connection.execute("PRAGMA foreign_key_check").fetchall():
+                        raise sqlite3.IntegrityError(
+                            "Invalid annotation class references"
+                        )
+                finally:
+                    replacement.close()
             if self._db_path.exists():
                 try:
                     with closing(
@@ -1010,13 +1373,26 @@ class ProjectIndex:
                     )
             if progress is not None:
                 progress(0, 0, "Publishing rebuilt project index...")
+            sync_file(temporary_path)
             temporary_path.replace(self._db_path)
+            sync_directory(self._db_path.parent)
+        for abandoned in recovery_root.iterdir():
+            if (
+                abandoned.name.startswith("rebuild-")
+                and abandoned.is_dir()
+                and not abandoned.is_symlink()
+            ):
+                shutil.rmtree(abandoned)
+        if not any(recovery_root.iterdir()):
+            recovery_root.rmdir()
+        sync_directory(self._db_path.parent)
 
     def _rehydrate(
         self,
         metadata_dir: Path,
         *,
         progress: Callable[[int, int, str], None] | None = None,
+        index_schema_version: int = INDEX_SCHEMA_VERSION,
     ) -> None:
         """Creates a clean project index by rehydrating it from the specified metadata directory.
 
@@ -1030,40 +1406,28 @@ class ProjectIndex:
             self._db_path.unlink()
 
         conn = self._get_connection()
+        definition = get_index_schema(index_schema_version)
         cursor = conn.cursor()
         try:
             if progress is not None:
                 progress(0, 0, "Preparing project index...")
-            self.initialize()
+            conn.executescript(definition.create_sql)
+            cursor.execute(f"PRAGMA user_version = {index_schema_version}")
+            validate_index(conn, self._db_path, index_schema_version)
             cursor.execute("PRAGMA foreign_keys = OFF;")
             cursor.execute("PRAGMA synchronous = OFF;")
             cursor.execute("PRAGMA journal_mode = MEMORY;")
             cursor.execute("PRAGMA cache_size = -65536;")
-            cursor.execute(
-                "INSERT INTO media_fts(media_fts, rank) VALUES ('pgsz', 16384)"
-            )
-            indexes = cursor.execute(
-                "SELECT schema.name, schema.sql FROM sqlite_master AS schema "
-                "JOIN pragma_index_list(schema.tbl_name) AS indexes ON indexes.name = schema.name "
-                "WHERE schema.type = 'index' AND schema.sql IS NOT NULL AND indexes.\"unique\" = 0"
-            ).fetchall()
-            triggers = cursor.execute(
-                "SELECT name FROM sqlite_master WHERE type = 'trigger'"
-            ).fetchall()
             if progress is not None:
                 progress(
                     0,
                     0,
-                    f"Disabling {len(triggers)} triggers and {len(indexes)} secondary indexes for bulk import...",
+                    "Deferring triggers and secondary indexes until after migration...",
                 )
-            for (name,) in triggers:
-                cursor.execute(f'DROP TRIGGER "{name}"')
-            for name, _ in indexes:
-                cursor.execute(f'DROP INDEX "{name}"')
 
             cursor.execute("BEGIN TRANSACTION;")
             _logger.info("\nBeginning bulk import...")
-            for table_name in TABLE_NAMES:
+            for table_name in definition.tables:
                 _logger.info(f"Rehydrating table: {table_name}")
                 if progress is None:
                     self.rehydrate_table(table_name, metadata_dir, cursor)
@@ -1095,17 +1459,23 @@ class ProjectIndex:
                         progress(1, 1, f"Rehydrating {table_name} table: 0/0 rows")
             cursor.execute("COMMIT;")
             if progress is not None:
+                progress(0, 0, "Migrating restored project index...")
+            migrate_index(conn, self._db_path)
+            if progress is not None:
                 progress(0, 0, "Building secondary indexes...")
             _logger.info("\nRebuilding secondary indexes...")
-            cursor.execute("BEGIN TRANSACTION;")
-            for name, statement in indexes:
+            self.initialize()
+            for (name,) in conn.execute(
+                "SELECT name FROM sqlite_master WHERE type = 'index' AND sql IS NOT NULL"
+            ):
                 if progress is not None:
                     progress(0, 0, f"Building secondary index {name}...")
-                cursor.execute(statement)
-            cursor.execute("COMMIT;")
             if progress is not None:
                 progress(0, 0, "Building search index...")
             _logger.info("\nRebuilding FTS5 search index...")
+            cursor.execute(
+                "INSERT INTO media_fts(media_fts, rank) VALUES ('pgsz', 16384)"
+            )
             cursor.execute("BEGIN TRANSACTION;")
             cursor.execute(FTS_REBUILD_SQL)
             cursor.execute("COMMIT;")

@@ -6,18 +6,49 @@ from contextlib import closing
 from dataclasses import dataclass, field
 import logging
 from pathlib import Path
+import shutil
 import sqlite3
 
 import orjson
 from typing import Any, Callable
 from visverity.annotation.codecs import annotation_from_json, annotation_to_json
 from visverity.annotation.types import Annotation
+from visverity.projects.format_versions import PROJECT_FORMATS, PROJECT_FORMAT_VERSION
 from visverity.projects.project_index import ProjectIndex
+from visverity.projects.index_version import read_index_version
+from visverity.projects.migrations.project import (
+    check_project_migration_path,
+    run_project_migrations,
+)
+from visverity.projects.migrations.index import check_index_migration_path
+from visverity.projects.index_archive import (
+    ARCHIVE_FILES,
+    ArchiveRecoveryError,
+    UnsupportedArchiveVersionError,
+    archive_lock,
+    recover_archive,
+    file_record,
+    sync_directory,
+    sync_file,
+    validate_archive,
+    write_json,
+)
 
 _logger = logging.getLogger(__name__)
 # Identifies a folder as a VisVerity project and stores its format version.
-PROJECT_FORMAT_MARKER_NAME = ".visverity"
-PROJECT_FORMAT_VERSION = 1
+PROJECT_DESCRIPTOR_NAME = ".visverity"
+
+
+class UnsupportedProjectVersionError(ValueError):
+    """The project requires a different VisVerity version."""
+
+
+class ProjectUpgradeRequired(ValueError):
+    """An existing project requires explicit upgrade consent before use."""
+
+
+class ProjectRecoveryRequired(ValueError):
+    """A missing or corrupt index requires explicit restoration consent."""
 
 
 @dataclass(slots=True)
@@ -45,11 +76,11 @@ class SaveResult:
 class Project:
     """Represents a VisVerity project folder.
 
-    A project folder is identified by a versioned .visverity marker and the
+    A project folder is identified by a versioned .visverity descriptor and the
     required annotations/ and media/ subfolders.
 
     A project folder contains:
-    - .visverity : JSON project format marker
+    - .visverity : JSON project descriptor identifying the project format version
     - .oxen/ : optional Oxen version control repository
     - annotations/ : folder containing one JSONL file per media item (one JSON annotation object per line)
     - media/ : root folder for copied source media files
@@ -62,6 +93,7 @@ class Project:
 
     path: Path
     classes: list[dict[str, Any]] = field(default_factory=list)
+    was_upgraded: bool = field(default=False, init=False)
 
     @property
     def name(self) -> str:
@@ -94,26 +126,45 @@ class Project:
         return self.path / ".oxenignore"
 
     @property
-    def marker_path(self) -> Path:
-        """Return the project format marker path."""
-        return self.path / PROJECT_FORMAT_MARKER_NAME
+    def project_descriptor_path(self) -> Path:
+        """Return the path to the .visverity JSON project descriptor."""
+        return self.path / PROJECT_DESCRIPTOR_NAME
 
-    def _validate_project_folder(self) -> None:
-        """Validate the marker and required project directories."""
+    def validate_project_descriptor(self) -> int:
+        """Validate the JSON project descriptor and return its format version.
+
+        Raises:
+            ValueError: If the project descriptor is missing or invalid.
+            UnsupportedProjectVersionError: If the project format is unsupported.
+        """
         try:
-            marker = orjson.loads(self.marker_path.read_bytes())
+            descriptor = orjson.loads(self.project_descriptor_path.read_bytes())
         except (OSError, orjson.JSONDecodeError) as exc:
             raise ValueError(
-                f"Invalid VisVerity project marker: {self.marker_path}"
+                f"Invalid VisVerity project descriptor: {self.project_descriptor_path}"
             ) from exc
         if (
-            not isinstance(marker, dict)
-            or type(marker.get("version")) is not int
-            or marker["version"] != PROJECT_FORMAT_VERSION
+            not isinstance(descriptor, dict)
+            or type(descriptor.get("version")) is not int
+            or descriptor["version"] < 1
         ):
             raise ValueError(
-                f"Invalid or unsupported VisVerity project marker: {self.marker_path}"
+                f"Invalid or unsupported VisVerity project descriptor: {self.project_descriptor_path}"
             )
+        if descriptor["version"] not in PROJECT_FORMATS:
+            raise UnsupportedProjectVersionError(
+                f"Unsupported VisVerity project version {descriptor['version']}: "
+                f"{self.project_descriptor_path}. Please update VisVerity to the latest version."
+            )
+        return descriptor["version"]
+
+    def validate_project_folder(self) -> None:
+        """Validate the project descriptor and required project directories.
+
+        Raises:
+            ValueError: If the descriptor or required directories are invalid.
+        """
+        self.validate_project_descriptor()
         if not all(
             directory.is_dir() for directory in (self.annotations_dir, self.media_dir)
         ):
@@ -138,14 +189,19 @@ class Project:
     def is_project_folder(self) -> bool:
         """Return whether this path is a valid, supported project."""
         try:
-            self._validate_project_folder()
+            self.validate_project_folder()
         except ValueError:
             return False
         return True
 
     def initialize(self) -> None:
-        if self.marker_path.exists() or self.marker_path.is_symlink():
-            raise FileExistsError(f"Project marker already exists: {self.marker_path}")
+        if (
+            self.project_descriptor_path.exists()
+            or self.project_descriptor_path.is_symlink()
+        ):
+            raise FileExistsError(
+                f"Project descriptor already exists: {self.project_descriptor_path}"
+            )
         self.path.mkdir(parents=True, exist_ok=True)
         self.annotations_dir.mkdir(exist_ok=True)
         self.media_dir.mkdir(exist_ok=True)
@@ -154,8 +210,8 @@ class Project:
         index = self.get_index()
         index.close()
         self.archive_project_index()
-        with self.marker_path.open("xb") as marker_file:
-            marker_file.write(orjson.dumps({"version": PROJECT_FORMAT_VERSION}))
+        with self.project_descriptor_path.open("xb") as descriptor_file:
+            descriptor_file.write(orjson.dumps({"version": PROJECT_FORMAT_VERSION}))
 
     def write_oxenignore(self) -> None:
         try:
@@ -167,6 +223,7 @@ class Project:
             f"{self.index_path.name}-*".encode("utf-8"),
             b"*.sqlite",
             b"*.sqlite-*",
+            b".visverity-recovery/",
         )
         existing = set(contents.splitlines())
         missing = [line for line in required if line not in existing]
@@ -178,6 +235,15 @@ class Project:
 
     def get_index(self) -> ProjectIndex:
         """Return an initialized project index instance."""
+        if self.project_descriptor_path.exists():
+            if (
+                self.validate_project_descriptor() < PROJECT_FORMAT_VERSION
+                or self.upgrade_pending
+            ):
+                raise ProjectUpgradeRequired(
+                    f"Upgrade project before editing: {self.path}"
+                )
+            recover_archive(self.metadata_dir)
         index = ProjectIndex(self.index_path)
         index.initialize()
         return index
@@ -376,26 +442,237 @@ class Project:
         project_path: Path | str,
         *,
         progress: Callable[[int, int, str], None] | None = None,
+        allow_upgrade: bool = False,
+        allow_recovery: bool = False,
     ) -> Project:
         """Open an existing project.
 
         Args:
             project_path: Path to the VisVerity project folder.
             progress: Optional callback for project index rehydration progress.
+            allow_upgrade: Explicit consent to upgrade an older project.
+            allow_recovery: Explicit consent to restore unavailable index data.
 
         Returns:
             Project instance with loaded classes.
 
         Raises:
-            ValueError: If the project marker or required directories are invalid.
+            ValueError: If the project descriptor or required directories are invalid.
         """
         path = Path(project_path)
         project = cls(path=path)
-        project._validate_project_folder()
+        project.validate_project_folder()
+        if (
+            project.validate_project_descriptor() < PROJECT_FORMAT_VERSION
+            or project.upgrade_pending
+        ):
+            if not allow_upgrade:
+                raise ProjectUpgradeRequired(
+                    f"Project upgrade required: {path}. Older apps will no longer "
+                    "open this project. Commit upgrade changes if using Oxen."
+                )
+            if not project.project_index_valid() and not allow_recovery:
+                raise ProjectRecoveryRequired(
+                    f"Index recovery requires confirmation: {path}. Newer unarchived "
+                    "index-only changes may be unrecoverable."
+                )
+            project.upgrade(progress=progress)
+        recover_archive(project.metadata_dir)
         if not project.project_index_valid():
+            if not allow_recovery:
+                raise ProjectRecoveryRequired(
+                    f"Index recovery requires confirmation: {path}. Newer unarchived "
+                    "index-only changes may be unrecoverable."
+                )
             project.rehydrate_project_index(progress=progress)
         project.load_classes()
         return project
+
+    @property
+    def upgrade_pending(self) -> bool:
+        """Return whether a previously accepted upgrade needs completion."""
+        return (self.path / ".visverity-recovery" / "upgrade").exists()
+
+    def upgrade(
+        self, *, progress: Callable[[int, int, str], None] | None = None
+    ) -> None:
+        """Complete an explicitly accepted upgrade, retaining temporary recovery copies.
+
+        An interrupted upgrade resumes from the live index; recovery copies
+        remain ignored and are removed only after the new archive validates.
+        """
+        descriptor_version = self.validate_project_descriptor()
+        workspace = self.path / ".visverity-recovery" / "upgrade"
+        with archive_lock(self.metadata_dir):
+            recover_archive(self.metadata_dir)
+            if workspace.is_symlink():
+                raise ArchiveRecoveryError(
+                    f"Upgrade workspace must not be a symlink: {workspace}"
+                )
+            if (self.metadata_dir / "manifest.jsonl").exists():
+                try:
+                    validate_archive(self.metadata_dir, allow_legacy=False)
+                except UnsupportedArchiveVersionError:
+                    raise
+                except ArchiveRecoveryError as exc:
+                    _logger.warning(
+                        "Upgrade will refresh the unavailable archive: %s", exc
+                    )
+            ready_path = workspace / "ready.json"
+            if ready_path.exists():
+                try:
+                    ready = orjson.loads(ready_path.read_bytes())
+                    if (
+                        not isinstance(ready, dict)
+                        or type(ready.get("project_format_version")) is not int
+                        or ready["project_format_version"] not in PROJECT_FORMATS
+                        or ready["project_format_version"] > PROJECT_FORMAT_VERSION
+                        or "index" not in ready
+                    ):
+                        raise ValueError("unrecognized upgrade journal")
+                    legacy_journal = set(ready) == {"project_format_version", "index"}
+                    if legacy_journal:
+                        # Keep the backup filename compatible with pending upgrades.
+                        original_descriptor = orjson.loads(
+                            (workspace / "marker").read_bytes()
+                        )
+                        if not isinstance(original_descriptor, dict):
+                            raise ValueError("invalid original project descriptor")
+                        ready["source_version"] = original_descriptor.get("version")
+                        ready["completed_version"] = ready["source_version"]
+                        _logger.info("Recognized a legacy pending upgrade journal")
+                    source = ready.get("source_version")
+                    completed = ready.get("completed_version")
+                    if (
+                        type(source) is not int
+                        or type(completed) is not int
+                        or not source <= completed <= ready["project_format_version"]
+                    ):
+                        raise ValueError("invalid upgrade progress")
+                    check_project_migration_path(source, PROJECT_FORMAT_VERSION)
+                    saved_index = ready["index"]
+                    if saved_index is not None and (
+                        not isinstance(saved_index, dict)
+                        or saved_index != file_record(workspace / "index.sqlite")
+                    ):
+                        raise ValueError(
+                            "upgrade index copy does not match its journal"
+                        )
+                except (OSError, ValueError) as exc:
+                    raise ArchiveRecoveryError(
+                        f"Cannot resume project upgrade from {workspace}: {exc}"
+                    ) from exc
+                if legacy_journal:
+                    write_json(ready_path, ready)
+                if saved_index is not None and not self.project_index_valid():
+                    if any(
+                        Path(f"{self.index_path}{suffix}").exists()
+                        for suffix in ("-wal", "-shm")
+                    ):
+                        raise ArchiveRecoveryError(
+                            "Close index readers before restoring the temporary upgrade copy."
+                        )
+                    with closing(sqlite3.connect(workspace / "index.sqlite")) as saved:
+                        read_index_version(saved, workspace / "index.sqlite")
+                        if saved.execute("PRAGMA quick_check").fetchone()[0] != "ok":
+                            raise ArchiveRecoveryError(
+                                "Invalid temporary upgrade index copy."
+                            )
+                    restoring = workspace / "restore.sqlite"
+                    ready["completed_version"] = ready["source_version"]
+                    write_json(ready_path, ready)
+                    shutil.copyfile(workspace / "index.sqlite", restoring)
+                    sync_file(restoring)
+                    restoring.replace(self.index_path)
+                    sync_directory(self.path)
+            else:
+                check_project_migration_path(descriptor_version, PROJECT_FORMAT_VERSION)
+            if self.project_index_valid():
+                with closing(
+                    sqlite3.connect(
+                        f"{self.index_path.resolve().as_uri()}?mode=ro", uri=True
+                    )
+                ) as existing:
+                    check_index_migration_path(
+                        read_index_version(existing, self.index_path),
+                        PROJECT_FORMATS[PROJECT_FORMAT_VERSION].index_schema,
+                    )
+            else:
+                validate_archive(
+                    self.metadata_dir,
+                    allow_legacy=self.validate_project_descriptor() == 1,
+                )
+            self.write_oxenignore()
+            if workspace.exists() and not (workspace / "ready.json").exists():
+                shutil.rmtree(workspace)
+            workspace.mkdir(parents=True, exist_ok=True)
+            if not ready_path.exists():
+                shutil.copyfile(self.project_descriptor_path, workspace / "marker")
+                sync_file(workspace / "marker")
+                index_was_valid = self.project_index_valid()
+                if index_was_valid:
+                    with closing(sqlite3.connect(self.index_path)) as source:
+                        with closing(
+                            sqlite3.connect(workspace / "index.sqlite")
+                        ) as destination:
+                            source.backup(destination)
+                    sync_file(workspace / "index.sqlite")
+                elif self.index_path.exists():
+                    shutil.copyfile(self.index_path, workspace / "corrupt-index.sqlite")
+                    sync_file(workspace / "corrupt-index.sqlite")
+                previous = workspace / "metadata"
+                previous.mkdir(exist_ok=True)
+                for name in ARCHIVE_FILES:
+                    source_path = self.metadata_dir / name
+                    if source_path.is_file():
+                        shutil.copyfile(source_path, previous / name)
+                        sync_file(previous / name)
+                sync_directory(previous)
+                write_json(
+                    ready_path,
+                    {
+                        "project_format_version": PROJECT_FORMAT_VERSION,
+                        "source_version": descriptor_version,
+                        "completed_version": descriptor_version,
+                        "index": file_record(workspace / "index.sqlite")
+                        if index_was_valid
+                        else None,
+                    },
+                )
+                sync_directory(workspace.parent)
+                sync_directory(self.path)
+            if not self.project_index_valid():
+                self.rehydrate_project_index(progress=progress)
+            write_json(
+                self.project_descriptor_path,
+                {"version": PROJECT_FORMAT_VERSION},
+                temporary_dir=workspace,
+            )
+            ready = orjson.loads(ready_path.read_bytes())
+            run_project_migrations(
+                self.path,
+                ready_path,
+                ready,
+                target=PROJECT_FORMAT_VERSION,
+            )
+            index = ProjectIndex(self.index_path)
+            try:
+                index.initialize()
+                index.archive(
+                    self.metadata_dir,
+                    progress=progress,
+                    project_format_version=PROJECT_FORMAT_VERSION,
+                    verify_checksums=True,
+                )
+            finally:
+                index.close()
+            validate_archive(self.metadata_dir, allow_legacy=False)
+            shutil.rmtree(workspace)
+            sync_directory(workspace.parent)
+            if not any(workspace.parent.iterdir()):
+                workspace.parent.rmdir()
+                sync_directory(self.path)
+            self.was_upgraded = True
 
     @classmethod
     def create(cls, project_path: Path | str) -> Project:
@@ -421,9 +698,9 @@ class Project:
         """Archives all tables in the project index to the specified path."""
         if metadata_dir is None:
             metadata_dir = self.metadata_dir
-
         index = self.get_index()
         try:
+            self.write_oxenignore()
             index.archive(
                 export_dir=metadata_dir, chunk_size=chunk_size, progress=progress
             )
@@ -447,7 +724,12 @@ class Project:
             metadata_dir = self.metadata_dir
         index = ProjectIndex(self.index_path)
         try:
-            index.rehydrate(metadata_dir, progress=progress)
+            index.rehydrate(
+                metadata_dir,
+                progress=progress,
+                annotations_dir=self.annotations_dir,
+                require_manifest=self.validate_project_descriptor() >= 2,
+            )
         finally:
             index.close()
         self.annotations_dir.mkdir(exist_ok=True)

@@ -260,12 +260,14 @@ def test_branch_change_requests_rebuild_instead_of_running_it() -> None:
 
 
 @pytest.mark.parametrize("detached", [False, True])
-@pytest.mark.parametrize("failure", [None, "preflight", "checkout", "rebuild"])
+@pytest.mark.parametrize(
+    "failure", [None, "export", "preflight", "checkout", "rebuild"]
+)
 def test_checkout_handler_sequences_requests_and_preserves_recovery_state(
     tmp_path, monkeypatch, detached, failure
 ):
     operation = SignalWorker(cancelable=False)
-    requests, rebuilt, finished, failed = [], [], [], []
+    requests, rebuilt, finished, failed, exports = [], [], [], [], []
     messages, output = [], []
     operation.progress.connect(lambda value, total, message: messages.append(message))
     operation.output.connect(lambda channel, text: output.append(text))
@@ -275,6 +277,11 @@ def test_checkout_handler_sequences_requests_and_preserves_recovery_state(
         metadata_dir=tmp_path / "metadata",
         annotations_dir=tmp_path / "annotations",
         media_dir=tmp_path / "media",
+        validate_project_descriptor=lambda: 2,
+        upgrade_pending=False,
+        rehydrate_project_index=lambda **kwargs: rebuilt.append(
+            (tmp_path / "project_index.sqlite", tmp_path / "metadata")
+        ),
     )
 
     def begin(**kwargs):
@@ -290,7 +297,13 @@ def test_checkout_handler_sequences_requests_and_preserves_recovery_state(
         ]({})
 
     def local(task, **callbacks):
-        if failure == "rebuild":
+        if isinstance(task, module.ProjectIndexArchiveWorker):
+            exports.append(True)
+            if failure == "export":
+                callbacks["on_failed"]("export failed")
+            else:
+                callbacks["on_finished"]({})
+        elif failure == "rebuild":
             callbacks["on_failed"]("rebuild failed")
         else:
             callbacks["on_finished"](task._task(lambda *args: None))
@@ -307,19 +320,18 @@ def test_checkout_handler_sequences_requests_and_preserves_recovery_state(
         ),
     )
     operation.run_local = local
-    monkeypatch.setattr(
-        module,
-        "ProjectIndex",
-        lambda path: SimpleNamespace(
-            rehydrate=lambda metadata, **kwargs: rebuilt.append((path, metadata)),
-        ),
-    )
     MainWindowController._submit_checkout(fake, project, "target", detached, 1)
-    assert requests[0] == ("ensure_clean", {"action": "switching revisions"})
+    assert exports == [True]
+    if failure != "export":
+        assert requests[0] == ("ensure_clean", {"action": "switching revisions"})
+    else:
+        assert requests == []
     if failure:
         assert finished == []
         assert failed[0][1] == f"{failure} failed"
-        assert failed[0][0]["requires_recovery"] == (failure != "preflight")
+        assert failed[0][0]["requires_recovery"] == (
+            failure not in ("export", "preflight")
+        )
         assert failed[0][0]["checkout_completed"] == (failure == "rebuild")
         assert not project.annotations_dir.exists()
         assert not project.media_dir.exists()
@@ -364,6 +376,141 @@ def test_checkout_handler_rebuild_retry_does_not_repeat_repository_mutation(
         _checkout_failed=lambda *args: pytest.fail("Rebuild retry failed"),
     )
     MainWindowController._submit_checkout(
-        fake, SimpleNamespace(path=tmp_path), None, False, 1
+        fake,
+        SimpleNamespace(
+            path=tmp_path,
+            validate_project_descriptor=lambda: 2,
+            upgrade_pending=False,
+        ),
+        None,
+        False,
+        1,
     )
     assert finished == [True]
+
+
+def test_checkout_rejects_future_project_before_rebuilding_index(
+    tmp_path: Path, monkeypatch
+) -> None:
+    from visverity.projects.project import Project
+
+    project = Project.create(tmp_path / "demo")
+    before = project.index_path.read_bytes()
+    operation = SignalWorker(cancelable=False)
+    failures: list[str] = []
+
+    def begin(**kwargs):
+        operation.failed.connect(kwargs["on_failed"])
+        return operation
+
+    def request(action, data, **callbacks):
+        if action == "checkout_branch":
+            project.project_descriptor_path.write_text(
+                '{"version":999}', encoding="utf-8"
+            )
+        callbacks["on_finished"]({})
+
+    def local(task, **callbacks):
+        try:
+            if isinstance(task, module.ProjectIndexArchiveWorker):
+                result = {}
+            else:
+                result = task._task(lambda *args: None)
+        except ValueError as exc:
+            callbacks["on_failed"](str(exc))
+        else:
+            callbacks["on_finished"](result)
+
+    operation.run_local = local
+    fake = SimpleNamespace(
+        _require_services=lambda: SimpleNamespace(
+            runtime_jobs=SimpleNamespace(begin_operation=begin),
+            oxen_manager=SimpleNamespace(request=request),
+        ),
+        _checkout_finished=lambda *_args: pytest.fail("Checkout must not succeed"),
+        _checkout_failed=lambda _project, _generation, _state, message: failures.append(
+            message
+        ),
+    )
+    monkeypatch.setattr(
+        project,
+        "rehydrate_project_index",
+        lambda **_kwargs: pytest.fail("Index must not be rebuilt"),
+    )
+
+    MainWindowController._submit_checkout(fake, project, "future", False, 1)
+
+    assert len(failures) == 1
+    assert "version 999" in failures[0]
+    assert project.index_path.read_bytes() == before
+
+
+@pytest.mark.parametrize("consent", [False, True])
+def test_old_checkout_requires_upgrade_and_reminds_user_to_commit(
+    tmp_path, monkeypatch, consent
+):
+    from visverity.projects.project import Project
+
+    project = Project.create(tmp_path / "demo")
+    operation = SignalWorker(cancelable=False)
+    completed, failures, notices, prompts = [], [], [], []
+
+    def begin(**kwargs):
+        operation.finished.connect(kwargs["on_finished"])
+        operation.failed.connect(kwargs["on_failed"])
+        return operation
+
+    def request(action, data, **callbacks):
+        if action == "checkout_branch":
+            project.project_descriptor_path.write_bytes(b'{"version":1}\n')
+            (project.metadata_dir / "manifest.jsonl").unlink()
+        callbacks["on_finished"]({})
+
+    def local(task, **callbacks):
+        if isinstance(task, module.ProjectIndexArchiveWorker):
+            task.finished.connect(callbacks["on_finished"])
+            task.run()
+        else:
+            callbacks["on_finished"](task._task(lambda *args: None))
+
+    def confirm(_parent, title, _text, *args):
+        prompts.append(title)
+        return (
+            module.QMessageBox.StandardButton.Yes
+            if consent
+            else module.QMessageBox.StandardButton.No
+        )
+
+    operation.run_local = local
+    monkeypatch.setattr(module.QMessageBox, "question", confirm)
+    monkeypatch.setattr(
+        module.QMessageBox,
+        "information",
+        lambda _parent, _title, text: notices.append(text),
+    )
+    fake = SimpleNamespace(
+        _require_services=lambda: SimpleNamespace(
+            runtime_jobs=SimpleNamespace(begin_operation=begin),
+            oxen_manager=SimpleNamespace(request=request),
+        ),
+        _checkout_finished=lambda *args: completed.append(True),
+        _checkout_failed=lambda _project, _generation, state, message: failures.append(
+            (dict(state), message)
+        ),
+    )
+
+    MainWindowController._submit_checkout(fake, project, "historical", False, 1)
+
+    assert prompts == ["Upgrade Historical Project"]
+    if consent:
+        assert completed == [True]
+        assert failures == []
+        assert project.validate_project_descriptor() == 2
+        assert not project.upgrade_pending
+        assert "Commit" in notices[0]
+    else:
+        assert completed == []
+        assert failures[0][0]["requires_recovery"]
+        assert "declined" in failures[0][1]
+        assert project.validate_project_descriptor() == 1
+        assert notices == []

@@ -54,6 +54,12 @@ class ImportWorkerBase(BaseWorker):
                 else [project.media_dir, project.annotations_dir]
             )
             payload["oxen_stage_paths"] = [
-                str(target) for target in [*targets, project.metadata_dir]
+                str(target)
+                for target in [
+                    *targets,
+                    project.project_descriptor_path,
+                    project.oxenignore_path,
+                    project.metadata_dir,
+                ]
             ]
         self.finished.emit(payload)

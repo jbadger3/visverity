@@ -907,12 +907,24 @@ def test_real_process_commit_and_checkout_jobs_keep_local_index_work_in_app(
         window, project, "main", False, window._operation_generation
     )
     _wait_until(lambda: bool(checked_out or failed))
-    assert failed == []
+    assert len(failed) == 1
+    assert "Commit or discard all pending changes" in failed[0]
+    assert checked_out == []
     assert service.active_jobs() == []
     index = project.get_index()
     try:
         assert index.find_media_by_rel_path("media/one.png") is not None
-        assert index.find_media_by_rel_path("media/later.png") is None
+        assert index.find_media_by_rel_path("media/later.png") is not None
     finally:
         index.close()
+    failed.clear()
+    MainWindowController._start_commit(window, "Preserve index-only changes")
+    _wait_until(lambda: len(committed) == 2 or bool(failed))
+    assert failed == []
+    MainWindowController._submit_checkout(
+        window, project, "main", False, window._operation_generation
+    )
+    _wait_until(lambda: bool(checked_out or failed))
+    assert failed == []
+    assert checked_out == [True]
     window.deleteLater()

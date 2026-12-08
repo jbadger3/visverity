@@ -67,7 +67,7 @@ _CHANGE_BADGES = {
 
 def _is_metadata_path(path: str) -> bool:
     parts = PurePosixPath(path.replace("\\", "/")).parts
-    return bool(parts) and parts[0] == "metadata"
+    return bool(parts) and parts[0] in {"metadata", ".visverity", ".oxenignore"}
 
 
 def _group_for_path(path: str) -> tuple[str, str]:
