@@ -129,6 +129,7 @@ class _FakeRuntimeServices:
         self.show_all_annotations = _show_all_annotations
         self.hide_all_annotations = _hide_all_annotations
         self.undo_manager = SimpleNamespace(
+            set_annotation_guard=lambda *_args: None,
             push_command=lambda *_args, **_kwargs: None,
             undo=lambda: None,
             redo=lambda: None,
