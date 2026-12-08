@@ -694,6 +694,11 @@ def test_open_project_worker_cancellation_preserves_current_project(
             else None
         )
     )
+    monkeypatch.setattr(
+        Project,
+        "pending_media_discard_recoveries",
+        lambda _project: pytest.fail("Cancellation must not probe discard recovery"),
+    )
     with pytest.raises(InterruptedError, match="Job canceled"):
         worker.run()
     submission["on_failed"]("Job canceled by user.")

@@ -18,7 +18,11 @@ import orjson
 from typing import Any, Callable, Iterator
 from visverity.annotation.codecs import annotation_from_json, annotation_to_json
 from visverity.annotation.types import Annotation
-from visverity.projects.format_versions import PROJECT_FORMATS, PROJECT_FORMAT_VERSION
+from visverity.projects.format_versions import (
+    INDEX_SCHEMA_VERSION,
+    PROJECT_FORMATS,
+    PROJECT_FORMAT_VERSION,
+)
 from visverity.projects.project_index import (
     DISCARD_DELETED_ABSENT,
     DISCARD_DELETED_MEDIA,
@@ -466,23 +470,36 @@ class Project:
                 ) from exc
 
     def pending_media_discard_recoveries(self) -> list[tuple[int, str]]:
-        """Return deleted-media discard intents that need an explicit choice."""
+        """Discover deleted-media discard intents without modifying the index.
+
+        Missing or historical indexes must be restored or upgraded through
+        project opening before local recovery intents can be inspected.
+        """
         with self.annotation_mutation():
-            index = ProjectIndex(self.index_path)
-            try:
-                index.initialize()
-                recoveries = []
-                for media_id in index.pending_annotation_media():
-                    if (
-                        index.pending_restore_sha256(media_id) != DISCARD_DELETED_MEDIA
-                    ):
-                        continue
-                    media = index.get_media(media_id, include_deleted=True)
-                    if media is not None and media.is_deleted and media.rel_path:
-                        recoveries.append((media_id, media.rel_path))
-                return recoveries
-            finally:
-                index.close()
+            if not self.index_path.exists():
+                return []
+            with closing(
+                sqlite3.connect(
+                    f"{self.index_path.resolve().as_uri()}?mode=ro", uri=True
+                )
+            ) as connection:
+                if (
+                    read_index_version(connection, self.index_path)
+                    != INDEX_SCHEMA_VERSION
+                ):
+                    return []
+                return [
+                    (int(row[0]), str(row[1]))
+                    for row in connection.execute(
+                        "SELECT media.id, media.rel_path "
+                        "FROM pending_annotation_reconciliation AS pending "
+                        "JOIN media ON media.id = pending.media_id "
+                        "WHERE pending.restore_sha256 = ? AND media.is_deleted = 1 "
+                        "AND media.rel_path IS NOT NULL AND media.rel_path != '' "
+                        "ORDER BY media.id",
+                        (DISCARD_DELETED_MEDIA,),
+                    )
+                ]
 
     def resolve_pending_media_discard(
         self, media_id: int, *, restore_media: bool

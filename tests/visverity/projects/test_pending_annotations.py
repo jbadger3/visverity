@@ -3,6 +3,7 @@ from __future__ import annotations
 import builtins
 from contextlib import closing
 from pathlib import Path
+import sqlite3
 import threading
 
 import pytest
@@ -11,6 +12,7 @@ from visverity.annotation.types import BBoxAnnotation
 from visverity.projects.index_archive import ArchiveRecoveryError
 from visverity.projects.project import Project
 from visverity.projects.project_index import DISCARD_DELETED_MEDIA, ProjectIndex
+from visverity.projects.versions import index_v1, index_v2
 
 
 def _project_and_media(tmp_path: Path) -> tuple[Project, int, Path]:
@@ -26,6 +28,41 @@ def _project_and_media(tmp_path: Path) -> tuple[Project, int, Path]:
 
 def _box(annotation_id: int) -> BBoxAnnotation:
     return BBoxAnnotation(id=annotation_id, class_id=1, bbox=(0.0, 0.0, 1.0, 1.0))
+
+
+def test_discard_recovery_discovery_leaves_missing_index_for_archive_recovery(
+    tmp_path: Path,
+) -> None:
+    project, media_id, image = _project_and_media(tmp_path)
+    image.write_bytes(b"media")
+    assert project.save_media_annotations(media_id, [_box(1)]).ok
+    project.archive_project_index()
+    project.index_path.unlink()
+
+    assert project.pending_media_discard_recoveries() == []
+    assert not project.index_path.exists()
+
+    reopened = Project.open(project.path, allow_recovery=True)
+    with closing(reopened.get_index()) as index:
+        assert index.list_classes()[0].name == "item"
+        assert index.total_media() == 1
+        assert index.get_media(media_id).object_count == 1
+
+
+@pytest.mark.parametrize("version", [1, 2])
+def test_discard_recovery_discovery_does_not_upgrade_historical_index(
+    tmp_path: Path, version: int
+) -> None:
+    project = Project.create(tmp_path / "project")
+    project.index_path.unlink()
+    schema = index_v1 if version == 1 else index_v2
+    with closing(sqlite3.connect(project.index_path)) as connection:
+        connection.executescript(schema.CREATE_SQL)
+        connection.execute(f"PRAGMA user_version = {version}")
+    before = project.index_path.read_bytes()
+
+    assert project.pending_media_discard_recoveries() == []
+    assert project.index_path.read_bytes() == before
 
 
 def test_published_save_with_index_failure_is_repaired_on_reopen(

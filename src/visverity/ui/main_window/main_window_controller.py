@@ -1440,12 +1440,9 @@ class MainWindowController(QMainWindow):
         if project is None:
             return
 
-        imported_classes = payload.get("classes", [])
-        if isinstance(imported_classes, list):
-            project.save_classes(
-                [item for item in imported_classes if isinstance(item, dict)]
-            )
-            self.classes_dock_controller.set_classes_in_state(project.classes)
+        self.classes_dock_controller.set_classes_in_state(
+            project.load_classes(), persist=False
+        )
 
         counts = payload.get("counts", {})
         total_media = int(payload.get("total_media", 0))

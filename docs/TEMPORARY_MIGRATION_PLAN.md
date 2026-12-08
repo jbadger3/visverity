@@ -185,6 +185,12 @@ policies, or the Classes dock. Those requirements remain in #37. In particular,
 class reference validation and recovery must be coordinated with the new
 domain schema before the feature is considered complete.
 
+Until import conflict resolution is implemented, COCO imports reject a category
+ID that has a different name in the project or elsewhere in the same import.
+Preflight rejects these conflicts before modifying files or index data. Matching
+classes retain their project colors, order, and metadata; new classes are appended.
+ID remapping and explicit annotation replacement conflicts remain follow-up work.
+
 Publish the completed foundation through #38 without closing parent issue #37.
 Split the remaining acceptance criteria into bounded follow-ups, starting with
 recoverable JSONL saves and pending reconciliation, then class domains and

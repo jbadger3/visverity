@@ -258,6 +258,8 @@ class ProjectController(QObject):
 
         def failed(message: str) -> None:
             self._end_lifecycle()
+            if message == "Job canceled by user.":
+                return
             recovery = self._offer_pending_media_discard_recovery(candidate)
             if recovery == "resolved":
                 try:
@@ -283,10 +285,9 @@ class ProjectController(QObject):
                 return
             if recovery in ("cancelled", "failed"):
                 return
-            if message != "Job canceled by user.":
-                QMessageBox.critical(
-                    window, "Open Project", f"Unable to open project:\n{message}"
-                )
+            QMessageBox.critical(
+                window, "Open Project", f"Unable to open project:\n{message}"
+            )
 
         def activate(project: Project) -> None:
             self._end_lifecycle()

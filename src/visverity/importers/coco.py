@@ -164,19 +164,13 @@ class CocoImportWorker(ImportWorkerBase):
                         )
                         annotations_by_image_id[image_id].append(converted)
 
-                    # Retain classes used by other media: deleting them would
-                    # cascade-delete counts without publishing those files.
+                    existing_classes = index.list_classes()
                     imported_class_ids = {
                         int(class_def["id"]) for class_def in normalized_classes
                     }
-                    normalized_classes = [
-                        record.to_dict()
-                        for record in index.list_classes()
-                        if record.id not in imported_class_ids
-                    ] + normalized_classes
                     available_class_ids = {
-                        int(class_def["id"]) for class_def in normalized_classes
-                    }
+                        record.id for record in existing_classes
+                    } | imported_class_ids
                     missing_class_ids = {
                         class_id
                         for image_annotations in annotations_by_image_id.values()
@@ -190,7 +184,36 @@ class CocoImportWorker(ImportWorkerBase):
                             "COCO annotations reference missing classes: "
                             f"{sorted(missing_class_ids)}"
                         )
-                    index.replace_classes(normalized_classes)
+                    class_names = {
+                        record.id: record.name for record in existing_classes
+                    }
+                    new_classes: dict[int, dict[str, Any]] = {}
+                    for class_def in normalized_classes:
+                        class_id = int(class_def["id"])
+                        name = str(class_def.get("name") or f"Class {class_id}")
+                        existing_name = class_names.get(class_id)
+                        if existing_name is not None and existing_name != name:
+                            raise ValueError(
+                                f"COCO class ID conflict for {class_id}: incoming "
+                                f"category {name!r} conflicts with the existing name "
+                                f"{existing_name!r}. Assign a non-conflicting category "
+                                "ID before importing."
+                            )
+                        if existing_name is None:
+                            class_names[class_id] = name
+                            new_classes[class_id] = class_def
+
+                    with index.transaction():
+                        for class_id, class_def in new_classes.items():
+                            index.upsert_class(
+                                class_id=class_id,
+                                name=class_names[class_id],
+                                color=class_def.get("color"),
+                                metadata=class_def,
+                            )
+                    normalized_classes = [
+                        record.to_dict() for record in existing_classes
+                    ] + list(new_classes.values())
                     total = len(jobs)
                     for offset, job in enumerate(jobs, start=1):
                         if self._is_canceled():

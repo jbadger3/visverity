@@ -369,6 +369,47 @@ def test_project_activation_populates_classes_without_saving(
     QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
 
 
+def test_coco_import_completion_loads_classes_without_rewriting_metadata(
+    monkeypatch, tmp_path
+) -> None:
+    _ensure_qapplication()
+    project = Project.create(tmp_path / "project")
+    project.save_classes(
+        [{"id": 2, "name": "car", "color": "#ABCDEF", "custom": {"keep": True}}]
+    )
+    index = project.get_index()
+    try:
+        before = index._get_connection().execute("SELECT * FROM classes").fetchall()
+    finally:
+        index.close()
+    project.classes = []
+    state = AppState()
+    state.project.current_project = project
+    controller = MainWindowController(state)
+    monkeypatch.setattr(mw_module, "ImportWizard", _FakeImportWizard)
+    controller.bind_and_wire(_FakeRuntimeServices())
+    monkeypatch.setattr(
+        controller.ui.mediaDockWidget.media_view_widget_controller,
+        "set_project",
+        lambda _project: None,
+    )
+    try:
+        controller._handle_coco_import_payload({"classes": [{"id": 2, "name": "car"}]})
+
+        assert state.project.classes == [{"id": 2, "name": "car", "color": "#ABCDEF"}]
+        index = project.get_index()
+        try:
+            assert (
+                index._get_connection().execute("SELECT * FROM classes").fetchall()
+                == before
+            )
+        finally:
+            index.close()
+    finally:
+        controller.deleteLater()
+        QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+
+
 def test_bbox_border_width_binds_restored_value_and_updates_rendered_boxes(
     monkeypatch,
 ) -> None:

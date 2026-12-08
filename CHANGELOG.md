@@ -36,6 +36,11 @@
 
 ### Fixed
 
+- Reject conflicting COCO class IDs before import changes any files or metadata;
+  preserve existing class colors, order, and custom metadata during import.
+- Keep missing indexes available for CSV restoration after canceled or failed
+  project opening; discover interrupted discard recovery without creating or
+  upgrading an index.
 - Allow tracked annotation deletions for tombstoned media to be discarded safely,
   including recovery across interrupted publication without masking missing files.
 

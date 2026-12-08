@@ -125,6 +125,169 @@ def _import_fixture(
     return project, images, coco_path, destination
 
 
+def test_coco_import_rejects_class_name_conflicts_before_mutation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from visverity.importers import coco as module
+
+    project, images, coco_path, destination = _import_fixture(tmp_path)
+    index = project.get_index()
+    try:
+        index.replace_classes([{"id": 2, "name": "bus", "color": "#123456"}])
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        destination.write_bytes(b"original image")
+        media_id = index.upsert_media(rel_path="media/images/sample.png")
+        assert project.save_media_annotations(
+            media_id, [BBoxAnnotation(id=1, class_id=2, bbox=(0, 0, 5, 5))]
+        ).ok
+        index.mark_done(media_id)
+        annotation_path = project.annotation_path_for_image(destination)
+        before = annotation_path.read_bytes()
+        classes_before = (
+            index._get_connection()
+            .execute("SELECT * FROM classes ORDER BY id")
+            .fetchall()
+        )
+        copies = []
+
+        def fail_copy(job):
+            copies.append(job)
+            raise OSError("injected copy failure")
+
+        monkeypatch.setattr(module, "_copy_coco_image", fail_copy)
+        failures, completed = [], []
+        worker = CocoImportWorker(project.path, coco_path, images)
+        worker.failed.connect(failures.append)
+        worker.finished.connect(completed.append)
+        worker.run()
+
+        assert len(failures) == 1
+        assert "conflict" in failures[0].lower()
+        assert "'car'" in failures[0] and "'bus'" in failures[0]
+        assert copies == []
+        assert completed == []
+        assert (
+            index._get_connection()
+            .execute("SELECT * FROM classes ORDER BY id")
+            .fetchall()
+            == classes_before
+        )
+        assert destination.read_bytes() == b"original image"
+        assert annotation_path.read_bytes() == before
+        media = index.get_media(media_id)
+        assert (media.object_count, media.status) == (1, "done")
+        assert index.pending_annotation_media() == []
+    finally:
+        index.close()
+
+
+def test_coco_import_rejects_conflicting_duplicate_category_ids(
+    tmp_path: Path,
+) -> None:
+    project, images, coco_path, destination = _import_fixture(tmp_path)
+    data = orjson.loads(coco_path.read_bytes())
+    data["categories"].append({"id": 2, "name": "bus"})
+    coco_path.write_bytes(orjson.dumps(data))
+    failures, completed = [], []
+    worker = CocoImportWorker(project.path, coco_path, images)
+    worker.failed.connect(failures.append)
+    worker.finished.connect(completed.append)
+    worker.run()
+
+    assert len(failures) == 1
+    assert "conflict" in failures[0].lower()
+    assert completed == []
+    assert not destination.exists()
+    index = project.get_index()
+    try:
+        assert index.list_classes() == []
+        assert index.total_media() == 0
+    finally:
+        index.close()
+
+
+@pytest.mark.parametrize("failure", [None, "copy", "publication"])
+def test_coco_import_preserves_existing_class_metadata(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure: str | None
+) -> None:
+    from visverity.importers import coco as module
+
+    project, images, coco_path, destination = _import_fixture(tmp_path)
+    data = orjson.loads(coco_path.read_bytes())
+    data["categories"][0]["supercategory"] = "human"
+    data["categories"][1]["color"] = "#ffffff"
+    coco_path.write_bytes(orjson.dumps(data))
+    index = project.get_index()
+    try:
+        index.replace_classes(
+            [
+                {"id": 3, "name": "bicycle", "color": "#123456"},
+                {"id": 2, "name": "car", "color": "#abcdef", "custom": {"keep": True}},
+            ]
+        )
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        destination.write_bytes(b"original image")
+        media_id = index.upsert_media(rel_path="media/images/sample.png")
+        assert project.save_media_annotations(
+            media_id, [BBoxAnnotation(id=1, class_id=2, bbox=(0, 0, 5, 5))]
+        ).ok
+        annotation_path = project.annotation_path_for_image(destination)
+        before = annotation_path.read_bytes()
+        classes_before = (
+            index._get_connection()
+            .execute("SELECT * FROM classes WHERE id IN (2, 3) ORDER BY id")
+            .fetchall()
+        )
+
+        if failure == "copy":
+
+            def fail_copy(job):
+                raise OSError("injected copy failure")
+
+            monkeypatch.setattr(module, "_copy_coco_image", fail_copy)
+        elif failure == "publication":
+            monkeypatch.setattr(
+                Project,
+                "save_annotations",
+                lambda _self, path, _annotations: SaveResult(
+                    annotation_path=path, error="injected publication failure"
+                ),
+            )
+
+        failures, completed = [], []
+        worker = CocoImportWorker(project.path, coco_path, images)
+        worker.failed.connect(failures.append)
+        worker.finished.connect(completed.append)
+        worker.run()
+
+        if failure is not None:
+            assert len(failures) == 1
+            assert f"injected {failure} failure" in failures[0]
+            assert completed == []
+            assert annotation_path.read_bytes() == before
+            assert index.get_media(media_id).object_count == 1
+        else:
+            assert failures == []
+            assert len(completed) == 1
+            assert [category["id"] for category in completed[0]["classes"]] == [3, 2, 1]
+            assert completed[0]["classes"][1]["color"] == "#abcdef"
+            new_class = (
+                index._get_connection()
+                .execute("SELECT jsondata FROM classes WHERE id = 1")
+                .fetchone()
+            )
+            assert orjson.loads(new_class[0])["supercategory"] == "human"
+        assert (
+            index._get_connection()
+            .execute("SELECT * FROM classes WHERE id IN (2, 3) ORDER BY id")
+            .fetchall()
+            == classes_before
+        )
+        assert destination.read_bytes() == b"original image"
+    finally:
+        index.close()
+
+
 @pytest.mark.parametrize("broken_path", ["malformed", "unreadable", "missing"])
 def test_coco_import_preflights_existing_annotations_before_mutation(
     tmp_path: Path,

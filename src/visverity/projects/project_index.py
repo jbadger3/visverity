@@ -1061,13 +1061,30 @@ class ProjectIndex:
                 (int(object_count), media_id),
             )
 
-    def upsert_class(self, *, class_id: int, name: str, color: str | None) -> None:
+    def upsert_class(
+        self,
+        *,
+        class_id: int,
+        name: str,
+        color: str | None,
+        metadata: dict[str, Any] | None = None,
+    ) -> None:
+        """Insert or update a class, retaining its order and source metadata.
+
+        Args:
+            class_id: Persistent project class ID.
+            name: Display name for the class.
+            color: Display color, or None to use the default palette.
+            metadata: Additional source fields to retain in the class JSON.
+        """
         conn = self._get_connection()
         row = conn.execute(
             "SELECT sort_order, jsondata FROM classes WHERE id = ?", (class_id,)
         ).fetchone()
         sort_order = int(row[0]) if row else self._next_class_sort_order(conn)
         existing = orjson.loads(row[1]) if row and row[1] else {}
+        if metadata is not None:
+            existing.update(metadata)
         existing.update({"name": name, "color": color, "sort_order": sort_order})
         conn.execute(
             "INSERT INTO classes(id, name, color, sort_order, jsondata) VALUES (?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET name=excluded.name, color=excluded.color, sort_order=excluded.sort_order, jsondata=excluded.jsondata",
