@@ -73,6 +73,8 @@ def _is_metadata_path(path: str) -> bool:
 def _group_for_path(path: str) -> tuple[str, str]:
     """Return (group name, display name) for a repo-relative path."""
     normalized = path.replace("\\", "/")
+    if _is_metadata_path(path):
+        return "Project Metadata", normalized
     for prefix in ("media/",):
         if normalized.startswith(prefix):
             return "Media", normalized[len(prefix) :]
@@ -615,16 +617,12 @@ class OxenController(QWidget):
             ("Staged Changes", snapshot.staged, True),
             ("Changes", snapshot.unstaged, False),
         ):
-            changes = tuple(
-                (path, letter)
-                for path, letter in changes
-                if not _is_metadata_path(path)
-            )
             if not changes:
                 continue
             groups: dict[str, list[tuple[str, str, str]]] = {
                 "Media": [],
                 "Annotations": [],
+                "Project Metadata": [],
                 "Other": [],
             }
             for path, letter in changes:
@@ -638,7 +636,10 @@ class OxenController(QWidget):
             section_buttons.setEditable(False)
             section_spacer = QStandardItem()
             section_spacer.setEditable(False)
-            button_specs.append((section_buttons, staged, None, "", ""))
+            has_non_metadata = any(not _is_metadata_path(path) for path, _ in changes)
+            if not staged or has_non_metadata:
+                group = "" if has_non_metadata else "Project Metadata"
+                button_specs.append((section_buttons, staged, None, "", group))
 
             for group, rows in groups.items():
                 if not rows:
@@ -715,16 +716,20 @@ class OxenController(QWidget):
         if path is None:
             if staged:
                 return [("\u2212", "Unstage All Changes", self._on_unstage_all_clicked)]
+            if group == "Project Metadata":
+                return [("+", "Stage All Changes", self._on_stage_all_clicked)]
             return [
                 ("🢱", "Discard All Changes", self._on_discard_all_clicked),
                 ("+", "Stage All Changes", self._on_stage_all_clicked),
             ]
+        if group == "Project Metadata" and staged:
+            return []
         if staged:
             return [
                 ("\u2212", "Unstage Changes", lambda: self._on_unstage_clicked(path))
             ]
         actions: list[tuple[str, str, Callable[[], None]]] = []
-        if group != "Other":
+        if group not in ("Other", "Project Metadata"):
             actions.append(
                 ("🢱", "Discard Changes", lambda: self._on_discard_clicked(path, letter))
             )
@@ -780,8 +785,6 @@ class OxenController(QWidget):
         )
 
     def _on_stage_clicked(self, path: str) -> None:
-        if _is_metadata_path(path):
-            return
         self._run_manager_action("stage", {"paths": [path]})
 
     def _on_unstage_clicked(self, path: str) -> None:
@@ -793,7 +796,7 @@ class OxenController(QWidget):
         snapshot = self._last_snapshot
         if snapshot is None:
             return
-        paths = [path for path, _ in snapshot.unstaged if not _is_metadata_path(path)]
+        paths = [path for path, _ in snapshot.unstaged]
         if paths:
             self._run_manager_action("stage", {"paths": paths})
 

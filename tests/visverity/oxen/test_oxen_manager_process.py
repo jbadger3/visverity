@@ -918,6 +918,27 @@ def test_real_process_commit_and_checkout_jobs_keep_local_index_work_in_app(
     finally:
         index.close()
     failed.clear()
+    snapshots = []
+    manager.request(
+        "read_oxen_snapshot",
+        on_finished=lambda payload: snapshots.append(payload["snapshot"]),
+        on_failed=failed.append,
+    )
+    _wait_until(lambda: bool(snapshots or failed))
+    assert failed == []
+    metadata_paths = [
+        path for path, _letter in snapshots[0].unstaged if path.startswith("metadata/")
+    ]
+    assert metadata_paths
+    staged = []
+    manager.request(
+        "stage",
+        {"paths": metadata_paths},
+        on_finished=staged.append,
+        on_failed=failed.append,
+    )
+    _wait_until(lambda: bool(staged or failed))
+    assert failed == []
     MainWindowController._start_commit(window, "Preserve index-only changes")
     _wait_until(lambda: len(committed) == 2 or bool(failed))
     assert failed == []

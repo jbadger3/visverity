@@ -660,12 +660,14 @@ def _buttons_by_tooltip(tree, index, button_class) -> dict:
         "metadata/nested/extra.csv",
         "metadata\\media.csv",
         "./metadata/classes.csv",
+        ".visverity",
+        ".oxenignore",
     ],
 )
-def test_metadata_only_changes_are_hidden_and_manual_actions_are_noops(path) -> None:
+def test_metadata_only_changes_are_visible_and_stageable(path) -> None:
     from visverity.oxen.oxen_manager import OxenStatusSnapshot
 
-    controller, calls, _button_class = _status_controller()
+    controller, calls, button_class = _status_controller()
     snapshot = OxenStatusSnapshot(
         is_repo_clean=False,
         staged=((path, "M"),),
@@ -673,16 +675,32 @@ def test_metadata_only_changes_are_hidden_and_manual_actions_are_noops(path) -> 
     )
     controller._on_snapshot_changed(snapshot)
 
-    assert controller.ui.statusTreeView.model().rowCount() == 0
+    model = controller.ui.statusTreeView.model()
+    assert model.rowCount() == 2
+    for row in range(2):
+        section = model.index(row, 0)
+        group = model.index(0, 0, section)
+        assert group.data() == "Project Metadata (1)"
+        assert model.index(0, 0, group).data() == path.replace("\\", "/")
     assert controller._last_snapshot is snapshot
     assert not controller._last_snapshot.is_repo_clean
+    tree = controller.ui.statusTreeView
+    assert set(_buttons_by_tooltip(tree, model.index(1, 1), button_class)) == {
+        "Stage All Changes"
+    }
+    unstaged_group = model.index(0, 0, model.index(1, 0))
+    assert set(
+        _buttons_by_tooltip(tree, model.index(0, 1, unstaged_group), button_class)
+    ) == {"Stage Changes"}
+    staged_group = model.index(0, 0, model.index(0, 0))
+    assert not _buttons_by_tooltip(tree, model.index(0, 1, staged_group), button_class)
     controller._on_stage_clicked(path)
     controller._on_unstage_clicked(path)
     controller._on_stage_all_clicked()
     controller._on_unstage_all_clicked()
     controller._on_discard_clicked(path, "M")
     controller._discard_items(object(), [[path, "M"]])
-    assert calls == []
+    assert calls == [("stage", [path]), ("stage", [path])]
 
 
 @pytest.mark.parametrize(
@@ -719,8 +737,8 @@ def test_status_tree_has_staged_and_unstaged_sections_with_stage_buttons() -> No
     model = tree.model()
 
     assert [model.index(row, 0).data() for row in range(model.rowCount())] == [
-        "Staged Changes (1)",
-        "Changes (2)",
+        "Staged Changes (2)",
+        "Changes (4)",
     ]
     assert controller._last_snapshot is snapshot
     assert not snapshot.is_repo_clean
@@ -745,7 +763,12 @@ def test_status_tree_has_staged_and_unstaged_sections_with_stage_buttons() -> No
         tree, model.index(0, 1, annotations_group), button_class
     )
     assert set(annotation_buttons) == {"Discard Changes", "Stage Changes"}
-    other_group = model.index(1, 0, model.index(1, 0))
+    metadata_group = model.index(1, 0, model.index(1, 0))
+    assert metadata_group.data() == "Project Metadata (2)"
+    assert set(
+        _buttons_by_tooltip(tree, model.index(0, 1, metadata_group), button_class)
+    ) == {"Stage Changes"}
+    other_group = model.index(2, 0, model.index(1, 0))
     other_buttons = _buttons_by_tooltip(
         tree, model.index(0, 1, other_group), button_class
     )
@@ -773,7 +796,7 @@ def test_stage_buttons_call_the_manager() -> None:
     _buttons_by_tooltip(tree, model.index(0, 1), button_class)[
         "Unstage All Changes"
     ].click()
-    other_group = model.index(0, 0, model.index(1, 0))
+    other_group = model.index(1, 0, model.index(1, 0))
     _buttons_by_tooltip(tree, model.index(0, 1, other_group), button_class)[
         "Stage Changes"
     ].click()
@@ -784,7 +807,7 @@ def test_stage_buttons_call_the_manager() -> None:
     QApplication.processEvents()
 
     assert calls == [
-        ("stage", ["notes.txt"]),
+        ("stage", ["notes.txt", "metadata/media.csv"]),
         ("unstage", ["media/a.png"]),
         ("stage", ["notes.txt"]),
         ("unstage", ["media/a.png"]),

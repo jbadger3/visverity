@@ -229,6 +229,40 @@ def test_checkout_completion_reloads_only_the_matching_project() -> None:
     ]
 
 
+def test_checkout_preflight_failure_refreshes_changes_and_warns(monkeypatch) -> None:
+    calls = []
+    project = object()
+    fake = SimpleNamespace(
+        _operation_generation=1,
+        _app_state=SimpleNamespace(project=SimpleNamespace(current_project=project)),
+        _set_project_operation_active=lambda active: calls.append(("locked", active)),
+        ui=SimpleNamespace(
+            mediaDockWidget=SimpleNamespace(
+                oxen_controller=SimpleNamespace(
+                    _request_refresh=lambda *, include_history: calls.append(
+                        ("refresh", include_history)
+                    )
+                )
+            )
+        ),
+    )
+    monkeypatch.setattr(
+        module.QMessageBox,
+        "warning",
+        lambda _parent, title, message: calls.append((title, message)),
+    )
+
+    MainWindowController._checkout_failed(
+        fake, project, 1, {"requires_recovery": False}, "Commit pending changes"
+    )
+
+    assert calls == [
+        ("locked", False),
+        ("refresh", False),
+        ("Revision Switch Failed", "Commit pending changes"),
+    ]
+
+
 def test_checkout_rebuild_failure_stays_locked_and_requests_recovery() -> None:
     calls = []
     project = object()

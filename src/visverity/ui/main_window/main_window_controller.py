@@ -1249,6 +1249,9 @@ class MainWindowController(QMainWindow):
             return
         if not state["requires_recovery"]:
             self._set_project_operation_active(False)
+            self.ui.mediaDockWidget.oxen_controller._request_refresh(
+                include_history=False
+            )
             QMessageBox.warning(self, "Revision Switch Failed", message)
             return
         prefix = (
