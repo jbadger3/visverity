@@ -338,9 +338,14 @@ class Project:
                 try:
                     if not media.is_deleted:
                         raise ValueError(f"Media {media_id} is not deleted")
-                    if annotation_entry_missing(media_path) or annotation_entry_missing(
-                        annotation_path
-                    ):
+                    media_missing = annotation_entry_missing(media_path)
+                    annotation_missing = annotation_entry_missing(annotation_path)
+                    if media_missing and annotation_missing:
+                        index.reconcile_annotation_counts(
+                            media_id, [], include_deleted=True
+                        )
+                        continue
+                    if media_missing or annotation_missing:
                         raise ValueError("restored files are not both present")
                     if not stat.S_ISREG(media_path.stat().st_mode):
                         raise ValueError("restored media is not a regular file")

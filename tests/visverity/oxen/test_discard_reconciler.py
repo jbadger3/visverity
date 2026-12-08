@@ -24,7 +24,6 @@ from visverity.projects.external_mutation import (
 from visverity.projects.project_index import (
     DISCARD_DELETED_ABSENT,
     DISCARD_DELETED_MEDIA,
-    DISCARD_DELETED_MEDIA_ABSENT,
 )
 
 
@@ -686,22 +685,20 @@ def test_paired_media_discard_interruption_recovery(
         annotation.write_bytes(payload)
     lease.end()
 
-    if not published:
-        with pytest.raises(ValueError, match="Pending media discard"):
-            Project(project.path).get_index()
-    index = (
-        Project(project.path).get_index()
-        if published
-        else ProjectIndex(project.index_path)
-    )
+    index = Project(project.path).get_index()
     try:
-        assert index.pending_restore_sha256(media_id) == (
-            None if published else DISCARD_DELETED_MEDIA_ABSENT
-        )
+        assert index.pending_annotation_media() == []
         assert (
             index.get_media(media_id, include_deleted=True).is_deleted is not published
         )
-        assert index.get_media(media_id, include_deleted=True).object_count == 1
+        assert index.get_media(media_id, include_deleted=True).object_count == int(
+            published
+        )
+        counts = index._get_connection().execute(
+            "SELECT class_id, count FROM media_class_counts WHERE media_id = ?",
+            (media_id,),
+        )
+        assert [tuple(row) for row in counts] == ([(0, 1)] if published else [])
     finally:
         index.close()
 
@@ -787,6 +784,37 @@ def test_paired_media_discard_recovery_clear_failure_rolls_back(
     ).run()
     media_path.write_bytes(b"restored")
     annotation.write_bytes(payload)
+    lease.end()
+    index = ProjectIndex(project.index_path)
+    try:
+        index._get_connection().execute(
+            "CREATE TRIGGER fail_pending_clear BEFORE DELETE ON "
+            "pending_annotation_reconciliation BEGIN "
+            "SELECT RAISE(ABORT, 'clear failed'); END"
+        )
+    finally:
+        index.close()
+    with pytest.raises(ValueError, match="clear failed"):
+        project.get_index()
+    index = ProjectIndex(project.index_path)
+    try:
+        assert index.get_media(media_id, include_deleted=True).is_deleted
+        assert index.get_media(media_id, include_deleted=True).object_count == 1
+        assert index.pending_annotation_media() == [media_id]
+    finally:
+        index.close()
+
+
+def test_paired_unpublished_discard_clear_failure_preserves_tombstone(
+    tmp_path: Path,
+) -> None:
+    project = _project(tmp_path)
+    media_id, _, _ = _delete_annotated_media(project)
+    (project.media_dir / "a.png").unlink()
+    lease = ExternalMutationLease(project.path)
+    _PrepareWorker(
+        project, [["media/a.png", "D"], ["annotations/a.png.jsonl", "D"]], lease
+    ).run()
     lease.end()
     index = ProjectIndex(project.index_path)
     try:
