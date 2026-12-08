@@ -304,9 +304,13 @@ def verify_forbidden_qt_imports(app: Path, forbidden_imports: list[str]) -> list
     errors: list[str] = []
     for source_path in source_root.rglob("*.py"):
         try:
-            tree = ast.parse(source_path.read_text(encoding="utf-8"), filename=str(source_path))
+            tree = ast.parse(
+                source_path.read_text(encoding="utf-8"), filename=str(source_path)
+            )
         except (OSError, UnicodeError, SyntaxError) as error:
-            errors.append(f"unable to inspect application source {source_path}: {error}")
+            errors.append(
+                f"unable to inspect application source {source_path}: {error}"
+            )
             continue
 
         for node in ast.walk(tree):
@@ -462,7 +466,9 @@ def verify_artifact(
     return errors
 
 
-def verify_release_source_links(artifact: Path, platform: str, expected: Path) -> list[str]:
+def verify_release_source_links(
+    artifact: Path, platform: str, expected: Path
+) -> list[str]:
     """Check that the packaged source links match the release build's links."""
     app, _packages = artifact_paths(artifact, platform)
     bundled = app / "visverity/licensing/qt_release_sources.json"
@@ -734,7 +740,9 @@ def main(argv: list[str] | None = None) -> int:
             errors.extend(verify_artifact(extracted, args.platform, manifest))
             if args.release_links is not None:
                 errors.extend(
-                    verify_release_source_links(extracted, args.platform, args.release_links)
+                    verify_release_source_links(
+                        extracted, args.platform, args.release_links
+                    )
                 )
             if args.sbom_output is not None:
                 _, packages = artifact_paths(extracted, args.platform)

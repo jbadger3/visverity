@@ -22,19 +22,21 @@ def test_license_catalog_contains_application_qt_and_model_terms() -> None:
 
     assert by_component["VisVerity"].license_label == "MIT"
     assert "MIT License" in by_component["VisVerity"].text
-    assert by_component[
-        "Qt, PySide6 Essentials, and Shiboken6"
-    ].license_label == "GNU LGPLv3"
+    assert (
+        by_component["Qt, PySide6 Essentials, and Shiboken6"].license_label
+        == "GNU LGPLv3"
+    )
     qt_notice = by_component["Qt, PySide6 Essentials, and Shiboken6"].text
     assert "are distributed under the GNU Lesser General" in qt_notice
     assert "different license terms" in qt_notice
     assert "must be verified" not in qt_notice
-    assert "GNU LESSER GENERAL PUBLIC LICENSE" in by_component[
-        "GNU Lesser General Public License"
-    ].text
-    assert "GNU GENERAL PUBLIC LICENSE" in by_component[
-        "GNU General Public License"
-    ].text
+    assert (
+        "GNU LESSER GENERAL PUBLIC LICENSE"
+        in by_component["GNU Lesser General Public License"].text
+    )
+    assert (
+        "GNU GENERAL PUBLIC LICENSE" in by_component["GNU General Public License"].text
+    )
     icu = by_component["ICU 73.2"]
     assert icu.license_label == "Unicode ICU license and third-party notices"
     assert "Copyright © 1991-2023 Unicode, Inc." in icu.text
@@ -78,7 +80,9 @@ def test_release_specific_source_links_are_available(tmp_path, monkeypatch) -> N
 
     urls = dict(about_module._qt_source_urls())
     assert urls["Qt source for this VisVerity release"] == links["qt-everywhere"]
-    assert urls["Qt for Python source for this VisVerity release"] == links["pyside-setup"]
+    assert (
+        urls["Qt for Python source for this VisVerity release"] == links["pyside-setup"]
+    )
     links_file.write_text("invalid json", encoding="utf-8")
     assert about_module._qt_source_urls() == about_module._QT_SOURCE_URLS
 
@@ -93,10 +97,14 @@ def test_license_catalog_reads_zip_backed_distributions(tmp_path, monkeypatch) -
         archive.writestr(license_path, "Example license text")
     with ZipFile(archive_path) as archive:
         distribution = PathDistribution(ZipPath(archive, f"{metadata_dir}/"))
-        monkeypatch.setattr(about_module, "_runtime_distributions", lambda: [distribution])
+        monkeypatch.setattr(
+            about_module, "_runtime_distributions", lambda: [distribution]
+        )
         documents = _license_documents()
 
-    example = next(document for document in documents if document.component == "example")
+    example = next(
+        document for document in documents if document.component == "example"
+    )
     assert example.filename == "LICENSE.txt"
     assert example.text == "Example license text"
 
@@ -110,7 +118,9 @@ def test_about_dialog_opens_license_browser(qtbot, monkeypatch) -> None:
     assert not dialog.icon_label.pixmap().isNull()
     assert dialog.open_licenses_button.text() == "Licenses…"
     dialog.show()
-    heading = next(label for label in dialog.findChildren(QLabel) if label.text() == "VisVerity")
+    heading = next(
+        label for label in dialog.findChildren(QLabel) if label.text() == "VisVerity"
+    )
     assert dialog.icon_label.geometry().right() < heading.geometry().left()
     opened: list[bool] = []
 

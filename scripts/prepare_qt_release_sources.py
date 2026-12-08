@@ -35,8 +35,13 @@ def main(argv: list[str] | None = None) -> int:
         sources = [
             source for source in manifest["sources"] if source["name"] in required_names
         ]
-        if len(sources) != 2 or {source["name"] for source in sources} != required_names:
-            raise ValueError("manifest must contain one Qt and one PySide source archive")
+        if (
+            len(sources) != 2
+            or {source["name"] for source in sources} != required_names
+        ):
+            raise ValueError(
+                "manifest must contain one Qt and one PySide source archive"
+            )
         filenames = [source["url"].rsplit("/", 1)[-1] for source in sources]
         if any(not name for name in filenames) or len(set(filenames)) != 2:
             raise ValueError("source archive filenames must be distinct and nonempty")
@@ -62,7 +67,9 @@ def main(argv: list[str] | None = None) -> int:
                 output.write("\n")
             return 0
         if args.repository or args.tag:
-            raise ValueError("--repository and --tag are only valid with --links-output")
+            raise ValueError(
+                "--repository and --tag are only valid with --links-output"
+            )
         errors = verify_sources({"sources": sources}, args.directory, args.fetch)
         if errors:
             for error in errors:

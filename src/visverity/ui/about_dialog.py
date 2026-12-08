@@ -143,7 +143,9 @@ def _license_documents() -> list[_LicenseDocument]:
             license_label="MIT",
             filename=application_license.name,
             text=_read_license_file(application_license),
-            source_urls=(("VisVerity source", "https://github.com/jbadger3/visverity"),),
+            source_urls=(
+                ("VisVerity source", "https://github.com/jbadger3/visverity"),
+            ),
         )
     ]
     bundled = (
@@ -159,7 +161,12 @@ def _license_documents() -> list[_LicenseDocument]:
             "ICU 73.2",
             "Unicode ICU license and third-party notices",
             "icu_license.txt",
-            (("ICU 73.2 license", "https://github.com/unicode-org/icu/blob/release-73-2/icu4c/LICENSE"),),
+            (
+                (
+                    "ICU 73.2 license",
+                    "https://github.com/unicode-org/icu/blob/release-73-2/icu4c/LICENSE",
+                ),
+            ),
         ),
         (
             "Libraries and runtimes",
@@ -314,7 +321,9 @@ class AboutDialog(QDialog):
         heading.setStyleSheet("font-size: 20px; font-weight: 600")
         identity_details.addWidget(heading)
         identity_details.addWidget(QLabel(f"Version {__version__}", self))
-        identity_details.addWidget(QLabel("Copyright (c) 2026 DabblingBadger LLC", self))
+        identity_details.addWidget(
+            QLabel("Copyright (c) 2026 DabblingBadger LLC", self)
+        )
         identity_layout.addLayout(identity_details, 1)
         layout.addLayout(identity_layout)
         self.mit_notice_label = QLabel(
@@ -411,7 +420,9 @@ class OpenSourceLicensesDialog(QDialog):
             f'<a href="{html.escape(url, quote=True)}">{html.escape(label)}</a>'
             for label, url in document.source_urls
         )
-        version = f"Version: {html.escape(document.version)}<br>" if document.version else ""
+        version = (
+            f"Version: {html.escape(document.version)}<br>" if document.version else ""
+        )
         self.license_details.setHtml(
             "<html><body>"
             f"<h2>{html.escape(document.component)}</h2>"

@@ -224,10 +224,15 @@ def test_public_release_waits_for_build_verification() -> None:
 
     assert "needs: build" in release_job
     assert "Prepare verified Qt source archives" in release_job
-    assert "prepare_qt_release_sources.py --directory release-assets --fetch" in release_job
-    assert release_job.index("Prepare verified Qt source archives") < release_job.index(
-        "Upload release assets to draft"
-    ) < release_job.index("Publish release after asset upload")
+    assert (
+        "prepare_qt_release_sources.py --directory release-assets --fetch"
+        in release_job
+    )
+    assert (
+        release_job.index("Prepare verified Qt source archives")
+        < release_job.index("Upload release assets to draft")
+        < release_job.index("Publish release after asset upload")
+    )
     assert "draft: true" in release_job
     assert "Verify Qt release artifact" in build_job
     assert "continue-on-error: ${{ matrix.os == 'windows-latest' }}" in workflow

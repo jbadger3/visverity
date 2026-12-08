@@ -162,7 +162,10 @@ def test_removed_qt_module_import_is_rejected(
         )
 
     errors = verifier["verify_artifact"](artifact, platform, manifest)
-    assert any("application imports removed Qt module PySide6.QtQuick" in error for error in errors)
+    assert any(
+        "application imports removed Qt module PySide6.QtQuick" in error
+        for error in errors
+    )
 
 
 def test_record_fingerprint_ignores_generated_entries(
@@ -331,7 +334,9 @@ def test_packaged_release_source_links_match_build(
     expected = tmp_path / "release_links.json"
     expected.write_text('{"qt-everywhere": "https://example.com"}')
     check = verifier["verify_release_source_links"]
-    assert check(artifact, platform, expected) == ["missing release-specific source links"]
+    assert check(artifact, platform, expected) == [
+        "missing release-specific source links"
+    ]
     bundled.write_bytes(expected.read_bytes())
     assert check(artifact, platform, expected) == []
     bundled.write_text("{}")
