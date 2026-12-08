@@ -20,6 +20,7 @@ from visverity.dataset.project_workspace_dataset_writer import (
 )
 from visverity.services.app_services import AppServices
 from visverity.projects.project import Project
+from visverity.projects.format_versions import PROJECT_FORMAT_VERSION
 from visverity.projects.index_archive_worker import (
     ProjectIndexArchiveWorker,
     ProjectOpenWorker,
@@ -150,12 +151,48 @@ class ProjectController(QObject):
         _recent_projects = services.recent_projects
 
         project_path = Path(project_path)
-        if not Project(path=project_path).is_project_folder:
+        candidate = Project(path=project_path)
+        try:
+            candidate.validate_project_folder()
+        except ValueError as exc:
             QMessageBox.warning(
                 window,
                 "Open Project",
-                f"Selected folder is not a valid VisVerity project:\n{project_path}",
+                f"Unable to open project:\n{exc}",
             )
+            return
+        needs_upgrade = (
+            candidate.validate_project_descriptor() < PROJECT_FORMAT_VERSION
+            or candidate.upgrade_pending
+        )
+        if (
+            needs_upgrade
+            and QMessageBox.question(
+                window,
+                "Upgrade Project",
+                "Upgrade this project before editing? Older VisVerity versions will no "
+                "longer open it. Temporary recovery copies will be removed after success. "
+                "If using Oxen, commit the upgrade changes afterward.",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No,
+            )
+            != QMessageBox.StandardButton.Yes
+        ):
+            return
+        needs_recovery = not candidate.project_index_valid()
+        if (
+            needs_recovery
+            and QMessageBox.question(
+                window,
+                "Restore Project Index",
+                "Restore the missing or corrupt index from a temporary upgrade copy "
+                "or metadata CSVs and current annotation JSONL? Newer unarchived index-only changes may be "
+                "unrecoverable. Files will be validated before replacing the index.",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No,
+            )
+            != QMessageBox.StandardButton.Yes
+        ):
             return
 
         def failed(message: str) -> None:
@@ -172,8 +209,14 @@ class ProjectController(QObject):
             ).is_dir() and not self.require_oxen_user_configured(project):
                 return
             self.set_active_project(project)
+            if project.was_upgraded and (project.path / ".oxen").is_dir():
+                QMessageBox.information(
+                    window,
+                    "Project Upgraded",
+                    "Commit the project upgrade changes to Oxen before switching revisions.",
+                )
 
-        if Project(path=project_path).project_index_valid():
+        if not needs_recovery and not needs_upgrade:
             try:
                 project = Project.open(project_path)
             except (OSError, ValueError, sqlite3.Error) as exc:
@@ -187,7 +230,11 @@ class ProjectController(QObject):
             run_tracked_worker_with_progress(
                 window=window,
                 runtime_jobs=services.runtime_jobs,
-                worker=ProjectOpenWorker(str(project_path)),
+                worker=ProjectOpenWorker(
+                    str(project_path),
+                    allow_upgrade=needs_upgrade,
+                    allow_recovery=needs_recovery,
+                ),
                 category="project_open",
                 on_finished=lambda payload: activate(payload["project"]),
                 on_failed=failed,
@@ -299,7 +346,7 @@ class ProjectController(QObject):
                 *[
                     ("add", {"path": str(path)})
                     for path in (
-                        project.marker_path,
+                        project.project_descriptor_path,
                         project.oxenignore_path,
                         project.metadata_dir,
                         project.annotations_dir,

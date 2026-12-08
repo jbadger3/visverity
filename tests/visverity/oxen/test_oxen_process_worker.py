@@ -148,6 +148,31 @@ def _commit_file(worker, root, filename, content, message):
     )
 
 
+def test_native_staging_excludes_temporary_recovery_files(worker_session, tmp_path):
+    from visverity.projects.project import Project
+
+    project = Project.create(tmp_path / "project")
+    recovery = project.path / ".visverity-recovery"
+    for relative in (
+        "upgrade/index.sqlite",
+        "archive-metadata/journal.json",
+        "archive-metadata/new/classes.csv",
+        "rebuild-abandoned/index.sqlite",
+    ):
+        path = recovery / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"temporary")
+    worker_session("init", {"path": str(project.path)})
+    worker_session("stage_all")
+
+    snapshot = worker_session("read_oxen_snapshot")["snapshot"]
+
+    paths = [path for path, _status in snapshot["staged"] + snapshot["unstaged"]]
+    assert any("manifest.jsonl" in path for path in paths)
+    assert not any(path.startswith(".visverity-recovery") for path in paths)
+    assert not any(path.startswith("project_index.sqlite") for path in paths)
+
+
 def test_native_checkout_initial_empty_project_rebuilds_index(worker_session, tmp_path):
     from visverity.projects.project import Project
     from visverity.projects.schema import TABLE_NAMES
@@ -156,6 +181,7 @@ def test_native_checkout_initial_empty_project_rebuilds_index(worker_session, tm
     worker = worker_session
     worker("init", {"path": str(project.path)})
     for path in (
+        project.project_descriptor_path,
         project.oxenignore_path,
         project.metadata_dir,
         project.annotations_dir,

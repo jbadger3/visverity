@@ -1,6 +1,17 @@
 import pytest
 
 
+@pytest.fixture(autouse=True)
+def reject_unexpected_message_boxes(monkeypatch):
+    from PySide6.QtWidgets import QMessageBox
+
+    def unexpected(*args, **kwargs):
+        pytest.fail(f"Unexpected QMessageBox; stub the dialog in this test: {args[1:]}")
+
+    for method in ("question", "information", "warning", "critical"):
+        monkeypatch.setattr(QMessageBox, method, unexpected)
+
+
 def pytest_addoption(parser):
     parser.addoption(
         "--run-large-data",

@@ -9,7 +9,12 @@ from visverity.ui.main_window.main_window_controller import MainWindowController
 
 def _window(tmp_path: Path):
     calls = []
-    project = SimpleNamespace(path=tmp_path, metadata_dir=tmp_path / "metadata")
+    project = SimpleNamespace(
+        path=tmp_path,
+        metadata_dir=tmp_path / "metadata",
+        project_descriptor_path=tmp_path / ".visverity",
+        oxenignore_path=tmp_path / ".oxenignore",
+    )
     controller = SimpleNamespace(
         _set_commit_in_flight=lambda active: calls.append(("commit_active", active)),
         ui=SimpleNamespace(
@@ -200,9 +205,24 @@ def test_commit_handler_sequences_phases_and_preserves_partial_success(
                 "refresh_error": "refresh failed" if failure else "",
             }
         ]
-        assert phases == ["preflight", "export", "staging", "commit", "refresh"]
+        assert phases == [
+            "preflight",
+            "export",
+            "staging",
+            "staging",
+            "staging",
+            "commit",
+            "refresh",
+        ]
         assert sum(action == "commit" for action, data in commands) == 1
-        assert commands[1] == ("add", {"path": str(project.metadata_dir)})
+        assert commands[1:4] == [
+            ("add", {"path": str(path)})
+            for path in (
+                project.project_descriptor_path,
+                project.oxenignore_path,
+                project.metadata_dir,
+            )
+        ]
     else:
         assert finished == []
         assert failed[0][1] == f"{failure} failed"

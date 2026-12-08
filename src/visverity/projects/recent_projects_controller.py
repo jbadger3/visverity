@@ -6,7 +6,7 @@ from pathlib import Path
 
 from PySide6.QtCore import QSettings
 
-from visverity.projects.project import Project
+from visverity.projects.project import Project, UnsupportedProjectVersionError
 from visverity.services.settings import settings_defaults as defaults
 
 
@@ -49,7 +49,11 @@ class RecentProjectsController:
             path = Path(raw_path)
             if not path.exists() or not path.is_dir():
                 continue
-            if not Project(path=path).is_project_folder:
+            try:
+                Project(path=path).validate_project_folder()
+            except UnsupportedProjectVersionError:
+                pass
+            except ValueError:
                 continue
             projects.append(path)
 

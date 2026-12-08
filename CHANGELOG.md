@@ -4,6 +4,12 @@
 
 ### Added
 
+- Add frozen index definitions and ordered project/index migrations, with
+  transactional schema steps and resumable project upgrade checkpoints.
+- Track which project-index tables may need a fresh CSV archive using persistent,
+  transactional triggers and a compatible index-schema-2 upgrade.
+- Add project-format-2 archive manifests, recoverable incremental CSV exports,
+  explicit upgrade/recovery confirmation, and JSONL-validated index restoration.
 - Automate Linux and macOS releases, including signed and notarized macOS DMGs;
   keep Windows builds non-blocking and exclude Windows packages from releases.
 - Bundle and surface application, Qt/PySide, ICU, and third-party license
@@ -14,14 +20,21 @@
 
 ### Changed
 
+- Use lightweight CSV archive checks for routine exports; retain full checksum
+  verification for recovery and upgrades.
+- Detect unsupported or unrecognized project indexes before writing or
+  rebuilding them, and preserve newer-format projects in recent projects.
 - License the public VisVerity core under MIT and update the About/license views.
 - Remove unused Qt compositor components, developer tools, modules, and QML
   while preserving Wayland client support.
-- Make Oxen versioning optional, require `.visverity` project markers, and
+- Make Oxen versioning optional, require `.visverity` project descriptors, and
   rebuild missing indexes in a cancelable background task.
 
 ### Fixed
 
+- Include index-only changes in Oxen checkout checks, stage matching project
+  metadata together, and keep temporary recovery files out of tracking.
+- Fail tests on unexpected message boxes instead of blocking for user input.
 - Preserve dock visibility when the main window is hidden and restore saved
   visibility for all four docks without treating window hiding as a user action.
 

@@ -34,8 +34,8 @@ from visverity.annotation.shared.annotation_view_controller import (
 from visverity.exporters.export_wizard import run_export_wizard
 from visverity.importers.import_wizard import ImportWizard
 from visverity.projects.project import Project
+from visverity.projects.format_versions import PROJECT_FORMAT_VERSION
 from visverity.projects.index_archive_worker import ProjectIndexArchiveWorker
-from visverity.projects.project_index import ProjectIndex
 from visverity.services.runtime_jobs import BaseWorker
 from visverity.state.app_state import AppState
 from visverity.services.undo.undo_commands import DeleteProjectImageCommand
@@ -958,14 +958,31 @@ class MainWindowController(QMainWindow):
                 on_output=lambda text: operation.output.emit("stderr", text),
             )
 
+        def stage_metadata(_payload):
+            services.oxen_manager.request(
+                "add",
+                {"path": str(project.metadata_dir)},
+                on_finished=staged,
+                on_failed=fail,
+                on_output=lambda text: operation.output.emit("stderr", text),
+            )
+
+        def stage_ignore(_payload):
+            services.oxen_manager.request(
+                "add",
+                {"path": str(project.oxenignore_path)},
+                on_finished=stage_metadata,
+                on_failed=fail,
+            )
+
         def exported(payload):
             state["phase"] = "staging"
             state["staging_started"] = True
             operation.progress.emit(0, 0, "Staging project metadata...")
             services.oxen_manager.request(
                 "add",
-                {"path": str(project.metadata_dir)},
-                on_finished=staged,
+                {"path": str(project.project_descriptor_path)},
+                on_finished=stage_ignore,
                 on_failed=fail,
                 on_output=lambda text: operation.output.emit("stderr", text),
             )
@@ -1107,11 +1124,36 @@ class MainWindowController(QMainWindow):
                     f"Oxen revision file restoration completed in {perf_counter() - checkout_started:.1f}s.\n",
                 )
             report(0, 0, "Rebuilding project index from metadata CSVs...")
+            try:
+                needs_upgrade = (
+                    project.validate_project_descriptor() < PROJECT_FORMAT_VERSION
+                    or project.upgrade_pending
+                )
+            except ValueError as exc:
+                fail(str(exc))
+                return
+            if (
+                needs_upgrade
+                and QMessageBox.question(
+                    self,
+                    "Upgrade Historical Project",
+                    "This revision needs a project upgrade before editing. Upgrade it now? "
+                    "Older apps will no longer open it. Commit the upgrade changes afterward.",
+                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                    QMessageBox.StandardButton.No,
+                )
+                != QMessageBox.StandardButton.Yes
+            ):
+                fail(
+                    "Project upgrade declined. Close the project or retry to upgrade before editing."
+                )
+                return
 
             def rehydrate(progress):
                 rebuild_started = perf_counter()
-                index = ProjectIndex(project.path / "project_index.sqlite")
-                index.rehydrate(project.metadata_dir, progress=report)
+                project.rehydrate_project_index(progress=report)
+                if needs_upgrade:
+                    project.upgrade(progress=report)
                 project.annotations_dir.mkdir(exist_ok=True)
                 project.media_dir.mkdir(exist_ok=True)
                 report(
@@ -1119,11 +1161,20 @@ class MainWindowController(QMainWindow):
                     0,
                     f"Project index rebuilt in {perf_counter() - rebuild_started:.1f}s. Reloading project views...",
                 )
-                return {}
+                return {"upgraded": needs_upgrade}
+
+            def rebuilt(result):
+                if result.get("upgraded"):
+                    QMessageBox.information(
+                        self,
+                        "Project Upgraded",
+                        "Commit the project upgrade changes to Oxen before switching revisions.",
+                    )
+                complete(result)
 
             operation.run_local(
                 BaseWorker(cancelable=False, task=rehydrate),
-                on_finished=complete,
+                on_finished=rebuilt,
                 on_failed=fail,
             )
 
@@ -1149,11 +1200,20 @@ class MainWindowController(QMainWindow):
         if target is None:
             rebuild({})
         else:
-            report(0, 0, "Checking working tree for uncommitted changes...")
-            services.oxen_manager.request(
-                "ensure_clean",
-                {"action": "switching revisions"},
-                on_finished=checked,
+
+            def exported_for_checkout(_payload):
+                report(0, 0, "Checking working tree for uncommitted changes...")
+                services.oxen_manager.request(
+                    "ensure_clean",
+                    {"action": "switching revisions"},
+                    on_finished=checked,
+                    on_failed=fail,
+                )
+
+            report(0, 0, "Archiving index-only changes before checkout...")
+            operation.run_local(
+                ProjectIndexArchiveWorker(project),
+                on_finished=exported_for_checkout,
                 on_failed=fail,
             )
 

@@ -3,16 +3,43 @@ from __future__ import annotations
 from pathlib import Path
 import sqlite3
 
+import orjson
 import pytest
 
 from visverity.projects.project_index import ProjectIndex
 from visverity.projects.schema import TABLE_NAMES
+from visverity.projects import index_archive as archives
 
 
 def _index(db_path: Path) -> ProjectIndex:
     index = ProjectIndex(db_path)
     index.initialize()
     return index
+
+
+def _legacy_archive(path: Path) -> None:
+    source = _index(path.parent / "legacy-source.sqlite")
+    try:
+        source.archive(path)
+    finally:
+        source.close()
+    (path / "manifest.jsonl").unlink()
+
+
+def _interrupt_publication(monkeypatch, after: int) -> None:
+    replace = Path.replace
+    replaced = 0
+
+    def interrupt(path, target):
+        nonlocal replaced
+        result = replace(path, target)
+        if path.name == "publish.tmp":
+            replaced += 1
+            if replaced == after:
+                raise OSError("simulated publication interruption")
+        return result
+
+    monkeypatch.setattr(Path, "replace", interrupt)
 
 
 def _populate(index: ProjectIndex) -> None:
@@ -328,7 +355,7 @@ def test_rehydrate_removes_incomplete_database_after_invalid_import(
     tmp_path: Path,
 ) -> None:
     metadata = tmp_path / "metadata"
-    metadata.mkdir()
+    _legacy_archive(metadata)
     (metadata / "media.csv").write_text(
         "id|rel_path|media_type\n1|media/a.png|invalid\n"
     )
@@ -344,7 +371,7 @@ def test_rehydrate_removes_incomplete_database_after_invalid_import(
 
 def test_rehydrate_rejects_foreign_key_violations(tmp_path: Path) -> None:
     metadata = tmp_path / "metadata"
-    metadata.mkdir()
+    _legacy_archive(metadata)
     (metadata / "media_tags.csv").write_text("media_id|tag_id\n1|1\n")
     path = tmp_path / "target.sqlite"
     target = ProjectIndex(path)
@@ -359,7 +386,7 @@ def test_rehydrate_streams_legacy_columns_and_header_only_tables(
     tmp_path: Path,
 ) -> None:
     metadata = tmp_path / "metadata"
-    metadata.mkdir()
+    _legacy_archive(metadata)
     (metadata / "media.csv").write_text(
         "id|rel_path|object_count|has_annotations|checksum|width\n"
         "1|media/a.png|2|0|obsolete|NULL\n"
@@ -388,7 +415,7 @@ def test_failed_rehydrate_preserves_existing_index(tmp_path: Path) -> None:
     index.upsert_media(rel_path="media/original.png")
     index.close()
     metadata = tmp_path / "metadata"
-    metadata.mkdir()
+    _legacy_archive(metadata)
     (metadata / "media.csv").write_text(
         "id|rel_path|media_type\n1|media/a.png|invalid\n"
     )
@@ -423,6 +450,392 @@ def test_rehydrate_reports_phases_and_imported_rows(tmp_path: Path) -> None:
     assert (0, "Checking SQLite integrity...") in messages
     assert (0, "Checking search index integrity...") in messages
     assert messages[-1] == (0, "Publishing rebuilt project index...")
+
+
+def test_incremental_export_reuses_clean_files_and_exports_deletions(
+    tmp_path, monkeypatch
+):
+    index = _index(tmp_path / "project_index.sqlite")
+    metadata = tmp_path / "metadata"
+    try:
+        index.upsert_class(class_id=1, name="NULL", color=None)
+        index.upsert_media(rel_path="media/empty-timestamp.png")
+        index.archive(metadata)
+        assert not index.archive_needs_refresh()
+        original_files = {
+            path.name: path.stat().st_ino for path in metadata.glob("*.csv")
+        }
+        exported = []
+        export = index.export_table
+
+        def capture(table, *args, **kwargs):
+            exported.append(table)
+            export(table, *args, **kwargs)
+
+        monkeypatch.setattr(index, "export_table", capture)
+        index._get_connection().execute("INSERT INTO tags(name) VALUES ('new')")
+        index.archive(metadata)
+        assert exported == ["tags"]
+        assert not index.archive_needs_refresh()
+        assert all(
+            (metadata / name).stat().st_ino == inode
+            for name, inode in original_files.items()
+            if name != "tags.csv"
+        )
+        index._get_connection().execute("DELETE FROM tags")
+        index.archive(metadata)
+        assert (metadata / "tags.csv").read_text().splitlines() == ["id|name|color"]
+        manifest = archives.validate_archive(metadata, allow_legacy=False)
+        assert manifest["project_format_version"] == 2
+        assert manifest["index_schema_version"] == 2
+        assert set(manifest["files"]) == {f"{table}.csv" for table in TABLE_NAMES}
+    finally:
+        index.close()
+    restored = ProjectIndex(tmp_path / "restored.sqlite")
+    try:
+        restored.rehydrate(metadata)
+        assert restored.list_classes()[0].name == "NULL"
+        assert restored.find_media_by_rel_path("media/empty-timestamp.png") is not None
+    finally:
+        restored.close()
+
+
+def test_routine_exports_hash_only_newly_exported_csvs(tmp_path, monkeypatch):
+    index = _index(tmp_path / "project_index.sqlite")
+    metadata = tmp_path / "metadata"
+    try:
+        index.archive(metadata)
+        hashed_csvs = []
+        file_digest = archives.hashlib.file_digest
+
+        def capture(handle, *args, **kwargs):
+            path = Path(handle.name)
+            if path.suffix == ".csv":
+                hashed_csvs.append(path.name)
+            return file_digest(handle, *args, **kwargs)
+
+        monkeypatch.setattr(archives.hashlib, "file_digest", capture)
+        index.archive(metadata)
+        assert hashed_csvs == []
+
+        index._get_connection().execute("INSERT INTO tags(name) VALUES ('new')")
+        index.archive(metadata)
+        assert hashed_csvs == ["tags.csv"]
+        assert not index.archive_needs_refresh()
+    finally:
+        index.close()
+    archives.validate_archive(metadata, allow_legacy=False)
+
+
+@pytest.mark.parametrize("damage", ["missing", "size", "header", "digest"])
+def test_lightweight_archive_validation_rejects_structural_damage(tmp_path, damage):
+    index = _index(tmp_path / "project_index.sqlite")
+    metadata = tmp_path / "metadata"
+    try:
+        index.archive(metadata)
+    finally:
+        index.close()
+    path = metadata / "tags.csv"
+    if damage == "missing":
+        path.unlink()
+    elif damage == "size":
+        with path.open("ab") as handle:
+            handle.write(b"\n")
+    elif damage == "header":
+        path.write_bytes(path.read_bytes().replace(b"name", b"oops"))
+    else:
+        manifest_path = metadata / "manifest.jsonl"
+        manifest = orjson.loads(manifest_path.read_bytes())
+        manifest["files"]["tags.csv"]["sha256"] = "z" * 64
+        manifest_path.write_bytes(orjson.dumps(manifest) + b"\n")
+
+    with pytest.raises(archives.ArchiveRecoveryError):
+        archives.validate_archive(metadata, verify_checksums=False)
+
+
+def test_lightweight_checks_defer_same_size_corruption_to_recovery(tmp_path):
+    index = _index(tmp_path / "project_index.sqlite")
+    metadata = tmp_path / "metadata"
+    try:
+        index.upsert_class(class_id=1, name="car", color=None)
+        index.archive(metadata)
+        path = metadata / "classes.csv"
+        path.write_bytes(path.read_bytes().replace(b"car", b"bus"))
+
+        archives.validate_archive(metadata, verify_checksums=False)
+        index.archive(metadata)
+        index._get_connection().execute("INSERT INTO tags(name) VALUES ('new')")
+        index.archive(metadata)
+        with pytest.raises(archives.ArchiveRecoveryError, match="mismatched"):
+            index.rehydrate(metadata)
+        assert index.list_classes()[0].name == "car"
+
+        index.upsert_class(class_id=1, name="car", color=None)
+        index.archive(metadata)
+        archives.validate_archive(metadata)
+        assert b"car" in path.read_bytes()
+    finally:
+        index.close()
+
+
+@pytest.mark.parametrize("after", range(1, len(archives.ARCHIVE_FILES) + 1))
+def test_interrupted_publication_restores_previous_archive(
+    tmp_path, monkeypatch, after
+):
+    index = _index(tmp_path / "project_index.sqlite")
+    metadata = tmp_path / "metadata"
+    try:
+        _populate(index)
+        index.archive(metadata)
+        previous = {
+            name: (metadata / name).read_bytes() for name in archives.ARCHIVE_FILES
+        }
+        for table in TABLE_NAMES:
+            index._get_connection().execute(
+                "INSERT INTO archive_dirty_tables VALUES (?)", (table,)
+            )
+        # Ensure every replacement differs, including otherwise empty tables.
+        original_export = index.export_table
+
+        def export(*args, **kwargs):
+            original_export(*args, **kwargs)
+            path = args[1] / (args[0] + ".csv")
+            with path.open("ab") as handle:
+                handle.write(b"\n")
+
+        with monkeypatch.context() as patch:
+            patch.setattr(index, "export_table", export)
+            _interrupt_publication(patch, after)
+            with pytest.raises(OSError, match="publication interruption"):
+                index.archive(metadata)
+        assert index.archive_needs_refresh()
+        assert (archives.recovery_dir(metadata) / "journal.json").exists()
+
+        archives.recover_archive(metadata)
+
+        assert {
+            name: (metadata / name).read_bytes() for name in archives.ARCHIVE_FILES
+        } == previous
+        assert not archives.recovery_dir(metadata).exists()
+        index.archive(metadata)
+        assert not index.archive_needs_refresh()
+    finally:
+        index.close()
+
+
+@pytest.mark.parametrize("damage_copy", [None, "missing", "corrupt", "same_size"])
+def test_interrupted_rollback_retries_without_consuming_copies(
+    tmp_path, monkeypatch, damage_copy
+):
+    index = _index(tmp_path / "project_index.sqlite")
+    metadata = tmp_path / "metadata"
+    try:
+        index.archive(metadata)
+        previous = {
+            name: (metadata / name).read_bytes() for name in archives.ARCHIVE_FILES
+        }
+        index.upsert_class(class_id=1, name="new", color=None)
+        with monkeypatch.context() as patch:
+            _interrupt_publication(patch, 1)
+            with pytest.raises(OSError):
+                index.archive(metadata)
+        workspace = archives.recovery_dir(metadata)
+        if damage_copy:
+            copy = workspace / "previous" / "classes.csv"
+            if damage_copy == "missing":
+                copy.unlink()
+            elif damage_copy == "same_size":
+                contents = copy.read_bytes()
+                copy.write_bytes(b"X" + contents[1:])
+            else:
+                copy.write_bytes(b"damaged")
+            with pytest.raises(archives.ArchiveRecoveryError, match="mismatched"):
+                archives.recover_archive(metadata)
+            assert (workspace / "journal.json").exists()
+            return
+        replace = Path.replace
+
+        def interrupt(path, target):
+            result = replace(path, target)
+            if path.name == "restore.tmp":
+                raise OSError("rollback interrupted")
+            return result
+
+        with monkeypatch.context() as patch:
+            patch.setattr(Path, "replace", interrupt)
+            with pytest.raises(OSError, match="rollback interrupted"):
+                archives.recover_archive(metadata)
+        assert all((workspace / "previous" / name).exists() for name in previous)
+        archives.recover_archive(metadata)
+        assert {name: (metadata / name).read_bytes() for name in previous} == previous
+        assert not workspace.exists()
+    finally:
+        index.close()
+
+
+@pytest.mark.parametrize("partial", [False, True])
+def test_interrupted_first_export_preserves_original_files_and_live_index(
+    tmp_path, monkeypatch, partial
+):
+    index = _index(tmp_path / "project_index.sqlite")
+    metadata = tmp_path / "metadata"
+    metadata.mkdir()
+    if partial:
+        (metadata / "classes.csv").write_bytes(b"id|name\n1|old\n")
+    try:
+        index.upsert_class(class_id=3, name="live", color=None)
+        with monkeypatch.context() as patch:
+            _interrupt_publication(patch, 2)
+            with pytest.raises(OSError):
+                index.archive(metadata)
+        with pytest.raises(archives.ArchiveRecoveryError, match="no usable previous"):
+            archives.recover_archive(metadata)
+        assert sorted(path.name for path in metadata.iterdir()) == (
+            ["classes.csv"] if partial else []
+        )
+        if partial:
+            assert (metadata / "classes.csv").read_bytes() == b"id|name\n1|old\n"
+        assert index.list_classes()[0].name == "live"
+        assert index.archive_needs_refresh()
+        index.archive(metadata)
+        archives.validate_archive(metadata, allow_legacy=False)
+    finally:
+        index.close()
+
+
+def test_publication_finishes_before_dirty_markers_are_cleared(tmp_path):
+    index = _index(tmp_path / "project_index.sqlite")
+    metadata = tmp_path / "metadata"
+    try:
+        connection = index._get_connection()
+        connection.execute(
+            "CREATE TRIGGER fail_clear BEFORE DELETE ON archive_dirty_tables "
+            "BEGIN SELECT RAISE(ABORT, 'clearing interrupted'); END"
+        )
+        with pytest.raises(sqlite3.IntegrityError, match="clearing interrupted"):
+            index.archive(metadata)
+        archives.validate_archive(metadata, allow_legacy=False)
+        assert index.archive_needs_refresh()
+        assert not archives.recovery_dir(metadata).exists()
+        connection.execute("DROP TRIGGER fail_clear")
+        index.archive(metadata)
+        assert not index.archive_needs_refresh()
+    finally:
+        index.close()
+
+
+def test_archive_blocks_other_writers_until_complete(tmp_path, monkeypatch):
+    index = _index(tmp_path / "project_index.sqlite")
+    try:
+        export = index.export_table
+        blocked = []
+
+        def competing_writer(*args, **kwargs):
+            with sqlite3.connect(index._db_path, timeout=0) as other:
+                with pytest.raises(sqlite3.OperationalError, match="locked"):
+                    other.execute("INSERT INTO tags(name) VALUES ('concurrent')")
+                blocked.append(True)
+            export(*args, **kwargs)
+
+        monkeypatch.setattr(index, "export_table", competing_writer)
+        index.archive(tmp_path / "metadata")
+        assert len(blocked) == len(TABLE_NAMES)
+        with sqlite3.connect(index._db_path, timeout=0) as other:
+            other.execute("INSERT INTO tags(name) VALUES ('concurrent')")
+        assert index.dirty_archive_tables() == {"tags"}
+    finally:
+        index.close()
+
+
+def test_custom_exports_do_not_clear_or_reuse_canonical_dirty_state(tmp_path):
+    index = _index(tmp_path / "project_index.sqlite")
+    try:
+        index.archive(tmp_path / "metadata")
+        index.upsert_class(class_id=1, name="first", color=None)
+        index.archive(tmp_path / "custom")
+        assert index.dirty_archive_tables() == {"classes"}
+        index.archive(tmp_path / "metadata")
+        index.upsert_class(class_id=1, name="second", color=None)
+        index.archive(tmp_path / "metadata")
+        index.archive(tmp_path / "custom")
+        assert "second" in (tmp_path / "custom" / "classes.csv").read_text()
+        with index.transaction():
+            with pytest.raises(RuntimeError, match="inside an index transaction"):
+                index.archive(tmp_path / "metadata")
+    finally:
+        index.close()
+
+
+@pytest.mark.parametrize("version", [True, -1, 999])
+def test_unsupported_archive_does_not_replace_index_or_archive(tmp_path, version):
+    index = _index(tmp_path / "project_index.sqlite")
+    metadata = tmp_path / "metadata"
+    try:
+        index.upsert_class(class_id=1, name="live", color=None)
+        index.archive(metadata)
+        path = metadata / "manifest.jsonl"
+        manifest = orjson.loads(path.read_bytes())
+        manifest["index_schema_version"] = version
+        path.write_bytes(orjson.dumps(manifest) + b"\n")
+        previous = {
+            name: (metadata / name).read_bytes() for name in archives.ARCHIVE_FILES
+        }
+        with pytest.raises(archives.UnsupportedArchiveVersionError):
+            index.rehydrate(metadata)
+        with pytest.raises(archives.UnsupportedArchiveVersionError):
+            index.archive(metadata)
+        assert index.list_classes()[0].name == "live"
+        assert {
+            name: (metadata / name).read_bytes() for name in archives.ARCHIVE_FILES
+        } == previous
+    finally:
+        index.close()
+
+
+def test_failed_preparation_does_not_start_publication(tmp_path, monkeypatch):
+    index = _index(tmp_path / "project_index.sqlite")
+    metadata = tmp_path / "metadata"
+    try:
+        index.archive(metadata)
+        previous = {
+            name: (metadata / name).read_bytes() for name in archives.ARCHIVE_FILES
+        }
+        index.upsert_class(class_id=1, name="live", color=None)
+        write = archives.write_json
+
+        def interrupt(path, payload, **kwargs):
+            if path.name == "journal.json":
+                raise OSError("journal preparation failed")
+            return write(path, payload, **kwargs)
+
+        monkeypatch.setattr(archives, "write_json", interrupt)
+        with pytest.raises(OSError, match="journal preparation"):
+            index.archive(metadata)
+        assert {name: (metadata / name).read_bytes() for name in previous} == previous
+        assert not archives.recovery_dir(metadata).exists()
+        assert index.archive_needs_refresh()
+    finally:
+        index.close()
+
+
+@pytest.mark.parametrize("damage", ["missing_empty_csv", "unknown_legacy_columns"])
+def test_unrecognized_legacy_archive_does_not_replace_index(tmp_path, damage):
+    metadata = tmp_path / "metadata"
+    _legacy_archive(metadata)
+    if damage == "missing_empty_csv":
+        (metadata / "tags.csv").unlink()
+    else:
+        (metadata / "classes.csv").write_text(
+            "id|name|color|sort_order|jsondata|annotation_domain\n"
+        )
+    index = _index(tmp_path / "project_index.sqlite")
+    try:
+        index.upsert_class(class_id=1, name="live", color=None)
+        with pytest.raises(archives.ArchiveRecoveryError):
+            index.rehydrate(metadata)
+        assert index.list_classes()[0].name == "live"
+    finally:
+        index.close()
 
 
 def test_rehydrate_can_be_interrupted_while_counting_rows(tmp_path: Path) -> None:
@@ -475,10 +888,7 @@ def test_rehydrate_reports_import_batches_before_table_finishes(tmp_path: Path) 
             "Rehydrating media table: 5,000/5,001 rows",
             "Rehydrating media table: 5,001/5,001 rows",
         ]
-        assert any(
-            message.startswith("Disabling ") and "triggers" in message
-            for message in messages
-        )
+        assert any(message.startswith("Deferring triggers") for message in messages)
         assert any(
             message.startswith("Building secondary index idx_media_status")
             for message in messages

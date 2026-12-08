@@ -4,8 +4,25 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
+import pytest
+
 from visverity.projects.project_controller import ProjectController
 from visverity.state.app_state import AppState, app_state
+
+
+@pytest.fixture
+def accept_index_recovery(monkeypatch):
+    from visverity.projects import project_controller as module
+
+    prompts = []
+
+    def confirm(_parent, title, text, *args):
+        assert title == "Restore Project Index"
+        prompts.append(text)
+        return module.QMessageBox.StandardButton.Yes
+
+    monkeypatch.setattr(module.QMessageBox, "question", confirm)
+    return prompts
 
 
 class _FakeSignal:
@@ -301,8 +318,82 @@ def test_open_project_path_rejects_non_project_folder(monkeypatch) -> None:
     assert warnings[0][0] == "Open Project"
 
 
-def test_open_project_uses_worker_only_for_unavailable_index(
+def test_open_project_reports_future_project_version(
     tmp_path: Path, monkeypatch
+) -> None:
+    from visverity.projects import project_controller as module
+    from visverity.projects.project import Project
+
+    services, _window, _app_state, *_rest = _build_services()
+    project = Project.create(tmp_path / "demo")
+    project.project_descriptor_path.write_text('{"version":999}', encoding="utf-8")
+    warnings: list[str] = []
+    monkeypatch.setattr(
+        module.QMessageBox,
+        "warning",
+        lambda _window, _title, text: warnings.append(text),
+    )
+
+    ProjectController(services).open_project_path(project.path)
+
+    assert len(warnings) == 1
+    assert "version 999" in warnings[0]
+    assert "update VisVerity" in warnings[0]
+
+
+def test_open_project_reports_future_index_without_recovery(
+    tmp_path: Path, monkeypatch
+) -> None:
+    import sqlite3
+
+    from visverity.projects import project_controller as module
+    from visverity.projects.project import Project
+
+    services, _window, _app_state, *_rest = _build_services()
+    project = Project.create(tmp_path / "demo")
+    with sqlite3.connect(project.index_path) as connection:
+        connection.execute("PRAGMA user_version = 999")
+    before = project.index_path.read_bytes()
+    errors: list[str] = []
+    monkeypatch.setattr(
+        module.QMessageBox,
+        "critical",
+        lambda _window, _title, text: errors.append(text),
+    )
+    monkeypatch.setattr(
+        module,
+        "run_tracked_worker_with_progress",
+        lambda **_kwargs: pytest.fail("Unsupported index must not be recovered"),
+    )
+
+    ProjectController(services).open_project_path(project.path)
+
+    assert len(errors) == 1
+    assert "index version 999" in errors[0]
+    assert project.index_path.read_bytes() == before
+
+
+def test_recent_projects_preserves_unsupported_version(
+    tmp_path: Path, monkeypatch
+) -> None:
+    from visverity.projects import recent_projects_controller as module
+    from visverity.projects.project import Project
+
+    project = Project.create(tmp_path / "demo")
+    project.project_descriptor_path.write_text('{"version":999}', encoding="utf-8")
+    values = {"recentProjects": [str(project.path)]}
+    settings = SimpleNamespace(
+        value=lambda key, default: values.get(key, default),
+        setValue=lambda key, value: values.update({key: value}),
+    )
+    monkeypatch.setattr(module, "QSettings", lambda *_args: settings)
+
+    assert module.RecentProjectsController().get_recent_projects() == [project.path]
+    assert values["recentProjects"] == [str(project.path)]
+
+
+def test_open_project_uses_worker_only_for_unavailable_index(
+    tmp_path: Path, monkeypatch, accept_index_recovery
 ) -> None:
     from visverity.projects import project_controller as module
     from visverity.projects.project import Project
@@ -339,7 +430,7 @@ def test_open_project_uses_worker_only_for_unavailable_index(
 
 
 def test_open_project_worker_cancellation_preserves_current_project(
-    tmp_path: Path, monkeypatch
+    tmp_path: Path, monkeypatch, accept_index_recovery
 ) -> None:
     import pytest
 
@@ -378,7 +469,7 @@ def test_open_project_worker_cancellation_preserves_current_project(
 
 
 def test_open_project_recovery_runs_through_runtime_queue(
-    tmp_path: Path, qtbot
+    tmp_path: Path, qtbot, accept_index_recovery
 ) -> None:
     from PySide6.QtWidgets import QMainWindow
 
@@ -403,8 +494,94 @@ def test_open_project_recovery_runs_through_runtime_queue(
     assert not controller._lifecycle_active
 
 
+@pytest.mark.parametrize("upgrade", [False, True])
+def test_declining_project_confirmation_does_not_submit_work(
+    tmp_path, monkeypatch, upgrade
+):
+    from visverity.projects import project_controller as module
+    from visverity.projects.project import Project
+
+    services, *_rest = _build_services()
+    controller = ProjectController(services)
+    project = Project.create(tmp_path / "demo")
+    if upgrade:
+        project.project_descriptor_path.write_text('{"version":1}\n')
+    else:
+        project.index_path.unlink()
+    original_descriptor = project.project_descriptor_path.read_bytes()
+    prompts = []
+
+    def decline(_parent, title, _text, *args):
+        prompts.append(title)
+        return module.QMessageBox.StandardButton.No
+
+    monkeypatch.setattr(module.QMessageBox, "question", decline)
+    monkeypatch.setattr(
+        module,
+        "run_tracked_worker_with_progress",
+        lambda **kwargs: pytest.fail("Declined operation must not submit a worker"),
+    )
+    controller.set_active_project = lambda _project: pytest.fail("Must not activate")
+
+    controller.open_project_path(project.path)
+
+    assert prompts == ["Upgrade Project" if upgrade else "Restore Project Index"]
+    assert project.project_descriptor_path.read_bytes() == original_descriptor
+    assert project.index_path.exists() == upgrade
+    assert not controller._lifecycle_active
+
+
+@pytest.mark.parametrize("tracked", [False, True])
+def test_project_upgrade_uses_worker_and_requests_a_followup_oxen_commit(
+    tmp_path, monkeypatch, tracked
+):
+    from visverity.projects import project_controller as module
+    from visverity.projects.project import Project
+
+    services, *_rest = _build_services()
+    controller = ProjectController(services)
+    controller.require_oxen_user_configured = lambda _project=None: True
+    project = Project.create(tmp_path / "demo")
+    project.project_descriptor_path.write_bytes(b'{"version":1}\n')
+    (project.metadata_dir / "manifest.jsonl").unlink()
+    if tracked:
+        (project.path / ".oxen").mkdir()
+    activated, submissions, notices = [], [], []
+    controller.set_active_project = activated.append
+    monkeypatch.setattr(
+        module.QMessageBox,
+        "question",
+        lambda *args: module.QMessageBox.StandardButton.Yes,
+    )
+    monkeypatch.setattr(
+        module.QMessageBox,
+        "information",
+        lambda _parent, _title, text: notices.append(text),
+    )
+    monkeypatch.setattr(
+        module,
+        "run_tracked_worker_with_progress",
+        lambda **kwargs: submissions.append(kwargs),
+    )
+
+    controller.open_project_path(project.path)
+
+    assert len(submissions) == 1
+    submission = submissions[0]
+    worker = submission["worker"]
+    assert not worker.cancelable
+    worker.finished.connect(submission["on_finished"])
+    worker.run()
+    assert len(activated) == 1
+    assert activated[0].was_upgraded
+    assert bool(notices) == tracked
+    if tracked:
+        assert "Commit" in notices[0]
+    assert services.oxen_manager.commit_calls == []
+
+
 def test_open_project_recovery_failure_preserves_existing_index(
-    tmp_path: Path, monkeypatch
+    tmp_path: Path, monkeypatch, accept_index_recovery
 ) -> None:
     from visverity.projects import project_controller as module
     from visverity.projects.project import Project
@@ -456,7 +633,7 @@ def test_create_initial_oxen_commit_stages_project_paths() -> None:
     project_path = Path("/tmp/demo.slproj")
     project = SimpleNamespace(
         path=project_path,
-        marker_path=project_path / ".visverity",
+        project_descriptor_path=project_path / ".visverity",
         oxenignore_path=project_path / ".oxenignore",
         metadata_dir=project_path / "metadata",
         annotations_dir=project_path / "annotations",
@@ -468,7 +645,7 @@ def test_create_initial_oxen_commit_stages_project_paths() -> None:
     oxen_manager = services.oxen_manager
     assert oxen_manager.init_calls == [project_path]
     assert oxen_manager.add_calls == [
-        project.marker_path,
+        project.project_descriptor_path,
         project.oxenignore_path,
         project.metadata_dir,
         project.annotations_dir,
@@ -535,13 +712,14 @@ def test_enable_oxen_commits_existing_project_without_resetting_workspace(
     assert project.oxenignore_path.read_text() == (
         "media/private/\n*.sqlite\n"
         "project_index.sqlite\nproject_index.sqlite-*\n*.sqlite-*\n"
+        ".visverity-recovery/\n"
     )
     assert len(worker_options) == 1
     assert worker_options[0]["category"] == "project_index_archive"
     assert worker_options[0]["title"] == "Enable Oxen Tracking"
     assert services.oxen_manager.init_calls == [project.path]
     assert services.oxen_manager.add_calls == [
-        project.marker_path,
+        project.project_descriptor_path,
         project.oxenignore_path,
         project.metadata_dir,
         project.annotations_dir,
