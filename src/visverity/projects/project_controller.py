@@ -169,7 +169,7 @@ class ProjectController(QObject):
     def _offer_pending_media_discard_recovery(self, project: Project) -> str:
         try:
             recoveries = project.pending_media_discard_recoveries()
-        except (OSError, ValueError, sqlite3.Error, ExternalMutationInProgress):
+        except Exception:
             return "not-applicable"
         if not recoveries:
             return "not-applicable"
@@ -194,7 +194,7 @@ class ProjectController(QObject):
                 project.resolve_pending_media_discard(
                     media_id, restore_media=choice == QMessageBox.StandardButton.Yes
                 )
-            except (OSError, ValueError, sqlite3.Error, ExternalMutationInProgress) as exc:
+            except Exception as exc:
                 QMessageBox.critical(
                     self._services.window,
                     "Media Discard Recovery",
