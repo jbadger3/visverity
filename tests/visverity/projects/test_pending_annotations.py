@@ -93,6 +93,51 @@ def test_published_save_with_index_failure_is_repaired_on_reopen(
         index.close()
 
 
+def test_reconciliation_retries_directory_sync_before_clearing_pending(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import visverity.projects.project as project_module
+
+    project, media_id, image = _project_and_media(tmp_path)
+    original_sync = project_module.sync_directory
+    annotation_dir = project.annotation_path_for_image(image).parent
+    syncs: list[Path] = []
+
+    def fail_sync(path: Path) -> None:
+        if path == annotation_dir:
+            syncs.append(path)
+            raise OSError("injected directory sync failure")
+        original_sync(path)
+
+    monkeypatch.setattr(project_module, "sync_directory", fail_sync)
+    result = project.save_media_annotations(media_id, [_box(1)])
+    assert not result.ok and result.published
+    with pytest.raises(ValueError, match="directory sync failure"):
+        project.get_index()
+    with closing(ProjectIndex(project.index_path)) as index:
+        assert index.pending_annotation_media() == [media_id]
+        assert index.get_media(media_id).object_count == 0
+    assert syncs == [annotation_dir, annotation_dir]
+
+    monkeypatch.setattr(project_module, "sync_directory", original_sync)
+    with closing(project.get_index()) as index:
+        assert index.pending_annotation_media() == []
+        assert index.get_media(media_id).object_count == 1
+
+
+def test_reconciliation_allows_missing_optional_annotation_directory(
+    tmp_path: Path,
+) -> None:
+    project, media_id, _ = _project_and_media(tmp_path)
+    with closing(project.get_index()) as index:
+        nested_id = index.upsert_media(rel_path="media/nested/image.png")
+        index.mark_annotation_pending(nested_id)
+        index.mark_annotation_pending(media_id)
+
+    with closing(project.get_index()) as index:
+        assert index.pending_annotation_media() == []
+
+
 def test_pending_invalid_jsonl_blocks_reconciliation_and_archive(
     tmp_path: Path,
 ) -> None:

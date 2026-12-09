@@ -383,6 +383,7 @@ class Project:
                     result = self._read_annotations(media_path, None)
                     if not result.ok:
                         raise ValueError(result.error)
+                    sync_directory(annotation_path.parent)
                     with index.transaction():
                         index.undelete_media(media_id)
                         index.reconcile_annotation_counts(media_id, result.annotations)
@@ -478,6 +479,8 @@ class Project:
                         f"Pending annotation reconciliation requires {result.annotation_path}: {exc}"
                     ) from exc
             try:
+                if not annotation_entry_missing(result.annotation_path):
+                    sync_directory(result.annotation_path.parent)
                 with index.transaction():
                     if (
                         restore_sha256 is not None
