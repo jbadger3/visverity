@@ -139,14 +139,31 @@ class AnnotationCommand(VisverityCommand):
             description: Human-readable description.
         """
         super().__init__(description)
+        self._skip_stack_transition = False
 
     def redo(self) -> None:
         """Execute the annotation change."""
-        raise NotImplementedError("Subclasses must implement redo()")
+        if self._skip_stack_transition:
+            self._skip_stack_transition = False
+        else:
+            self._redo()
 
     def undo(self) -> None:
         """Undo the annotation change."""
-        raise NotImplementedError("Subclasses must implement undo()")
+        if self._skip_stack_transition:
+            self._skip_stack_transition = False
+        else:
+            self._undo()
+
+    def skip_next_stack_transition(self) -> None:
+        """Skip the Qt callback for a transition already applied."""
+        self._skip_stack_transition = True
+
+    def _redo(self) -> None:
+        raise NotImplementedError
+
+    def _undo(self) -> None:
+        raise NotImplementedError
 
 
 class UpdateAnnotationBBoxCommand(AnnotationCommand):
@@ -185,10 +202,10 @@ class UpdateAnnotationBBoxCommand(AnnotationCommand):
         self.new_bbox = other.new_bbox
         return True
 
-    def redo(self) -> None:
+    def _redo(self) -> None:
         self.on_apply(self.annotation_key, self.new_bbox)
 
-    def undo(self) -> None:
+    def _undo(self) -> None:
         self.on_apply(self.annotation_key, self.old_bbox)
 
 
@@ -208,10 +225,10 @@ class UpdateAnnotationMaskCommand(AnnotationCommand):
         self.new_segmentation = new_segmentation
         self.on_apply = on_apply
 
-    def redo(self) -> None:
+    def _redo(self) -> None:
         self.on_apply(self.annotation_key, self.new_segmentation)
 
-    def undo(self) -> None:
+    def _undo(self) -> None:
         self.on_apply(self.annotation_key, self.old_segmentation)
 
 
@@ -248,13 +265,13 @@ class UpdateAnnotationPolygonCommand(AnnotationCommand):
         self.new_polygons = copy.deepcopy(other.new_polygons)
         return True
 
-    def redo(self) -> None:
+    def _redo(self) -> None:
         self.on_apply(
             self.annotation_key,
             copy.deepcopy(self.new_polygons),
         )
 
-    def undo(self) -> None:
+    def _undo(self) -> None:
         self.on_apply(
             self.annotation_key,
             copy.deepcopy(self.old_polygons),
@@ -377,13 +394,13 @@ class ReplaceImageAnnotationsCommand(AnnotationCommand):
         self.new_selected_keys = list(new_selected_keys)
         self.on_apply = on_apply
 
-    def redo(self) -> None:
+    def _redo(self) -> None:
         self.on_apply(
             copy.deepcopy(self.new_annotations),
             list(self.new_selected_keys),
         )
 
-    def undo(self) -> None:
+    def _undo(self) -> None:
         self.on_apply(
             copy.deepcopy(self.old_annotations),
             list(self.old_selected_keys),
@@ -413,14 +430,14 @@ class DeleteImageAnnotationsCommand(AnnotationCommand):
         self.new_selected_keys = list(new_selected_keys)
         self.on_apply = on_apply
 
-    def redo(self) -> None:
+    def _redo(self) -> None:
         self.on_apply(
             copy.deepcopy(self.removed_entries),
             list(self.new_selected_keys),
             False,
         )
 
-    def undo(self) -> None:
+    def _undo(self) -> None:
         self.on_apply(
             copy.deepcopy(self.removed_entries),
             list(self.old_selected_keys),

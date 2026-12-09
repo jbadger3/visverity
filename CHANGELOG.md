@@ -37,7 +37,7 @@
 ### Fixed
 
 - Preserve annotation undo/redo history and unsaved edits when a JSONL load
-  preflight fails, until the file is repaired and annotations are reloaded.
+  fails before publication, until the file is repaired and annotations are reloaded.
 - Reject conflicting COCO class IDs before import changes any files or metadata;
   preserve existing class colors, order, and custom metadata during import.
 - Keep missing indexes available for CSV restoration after canceled or failed

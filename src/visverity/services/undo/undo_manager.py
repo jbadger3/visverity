@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from contextlib import AbstractContextManager, nullcontext
+from dataclasses import dataclass
 from typing import Callable
 
 from PySide6.QtCore import QObject, Signal
@@ -12,6 +13,14 @@ from visverity.services.undo.undo_commands import (
     AnnotationCommand,
     DeleteProjectImageCommand,
 )
+
+
+@dataclass
+class AnnotationTransition:
+    """Outcome of an annotation history transition."""
+
+    allowed: bool = True
+    rejected: bool = False
 
 
 class UndoManager(QObject):
@@ -31,22 +40,24 @@ class UndoManager(QObject):
         """
         super().__init__()
         self._blocked = False
-        self._annotation_guard: Callable[[], AbstractContextManager[bool]] = lambda: (
-            nullcontext(True)
-        )
+        self._annotation_guard: Callable[
+            [], AbstractContextManager[AnnotationTransition]
+        ] = lambda: nullcontext(AnnotationTransition())
         self.undo_stack = QUndoStack()
         self.undo_stack.setUndoLimit(undo_limit)
 
     def set_annotation_guard(
-        self, guard: Callable[[], AbstractContextManager[bool]]
+        self, guard: Callable[[], AbstractContextManager[AnnotationTransition]]
     ) -> None:
         """Set the guard held around annotation history transitions."""
         self._annotation_guard = guard
 
-    def _guard(self, command: QUndoCommand | None) -> AbstractContextManager[bool]:
+    def _guard(
+        self, command: QUndoCommand | None
+    ) -> AbstractContextManager[AnnotationTransition]:
         if isinstance(command, AnnotationCommand):
             return self._annotation_guard()
-        return nullcontext(True)
+        return nullcontext(AnnotationTransition())
 
     def set_blocked(self, blocked: bool) -> None:
         """Block command execution without altering the undo history."""
@@ -63,8 +74,13 @@ class UndoManager(QObject):
             command: The command to execute and push.
         """
         if not self._blocked:
-            with self._guard(command) as allowed:
-                if allowed and not self._blocked:
+            with self._guard(command) as transition:
+                if transition.allowed and not self._blocked:
+                    if isinstance(command, AnnotationCommand):
+                        command.redo()
+                        if transition.rejected:
+                            return
+                        command.skip_next_stack_transition()
                     if isinstance(command, DeleteProjectImageCommand):
                         command.prepare_for_push()
                     self.undo_stack.push(command)
@@ -74,8 +90,13 @@ class UndoManager(QObject):
         if not self._blocked:
             index = self.undo_stack.index()
             command = self.undo_stack.command(index - 1) if index else None
-            with self._guard(command) as allowed:
-                if allowed and not self._blocked:
+            with self._guard(command) as transition:
+                if transition.allowed and not self._blocked:
+                    if isinstance(command, AnnotationCommand):
+                        command.undo()
+                        if transition.rejected:
+                            return
+                        command.skip_next_stack_transition()
                     if isinstance(command, DeleteProjectImageCommand):
                         command.prepare_for_undo()
                     self.undo_stack.undo()
@@ -89,8 +110,13 @@ class UndoManager(QObject):
                 if index < self.undo_stack.count()
                 else None
             )
-            with self._guard(command) as allowed:
-                if allowed and not self._blocked:
+            with self._guard(command) as transition:
+                if transition.allowed and not self._blocked:
+                    if isinstance(command, AnnotationCommand):
+                        command.redo()
+                        if transition.rejected:
+                            return
+                        command.skip_next_stack_transition()
                     if isinstance(command, DeleteProjectImageCommand):
                         command.prepare_for_push()
                     self.undo_stack.redo()

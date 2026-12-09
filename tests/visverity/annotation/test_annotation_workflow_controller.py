@@ -16,6 +16,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field, replace
 from pathlib import Path
+import sqlite3
 from types import SimpleNamespace
 from typing import Any
 
@@ -40,7 +41,7 @@ from visverity.annotation.types import (
     RLEMask,
 )
 from visverity.projects.index_models import MediaRecord
-from visverity.projects.project import Project
+from visverity.projects.project import AnnotationLoadResult, Project
 from visverity.projects.external_mutation import ExternalMutationLease
 from visverity.dataset.project_workspace_dataset_provider import (
     ProjectWorkspaceDatasetProvider,
@@ -824,8 +825,13 @@ def test_load_failure_blocks_edits_and_preserves_pending_until_reload() -> None:
 
 @pytest.mark.parametrize("operation", ["push", "undo", "redo"])
 @pytest.mark.parametrize("failure", ["malformed", "unreadable"])
+@pytest.mark.parametrize("timing", ["preflight", "writer_read", "save_read"])
 def test_annotation_history_load_preflight_preserves_redo_and_snapshot(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, operation: str, failure: str
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    operation: str,
+    failure: str,
+    timing: str,
 ) -> None:
     project = Project.create(tmp_path / "project")
     image_path = project.media_dir / "a.png"
@@ -860,11 +866,32 @@ def test_annotation_history_load_preflight_preserves_redo_and_snapshot(
     before_selection = list(state.selection.selected_annotation_keys)
     annotation_path = project.annotation_path_for_image(image_path)
     original = annotation_path.read_bytes()
-    if failure == "malformed":
-        annotation_path.write_bytes(b'{"broken":\n')
+
+    def corrupt() -> None:
+        if failure == "malformed":
+            annotation_path.write_bytes(b'{"broken":\n')
+        else:
+            annotation_path.unlink()
+            annotation_path.mkdir()
+
+    original_load = project.load_annotations_for_image
+    if timing == "preflight":
+        corrupt()
     else:
-        annotation_path.unlink()
-        annotation_path.mkdir()
+        reads = 0
+
+        def load_then_corrupt(*args: Any, **kwargs: Any) -> Any:
+            nonlocal reads
+            result = original_load(*args, **kwargs)
+            reads += 1
+            if reads == (1 if timing == "writer_read" else 2):
+                monkeypatch.setattr(
+                    project, "load_annotations_for_image", original_load
+                )
+                corrupt()
+            return result
+
+        monkeypatch.setattr(project, "load_annotations_for_image", load_then_corrupt)
 
     def run_operation() -> None:
         if operation == "push":
@@ -900,8 +927,9 @@ def test_annotation_history_load_preflight_preserves_redo_and_snapshot(
     )
 
 
+@pytest.mark.parametrize("timing", ["preflight", "later_read"])
 def test_load_preflight_preserves_existing_pending_edits(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, timing: str
 ) -> None:
     project = Project.create(tmp_path / "project")
     image_path = project.media_dir / "a.png"
@@ -937,7 +965,18 @@ def test_load_preflight_preserves_existing_pending_edits(
     assert (manager.index(), manager.count()) == (1, 1)
     monkeypatch.setattr(writer, "replace_annotations", original_replace)
     annotation_path = project.annotation_path_for_image(image_path)
-    annotation_path.write_bytes(b"invalid json\n")
+    if timing == "preflight":
+        annotation_path.write_bytes(b"invalid json\n")
+    else:
+        original_load = project.load_annotations_for_image
+
+        def load_then_corrupt(*args: Any, **kwargs: Any) -> Any:
+            result = original_load(*args, **kwargs)
+            monkeypatch.setattr(project, "load_annotations_for_image", original_load)
+            annotation_path.write_bytes(b"invalid json\n")
+            return result
+
+        monkeypatch.setattr(project, "load_annotations_for_image", load_then_corrupt)
 
     controller.replace_annotations([CaptionAnnotation(id=2, caption="new")])
     assert (manager.index(), manager.count()) == (1, 1)
@@ -951,6 +990,138 @@ def test_load_preflight_preserves_existing_pending_edits(
     assert controller.has_pending_annotation_saves
     assert controller.save_pending_annotation_changes() == []
     assert project.load_annotations_for_image(image_path).annotations == [pending]
+
+
+@pytest.mark.parametrize("operation", ["push", "undo", "redo"])
+def test_published_load_failure_keeps_history_transition(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, operation: str
+) -> None:
+    project = Project.create(tmp_path / "project")
+    image_path = project.media_dir / "a.png"
+    index = project.get_index()
+    try:
+        media_id = index.upsert_media(rel_path="media/a.png")
+    finally:
+        index.close()
+    view = WorkspaceDatasetView(
+        provider=ProjectWorkspaceDatasetProvider(project=project),
+        writer=ProjectWorkspaceDatasetWriter(project=project),
+    )
+    state = AppState()
+    state.project.current_project = project
+    state.selection.selected_image_path = image_path
+    controller, services = _build_controller(state)
+    manager = UndoManager()
+    manager.set_annotation_guard(controller._annotation_command_guard)
+    services.undo_manager = manager  # type: ignore[assignment]
+    state.workspace_dataset_view = view
+    controller.load_selected_image_data(image_path)
+    first = CaptionAnnotation(id=1, caption="first")
+    second = CaptionAnnotation(id=2, caption="second")
+    attempted = CaptionAnnotation(id=3, caption="attempted")
+    controller.replace_annotations([first])
+    controller.replace_annotations([first, second])
+    manager.undo()
+
+    original_save = project.save_annotations
+    original_read = project._read_annotations
+
+    def fail_read_after_save(*args: Any, **kwargs: Any) -> Any:
+        result = original_save(*args, **kwargs)
+        monkeypatch.setattr(
+            project,
+            "_read_annotations",
+            lambda *args, **kwargs: AnnotationLoadResult(
+                annotation_path=project.annotation_path_for_image(image_path),
+                error="Unable to reload published annotations",
+            ),
+        )
+        return result
+
+    monkeypatch.setattr(project, "save_annotations", fail_read_after_save)
+    if operation == "push":
+        controller.replace_annotations([attempted])
+        expected = [attempted]
+    elif operation == "undo":
+        manager.undo()
+        expected = []
+    else:
+        manager.redo()
+        expected = [first, second]
+    assert (manager.index(), manager.count()) == (
+        (0, 2) if operation == "undo" else (2, 2)
+    )
+    assert state.project.selected_image_annotations == expected
+    assert controller.has_pending_annotation_saves
+    assert not manager.can_undo() and not manager.can_redo()
+    with sqlite3.connect(project.index_path) as connection:
+        assert connection.execute(
+            "SELECT 1 FROM pending_annotation_reconciliation WHERE media_id = ?",
+            (media_id,),
+        ).fetchone()
+
+    monkeypatch.setattr(project, "save_annotations", original_save)
+    monkeypatch.setattr(project, "_read_annotations", original_read)
+    controller.load_selected_image_data(image_path)
+    assert state.project.selected_image_annotations == expected
+    assert controller.save_pending_annotation_changes() == []
+    assert project.load_annotations_for_image(image_path).annotations == expected
+
+
+def test_late_load_failure_restores_bbox_patch_and_redo(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project = Project.create(tmp_path / "project")
+    image_path = project.media_dir / "a.png"
+    index = project.get_index()
+    try:
+        index.upsert_media(rel_path="media/a.png")
+        index.upsert_class(class_id=1, name="object", color=None)
+    finally:
+        index.close()
+    view = WorkspaceDatasetView(
+        provider=ProjectWorkspaceDatasetProvider(project=project),
+        writer=ProjectWorkspaceDatasetWriter(project=project),
+    )
+    state = AppState()
+    state.project.current_project = project
+    state.selection.selected_image_path = image_path
+    controller, services = _build_controller(state)
+    manager = UndoManager()
+    manager.set_annotation_guard(controller._annotation_command_guard)
+    services.undo_manager = manager  # type: ignore[assignment]
+    state.workspace_dataset_view = view
+    controller.load_selected_image_data(image_path)
+    original = _bbox_annotation(1)
+    controller.replace_annotations([original])
+    controller.replace_annotations([original, CaptionAnnotation(id=2, caption="redo")])
+    manager.undo()
+    annotation_path = project.annotation_path_for_image(image_path)
+    payload = annotation_path.read_bytes()
+    original_load = project.load_annotations_for_image
+
+    def load_then_corrupt(*args: Any, **kwargs: Any) -> Any:
+        result = original_load(*args, **kwargs)
+        monkeypatch.setattr(project, "load_annotations_for_image", original_load)
+        annotation_path.write_bytes(b"invalid json\n")
+        return result
+
+    monkeypatch.setattr(project, "load_annotations_for_image", load_then_corrupt)
+    controller.on_request_update_bbox_geometry(
+        "id:1", original.bbox, (1.0, 2.0, 3.0, 4.0)
+    )
+    assert (manager.index(), manager.count()) == (1, 2)
+    assert state.project.selected_image_annotations == [original]
+    assert not controller.has_pending_annotation_saves
+    annotation_path.write_bytes(payload)
+    controller.load_selected_image_data(image_path)
+    assert manager.can_redo()
+    controller.on_request_update_bbox_geometry(
+        "id:1", original.bbox, (1.0, 2.0, 3.0, 4.0)
+    )
+    assert state.project.selected_image_annotations == [
+        replace(original, bbox=(1.0, 2.0, 3.0, 4.0))
+    ]
 
 
 @pytest.mark.parametrize("failure", ["pending_jsonl", "external_mutation"])

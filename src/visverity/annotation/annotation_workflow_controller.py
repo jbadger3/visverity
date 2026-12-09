@@ -62,6 +62,7 @@ from visverity.services.undo.undo_commands import (
     DeleteImageAnnotationsCommand,
     ReplaceImageAnnotationsCommand,
 )
+from visverity.services.undo.undo_manager import AnnotationTransition
 from visverity.ui.main_window.view_controllers.annotation_tableview_controller import (
     AnnotationTableViewController,
 )
@@ -112,6 +113,7 @@ class AnnotationWorkflowController:
         ] = {}
         self._annotation_load_errors: dict[tuple[Path | None, Path | None], str] = {}
         self._editing_blocked = False
+        self._active_annotation_transition: AnnotationTransition | None = None
 
         self._wire()
         self.on_toolModeChanged(app_state.tool.current_tool_mode)
@@ -415,30 +417,51 @@ class AnnotationWorkflowController:
         )
 
     @contextmanager
-    def _annotation_command_guard(self) -> Iterator[bool]:
+    def _annotation_command_guard(self) -> Iterator[AnnotationTransition]:
         project = self._app_state.project.current_project
         image_path = self._app_state.selection.selected_image_path
         media_id = self._selected_media_id_for_writes()
-        if not isinstance(project, Project) or image_path is None or media_id is None:
-            yield True
-            return
-
+        transition = AnnotationTransition()
         with ExitStack() as stack:
+            if (
+                isinstance(project, Project)
+                and image_path is not None
+                and media_id is not None
+            ):
+                try:
+                    stack.enter_context(project.annotation_mutation(media_id))
+                    result = project.load_annotations_for_image(
+                        image_path, for_mutation=True
+                    )
+                    error = result.error
+                except Exception as exc:
+                    error = f"Unable to load annotations: {project.annotation_path_for_image(image_path)} ({exc})"
+                if error:
+                    self._block_after_annotation_load_failure(
+                        self._annotation_save_key(), error
+                    )
+                    transition.allowed = False
+            key = self._annotation_save_key()
+            annotations = deepcopy(self._app_state.project.selected_image_annotations)
+            selection = list(self._app_state.selection.selected_annotation_keys)
+            dirty = self._app_state.project.is_dirty
+            pending = self._pending_annotation_saves.get(key)
+            previous_transition = self._active_annotation_transition
+            self._active_annotation_transition = transition
             try:
-                stack.enter_context(project.annotation_mutation(media_id))
-                result = project.load_annotations_for_image(
-                    image_path, for_mutation=True
-                )
-                error = result.error
-            except Exception as exc:
-                error = f"Unable to load annotations: {project.annotation_path_for_image(image_path)} ({exc})"
-            if error:
-                self._block_after_annotation_load_failure(
-                    self._annotation_save_key(), error
-                )
-                yield False
-            else:
-                yield True
+                yield transition
+            finally:
+                self._active_annotation_transition = previous_transition
+                if transition.rejected:
+                    self._app_state.project.selected_image_annotations = annotations
+                    self._app_state.selection.selected_annotation_keys = selection
+                    self._app_state.project.is_dirty = dirty
+                    if pending is None:
+                        self._pending_annotation_saves.pop(key, None)
+                    else:
+                        self._pending_annotation_saves[key] = pending
+                    self._rebuild_annotation_cache()
+                    self.render_annotation_visibility()
 
     @property
     def has_pending_annotation_saves(self) -> bool:
@@ -541,6 +564,11 @@ class AnnotationWorkflowController:
             return self._record_annotation_save_result(False, str(exc))
         saved = self._record_annotation_save_result(result.ok, result.error)
         if not saved and getattr(result, "load_failed", False):
+            if (
+                not getattr(result, "published", False)
+                and self._active_annotation_transition
+            ):
+                self._active_annotation_transition.rejected = True
             self._block_after_annotation_load_failure(
                 self._annotation_save_key(), result.error or _WRITE_FAILURE_MESSAGE
             )
@@ -576,6 +604,11 @@ class AnnotationWorkflowController:
             return self._record_annotation_save_result(False, str(exc))
         saved = self._record_annotation_save_result(result.ok, result.error)
         if not saved and getattr(result, "load_failed", False):
+            if (
+                not getattr(result, "published", False)
+                and self._active_annotation_transition
+            ):
+                self._active_annotation_transition.rejected = True
             self._block_after_annotation_load_failure(
                 self._annotation_save_key(), result.error or _WRITE_FAILURE_MESSAGE
             )
