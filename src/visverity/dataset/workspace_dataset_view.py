@@ -66,6 +66,12 @@ class WorkspaceDatasetView(QObject):
     def annotations_snapshot(self) -> DatasetAnnotationsSnapshot | None:
         return self._annotations_snapshot
 
+    def invalidate_annotations_snapshot(self) -> None:
+        """Invalidate the selected snapshot after an external publication."""
+        self._annotations_snapshot = None
+        self.annotationsSnapshotChanged.emit(None)
+        self.changed.emit("annotations_snapshot")
+
     @contextmanager
     def override(
         self,
@@ -317,9 +323,7 @@ class WorkspaceDatasetView(QObject):
         self, media_id: int, result: WorkspaceDatasetWriteResult
     ) -> WorkspaceDatasetWriteResult:
         if not result.ok and result.published and self._selected_media_id == media_id:
-            self._annotations_snapshot = None
-            self.annotationsSnapshotChanged.emit(None)
-            self.changed.emit("annotations_snapshot")
+            self.invalidate_annotations_snapshot()
         if result.ok or result.published:
             self.writeCompleted.emit()
         if result.ok:

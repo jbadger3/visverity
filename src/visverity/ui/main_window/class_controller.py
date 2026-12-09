@@ -37,6 +37,7 @@ class ClassController(QObject):
         self._class_tableview_controller = class_tableview_controller
         self._add_class_button = add_class_button
         self._remove_class_button = remove_class_button
+        self._class_writes_blocked = False
 
         self._wire()
 
@@ -97,9 +98,15 @@ class ClassController(QObject):
     def _refresh_annotation_visibility(self) -> None:
         self._require_services().annotation_sync.refresh_annotation_visibility()
 
+    def set_class_writes_blocked(self, blocked: bool) -> None:
+        self._class_writes_blocked = blocked
+        self._require_services().undo_manager.set_class_blocked(blocked)
+
     def set_classes_in_state(
         self, classes: list[dict[str, Any]], *, persist: bool = True
     ) -> None:
+        if persist and self._class_writes_blocked:
+            return
         existing_visibility = self._app_state.project.class_visibility or {}
         existing_colors = self._app_state.project.class_colors or {}
 
@@ -143,6 +150,8 @@ class ClassController(QObject):
         self._refresh_annotation_visibility()
 
     def map_classes_to_palette(self) -> None:
+        if self._class_writes_blocked:
+            return
         project = self._app_state.project.current_project
         classes = self._app_state.project.classes or []
         if project is None or not classes:
@@ -181,6 +190,11 @@ class ClassController(QObject):
         self._refresh_annotation_visibility()
 
     def on_class_color_changed(self, class_id: int, color_hex: str) -> None:
+        if self._class_writes_blocked:
+            self.set_classes_in_state(
+                self._app_state.project.classes or [], persist=False
+            )
+            return
         color_map = self._app_state.project.class_colors or {}
         color_map[class_id] = color_hex
         self._app_state.project.class_colors = color_map
@@ -203,6 +217,11 @@ class ClassController(QObject):
         self._refresh_annotation_visibility()
 
     def on_class_name_changed(self, class_id: int, name: str) -> None:
+        if self._class_writes_blocked:
+            self.set_classes_in_state(
+                self._app_state.project.classes or [], persist=False
+            )
+            return
         classes = self._app_state.project.classes or []
         for class_def in classes:
             if class_id_value(class_def) == class_id:
@@ -221,6 +240,8 @@ class ClassController(QObject):
         self._refresh_annotation_visibility()
 
     def add_class(self) -> None:
+        if self._class_writes_blocked:
+            return
         project = self._app_state.project.current_project
         if project is None:
             QMessageBox.information(
@@ -255,6 +276,8 @@ class ClassController(QObject):
         self._push_undo_command_or_raise(command)
 
     def remove_selected_class(self) -> None:
+        if self._class_writes_blocked:
+            return
         project = self._app_state.project.current_project
         if project is None:
             QMessageBox.information(

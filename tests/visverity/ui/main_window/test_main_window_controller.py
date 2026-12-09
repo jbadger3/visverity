@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+from contextlib import closing
 from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
+import orjson
 import pytest
 from PySide6.QtCore import QCoreApplication, QEvent, QPointF, Qt
 from PySide6.QtGui import QColor, QPixmap
@@ -17,7 +19,13 @@ from visverity.dataset.empty_workspace_dataset_provider import (
 )
 from visverity.dataset.workspace_dataset_view import WorkspaceDatasetView
 from visverity.projects.project import Project
-from visverity.services.undo.undo_commands import DeleteProjectImageCommand
+from visverity.importers.coco import CocoImportWorker
+from visverity.importers.import_wizard import ImportWizard
+import visverity.importers.coco as coco_module
+from visverity.services.undo.undo_commands import (
+    AddClassCommand,
+    DeleteProjectImageCommand,
+)
 from visverity.services.undo.undo_manager import UndoManager
 from visverity.state.app_state import AppState, app_state
 from visverity.sam.sam_manager import SAMManager
@@ -42,6 +50,7 @@ class _FakeImportWizard:
         self.importCompleted = _FakeSignal()
         self.importFailed = _FakeSignal()
         self.importPublishedFailure = _FakeSignal()
+        self.cocoImportFailed = _FakeSignal()
         self.importStarted = _FakeSignal()
         self.run_calls = 0
 
@@ -140,6 +149,8 @@ class _FakeRuntimeServices:
             can_undo=lambda: False,
             can_redo=lambda: False,
             set_blocked=lambda _blocked: None,
+            set_class_blocked=lambda _blocked: None,
+            preserve_imported_classes=lambda *_args: None,
             blockedChanged=_FakeSignal(),
             undo_stack=SimpleNamespace(
                 canUndoChanged=_FakeSignal(),
@@ -462,6 +473,99 @@ def test_coco_import_completion_loads_classes_without_rewriting_metadata(
         finally:
             index.close()
     finally:
+        controller.deleteLater()
+        QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+
+
+@pytest.mark.parametrize("refresh_fails", [False, True])
+@pytest.mark.parametrize("collision", [False, True])
+def test_failed_coco_import_refreshes_or_blocks_class_writes(
+    monkeypatch, tmp_path, refresh_fails, collision
+) -> None:
+    _ensure_qapplication()
+    project = Project.create(tmp_path / "project")
+    project.save_classes([{"id": 1, "name": "old"}])
+    state = AppState()
+    state.project.current_project = project
+    controller = MainWindowController(state)
+    monkeypatch.setattr(mw_module, "ImportWizard", _FakeImportWizard)
+    services = _FakeRuntimeServices()
+    services.undo_manager = UndoManager()
+    controller.bind_and_wire(services)
+    controller._handle_active_project_changed(project)
+    class_controller = controller.classes_dock_controller._class_controller
+    assert class_controller is not None
+    services.undo_manager.push_command(
+        AddClassCommand(
+            state,
+            {"id": 2 if collision else 3, "name": "temporary"},
+            class_controller.set_classes_in_state,
+        )
+    )
+    services.undo_manager.undo()
+    images = tmp_path / "images"
+    images.mkdir()
+    (images / "a.png").write_bytes(b"image")
+    coco_path = tmp_path / "coco.json"
+    coco_path.write_bytes(
+        orjson.dumps(
+            {
+                "images": [{"id": 1, "file_name": "a.png"}],
+                "categories": [{"id": 2, "name": "imported", "custom": "keep"}],
+                "annotations": [],
+            }
+        )
+    )
+
+    def fail_copy(_job):
+        raise OSError("copy failed")
+
+    monkeypatch.setattr(coco_module, "_copy_coco_image", fail_copy)
+    original_load = project.load_classes
+    if refresh_fails:
+        monkeypatch.setattr(
+            project,
+            "load_classes",
+            lambda: (_ for _ in ()).throw(OSError("index unavailable")),
+        )
+    worker = CocoImportWorker(project.path, coco_path, images)
+    wizard = ImportWizard(controller, services.runtime_jobs)
+    wizard.cocoImportFailed.connect(controller._handle_coco_import_failure)
+    worker.failed.connect(
+        lambda message: wizard._on_coco_job_failed(worker, project.path, message)
+    )
+    try:
+        worker.run()
+        assert worker.published_media_paths == []
+        assert services.undo_manager.undo_stack.count() == 1
+        if refresh_fails:
+            assert not services.undo_manager.can_redo()
+            class_controller.on_class_name_changed(1, "stale")
+            class_controller.on_class_color_changed(1, "#123456")
+            class_controller.map_classes_to_palette()
+            services.undo_manager.redo()
+            assert services.undo_manager.undo_stack.index() == 0
+            assert state.project.classes[0]["name"] == "old"
+            monkeypatch.setattr(project, "load_classes", original_load)
+            controller._handle_coco_import_failure({"project_path": project.path})
+            assert services.undo_manager.can_redo() is not collision
+        assert [item["name"] for item in state.project.classes] == ["old", "imported"]
+        with closing(project.get_index()) as index:
+            rows = (
+                index._get_connection()
+                .execute("SELECT id, name, json(jsondata) FROM classes ORDER BY id")
+                .fetchall()
+            )
+        assert rows[1][1] == "imported"
+        assert orjson.loads(rows[1][2])["custom"] == "keep"
+        services.undo_manager.redo()
+        assert [item["name"] for item in state.project.classes] == (
+            ["old", "imported"] if collision else ["old", "imported", "temporary"]
+        )
+    finally:
+        services.undo_manager.clear()
+        services.undo_manager.undo_stack.canUndoChanged.disconnect()
+        services.undo_manager.undo_stack.canRedoChanged.disconnect()
         controller.deleteLater()
         QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
 

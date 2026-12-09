@@ -36,6 +36,8 @@
 
 ### Fixed
 
+- Refresh class state after failed COCO imports, invalidate published snapshots,
+  and sync annotation directories before clearing reconciliation markers.
 - Protect stale annotation edits after incomplete COCO imports and snapshot
   refresh errors, and sync annotation removals before purging discarded media.
 - Recover interrupted image deletions and allow reload of failed deletion undo.

@@ -870,6 +870,9 @@ def test_published_coco_import_failure_blocks_stale_edits_until_reload(
     services.undo_manager = manager  # type: ignore[assignment]
     state.workspace_dataset_view = view
     controller.load_selected_image_data(image_path)
+    assert view.annotations_snapshot is not None
+    snapshot_changes: list[object] = []
+    view.annotationsSnapshotChanged.connect(snapshot_changes.append)
     pending = CaptionAnnotation(id=1, caption="unsaved")
     original_replace = writer.replace_annotations
     monkeypatch.setattr(
@@ -905,6 +908,9 @@ def test_published_coco_import_failure_blocks_stale_edits_until_reload(
     worker.run()
     assert failures and "index unavailable" in failures[0]
     assert worker.published_media_paths == [image_path]
+    assert view.annotations_snapshot is None
+    assert view.select_media(view.selected_media_id) is None
+    assert snapshot_changes[-1] is None
     published = project.annotation_path_for_image(image_path).read_bytes()
     assert published
     assert controller._editing_blocked

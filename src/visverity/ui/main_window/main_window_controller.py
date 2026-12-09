@@ -528,6 +528,7 @@ class MainWindowController(QMainWindow):
         )
         self._import_wizard.importCompleted.connect(self._handle_import_payload)
         self._import_wizard.importFailed.connect(self._handle_import_failure)
+        self._import_wizard.cocoImportFailed.connect(self._handle_coco_import_failure)
         self._import_wizard.importPublishedFailure.connect(
             self._handle_published_import_failure
         )
@@ -786,6 +787,7 @@ class MainWindowController(QMainWindow):
         return services
 
     def _handle_active_project_changed(self, project: Project | None) -> None:
+        self.classes_dock_controller.set_class_writes_blocked(False)
         if project is not None:
             self.classes_dock_controller.set_classes_in_state(
                 project.classes, persist=False
@@ -1411,10 +1413,36 @@ class MainWindowController(QMainWindow):
     def _handle_import_failure(self, message: str) -> None:
         QMessageBox.critical(self, "Import", message)
 
+    def _handle_coco_import_failure(self, payload: dict[str, Any]) -> None:
+        project = self._app_state.project.current_project
+        if project is None or Path(payload["project_path"]) != project.path:
+            return
+        self.classes_dock_controller.set_class_writes_blocked(True)
+        try:
+            previous = self._app_state.project.classes or []
+            classes = project.load_classes()
+            self.classes_dock_controller.set_classes_in_state(classes, persist=False)
+            self._require_services().undo_manager.preserve_imported_classes(
+                previous, classes
+            )
+        except Exception as exc:
+            self.statusBar().showMessage(
+                f"Unable to refresh classes: {exc}. Reopen the project before editing classes.",
+                0,
+            )
+        else:
+            self.classes_dock_controller.set_class_writes_blocked(False)
+
     def _handle_published_import_failure(self, payload: dict[str, Any]) -> None:
         project = self._app_state.project.current_project
         if project is None or Path(payload["project_path"]) != project.path:
             return
+        view = self._app_state.workspace_dataset_view
+        snapshot = view.annotations_snapshot
+        if snapshot is not None and snapshot.media_path.resolve() in {
+            Path(path).resolve() for path in payload["media_paths"]
+        }:
+            view.invalidate_annotations_snapshot()
         self.annotation_workflow_controller.block_published_import(
             project.path, payload["media_paths"], payload["error"]
         )
@@ -1465,6 +1493,7 @@ class MainWindowController(QMainWindow):
         self.classes_dock_controller.set_classes_in_state(
             project.load_classes(), persist=False
         )
+        self.classes_dock_controller.set_class_writes_blocked(False)
 
         counts = payload.get("counts", {})
         total_media = int(payload.get("total_media", 0))

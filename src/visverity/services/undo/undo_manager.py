@@ -4,14 +4,17 @@ from __future__ import annotations
 
 from contextlib import AbstractContextManager, contextmanager, nullcontext
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Callable, Iterator
+from typing import TYPE_CHECKING, Any, Callable, Iterator
 
 from PySide6.QtCore import QObject, Signal
 from PySide6.QtGui import QUndoCommand, QUndoStack
 
 from visverity.services.undo.undo_commands import (
     AnnotationCommand,
+    AddClassCommand,
+    ClassCommand,
     DeleteProjectImageCommand,
+    RemoveClassCommand,
 )
 
 if TYPE_CHECKING:
@@ -43,6 +46,7 @@ class UndoManager(QObject):
         """
         super().__init__()
         self._blocked = False
+        self._class_blocked = False
         self._annotation_transition_active = False
         self._failed_delete_command: DeleteProjectImageCommand | None = None
         self._annotation_guard: Callable[
@@ -75,6 +79,41 @@ class UndoManager(QObject):
             self._blocked = blocked
             self.blockedChanged.emit(blocked)
 
+    def set_class_blocked(self, blocked: bool) -> None:
+        """Block class history transitions while class state is stale."""
+        if self._class_blocked != blocked:
+            self._class_blocked = blocked
+            self.blockedChanged.emit(self._blocked)
+
+    def preserve_imported_classes(
+        self, previous: list[dict[str, Any]], current: list[dict[str, Any]]
+    ) -> None:
+        """Keep newly imported classes in older class-command snapshots."""
+        previous_ids = {item.get("id") for item in previous}
+        added = [item for item in current if item.get("id") not in previous_ids]
+        added_ids = {item.get("id") for item in added}
+        if not added:
+            return
+        for i in range(self.undo_stack.count()):
+            command = self.undo_stack.command(i)
+            if not isinstance(command, (AddClassCommand, RemoveClassCommand)):
+                continue
+            historical_ids = {item.get("id") for item in command.old_classes}
+            target_id = (
+                command.class_def.get("id")
+                if isinstance(command, AddClassCommand)
+                else command.class_id
+            )
+            if historical_ids & added_ids or target_id in added_ids:
+                command.blocked_by_import = True
+            else:
+                command.old_classes.extend(dict(item) for item in added)
+
+    def _class_transition_blocked(self, command: QUndoCommand | None) -> bool:
+        return isinstance(command, ClassCommand) and (
+            self._class_blocked or getattr(command, "blocked_by_import", False)
+        )
+
     def push_command(self, command: QUndoCommand) -> None:
         """Push a command onto the undo stack.
 
@@ -83,7 +122,11 @@ class UndoManager(QObject):
         Args:
             command: The command to execute and push.
         """
-        if not self._blocked and not self._annotation_transition_active:
+        if (
+            not self._blocked
+            and not self._annotation_transition_active
+            and not self._class_transition_blocked(command)
+        ):
             with self._guard(command) as transition:
                 if transition.allowed and not self._blocked:
                     if isinstance(command, AnnotationCommand):
@@ -100,6 +143,8 @@ class UndoManager(QObject):
         if not self._blocked and not self._annotation_transition_active:
             index = self.undo_stack.index()
             command = self.undo_stack.command(index - 1) if index else None
+            if self._class_transition_blocked(command):
+                return
             with self._guard(command) as transition:
                 if transition.allowed and not self._blocked:
                     if isinstance(command, AnnotationCommand):
@@ -126,6 +171,8 @@ class UndoManager(QObject):
                 if index < self.undo_stack.count()
                 else None
             )
+            if self._class_transition_blocked(command):
+                return
             with self._guard(command) as transition:
                 if transition.allowed and not self._blocked:
                     if isinstance(command, AnnotationCommand):
@@ -143,7 +190,13 @@ class UndoManager(QObject):
         Returns:
             True if there are commands to undo.
         """
-        return not self._blocked and self.undo_stack.canUndo()
+        index = self.undo_stack.index()
+        command = self.undo_stack.command(index - 1) if index else None
+        return (
+            not self._blocked
+            and not self._class_transition_blocked(command)
+            and self.undo_stack.canUndo()
+        )
 
     def can_redo(self) -> bool:
         """Check if redo is available.
@@ -151,7 +204,15 @@ class UndoManager(QObject):
         Returns:
             True if there are commands to redo.
         """
-        return not self._blocked and self.undo_stack.canRedo()
+        index = self.undo_stack.index()
+        command = (
+            self.undo_stack.command(index) if index < self.undo_stack.count() else None
+        )
+        return (
+            not self._blocked
+            and not self._class_transition_blocked(command)
+            and self.undo_stack.canRedo()
+        )
 
     def undo_text(self) -> str:
         """Get the text describing the undo command.

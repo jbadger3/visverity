@@ -95,6 +95,7 @@ class ImportWizard(QObject):
     importCompleted = Signal(object)
     importFailed = Signal(str)
     importPublishedFailure = Signal(object)
+    cocoImportFailed = Signal(object)
     importStarted = Signal()  # a worker is about to write many files
 
     def __init__(
@@ -117,6 +118,7 @@ class ImportWizard(QObject):
     def _on_coco_job_failed(
         self, worker: CocoImportWorker, project_path: Path, message: str
     ) -> None:
+        self.cocoImportFailed.emit({"project_path": project_path})
         if worker.published_media_paths:
             self.importPublishedFailure.emit(
                 {
