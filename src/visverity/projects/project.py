@@ -621,6 +621,10 @@ class Project:
                             f"Cannot read restored media file {media_path}: {exc}"
                         ) from exc
 
+                sync_directory(annotation_path.parent)
+                if restore_media:
+                    sync_directory(media_path.parent)
+
                 with index.transaction():
                     if restore_media:
                         index.restore_media(media)

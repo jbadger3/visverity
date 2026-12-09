@@ -3,6 +3,7 @@ from __future__ import annotations
 import builtins
 from contextlib import closing
 from pathlib import Path
+import threading
 
 import pytest
 
@@ -168,10 +169,41 @@ def test_delete_unlink_failure_preserves_media_and_history(
         assert index.get_media(media_id) is not None
         assert index.pending_annotation_media() == []
     monkeypatch.setattr(Path, "unlink", original_unlink)
+    assert project.save_media_annotations(media_id, _annotations(1)).ok
     manager.push_command(command)
     assert manager.index() == 1
     manager.undo()
     assert annotation_path.read_bytes() == payload
+
+
+def test_initial_delete_snapshot_and_deletion_share_mutation_lock(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project, media_id, image = _annotated_media(tmp_path)
+    command = DeleteProjectImageCommand(project=project, image_path=image)
+    assert project.save_media_annotations(media_id, _annotations(1)).ok
+    original_delete = project.delete_image
+    mutation_acquired = threading.Event()
+    contender_started = threading.Event()
+
+    def contend_for_mutation() -> None:
+        contender_started.set()
+        with project.annotation_mutation():
+            mutation_acquired.set()
+
+    def verify_mutation_lock(path: Path) -> None:
+        contender = threading.Thread(target=contend_for_mutation)
+        contender.start()
+        assert contender_started.wait(timeout=5)
+        assert not mutation_acquired.wait(timeout=0.1)
+        original_delete(path)
+        assert not mutation_acquired.is_set()
+
+    monkeypatch.setattr(project, "delete_image", verify_mutation_lock)
+    command.redo()
+    assert mutation_acquired.wait(timeout=5)
+    command.undo()
+    assert project.load_annotations_for_image(image).annotations == _annotations(1)
 
 
 def test_interrupted_deletion_after_unlink_recovers_tombstone(

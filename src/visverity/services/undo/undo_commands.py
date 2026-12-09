@@ -470,6 +470,7 @@ class DeleteProjectImageCommand(VisverityCommand):
         self._skip_next_redo = False
         self._skip_next_undo = False
         self._undo_load_failed = False
+        self._initial_delete_attempted = False
         with self._project.annotation_mutation():
             self._capture_snapshot()
 
@@ -547,7 +548,11 @@ class DeleteProjectImageCommand(VisverityCommand):
         if self._skip_next_redo:
             self._skip_next_redo = False
             return
-        self._project.delete_image(self._image_path)
+        with self._project.annotation_mutation():
+            if not self._initial_delete_attempted:
+                self._capture_snapshot()
+                self._initial_delete_attempted = True
+            self._project.delete_image(self._image_path)
         self._after_apply("redo")
 
     def prepare_for_undo(self) -> None:

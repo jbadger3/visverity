@@ -92,6 +92,7 @@ class UndoManager(QObject):
         previous_ids = {item.get("id") for item in previous}
         added = [item for item in current if item.get("id") not in previous_ids]
         added_ids = {item.get("id") for item in added}
+        added_names = {item.get("name") for item in added}
         if not added:
             return
         for i in range(self.undo_stack.count()):
@@ -104,7 +105,14 @@ class UndoManager(QObject):
                 if isinstance(command, AddClassCommand)
                 else command.class_id
             )
-            if historical_ids & added_ids or target_id in added_ids:
+            historical_names = {item.get("name") for item in command.old_classes}
+            if isinstance(command, AddClassCommand):
+                historical_names.add(command.class_def.get("name"))
+            if (
+                historical_ids & added_ids
+                or target_id in added_ids
+                or historical_names & added_names
+            ):
                 command.blocked_by_import = True
             else:
                 command.old_classes.extend(dict(item) for item in added)

@@ -516,15 +516,17 @@ def test_coco_import_completion_loads_classes_without_rewriting_metadata(
 
 @pytest.mark.parametrize("command_type", ["add", "remove"])
 @pytest.mark.parametrize("collision", [False, True])
+@pytest.mark.parametrize("name_collision", [False, True])
 def test_successful_coco_import_preserves_classes_in_existing_history(
-    monkeypatch, tmp_path, command_type, collision
+    monkeypatch, tmp_path, command_type, collision, name_collision
 ) -> None:
     _ensure_qapplication()
     project = Project.create(tmp_path / "project")
     target_id = 2 if collision else 3
+    target_name = "imported" if name_collision else "temporary"
     classes = [{"id": 1, "name": "old"}]
     if command_type == "remove":
-        classes.append({"id": target_id, "name": "temporary"})
+        classes.append({"id": target_id, "name": target_name})
     project.save_classes(classes)
     state = AppState()
     state.project.current_project = project
@@ -544,7 +546,7 @@ def test_successful_coco_import_preserves_classes_in_existing_history(
     if command_type == "add":
         command = AddClassCommand(
             state,
-            {"id": target_id, "name": "temporary"},
+            {"id": target_id, "name": target_name},
             class_controller.set_classes_in_state,
         )
         services.undo_manager.push_command(command)
@@ -594,12 +596,13 @@ def test_successful_coco_import_preserves_classes_in_existing_history(
             services.undo_manager.redo()
         else:
             services.undo_manager.undo()
+        history_blocked = collision or name_collision
         assert services.undo_manager.undo_stack.index() == (
             (0 if command_type == "add" else 1)
-            if collision
+            if history_blocked
             else (1 if command_type == "add" else 0)
         )
-        if not collision:
+        if not history_blocked:
             if command_type == "add":
                 services.undo_manager.undo()
             else:

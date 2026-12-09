@@ -274,6 +274,50 @@ def test_interrupted_media_discard_can_be_restored_from_published_files(
         index.close()
 
 
+@pytest.mark.parametrize("failed_directory", ["annotations", "media"])
+def test_failed_discard_recovery_directory_sync_preserves_pending_state(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    failed_directory: str,
+) -> None:
+    import visverity.projects.project as project_module
+
+    project, media_id, image = _project_and_media(tmp_path)
+    image.write_bytes(b"media")
+    assert project.save_media_annotations(media_id, [_box(1)]).ok
+    index = project.get_index()
+    try:
+        index.delete_media(media_id)
+        index.mark_annotation_pending(media_id, restore_sha256=DISCARD_DELETED_MEDIA)
+    finally:
+        index.close()
+
+    annotation_dir = project.annotation_path_for_image(image).parent
+    media_dir = image.parent
+    failed_path = annotation_dir if failed_directory == "annotations" else media_dir
+    original_sync = project_module.sync_directory
+
+    def fail_sync(path: Path) -> None:
+        if path == failed_path:
+            raise OSError("injected directory sync failure")
+        original_sync(path)
+
+    monkeypatch.setattr(project_module, "sync_directory", fail_sync)
+    with pytest.raises(OSError, match="directory sync failure"):
+        project.resolve_pending_media_discard(media_id, restore_media=True)
+
+    index = ProjectIndex(project.index_path)
+    try:
+        media = index.get_media(media_id, include_deleted=True)
+        assert media is not None and media.is_deleted and media.object_count == 1
+        assert index.pending_annotation_media() == [media_id]
+        assert project.pending_media_discard_recoveries() == [
+            (media_id, "media/image.png")
+        ]
+    finally:
+        index.close()
+
+
 def test_interrupted_media_discard_can_remain_deleted_with_absent_jsonl(
     tmp_path: Path,
 ) -> None:
