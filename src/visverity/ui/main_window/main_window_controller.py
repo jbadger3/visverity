@@ -1490,8 +1490,11 @@ class MainWindowController(QMainWindow):
         if project is None:
             return
 
-        self.classes_dock_controller.set_classes_in_state(
-            project.load_classes(), persist=False
+        previous = self._app_state.project.classes or []
+        classes = project.load_classes()
+        self.classes_dock_controller.set_classes_in_state(classes, persist=False)
+        self._require_services().undo_manager.preserve_imported_classes(
+            previous, classes
         )
         self.classes_dock_controller.set_class_writes_blocked(False)
 

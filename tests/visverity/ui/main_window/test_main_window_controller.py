@@ -25,6 +25,7 @@ import visverity.importers.coco as coco_module
 from visverity.services.undo.undo_commands import (
     AddClassCommand,
     DeleteProjectImageCommand,
+    RemoveClassCommand,
 )
 from visverity.services.undo.undo_manager import UndoManager
 from visverity.state.app_state import AppState, app_state
@@ -473,6 +474,106 @@ def test_coco_import_completion_loads_classes_without_rewriting_metadata(
         finally:
             index.close()
     finally:
+        controller.deleteLater()
+        QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+
+
+@pytest.mark.parametrize("command_type", ["add", "remove"])
+@pytest.mark.parametrize("collision", [False, True])
+def test_successful_coco_import_preserves_classes_in_existing_history(
+    monkeypatch, tmp_path, command_type, collision
+) -> None:
+    _ensure_qapplication()
+    project = Project.create(tmp_path / "project")
+    target_id = 2 if collision else 3
+    classes = [{"id": 1, "name": "old"}]
+    if command_type == "remove":
+        classes.append({"id": target_id, "name": "temporary"})
+    project.save_classes(classes)
+    state = AppState()
+    state.project.current_project = project
+    controller = MainWindowController(state)
+    monkeypatch.setattr(mw_module, "ImportWizard", _FakeImportWizard)
+    services = _FakeRuntimeServices()
+    services.undo_manager = UndoManager()
+    controller.bind_and_wire(services)
+    controller._handle_active_project_changed(project)
+    monkeypatch.setattr(
+        controller.ui.mediaDockWidget.media_view_widget_controller,
+        "set_project",
+        lambda _project: None,
+    )
+    class_controller = controller.classes_dock_controller._class_controller
+    assert class_controller is not None
+    if command_type == "add":
+        command = AddClassCommand(
+            state,
+            {"id": target_id, "name": "temporary"},
+            class_controller.set_classes_in_state,
+        )
+        services.undo_manager.push_command(command)
+        services.undo_manager.undo()
+    else:
+        command = RemoveClassCommand(
+            state, target_id, class_controller.set_classes_in_state
+        )
+        services.undo_manager.push_command(command)
+
+    images = tmp_path / "images"
+    images.mkdir()
+    (images / "a.png").write_bytes(b"image")
+    coco_path = tmp_path / "coco.json"
+    coco_path.write_bytes(
+        orjson.dumps(
+            {
+                "images": [{"id": 1, "file_name": "a.png"}],
+                "categories": [{"id": 2, "name": "imported"}],
+                "annotations": [
+                    {"image_id": 1, "category_id": 2, "bbox": [0, 0, 10, 10]}
+                ],
+            }
+        )
+    )
+    worker = CocoImportWorker(project.path, coco_path, images)
+    results = []
+    errors = []
+    worker.finished.connect(results.append)
+    worker.failed.connect(errors.append)
+    try:
+        worker.run()
+        assert not errors
+        assert len(results) == 1
+        controller._handle_coco_import_payload(results[0])
+        assert services.undo_manager.undo_stack.index() == (
+            0 if command_type == "add" else 1
+        )
+        if command_type == "add":
+            services.undo_manager.redo()
+        else:
+            services.undo_manager.undo()
+        assert services.undo_manager.undo_stack.index() == (
+            (0 if command_type == "add" else 1)
+            if collision
+            else (1 if command_type == "add" else 0)
+        )
+        if not collision:
+            if command_type == "add":
+                services.undo_manager.undo()
+            else:
+                services.undo_manager.redo()
+        with closing(project.get_index()) as index:
+            assert [(item.id, item.name) for item in index.list_classes()] == [
+                (1, "old"),
+                (2, "imported"),
+            ]
+            rows = index._get_connection().execute(
+                "SELECT class_id, count FROM media_class_counts"
+            ).fetchall()
+            assert [tuple(row) for row in rows] == [(2, 1)]
+    finally:
+        services.undo_manager.clear()
+        services.undo_manager.undo_stack.canUndoChanged.disconnect()
+        services.undo_manager.undo_stack.canRedoChanged.disconnect()
         controller.deleteLater()
         QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
 
