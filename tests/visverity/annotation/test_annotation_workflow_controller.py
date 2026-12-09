@@ -823,6 +823,53 @@ def test_load_failure_blocks_edits_and_preserves_pending_until_reload() -> None:
     assert not controller.has_pending_annotation_saves
 
 
+@pytest.mark.parametrize("failure_point", ["resolve", "select"])
+def test_sqlite_load_failure_preserves_pending_until_reload(
+    failure_point: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    state = AppState()
+    image_path = Path("/project/media/a.png")
+    state.project.current_project = SimpleNamespace(path=Path("/project"))
+    state.project.selected_image_info = SimpleNamespace(id=7)
+    state.selection.selected_image_path = image_path
+    pending = CaptionAnnotation(id=1, caption="unsaved")
+    state.project.selected_image_annotations = [pending]
+    snapshot = SimpleNamespace(
+        annotation_path=Path("/project/annotations/a.png.jsonl"),
+        image_info=SimpleNamespace(id=7),
+        annotations=[],
+    )
+    view = _FakeWorkspaceDatasetView(
+        replace_ok=False,
+        replace_error="disk full",
+        resolved_media_by_path={image_path: SimpleNamespace(media_id=7)},
+        snapshot_by_media_id={7: snapshot},
+    )
+    controller, services = _build_controller(state, workspace_dataset_view=view)
+    assert not controller._persist_annotations_replace(reason="Edit")
+
+    def fail(*args: Any, **kwargs: Any) -> Any:
+        raise sqlite3.OperationalError("database unavailable")
+
+    with monkeypatch.context() as patch:
+        if failure_point == "resolve":
+            patch.setattr(view, "resolve_media", fail)
+        else:
+            patch.setattr(view, "select_media", fail)
+        controller.load_selected_image_data(image_path)
+    assert services.undo_manager.blocked
+    assert "database unavailable" in controller._window.status_messages[-1][0]
+    assert state.project.selected_image_annotations == [pending]
+    assert controller.has_pending_annotation_saves
+    assert controller.save_pending_annotation_changes()
+
+    controller.load_selected_image_data(image_path)
+    assert not services.undo_manager.blocked
+    assert state.project.selected_image_annotations == [pending]
+    view.replace_ok = True
+    assert controller.save_pending_annotation_changes() == []
+
+
 def test_published_coco_import_failure_blocks_stale_edits_until_reload(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, qapp: Any
 ) -> None:

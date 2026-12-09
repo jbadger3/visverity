@@ -6,6 +6,7 @@ from contextlib import contextmanager, ExitStack
 from copy import deepcopy
 from dataclasses import dataclass, replace
 from pathlib import Path
+import sqlite3
 from typing import Any, Callable, Iterator, TYPE_CHECKING
 
 import numpy as np
@@ -1461,7 +1462,7 @@ class AnnotationWorkflowController:
             snapshot = workspace_dataset_view.select_media(
                 media_item.media_id, reload=True
             )
-        except (ValueError, OSError, ExternalMutationInProgress) as exc:
+        except (ValueError, OSError, sqlite3.Error, ExternalMutationInProgress) as exc:
             if not resolved:
                 workspace_dataset_view.select_media(None)
             error = str(exc)
