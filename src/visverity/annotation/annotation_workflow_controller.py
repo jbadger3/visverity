@@ -442,7 +442,10 @@ class AnnotationWorkflowController:
                     )
                     transition.allowed = False
             key = self._annotation_save_key()
-            annotations = deepcopy(self._app_state.project.selected_image_annotations)
+            current_annotations = self._app_state.project.selected_image_annotations
+            annotations = (
+                list(current_annotations) if current_annotations is not None else None
+            )
             selection = list(self._app_state.selection.selected_annotation_keys)
             dirty = self._app_state.project.is_dirty
             pending = self._pending_annotation_saves.get(key)

@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-from contextlib import AbstractContextManager, nullcontext
+from contextlib import AbstractContextManager, contextmanager, nullcontext
 from dataclasses import dataclass
-from typing import Callable
+from typing import Callable, Iterator
 
 from PySide6.QtCore import QObject, Signal
 from PySide6.QtGui import QUndoCommand, QUndoStack
@@ -40,6 +40,7 @@ class UndoManager(QObject):
         """
         super().__init__()
         self._blocked = False
+        self._annotation_transition_active = False
         self._annotation_guard: Callable[
             [], AbstractContextManager[AnnotationTransition]
         ] = lambda: nullcontext(AnnotationTransition())
@@ -52,12 +53,17 @@ class UndoManager(QObject):
         """Set the guard held around annotation history transitions."""
         self._annotation_guard = guard
 
-    def _guard(
-        self, command: QUndoCommand | None
-    ) -> AbstractContextManager[AnnotationTransition]:
+    @contextmanager
+    def _guard(self, command: QUndoCommand | None) -> Iterator[AnnotationTransition]:
         if isinstance(command, AnnotationCommand):
-            return self._annotation_guard()
-        return nullcontext(AnnotationTransition())
+            self._annotation_transition_active = True
+            try:
+                with self._annotation_guard() as transition:
+                    yield transition
+            finally:
+                self._annotation_transition_active = False
+        else:
+            yield AnnotationTransition()
 
     def set_blocked(self, blocked: bool) -> None:
         """Block command execution without altering the undo history."""
@@ -73,7 +79,7 @@ class UndoManager(QObject):
         Args:
             command: The command to execute and push.
         """
-        if not self._blocked:
+        if not self._blocked and not self._annotation_transition_active:
             with self._guard(command) as transition:
                 if transition.allowed and not self._blocked:
                     if isinstance(command, AnnotationCommand):
@@ -87,7 +93,7 @@ class UndoManager(QObject):
 
     def undo(self) -> None:
         """Undo the last command."""
-        if not self._blocked:
+        if not self._blocked and not self._annotation_transition_active:
             index = self.undo_stack.index()
             command = self.undo_stack.command(index - 1) if index else None
             with self._guard(command) as transition:
@@ -103,7 +109,7 @@ class UndoManager(QObject):
 
     def redo(self) -> None:
         """Redo the last undone command."""
-        if not self._blocked:
+        if not self._blocked and not self._annotation_transition_active:
             index = self.undo_stack.index()
             command = (
                 self.undo_stack.command(index)

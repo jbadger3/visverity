@@ -3,7 +3,10 @@ from PySide6.QtGui import QUndoCommand
 import pytest
 
 from visverity.projects.project import Project
-from visverity.services.undo.undo_commands import DeleteProjectImageCommand
+from visverity.services.undo.undo_commands import (
+    DeleteProjectImageCommand,
+    ReplaceImageAnnotationsCommand,
+)
 from visverity.services.undo.undo_manager import UndoManager
 
 
@@ -39,6 +42,45 @@ def test_block_preserves_history_and_prevents_push_undo_and_redo() -> None:
     manager.set_blocked(False)
     manager.redo()
     assert values == ["redo", "undo", "redo"]
+
+
+@pytest.mark.parametrize("operation", ["push", "undo", "redo"])
+def test_nested_history_calls_cannot_interrupt_annotation_transition(
+    operation: str,
+) -> None:
+    manager = UndoManager()
+    nested_values: list[str] = []
+    applied: list[list[str]] = []
+    trigger = False
+
+    def apply(annotations, selection):
+        applied.append(selection)
+        if trigger:
+            manager.push_command(_Command(nested_values))
+            manager.undo()
+            manager.redo()
+        return True
+
+    def command() -> ReplaceImageAnnotationsCommand:
+        return ReplaceImageAnnotationsCommand([], [], ["old"], ["new"], apply)
+
+    manager.push_command(command())
+    if operation == "redo":
+        manager.undo()
+    trigger = True
+    if operation == "push":
+        manager.push_command(command())
+    elif operation == "undo":
+        manager.undo()
+    else:
+        manager.redo()
+    trigger = False
+    assert nested_values == []
+    assert (manager.index(), manager.count()) == (
+        (2, 2) if operation == "push" else (0, 1) if operation == "undo" else (1, 1)
+    )
+    manager.redo() if operation == "undo" else manager.undo()
+    assert applied[-1] == (["new"] if operation == "undo" else ["old"])
 
 
 def test_failed_initial_delete_keeps_undo_and_redo_history(
