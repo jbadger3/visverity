@@ -1,145 +1,147 @@
-# Checkpoint-based project recovery
+# Project persistence, metadata export, and recovery
 
-Status: agreed design direction, not implemented. This document proposes a
-simpler integrity contract to replace the per-operation recovery approach in
-PR #47. Existing implementation details remain documented in
-[Project index](PROJECT_INDEX_SPEC.md) and
+Status: agreed policy; the lifecycle and failure-handling changes below still
+require implementation. This replaces the earlier complete-checkpoint recovery
+proposal and the per-operation recovery approach in PR #47. The filename is
+retained so existing links continue to resolve.
+
+See [Project migrations](PROJECT_MIGRATIONS.md) for historical reading and
+[Project index](PROJECT_INDEX_SPEC.md) for current archive/index mechanisms.
+
+## Separate responsibilities
+
+1. **Save current work:** JSONL stores annotation content; SQLite stores
+   authoritative project metadata and derived annotation/query information.
+2. **Make Oxen revisions reconstructible:** export the index metadata to CSVs
+   and commit it with the corresponding tracked project changes.
+3. **Back up against data loss:** users manage their backup strategy. VisVerity
+   does not provide automatic full-project backups or universal recovery.
+
+CSV exports primarily support index rehydration from an Oxen revision. For
+untracked projects they also provide a local metadata recovery convenience,
+not a continuously synchronized second database or an implicit backup service.
+
+## Normal saves and integrity boundaries
+
+Replace each changed JSONL safely using a complete sibling temporary file,
+then update SQLite in an ordinary transaction. Coordinate project mutations
+using shared boundaries rather than duplicating preflight at every layer.
+
+There is no single atomic transaction across JSONL, SQLite, CSV exports, Oxen,
+UI state, and undo history. Replacing the official file is sometimes called
+"publication"; it does not mean uploading or sharing anything. A failure after
+replacement does not mean the file remains unchanged.
+
+Retain explicit errors, safe individual file replacement, SQLite transactions,
+and protection against stale UI writes. Do not require per-operation recovery
+journals, automatic completion/reversal of every interrupted operation, or
+preservation of undo history through uncertain storage outcomes.
+
+## Non-Oxen projects
+
+- Save annotations and metadata normally during editing.
+- On orderly project close, project switch, or application exit, flush pending
+  saves and complete a metadata CSV export before releasing the editable
+  project. A validated clean archive may be reused; no redundant export is
+  necessary when nothing changed.
+- Surface export failures with **Retry**, **Cancel closing/switching**, and
+  **Close without updating the export**. The last choice explicitly accepts a
+  stale archive; keep the usable live database and report that export failed.
+- Treat pending-save failures separately: do not proceed as though the work was
+  saved. An export-failure choice is not consent to discard unsaved annotations.
+- Leave backup copies, historical retention, and disaster recovery to the user.
+
+No automatic JSONL copies, rotating project checkpoints, scheduled database
+backups, or periodic dataset-wide CSV exports are required. There is no timer,
+edit-count threshold, or checkpoint-retention policy to configure.
+
+Close-time export does not protect against a crash before closing, disk loss,
+or later deletion/overwriting of annotation files. A metadata CSV archive alone
+is not a whole-project backup.
+
+## Oxen projects
+
+Orderly close also flushes saves and exports metadata for an editable tracked
+project, but must not create an automatic commit. Exported files may remain
+ordinary uncommitted changes.
+
+Before branch or commit checkout:
+
+1. Account for user changes, including SQLite-only metadata changes that Oxen
+   cannot see until exported. Local index reconstruction/migration alone is
+   not a user edit.
+2. If there are unresolved changes, offer **Save and commit**, **Discard
+   changes**, or **Cancel**. Do not commit or discard automatically.
+3. For Save and commit, flush pending annotations, export metadata, and commit
+   a consistent set of corresponding project changes. Keep mutations
+   coordinated while preparing that state. An arbitrary partially staged
+   subset is not sufficient merely because an export or commit succeeded.
+4. For Discard, explicitly abandon the current working changes, including
+   database-only metadata, using the supported discard/checkout boundary.
+   Export failure is not permission to silently discard work.
+5. Verify the current work is resolved before checkout. A clean project needs
+   no new commit. Failed save, export, commit, or discard must not continue
+   into an unsafe checkout.
+6. After checkout, rebuild or validate the local index for the selected revision
+   and refresh UI/cache/undo state before exposing it.
+
+Tracked revisions intended for index rehydration must include matching
+descriptor/schema information, metadata CSVs/manifest, and corresponding
+annotation/media changes. This policy concerns app-managed operations; it does
+not make arbitrary external Oxen commands safe or provide an off-device backup.
+
+## Read-only historical views
+
+Never flush editable state, export upgraded CSVs, or rewrite the descriptor
+merely because a supported historical revision was opened or closed. The same
+exception applies before leaving that view for another revision.
+
+Build/migrate the local index as necessary, but leave tracked source files
+unchanged. Discard the rebuildable local view when leaving. Preparing an older
+revision for editing requires the consent/branch workflow in
 [Project migrations](PROJECT_MIGRATIONS.md).
 
-## Goal and integrity contract
+## Errors and available recovery
 
-JSONL files are the ground truth for annotations. SQLite holds both derived
-annotation data and project metadata. Exported index CSVs preserve the metadata
-needed to recreate SQLite. Oxen provides versioned project snapshots when
-tracking is enabled.
+On reported save/load/synchronization errors, show the affected path and actual
+outcome. Reject partial or malformed annotation loads. If files may have changed
+but state is uncertain, block further mutations, including imports and undo/redo.
+Do not let stale editable snapshots overwrite changed files.
 
-The application does not promise a single atomic transaction across annotation
-files, SQLite, CSV archives, Oxen, UI state, and undo history.
+Recovery depends on the available sources:
 
-Instead:
+- If SQLite remains usable, preserve its project metadata and rebuild derived
+  annotation counts/search information from current JSONL as appropriate.
+- If SQLite is unavailable, attempt confirmed index restoration from available
+  CSV metadata and current JSONL. Newer class definitions, workflow status,
+  tags, deletion state, or other unexported metadata may be lost.
+- Unknown class references, missing required JSONL, and other unresolved
+  inconsistencies must be reported, not silently mapped, emptied, or discarded.
+- Oxen history or a user-managed backup may provide matching prior project
+  files. Restoration can lose recent work and requires explicit consent.
 
-> Normal edits save annotations and update the index sequentially. If an
-> interruption leaves project state uncertain, VisVerity stops editing and can
-> restore the last complete checkpoint. Changes since that checkpoint may be
-> lost.
+Rebuilding SQLite does not roll back annotations. JSONL cannot reconstruct
+class definitions and all other metadata. Neither a successful CSV export nor
+index reconstruction promises recovery from every failure.
 
-The goal is a usable, consistent project after recovery, not preservation or
-resumption of every interrupted operation.
+Keep failed source data where practical, and do not replace a usable live index
+with stale CSVs merely because an export failed. After successful recovery,
+reload fresh UI/cache state and clear undo history. If recovery cannot validate
+a usable project, explain the limitation and keep unsafe writes blocked.
 
-## Normal editing
+## Scale and validation
 
-For an annotation edit:
+Design for tens of thousands to millions of media items. Do not copy all JSONL
+or media files to support routine saving or orderly close.
 
-1. Write the complete new JSONL to a sibling temporary file and safely replace
-   the official annotation file.
-2. Update derived SQLite data in an ordinary SQLite transaction.
-3. If either step reports a failure, block further mutations and enter recovery.
+Normal startup and archive checks stay lightweight. Full scans/checksums are
+appropriate for required rebuilds, recovery, and upgrades, not every open/edit.
+Use existing dirty-table tracking to avoid regenerating unchanged CSV tables.
+Export off the UI thread, but account for writer-lock duration: background work
+alone does not guarantee responsive editing or a cheap export of a large table.
 
-Replacing the official file is sometimes called "publication." It does not mean
-uploading or sharing the file. A failure after replacement does not mean that
-the annotations remain unchanged.
-
-Keep safe individual file writes and ordinary database transactions. Do not
-attempt to roll back every possible combination of file and database changes.
-CSV archives are checkpoint data, not a second database that must be updated
-atomically with every annotation edit.
-
-## Checkpoints
-
-A complete checkpoint contains a matching set of:
-
-- Annotation JSONL files.
-- Exported index CSVs, including class definitions and project metadata.
-- Project descriptor and schema/version information.
-- Media files or references sufficient to restore the project.
-
-Pause project mutations while establishing a consistent snapshot. Retain the
-previous complete checkpoint until the new checkpoint is complete. A failed
-checkpoint attempt must not replace the only usable recovery point.
-
-For tracked projects, Oxen can provide versioned checkpoints. The checkpoint
-workflow must establish consistency; an arbitrary partially staged commit must
-not automatically be treated as a complete checkpoint.
-
-Oxen remains optional. Before implementation, define the equivalent fallback
-for untracked projects: a local complete checkpoint, or an explicitly weaker
-recovery promise. CSV exports alone are not a complete project checkpoint.
-
-## Rebuild versus restore
-
-These are different operations:
-
-| Operation | Inputs and outcome |
-|---|---|
-| Rebuild the current index | Uses current JSONL and available project metadata, attempting to preserve recent work. |
-| Restore a checkpoint | Restores matching annotations and metadata from a complete saved state, then recreates SQLite. Later work may be lost. |
-
-JSONL cannot reconstruct all index contents. Class definitions, workflow status,
-and other metadata require the live database or an appropriate metadata backup.
-For example, restoring old class CSVs while retaining newer JSONL may leave
-annotations referring to classes that do not exist in those CSVs.
-
-Checkpoint restoration is the guaranteed fallback. Preserving newer valid work
-may be offered as a separate recovery attempt, but is not a correctness
-requirement for every edit, import, deletion, or discard.
-
-## Failure handling and recovery
-
-On a detected synchronization failure:
-
-1. Block further project mutations, including edits and undo/redo.
-2. Explain the failure and that work since the last checkpoint may be lost.
-3. Preserve the failed working state where practical; do not silently discard it.
-4. Offer restoration of the last complete checkpoint with explicit consent.
-5. Restore the matching project files and metadata, rebuild SQLite, and validate
-   the recovered project before allowing edits.
-6. Reopen with fresh UI state and empty undo history.
-
-Do not continue editing from cached annotations after files may have changed.
-Do not preserve undo history across an uncertain storage outcome by repairing
-historical command snapshots.
-
-Recovery itself may fail. Keep the source checkpoint unchanged, keep the project
-blocked, and allow restoration to be retried rather than inferring how far the
-original operation progressed. If no valid checkpoint is available, report that
-limitation rather than claiming successful recovery.
-
-## Detecting uncertainty
-
-Reported write and synchronization errors trigger recovery immediately.
-Unexpected termination needs a separate detection mechanism because no failure
-handler runs afterward.
-
-A small durable "session not cleanly closed" marker can trigger recovery checks
-on the next open. An unclean session indicates possible inconsistency, not proof
-that data was damaged. The exact marker and recovery-check behavior remain to be
-specified.
-
-Normal startup should retain lightweight metadata/header checks. Full scans and
-checksum verification belong to exceptional recovery and checkpoint validation,
-not every routine open or edit. This design does not promise detection of every
-form of silent corruption.
-
-## Intended simplification
-
-Under this contract, avoid requiring:
-
-- Per-operation recovery intents for every interrupted mutation.
-- Digest-based decisions about whether to resume an interrupted restoration.
-- Automatic completion or reversal of partially executed destructive operations.
-- Undo preservation through uncertain storage outcomes.
-- Rewriting historical class snapshots after external changes.
-- Keeping the UI editable after partially successful bulk operations.
-
-Retain explicit errors, safe individual file writes, SQLite transactions,
-mutation coordination, and protection against stale UI writes. Concentrate the
-stronger cross-file consistency requirements at checkpoint creation and
-restoration rather than spreading them through every interactive operation.
-
-## Before implementation
-
-Choose a clean implementation baseline and a replacement issue plan. Define
-checkpoint scope, creation frequency, untracked-project behavior, failure
-detection, and compatibility with projects created by the superseded work.
-This document does not authorize closing issues, resetting branches, or
-discarding existing projects.
+Unexpected termination does not run the orderly-close export path. This policy
+does not promise detection of every missed file/index update or silent
+corruption; a possible unclean session must not trigger an automatic destructive
+reset. Existing targeted migration backups remain a separate safeguard, not an
+automatic project-backup service.

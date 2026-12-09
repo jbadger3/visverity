@@ -1,5 +1,26 @@
 # VisVerity Project Specification
 
+## Agreed persistence policy
+
+The [project persistence policy](CHECKPOINT_RECOVERY_DESIGN.md) separates
+ordinary saves, reconstructible Oxen revisions, and user-managed backups. Its
+orderly-close exports and revised checkout/error handling are design requirements,
+not claims that all behavior is implemented:
+
+- Editable projects flush pending saves and export metadata on orderly project
+  close/switch or application exit. Export failures are surfaced with explicit
+  retry/cancel/close-without-export choices; pending-save failures are not
+  permission to discard unsaved work.
+- Non-Oxen users manage backups; no automatic annotation snapshots, periodic
+  full-project checkpoints, or backup retention service are required.
+- Before Oxen checkout, resolve working changes with Save and commit, Discard,
+  or Cancel. Include SQLite-only metadata changes; successful export alone does
+  not establish a matching committed revision. Clean projects need no new commit.
+- Read-only historical views never export their locally migrated index or
+  rewrite tracked files on close/checkout.
+
+The structure and version descriptions below document the current baseline.
+
 ## Folder structure
 
  - .visverity
@@ -16,7 +37,7 @@
 
  - metadata/
 
- CSV recovery archive and `manifest.jsonl` containing versions and CSV checksums; see `PROJECT_INDEX_SPEC.md`. Changed tables are exported in the background before Oxen commits and checkout cleanliness checks. With tracking enabled, the archive is versioned with the dataset.
+ CSV index-rehydration archive and `manifest.jsonl` containing versions and CSV checksums; see `PROJECT_INDEX_SPEC.md`. Changed tables are exported in the background before Oxen commits and checkout cleanliness checks. With tracking enabled, the archive is versioned with the dataset. These files are not a continuously synchronized database or a whole-project backup.
 
  - .oxen/
   Optional Oxen dataset versioning history. This directory is present only when Oxen tracking is enabled.
@@ -30,7 +51,7 @@
 
  - project_index.sqlite
 
-  A local, rebuildable SQLite database that powers retrieval of media files, complex queries, and filters for viewing the data. It is ignored by Oxen; when tracking is enabled, `metadata/` is versioned instead.
+  A local SQLite database containing project metadata and derived annotation/query information. It powers media retrieval, complex queries, and filters. It can be rebuilt from suitable metadata CSVs and JSONL, but JSONL alone cannot recreate class definitions and all other metadata. It is ignored by Oxen; when tracking is enabled, `metadata/` is versioned instead.
 
 ## Project identity
 
@@ -41,8 +62,10 @@
 
 The `.visverity` JSON project descriptor records the project format version,
 independently of the application release. Project format 2 uses index schema 2 and annotation
-JSONL format 1. Format 1 projects require an explicitly accepted upgrade before
-editing, including after historical Oxen checkout. Upgrades retain temporary
+JSONL format 1. The current implementation requires upgrading format 1 projects
+before opening them, including after historical Oxen checkout. The agreed policy
+instead permits supported historical read-only access and requires consent only
+before preparing old working files for editing. Upgrades retain temporary
 recovery copies until completion; Oxen users are reminded to commit afterward.
 The component mapping is defined in
 [`format_versions.py`](../src/visverity/projects/format_versions.py). Newer

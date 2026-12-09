@@ -3,7 +3,7 @@
 This guide separates the agreed migration policy from the current
 implementation. Historical read-only access and independent local index
 upgrades described below are design requirements, not implemented behavior.
-They complement the [checkpoint recovery design](CHECKPOINT_RECOVERY_DESIGN.md).
+They complement the [project persistence policy](CHECKPOINT_RECOVERY_DESIGN.md).
 
 ## Agreed migration policy
 
@@ -32,7 +32,7 @@ must be able to evolve without requiring a new tracked project-format version.
 
 SQLite is not entirely disposable derived data: it also holds class
 definitions, workflow status, and other metadata. That information still needs
-a durable representation in checkpoint CSVs or other project files.
+a durable representation in exported CSVs or other project files.
 
 ### Viewing history
 
@@ -62,12 +62,19 @@ implementations or writers for every old version.
 - From a detached historical commit, offer to create an editable branch and
   upgrade its working files. Do not automatically upgrade the historical view.
 - For a non-Oxen project, retain a straightforward upgrade-before-editing
-  workflow with a recovery checkpoint.
+  workflow with the existing temporary migration backups.
 - Declining an upgrade must not force a supported historical view to close.
 
-Preserve the previous complete checkpoint until the upgrade succeeds. Clearing
-or rebuilding UI state and undo history at the transition is preferable to
-carrying commands across a changed storage format.
+Preserve the affected originals using the migration's targeted temporary
+backups until the upgrade succeeds; this does not require automatic whole-project
+checkpoints. Clearing or rebuilding UI state and undo history at the transition
+is preferable to carrying commands across a changed storage format.
+
+Orderly-close metadata exports and pre-checkout save/commit coordination apply
+only to editable working projects. Never export a locally upgraded historical
+index merely because its read-only view is closing or switching revisions.
+Resolve user edits before checkout, including SQLite-only metadata changes;
+do not force a new commit for an already clean project or commit automatically.
 
 ### Compatibility boundaries
 
@@ -91,8 +98,10 @@ simply inspecting its history must not.
 - Preparing an old branch for editing requires upgrade consent; declining
   leaves historical viewing available.
 - An upgraded working copy does not alter earlier commits.
-- Checkpoint restoration can load a supported old checkpoint for viewing
-  without silently rewriting its source files.
+- Restoring or viewing a supported old Oxen revision does not silently rewrite
+  its source files.
+- Closing or leaving a historical read-only view does not export its locally
+  migrated index. Editable-project close/export behavior remains distinct.
 
 ## Current implementation
 
