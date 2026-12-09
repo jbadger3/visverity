@@ -562,6 +562,46 @@ def test_published_write_failure_still_notifies_file_change() -> None:
     assert writes == [1]
 
 
+@pytest.mark.parametrize("target", [7, 8])
+def test_published_failure_invalidates_only_selected_snapshot(target: int) -> None:
+    failure = WorkspaceDatasetWriteResult(
+        ok=False, error="index failed", published=True
+    )
+
+    class _PublishedWriter(_RecordingWriter):
+        def replace_annotations(self, **kwargs):
+            return failure
+
+    view = WorkspaceDatasetView(
+        provider=_RecordingProvider(), writer=_PublishedWriter()
+    )
+    original = view.select_media(7)
+    snapshots: list[object] = []
+    changes: list[str] = []
+    observed_at_write: list[object] = []
+    view.annotationsSnapshotChanged.connect(snapshots.append)
+    view.changed.connect(changes.append)
+    view.writeCompleted.connect(
+        lambda: observed_at_write.append(view.annotations_snapshot)
+    )
+
+    result = view.replace_annotations(media_id=target, annotations=[], reason="test")
+
+    assert result is failure
+    if target == 7:
+        assert view.annotations_snapshot is None
+        assert view.select_media(7) is None
+        assert snapshots == [None]
+        assert changes == ["annotations_snapshot"]
+        assert observed_at_write == [None]
+        assert view.select_media(7, reload=True) is not None
+    else:
+        assert view.annotations_snapshot is original
+        assert snapshots == []
+        assert changes == []
+        assert observed_at_write == [original]
+
+
 @pytest.mark.parametrize(
     "error",
     [

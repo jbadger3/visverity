@@ -316,6 +316,10 @@ class WorkspaceDatasetView(QObject):
     def _complete_write(
         self, media_id: int, result: WorkspaceDatasetWriteResult
     ) -> WorkspaceDatasetWriteResult:
+        if not result.ok and result.published and self._selected_media_id == media_id:
+            self._annotations_snapshot = None
+            self.annotationsSnapshotChanged.emit(None)
+            self.changed.emit("annotations_snapshot")
         if result.ok or result.published:
             self.writeCompleted.emit()
         if result.ok:
