@@ -2,7 +2,31 @@
 
 `project_index.sqlite` is a local, rebuildable index over the project's media and annotations. Its tables are archived as CSV files into `metadata/` and can be rebuilt with `ProjectIndex.rehydrate`. When Oxen tracking is enabled, `metadata/` is versioned with the dataset; otherwise, the archive remains local. Annotation content lives in JSONL files under `annotations/`; the index holds queryable summaries.
 
+SQLite also holds authoritative project metadata, including class definitions
+and workflow state; JSONL alone cannot reconstruct that information. CSVs
+primarily make an Oxen revision's index reconstructible. Outside tracking they
+are a local metadata recovery convenience, not a whole-project backup.
+
 Schema: [src/visverity/projects/schema.py](src/visverity/projects/schema.py). Access layer: [src/visverity/projects/project_index.py](src/visverity/projects/project_index.py).
+
+## Agreed lifecycle policy
+
+The [project persistence policy](CHECKPOINT_RECOVERY_DESIGN.md) specifies changes
+still to implement:
+
+- Export metadata after pending saves complete on orderly close/switch/exit of
+  an editable project; surface export failures explicitly and retain a usable
+  live database. Reuse an already validated clean archive where possible.
+- Resolve annotation and SQLite-only metadata changes before Oxen checkout.
+  Saving/committing must include corresponding CSVs/manifest and project files;
+  no automatic commit or mandatory new commit for an already clean revision.
+- Never export CSVs from a read-only historical view merely because its local
+  index was rebuilt/migrated or the view is closing.
+- No periodic whole-project/JSONL snapshots or automatic backup service.
+  Recovery from older CSVs plus current JSONL can lose newer metadata or fail
+  on unresolved references; do not promise a universally recoverable checkpoint.
+
+The schema and archive mechanisms below describe the current implementation.
 
 ## Versioning
 
