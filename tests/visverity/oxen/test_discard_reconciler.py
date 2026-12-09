@@ -698,7 +698,7 @@ def test_deleted_media_reconciliation_failure_preserves_marker_and_tombstone(
 @pytest.mark.parametrize("annotation_present", [False, True])
 @pytest.mark.parametrize("media_present", [False, True])
 @pytest.mark.parametrize("paired", [False, True])
-def test_interrupted_uncommitted_media_discard_keeps_unresolved_marker(
+def test_interrupted_uncommitted_media_discard_recovers(
     tmp_path: Path,
     letter: str,
     annotation_present: bool,
@@ -739,17 +739,137 @@ def test_interrupted_uncommitted_media_discard_keeps_unresolved_marker(
         annotation.unlink()
     lease.end()
 
-    with pytest.raises(ValueError, match="Pending uncommitted media discard"):
-        Project(project.path).get_index()
-    assert _pending(project) == [media_id]
-    index = ProjectIndex(project.index_path)
+    if media_present and not annotation_present:
+        with pytest.raises(ValueError, match="Missing required annotation"):
+            Project(project.path).get_index()
+        assert _pending(project) == [media_id]
+        assert media_path.exists()
+        assert not annotation.exists()
+        return
+
+    index = Project(project.path).get_index()
     try:
-        assert index.pending_restore_sha256(media_id) == DISCARD_UNCOMMITTED_MEDIA
-        assert index.get_media(media_id).object_count == 1
+        assert index.pending_annotation_media() == []
+        record = index.get_media(media_id, include_deleted=True)
+        if media_present:
+            assert record is not None
+            assert record.object_count == 1
+        else:
+            assert record is None
     finally:
         index.close()
     assert media_path.exists() is media_present
-    assert annotation.exists() is annotation_present
+    assert annotation.exists() is media_present
+
+
+@pytest.mark.parametrize(
+    "failure", ["media_sync", "unlink", "annotation_sync", "purge"]
+)
+def test_uncommitted_media_recovery_failure_preserves_intent_and_retries(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure: str
+) -> None:
+    project = _project(tmp_path)
+    media_id = _add_media(project, "media/a.png")
+    media = project.media_dir / "a.png"
+    media.write_bytes(b"image")
+    annotation = project.annotations_dir / "a.png.jsonl"
+    annotation.write_text("", encoding="utf-8")
+    lease = ExternalMutationLease(project.path)
+    _PrepareWorker(project, [["media/a.png", "U"]], lease).run()
+    media.unlink()
+    lease.end()
+
+    from visverity.projects import project as project_module
+
+    sync_directory = project_module.sync_directory
+
+    def fail_sync(path: Path) -> None:
+        if path == (
+            project.media_dir if failure == "media_sync" else project.annotations_dir
+        ):
+            raise OSError("sync failed")
+        sync_directory(path)
+
+    def fail_purge(index: ProjectIndex, rel_path: str) -> bool:
+        raise ValueError("purge failed")
+
+    def fail_unlink(path: Path, missing_ok: bool = False) -> None:
+        raise OSError("unlink failed")
+
+    with monkeypatch.context() as patch:
+        if failure == "purge":
+            patch.setattr(ProjectIndex, "purge_media_by_rel_path", fail_purge)
+        elif failure == "unlink":
+            patch.setattr(Path, "unlink", fail_unlink)
+        else:
+            patch.setattr(project_module, "sync_directory", fail_sync)
+        with pytest.raises(ValueError, match="failed"):
+            Project(project.path).get_index()
+
+    index = ProjectIndex(project.index_path)
+    try:
+        assert index.pending_restore_sha256(media_id) == DISCARD_UNCOMMITTED_MEDIA
+        assert index.get_media(media_id) is not None
+    finally:
+        index.close()
+    assert annotation.exists() is (failure in ("media_sync", "unlink"))
+    index = Project(project.path).get_index()
+    try:
+        assert index.get_media(media_id, include_deleted=True) is None
+        assert index.pending_annotation_media() == []
+    finally:
+        index.close()
+
+
+@pytest.mark.parametrize("failure", ["malformed", "missing_media_target"])
+def test_uncommitted_media_recovery_rejects_unreadable_surviving_data(
+    tmp_path: Path, failure: str
+) -> None:
+    project = _project(tmp_path)
+    media_id = _add_media(project, "media/a.png")
+    media = project.media_dir / "a.png"
+    media.write_bytes(b"image")
+    annotation = project.annotations_dir / "a.png.jsonl"
+    annotation.write_text("", encoding="utf-8")
+    lease = ExternalMutationLease(project.path)
+    _PrepareWorker(project, [["media/a.png", "U"]], lease).run()
+    lease.end()
+    if failure == "malformed":
+        annotation.write_text("invalid", encoding="utf-8")
+    else:
+        media.unlink()
+        try:
+            media.symlink_to(project.media_dir / "missing.png")
+        except OSError:
+            pytest.skip("symlinks are unavailable")
+
+    with pytest.raises(ValueError, match="Cannot recover uncommitted media discard"):
+        Project(project.path).get_index()
+    index = ProjectIndex(project.index_path)
+    try:
+        assert index.pending_restore_sha256(media_id) == DISCARD_UNCOMMITTED_MEDIA
+        assert index.get_media(media_id) is not None
+    finally:
+        index.close()
+    assert annotation.exists()
+
+
+def test_uncommitted_media_recovery_reconciles_unannotated_surviving_media(
+    tmp_path: Path,
+) -> None:
+    project = _project(tmp_path)
+    media_id = _add_media(project, "media/a.png")
+    (project.media_dir / "a.png").write_bytes(b"image")
+    lease = ExternalMutationLease(project.path)
+    _PrepareWorker(project, [["media/a.png", "A"]], lease).run()
+    lease.end()
+
+    index = Project(project.path).get_index()
+    try:
+        assert index.get_media(media_id) is not None
+        assert index.pending_annotation_media() == []
+    finally:
+        index.close()
 
 
 def _delete_annotated_media(project: Project) -> tuple[int, Path, bytes]:

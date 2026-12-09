@@ -4,7 +4,7 @@
 
 ### Fixed
 
-- Preserve interrupted uncommitted-media discard intents and block stale edits
+- Recover interrupted uncommitted-media discard intents and block stale edits
   when restored annotation files are missing.
 
 ### Added

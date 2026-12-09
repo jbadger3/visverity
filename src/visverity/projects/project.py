@@ -339,10 +339,45 @@ class Project:
             restore_sha256 = index.pending_restore_sha256(media_id)
             restore_matches = True
             if restore_sha256 == DISCARD_UNCOMMITTED_MEDIA:
-                raise ValueError(
-                    f"Pending uncommitted media discard for {media.rel_path} requires "
-                    "explicit reconciliation; media removal may have been interrupted"
-                )
+                media_path = self.path / media.rel_path
+                annotation_path = self.annotation_path_for_image(media_path)
+                try:
+                    if annotation_entry_missing(media_path):
+                        directory = media_path.parent
+                        while annotation_entry_missing(directory):
+                            directory = directory.parent
+                        sync_directory(directory)
+                        if not annotation_entry_missing(annotation_path):
+                            annotation_path.unlink()
+                        directory = annotation_path.parent
+                        while annotation_entry_missing(directory):
+                            directory = directory.parent
+                        sync_directory(directory)
+                        with index.transaction():
+                            index.purge_media_by_rel_path(media.rel_path)
+                    else:
+                        if not stat.S_ISREG(media_path.stat().st_mode):
+                            raise ValueError("media is not a regular file")
+                        if annotation_entry_missing(annotation_path) and (
+                            media.object_count
+                            or index.has_indexed_annotations(media_id)
+                        ):
+                            raise ValueError(
+                                f"Missing required annotation JSONL: {annotation_path}"
+                            )
+                        result = self._read_annotations(media_path, None)
+                        if not result.ok:
+                            raise ValueError(result.error)
+                        if not annotation_entry_missing(annotation_path):
+                            sync_directory(annotation_path.parent)
+                        index.reconcile_annotation_counts(
+                            media_id, result.annotations, include_deleted=True
+                        )
+                except (OSError, ValueError, sqlite3.Error) as exc:
+                    raise ValueError(
+                        f"Cannot recover uncommitted media discard for {media.rel_path}: {exc}"
+                    ) from exc
+                continue
             if restore_sha256 == _DELETE_IMAGE_INTENT:
                 annotation_path = self.annotation_path_for_image(
                     self.path / media.rel_path
