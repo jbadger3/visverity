@@ -36,6 +36,8 @@
 
 ### Fixed
 
+- Protect stale annotation edits after incomplete COCO imports and snapshot
+  refresh errors, and sync annotation removals before purging discarded media.
 - Recover interrupted image deletions and allow reload of failed deletion undo.
 - Clear the active annotation editing block when an empty project is selected.
 - Preserve annotation undo/redo history and unsaved edits when a JSONL load

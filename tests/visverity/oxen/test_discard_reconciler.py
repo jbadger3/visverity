@@ -71,6 +71,34 @@ def test_discarding_uncommitted_media_purges_row_and_annotation_file(
         index.close()
 
 
+def test_discard_sync_failure_preserves_media_and_pending_marker(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project = _project(tmp_path)
+    media_id = _add_media(project, "media/sub/a.png")
+    annotation_path = project.annotations_dir / "sub" / "a.png.jsonl"
+    annotation_path.parent.mkdir(parents=True)
+    annotation_path.write_text('{"class_id": 0}\n', encoding="utf-8")
+    synced: list[Path] = []
+
+    def fail_sync(path: Path) -> None:
+        synced.append(path)
+        assert not annotation_path.exists()
+        raise OSError("sync failed")
+
+    monkeypatch.setattr("visverity.oxen.discard_reconciler.sync_directory", fail_sync)
+    with pytest.raises(OSError, match="sync failed"):
+        _reconciler(project).reconcile(DiscardResult("media/sub/a.png", "U"))
+
+    assert synced == [annotation_path.parent]
+    index = ProjectIndex(project.index_path)
+    try:
+        assert index.find_media_by_rel_path("media/sub/a.png") is not None
+        assert index.pending_annotation_media() == [media_id]
+    finally:
+        index.close()
+
+
 def test_discarding_removed_media_undeletes_row(tmp_path: Path) -> None:
     project = _project(tmp_path)
     _add_media(project, "media/a.png")

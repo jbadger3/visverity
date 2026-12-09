@@ -61,6 +61,7 @@ class CocoImportWorker(ImportWorkerBase):
         self._project_path = Path(project_path)
         self._coco_json_path = Path(coco_json_path)
         self._images_root = Path(images_root)
+        self.published_media_paths: list[Path] = []
 
     @Slot()
     def run(self) -> None:
@@ -252,6 +253,8 @@ class CocoImportWorker(ImportWorkerBase):
                         result = project.save_media_annotations(
                             media_id, annotations_by_image_id.get(image_id, [])
                         )
+                        if result.ok or result.published:
+                            self.published_media_paths.append(destination)
                         if not result.ok:
                             raise ValueError(result.error)
                         published_media = index.get_media(media_id)

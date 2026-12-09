@@ -481,6 +481,13 @@ class AnnotationWorkflowController:
                 0,
             )
 
+    def block_published_import(
+        self, project_path: Path, media_paths: list[Path], error: str
+    ) -> None:
+        """Block stale annotation snapshots after an incomplete import."""
+        for image_path in media_paths:
+            self._block_after_annotation_load_failure((project_path, image_path), error)
+
     def _record_annotation_save_result(self, ok: bool, error: str | None) -> bool:
         key = self._annotation_save_key()
         if ok:

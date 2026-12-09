@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import sqlite3
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Generator
@@ -320,7 +321,12 @@ class WorkspaceDatasetView(QObject):
         if result.ok:
             try:
                 self._refresh_annotations_snapshot_for_selected_media(media_id)
-            except (ValueError, OSError, ExternalMutationInProgress) as exc:
+            except (
+                ValueError,
+                OSError,
+                sqlite3.Error,
+                ExternalMutationInProgress,
+            ) as exc:
                 self._annotations_snapshot = None
                 self.annotationsSnapshotChanged.emit(None)
                 self.changed.emit("annotations_snapshot")

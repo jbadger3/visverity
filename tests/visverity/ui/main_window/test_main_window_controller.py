@@ -41,6 +41,7 @@ class _FakeImportWizard:
         del window, runtime_jobs
         self.importCompleted = _FakeSignal()
         self.importFailed = _FakeSignal()
+        self.importPublishedFailure = _FakeSignal()
         self.importStarted = _FakeSignal()
         self.run_calls = 0
 

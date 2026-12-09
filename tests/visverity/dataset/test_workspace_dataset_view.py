@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import sqlite3
 from pathlib import Path
 
 import pytest
@@ -562,7 +563,12 @@ def test_published_write_failure_still_notifies_file_change() -> None:
 
 
 @pytest.mark.parametrize(
-    "error", [ValueError("bad annotations"), ExternalMutationInProgress("project busy")]
+    "error",
+    [
+        ValueError("bad annotations"),
+        ExternalMutationInProgress("project busy"),
+        sqlite3.OperationalError("database unavailable"),
+    ],
 )
 def test_snapshot_refresh_failure_after_write_reports_published_load_failure(
     error: Exception,

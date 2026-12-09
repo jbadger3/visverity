@@ -94,6 +94,7 @@ class DirectorySelectionDialog(QDialog):
 class ImportWizard(QObject):
     importCompleted = Signal(object)
     importFailed = Signal(str)
+    importPublishedFailure = Signal(object)
     importStarted = Signal()  # a worker is about to write many files
 
     def __init__(
@@ -112,6 +113,19 @@ class ImportWizard(QObject):
 
     def on_job_failed(self, message: str) -> None:
         self.importFailed.emit(message)
+
+    def _on_coco_job_failed(
+        self, worker: CocoImportWorker, project_path: Path, message: str
+    ) -> None:
+        if worker.published_media_paths:
+            self.importPublishedFailure.emit(
+                {
+                    "project_path": project_path,
+                    "media_paths": list(worker.published_media_paths),
+                    "error": message,
+                }
+            )
+        self.on_job_failed(message)
 
     def run_import_wizard(self) -> None:
         dialog = ImportWizardDialog(self._window)
@@ -197,5 +211,5 @@ class ImportWizard(QObject):
             self._runtime_jobs,
             worker,
             self.on_job_completed,
-            self.on_job_failed,
+            lambda message: self._on_coco_job_failed(worker, project.path, message),
         )

@@ -10,6 +10,7 @@ from PySide6.QtGui import QImageReader
 from visverity.oxen.oxen_types import DiscardResult
 from visverity.services.runtime_jobs import BaseWorker, SignalWorker
 from visverity.projects.external_mutation import ExternalMutationLease
+from visverity.projects.index_archive import sync_directory
 from visverity.projects.project import Project, annotation_entry_missing
 from visverity.projects.project_index import (
     DISCARD_DELETED_ABSENT,
@@ -177,9 +178,12 @@ class DiscardReconciler:
                     "A",
                     "U",
                 ):
-                    self._project.annotation_path_for_image(
+                    annotation_path = self._project.annotation_path_for_image(
                         self._project.path / result.rel_path
-                    ).unlink(missing_ok=True)
+                    )
+                    annotation_path.unlink(missing_ok=True)
+                    if not annotation_entry_missing(annotation_path.parent):
+                        sync_directory(annotation_path.parent)
             with index.transaction():
                 for result in results:
                     kind = classify_repo_path(result.rel_path)

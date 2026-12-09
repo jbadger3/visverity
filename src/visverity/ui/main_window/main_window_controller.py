@@ -528,6 +528,9 @@ class MainWindowController(QMainWindow):
         )
         self._import_wizard.importCompleted.connect(self._handle_import_payload)
         self._import_wizard.importFailed.connect(self._handle_import_failure)
+        self._import_wizard.importPublishedFailure.connect(
+            self._handle_published_import_failure
+        )
         self._wire_working_tree_monitor(services)
         self.ui.mediaDockWidget.oxen_controller.changesDiscarded.connect(
             self._handle_changes_discarded
@@ -1407,6 +1410,14 @@ class MainWindowController(QMainWindow):
 
     def _handle_import_failure(self, message: str) -> None:
         QMessageBox.critical(self, "Import", message)
+
+    def _handle_published_import_failure(self, payload: dict[str, Any]) -> None:
+        project = self._app_state.project.current_project
+        if project is None or Path(payload["project_path"]) != project.path:
+            return
+        self.annotation_workflow_controller.block_published_import(
+            project.path, payload["media_paths"], payload["error"]
+        )
 
     def _handle_import_payload(self, payload: dict[str, Any]) -> None:
         project = self._app_state.project.current_project

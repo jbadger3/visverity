@@ -390,6 +390,7 @@ def test_coco_import_failed_publication_does_not_publish_incoming_counts(
         assert len(failures) == 1
         assert "injected publication failure" in failures[0]
         assert completed == []
+        assert worker.published_media_paths == []
         media = index.find_media_by_rel_path("media/images/sample.png")
         assert media is not None
         assert media.object_count == (1 if existing else 0)
@@ -616,6 +617,7 @@ def test_coco_import_state_failure_after_publication_returns_error(
     assert len(failures) == 1
     assert "injected state failure" in failures[0]
     assert completed == []
+    assert worker.published_media_paths == [destination]
     loaded = project.load_annotations_for_image(destination)
     assert loaded.ok
     assert len(loaded.annotations) == 2
@@ -627,6 +629,36 @@ def test_coco_import_state_failure_after_publication_returns_error(
         assert index.pending_annotation_media() == []
     finally:
         index.close()
+
+
+def test_coco_import_tracks_all_published_media_before_later_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project, images, coco_path, destination = _import_fixture(tmp_path)
+    (images / "second.png").write_bytes(b"image")
+    data = orjson.loads(coco_path.read_bytes())
+    data["images"].append({"id": 2, "file_name": "second.png"})
+    coco_path.write_bytes(orjson.dumps(data))
+    original = ProjectIndex.set_annotation_state
+    calls = 0
+
+    def fail_second(self: ProjectIndex, media_id: int, **kwargs) -> None:
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            raise OSError("second state failed")
+        original(self, media_id, **kwargs)
+
+    monkeypatch.setattr(ProjectIndex, "set_annotation_state", fail_second)
+    worker = CocoImportWorker(project.path, coco_path, images)
+    failures: list[str] = []
+    worker.failed.connect(failures.append)
+    worker.run()
+    assert failures and "second state failed" in failures[0]
+    assert worker.published_media_paths == [
+        destination,
+        destination.with_name("second.png"),
+    ]
 
 
 def test_coco_import_replaces_existing_annotations_with_published_counts(

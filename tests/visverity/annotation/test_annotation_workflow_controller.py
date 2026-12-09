@@ -823,6 +823,106 @@ def test_load_failure_blocks_edits_and_preserves_pending_until_reload() -> None:
     assert not controller.has_pending_annotation_saves
 
 
+def test_published_coco_import_failure_blocks_stale_edits_until_reload(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, qapp: Any
+) -> None:
+    import orjson
+
+    from visverity.importers.coco import CocoImportWorker
+    from visverity.importers.import_wizard import ImportWizard
+    from visverity.projects.project_index import ProjectIndex
+    from visverity.ui.main_window.main_window_controller import MainWindowController
+
+    project = Project.create(tmp_path / "project")
+    images = tmp_path / "images"
+    images.mkdir()
+    (images / "a.png").write_bytes(b"image")
+    image_path = project.media_dir / "images" / "a.png"
+    image_path.parent.mkdir()
+    image_path.write_bytes(b"image")
+    coco_path = tmp_path / "coco.json"
+    coco_path.write_bytes(
+        orjson.dumps(
+            {
+                "images": [{"id": 1, "file_name": "a.png"}],
+                "categories": [{"id": 1, "name": "class"}],
+                "annotations": [
+                    {"image_id": 1, "category_id": 1, "bbox": [0, 0, 10, 10]}
+                ],
+            }
+        )
+    )
+    index = project.get_index()
+    try:
+        index.upsert_media(rel_path="media/images/a.png")
+    finally:
+        index.close()
+    writer = ProjectWorkspaceDatasetWriter(project=project)
+    view = WorkspaceDatasetView(
+        provider=ProjectWorkspaceDatasetProvider(project=project), writer=writer
+    )
+    state = AppState()
+    state.project.current_project = project
+    state.selection.selected_image_path = image_path
+    controller, services = _build_controller(state)
+    manager = UndoManager()
+    manager.set_annotation_guard(controller._annotation_command_guard)
+    services.undo_manager = manager  # type: ignore[assignment]
+    state.workspace_dataset_view = view
+    controller.load_selected_image_data(image_path)
+    pending = CaptionAnnotation(id=1, caption="unsaved")
+    original_replace = writer.replace_annotations
+    monkeypatch.setattr(
+        writer,
+        "replace_annotations",
+        lambda **kwargs: SimpleNamespace(
+            ok=False, error="disk full", published=False, load_failed=False
+        ),
+    )
+    controller.replace_annotations([pending])
+    monkeypatch.setattr(writer, "replace_annotations", original_replace)
+    original_reconcile = ProjectIndex.reconcile_annotation_counts
+
+    def fail_reconcile(*args: Any, **kwargs: Any) -> None:
+        raise sqlite3.OperationalError("index unavailable")
+
+    monkeypatch.setattr(ProjectIndex, "reconcile_annotation_counts", fail_reconcile)
+    worker = CocoImportWorker(project.path, coco_path, images)
+    wizard = ImportWizard(controller._window, object())  # type: ignore[arg-type]
+    handler = SimpleNamespace(
+        _app_state=state, annotation_workflow_controller=controller
+    )
+    wizard.importPublishedFailure.connect(
+        lambda payload: MainWindowController._handle_published_import_failure(
+            handler, payload
+        )
+    )
+    failures: list[str] = []
+    wizard.importFailed.connect(failures.append)
+    worker.failed.connect(
+        lambda message: wizard._on_coco_job_failed(worker, project.path, message)
+    )
+    worker.run()
+    assert failures and "index unavailable" in failures[0]
+    assert worker.published_media_paths == [image_path]
+    published = project.annotation_path_for_image(image_path).read_bytes()
+    assert published
+    assert controller._editing_blocked
+    assert controller.has_pending_annotation_saves
+    assert state.project.selected_image_annotations == [pending]
+    before_history = (manager.index(), manager.count())
+    controller.replace_annotations([CaptionAnnotation(id=2, caption="stale")])
+    manager.undo()
+    assert (manager.index(), manager.count()) == before_history
+    assert controller.save_pending_annotation_changes()
+    assert project.annotation_path_for_image(image_path).read_bytes() == published
+    monkeypatch.setattr(ProjectIndex, "reconcile_annotation_counts", original_reconcile)
+    controller.load_selected_image_data(image_path)
+    assert not controller._editing_blocked
+    assert state.project.selected_image_annotations == [pending]
+    assert controller.has_pending_annotation_saves
+
+
 @pytest.mark.parametrize("operation", ["push", "undo", "redo"])
 @pytest.mark.parametrize("failure", ["malformed", "unreadable"])
 @pytest.mark.parametrize("timing", ["preflight", "writer_read", "save_read"])
