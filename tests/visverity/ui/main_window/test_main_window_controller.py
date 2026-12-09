@@ -659,9 +659,14 @@ def test_successful_coco_import_blocks_class_edits_when_refresh_fails(
         )
     )
     services.undo_manager.undo()
-    project.save_classes(
-        [{"id": 1, "name": "old"}, {"id": 2, "name": "imported"}]
+    original_classes = [dict(item) for item in state.project.classes]
+    assert len(original_classes) == 1
+    assert original_classes[0]["id"] == 1
+    assert original_classes[0]["name"] == "old"
+    assert (
+        original_classes[0]["color"] == palette_colors(state.viewport.color_palette)[0]
     )
+    project.save_classes([{"id": 1, "name": "old"}, {"id": 2, "name": "imported"}])
     monkeypatch.setattr(
         project,
         "load_classes",
@@ -682,9 +687,19 @@ def test_successful_coco_import_blocks_class_edits_when_refresh_fails(
         assert class_controller._class_writes_blocked
         assert services.undo_manager._class_blocked
         class_controller.on_class_name_changed(1, "stale")
+        class_controller.on_class_color_changed(1, "#123456")
         services.undo_manager.redo()
         assert services.undo_manager.undo_stack.index() == 0
-        assert state.project.classes == [{"id": 1, "name": "old", "color": None}]
+        assert state.project.classes == original_classes
+        assert [(item["id"], item["name"]) for item in project.classes] == [
+            (1, "old"),
+            (2, "imported"),
+        ]
+        with closing(project.get_index()) as index:
+            assert [(item.id, item.name) for item in index.list_classes()] == [
+                (1, "old"),
+                (2, "imported"),
+            ]
         assert "Unable to refresh classes" in controller.statusBar().currentMessage()
         assert "Reopen the project" in controller.statusBar().currentMessage()
     finally:
