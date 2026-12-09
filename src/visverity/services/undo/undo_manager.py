@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from contextlib import AbstractContextManager, contextmanager, nullcontext
 from dataclasses import dataclass
-from typing import Callable, Iterator
+from typing import TYPE_CHECKING, Callable, Iterator
 
 from PySide6.QtCore import QObject, Signal
 from PySide6.QtGui import QUndoCommand, QUndoStack
@@ -13,6 +13,9 @@ from visverity.services.undo.undo_commands import (
     AnnotationCommand,
     DeleteProjectImageCommand,
 )
+
+if TYPE_CHECKING:
+    from visverity.projects.project import Project
 
 
 @dataclass
@@ -41,6 +44,7 @@ class UndoManager(QObject):
         super().__init__()
         self._blocked = False
         self._annotation_transition_active = False
+        self._failed_delete_command: DeleteProjectImageCommand | None = None
         self._annotation_guard: Callable[
             [], AbstractContextManager[AnnotationTransition]
         ] = lambda: nullcontext(AnnotationTransition())
@@ -104,7 +108,13 @@ class UndoManager(QObject):
                             return
                         command.skip_next_stack_transition()
                     if isinstance(command, DeleteProjectImageCommand):
-                        command.prepare_for_undo()
+                        try:
+                            command.prepare_for_undo()
+                        except Exception:
+                            if command.undo_load_failed:
+                                self._failed_delete_command = command
+                            raise
+                        self._failed_delete_command = None
                     self.undo_stack.undo()
 
     def redo(self) -> None:
@@ -161,7 +171,24 @@ class UndoManager(QObject):
 
     def clear(self) -> None:
         """Clear all commands from the undo stack."""
+        self._failed_delete_command = None
         self.undo_stack.clear()
+
+    def reload_failed_delete_annotations(self, project: Project | None) -> bool:
+        """Reload a deleted image that blocked a history transition."""
+        command = self._failed_delete_command
+        if command is None:
+            return False
+        if not any(
+            self.undo_stack.command(i) is command
+            for i in range(self.undo_stack.count())
+        ):
+            self._failed_delete_command = None
+            return False
+        if not command.reload_failed_annotations(project):
+            return False
+        self._failed_delete_command = None
+        return True
 
     def set_clean(self) -> None:
         """Mark the current state as clean (no unsaved changes)."""

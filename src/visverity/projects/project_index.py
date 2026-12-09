@@ -209,6 +209,13 @@ class ProjectIndex:
         )
         return str(row[0]) if row is not None and row[0] is not None else None
 
+    def clear_annotation_pending(self, media_id: int) -> None:
+        """Clear a completed or abandoned annotation intent."""
+        self._get_connection().execute(
+            "DELETE FROM pending_annotation_reconciliation WHERE media_id = ?",
+            (media_id,),
+        )
+
     def reconcile_annotation_counts(
         self,
         media_id: int,

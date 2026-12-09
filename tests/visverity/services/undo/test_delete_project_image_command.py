@@ -7,9 +7,11 @@ from pathlib import Path
 import pytest
 
 from visverity.annotation.types import BBoxAnnotation
+from visverity.projects import project as project_module
 from visverity.projects.project import Project
 from visverity.projects.project_index import ProjectIndex
 from visverity.services.undo.undo_commands import DeleteProjectImageCommand
+from visverity.services.undo.undo_manager import UndoManager
 
 
 def _new_project(tmp_path: Path) -> Project:
@@ -140,6 +142,58 @@ def _annotated_media(tmp_path: Path) -> tuple[Project, int, Path]:
         index.close()
     assert project.save_media_annotations(media_id, _annotations(2)).ok
     return project, media_id, image
+
+
+def test_delete_unlink_failure_preserves_media_and_history(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project, media_id, image = _annotated_media(tmp_path)
+    annotation_path = project.annotation_path_for_image(image)
+    payload = annotation_path.read_bytes()
+    manager = UndoManager()
+    command = DeleteProjectImageCommand(project=project, image_path=image)
+    original_unlink = Path.unlink
+
+    def fail_unlink(path: Path, *args, **kwargs) -> None:
+        if path == annotation_path:
+            raise PermissionError("cannot unlink annotations")
+        original_unlink(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "unlink", fail_unlink)
+    with pytest.raises(PermissionError, match="cannot unlink"):
+        manager.push_command(command)
+    assert manager.index() == manager.count() == 0
+    assert annotation_path.read_bytes() == payload
+    with closing(project.get_index()) as index:
+        assert index.get_media(media_id) is not None
+        assert index.pending_annotation_media() == []
+    monkeypatch.setattr(Path, "unlink", original_unlink)
+    manager.push_command(command)
+    assert manager.index() == 1
+    manager.undo()
+    assert annotation_path.read_bytes() == payload
+
+
+def test_interrupted_deletion_after_unlink_recovers_tombstone(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project, media_id, image = _annotated_media(tmp_path)
+    annotation_path = project.annotation_path_for_image(image)
+    original_sync = project_module.sync_directory
+
+    def fail_sync(path: Path) -> None:
+        if path == annotation_path.parent:
+            raise OSError("directory sync failed")
+        original_sync(path)
+
+    monkeypatch.setattr("visverity.projects.project.sync_directory", fail_sync)
+    with pytest.raises(OSError, match="directory sync failed"):
+        project.delete_image(image)
+    assert not annotation_path.exists()
+    with closing(project.get_index()) as index:
+        assert index.get_media(media_id) is None
+        assert index.get_media(media_id, include_deleted=True) is not None
+        assert index.pending_annotation_media() == []
 
 
 @pytest.mark.parametrize("damage", ["invalid", "missing", "directory", "unreadable"])

@@ -17,6 +17,8 @@ from visverity.dataset.empty_workspace_dataset_provider import (
 )
 from visverity.dataset.workspace_dataset_view import WorkspaceDatasetView
 from visverity.projects.project import Project
+from visverity.services.undo.undo_commands import DeleteProjectImageCommand
+from visverity.services.undo.undo_manager import UndoManager
 from visverity.state.app_state import AppState, app_state
 from visverity.sam.sam_manager import SAMManager
 import visverity.ui.main_window.main_window_controller as mw_module
@@ -133,6 +135,7 @@ class _FakeRuntimeServices:
             push_command=lambda *_args, **_kwargs: None,
             undo=lambda: None,
             redo=lambda: None,
+            reload_failed_delete_annotations=lambda _project: False,
             can_undo=lambda: False,
             can_redo=lambda: False,
             set_blocked=lambda _blocked: None,
@@ -154,6 +157,56 @@ class _FakeRuntimeServices:
         )
         self.shutdown_runtime_jobs = lambda *_args, **_kwargs: None
         self.cancel_tracked_runners = lambda *_args, **_kwargs: None
+
+
+@pytest.mark.parametrize("selected", [False, True])
+def test_reload_annotations_recovers_failed_delete_undo(
+    tmp_path: Path, selected: bool
+) -> None:
+    project = Project.create(tmp_path / "project")
+    image = project.media_dir / "deleted.png"
+    index = project.get_index()
+    try:
+        media_id = index.upsert_media(rel_path="media/deleted.png")
+    finally:
+        index.close()
+    assert project.save_media_annotations(media_id, []).ok
+    annotation_path = project.annotation_path_for_image(image)
+    manager = UndoManager()
+    manager.push_command(DeleteProjectImageCommand(project=project, image_path=image))
+    annotation_path.write_text("invalid json\n")
+    selection = project.media_dir / "other.png" if selected else None
+    state = SimpleNamespace(
+        project=SimpleNamespace(current_project=project),
+        selection=SimpleNamespace(selected_image_path=selection),
+    )
+    messages: list[str] = []
+    selected_reloads: list[Path] = []
+    window = SimpleNamespace(
+        _app_state=state,
+        _require_services=lambda: SimpleNamespace(undo_manager=manager),
+        statusBar=lambda: SimpleNamespace(
+            showMessage=lambda message, timeout: messages.append(message)
+        ),
+        _handle_selected_image_path_changed=selected_reloads.append,
+    )
+
+    MainWindowController._run_history_action(window, "undo")
+    assert manager.index() == 1
+    assert str(annotation_path) in messages[-1]
+    MainWindowController._reload_selected_annotations(window)
+    assert manager.index() == 1
+    assert str(annotation_path) in messages[-1]
+    annotation_path.write_text("")
+    MainWindowController._run_history_action(window, "undo")
+    assert manager.index() == 1
+    MainWindowController._reload_selected_annotations(window)
+    assert messages[-1] == ""
+    assert selected_reloads == []
+    assert state.selection.selected_image_path == selection
+    MainWindowController._run_history_action(window, "undo")
+    assert manager.index() == 0
+    assert annotation_path.read_bytes() == b""
 
 
 def _ensure_qapplication() -> QApplication:

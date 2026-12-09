@@ -60,6 +60,7 @@ _annotation_locks_guard = RLock()
 _annotation_load_errors: dict[Path, str] = {}
 # Identifies a folder as a VisVerity project and stores its format version.
 PROJECT_DESCRIPTOR_NAME = ".visverity"
+_DELETE_IMAGE_INTENT = "delete-image"
 
 
 def annotation_entry_missing(path: Path) -> bool:
@@ -336,6 +337,27 @@ class Project:
                 raise ValueError(f"Cannot reconcile pending media {media_id}: no path")
             restore_sha256 = index.pending_restore_sha256(media_id)
             restore_matches = True
+            if restore_sha256 == _DELETE_IMAGE_INTENT:
+                annotation_path = self.annotation_path_for_image(
+                    self.path / media.rel_path
+                )
+                try:
+                    missing = annotation_entry_missing(annotation_path)
+                    if not missing:
+                        result = self._read_annotations(
+                            self.path / media.rel_path, None
+                        )
+                        if not result.ok:
+                            raise ValueError(result.error)
+                    with index.transaction():
+                        if missing and not media.is_deleted:
+                            index.delete_media(media_id)
+                        index.clear_annotation_pending(media_id)
+                except (OSError, ValueError, sqlite3.Error) as exc:
+                    raise ValueError(
+                        f"Cannot recover image deletion for {annotation_path}: {exc}"
+                    ) from exc
+                continue
             if restore_sha256 == DISCARD_DELETED_MEDIA_ABSENT:
                 media_path = self.path / media.rel_path
                 annotation_path = self.annotation_path_for_image(media_path)
@@ -901,10 +923,21 @@ class Project:
             index = self.get_index()
             try:
                 rel_path = normalized_path.relative_to(self.path.resolve()).as_posix()
-                index.delete_media_by_rel_path(rel_path)
+                media = index.find_media_by_rel_path(rel_path)
+                has_file = not annotation_entry_missing(load.annotation_path)
+                if media is not None and has_file:
+                    index.mark_annotation_pending(
+                        media.id, restore_sha256=_DELETE_IMAGE_INTENT
+                    )
+                with index.transaction():
+                    index.delete_media_by_rel_path(rel_path)
+                    load.annotation_path.unlink(missing_ok=True)
+                    if has_file:
+                        sync_directory(load.annotation_path.parent)
+                    if media is not None and has_file:
+                        index.clear_annotation_pending(media.id)
             finally:
                 index.close()
-            load.annotation_path.unlink(missing_ok=True)
 
     @classmethod
     def open(

@@ -1885,6 +1885,25 @@ def test_load_selected_image_data_returns_early_without_selection_or_project() -
     assert app_state.project.selected_image_annotations == []
 
 
+def test_empty_project_clears_active_block_but_preserves_load_errors() -> None:
+    state = AppState()
+    old_project = Path("/old-project")
+    image_path = Path("/old-project/media/a.png")
+    state.project.current_project = _typed_project_stub(old_project)
+    state.selection.selected_image_path = image_path
+    controller, services = _build_controller(state)
+    key = (old_project, image_path)
+    controller._block_after_annotation_load_failure(key, "Unable to load annotations")
+    state.project.current_project = _typed_project_stub(Path("/new-project"))
+    state.selection.selected_image_path = None
+
+    controller.load_selected_image_data(None)
+
+    assert not controller._editing_blocked
+    assert not services.undo_manager.blocked
+    assert controller._annotation_load_errors[key] == "Unable to load annotations"
+
+
 def test_update_selected_image_resets_state_and_calls_render_refresh_load_and_queue() -> (
     None
 ):

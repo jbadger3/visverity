@@ -468,6 +468,7 @@ class DeleteProjectImageCommand(VisverityCommand):
         self._had_annotation_file = False
         self._skip_next_redo = False
         self._skip_next_undo = False
+        self._undo_load_failed = False
         with self._project.annotation_mutation():
             self._capture_snapshot()
 
@@ -553,6 +554,21 @@ class DeleteProjectImageCommand(VisverityCommand):
         self.undo()
         self._skip_next_undo = True
 
+    @property
+    def undo_load_failed(self) -> bool:
+        """Whether the last undo failed to load this image's annotations."""
+        return self._undo_load_failed
+
+    def reload_failed_annotations(self, project: Project | None) -> bool:
+        """Explicitly reload this command's failed image in its original project."""
+        if not self._undo_load_failed or project is not self._project:
+            return False
+        result = self._project.load_annotations_for_image(self._image_path)
+        if not result.ok:
+            raise ValueError(result.error)
+        self._undo_load_failed = False
+        return True
+
     def undo(self) -> None:
         if self._skip_next_undo:
             self._skip_next_undo = False
@@ -562,7 +578,9 @@ class DeleteProjectImageCommand(VisverityCommand):
                 self._image_path, for_mutation=True
             )
             if not current.ok:
+                self._undo_load_failed = True
                 raise ValueError(current.error)
+            self._undo_load_failed = False
             media = self._media_snapshot
             if media is not None:
                 index = self._project.get_index()

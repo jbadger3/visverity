@@ -1436,11 +1436,9 @@ class AnnotationWorkflowController:
         self._app_state.project.selected_image_annotations = []
 
         project = self._app_state.project.current_project
-        if project is None:
+        if project is None or image_path is None:
             self._editing_blocked = False
             self._app_services.undo_manager.set_blocked(False)
-            return
-        if image_path is None:
             return
 
         key = (Path(project.path), image_path)

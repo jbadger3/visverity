@@ -36,6 +36,8 @@
 
 ### Fixed
 
+- Recover interrupted image deletions and allow reload of failed deletion undo.
+- Clear the active annotation editing block when an empty project is selected.
 - Preserve annotation undo/redo history and unsaved edits when a JSONL load
   fails before publication, until the file is repaired and annotations are reloaded.
 - Reject conflicting COCO class IDs before import changes any files or metadata;
