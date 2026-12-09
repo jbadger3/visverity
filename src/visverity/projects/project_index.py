@@ -1015,12 +1015,19 @@ class ProjectIndex:
         conn = self._get_connection()
         # Upsert instead of DELETE-all: deleting classes cascades away media_class_counts.
         with self.transaction():
+            existing_metadata = {
+                int(row[0]): orjson.loads(row[1]) if row[1] else {}
+                for row in conn.execute("SELECT id, jsondata FROM classes").fetchall()
+            }
             kept_ids: list[int] = []
             for sort_order, class_def in enumerate(classes):
                 class_id = int(class_def["id"])
                 name = str(class_def.get("name") or f"Class {class_id}")
                 color = class_def.get("color")
                 kept_ids.append(class_id)
+                metadata = dict(existing_metadata.get(class_id, {}))
+                metadata.update(class_def)
+                metadata.update(name=name, color=color, sort_order=sort_order)
                 conn.execute(
                     "INSERT INTO classes(id, name, color, sort_order, jsondata) VALUES (?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET name=excluded.name, color=excluded.color, sort_order=excluded.sort_order, jsondata=excluded.jsondata",
                     (
@@ -1028,11 +1035,7 @@ class ProjectIndex:
                         name,
                         color,
                         sort_order,
-                        orjson.dumps(
-                            dict(
-                                class_def, name=name, color=color, sort_order=sort_order
-                            )
-                        ).decode("utf-8"),
+                        orjson.dumps(metadata).decode("utf-8"),
                     ),
                 )
             placeholders = ",".join("?" for _ in kept_ids)

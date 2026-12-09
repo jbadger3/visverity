@@ -1490,13 +1490,22 @@ class MainWindowController(QMainWindow):
         if project is None:
             return
 
-        previous = self._app_state.project.classes or []
-        classes = project.load_classes()
-        self.classes_dock_controller.set_classes_in_state(classes, persist=False)
-        self._require_services().undo_manager.preserve_imported_classes(
-            previous, classes
-        )
-        self.classes_dock_controller.set_class_writes_blocked(False)
+        class_refresh_error: str | None = None
+        self.classes_dock_controller.set_class_writes_blocked(True)
+        try:
+            previous = self._app_state.project.classes or []
+            classes = project.load_classes()
+            self.classes_dock_controller.set_classes_in_state(classes, persist=False)
+            self._require_services().undo_manager.preserve_imported_classes(
+                previous, classes
+            )
+        except Exception as exc:
+            class_refresh_error = (
+                f"Unable to refresh classes: {exc}. Reopen the project before "
+                "editing classes."
+            )
+        else:
+            self.classes_dock_controller.set_class_writes_blocked(False)
 
         counts = payload.get("counts", {})
         total_media = int(payload.get("total_media", 0))
@@ -1507,13 +1516,14 @@ class MainWindowController(QMainWindow):
         prefix = "Import canceled. " if canceled else "Import complete. "
 
         self.statusBar().showMessage(
-            (
+            class_refresh_error
+            or (
                 f"{prefix}Processed COCO images: {imported_count} "
                 f"({copied_count} copied, {missing_count} missing). "
                 f"Total media: {total_media}, Unstarted: {counts.get('unstarted', 0)}, "
                 f"Done: {counts.get('done', 0)}"
             ),
-            12000,
+            0 if class_refresh_error else 12000,
         )
 
         self.ui.mediaDockWidget.media_view_widget_controller.set_project(project)

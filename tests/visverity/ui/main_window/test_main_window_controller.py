@@ -527,7 +527,14 @@ def test_successful_coco_import_preserves_classes_in_existing_history(
         orjson.dumps(
             {
                 "images": [{"id": 1, "file_name": "a.png"}],
-                "categories": [{"id": 2, "name": "imported"}],
+                "categories": [
+                    {
+                        "id": 2,
+                        "name": "imported",
+                        "supercategory": "vehicle",
+                        "custom": {"source": "dataset"},
+                    }
+                ],
                 "annotations": [
                     {"image_id": 1, "category_id": 2, "bbox": [0, 0, 10, 10]}
                 ],
@@ -566,12 +573,84 @@ def test_successful_coco_import_preserves_classes_in_existing_history(
                 (1, "old"),
                 (2, "imported"),
             ]
+            class_metadata = orjson.loads(
+                index._get_connection()
+                .execute("SELECT jsondata FROM classes WHERE id = 2")
+                .fetchone()[0]
+            )
+            assert class_metadata["supercategory"] == "vehicle"
+            assert class_metadata["custom"] == {"source": "dataset"}
             rows = (
                 index._get_connection()
                 .execute("SELECT class_id, count FROM media_class_counts")
                 .fetchall()
             )
             assert [tuple(row) for row in rows] == [(2, 1)]
+    finally:
+        services.undo_manager.clear()
+        services.undo_manager.undo_stack.canUndoChanged.disconnect()
+        services.undo_manager.undo_stack.canRedoChanged.disconnect()
+        controller.deleteLater()
+        QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+
+
+def test_successful_coco_import_blocks_class_edits_when_refresh_fails(
+    monkeypatch, tmp_path
+) -> None:
+    _ensure_qapplication()
+    project = Project.create(tmp_path / "project")
+    project.save_classes([{"id": 1, "name": "old"}])
+    state = AppState()
+    state.project.current_project = project
+    controller = MainWindowController(state)
+    monkeypatch.setattr(mw_module, "ImportWizard", _FakeImportWizard)
+    services = _FakeRuntimeServices()
+    services.undo_manager = UndoManager()
+    controller.bind_and_wire(services)
+    controller._handle_active_project_changed(project)
+    monkeypatch.setattr(
+        controller.ui.mediaDockWidget.media_view_widget_controller,
+        "set_project",
+        lambda _project: None,
+    )
+    class_controller = controller.classes_dock_controller._class_controller
+    assert class_controller is not None
+    services.undo_manager.push_command(
+        AddClassCommand(
+            state,
+            {"id": 3, "name": "temporary"},
+            class_controller.set_classes_in_state,
+        )
+    )
+    services.undo_manager.undo()
+    project.save_classes(
+        [{"id": 1, "name": "old"}, {"id": 2, "name": "imported"}]
+    )
+    monkeypatch.setattr(
+        project,
+        "load_classes",
+        lambda: (_ for _ in ()).throw(OSError("index unavailable")),
+    )
+
+    try:
+        controller._handle_coco_import_payload(
+            {
+                "counts": {},
+                "total_media": 1,
+                "imported_count": 1,
+                "copied_count": 1,
+                "missing_count": 0,
+            }
+        )
+
+        assert class_controller._class_writes_blocked
+        assert services.undo_manager._class_blocked
+        class_controller.on_class_name_changed(1, "stale")
+        services.undo_manager.redo()
+        assert services.undo_manager.undo_stack.index() == 0
+        assert state.project.classes == [{"id": 1, "name": "old", "color": None}]
+        assert "Unable to refresh classes" in controller.statusBar().currentMessage()
+        assert "Reopen the project" in controller.statusBar().currentMessage()
     finally:
         services.undo_manager.clear()
         services.undo_manager.undo_stack.canUndoChanged.disconnect()
