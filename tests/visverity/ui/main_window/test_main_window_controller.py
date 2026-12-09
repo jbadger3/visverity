@@ -566,9 +566,11 @@ def test_successful_coco_import_preserves_classes_in_existing_history(
                 (1, "old"),
                 (2, "imported"),
             ]
-            rows = index._get_connection().execute(
-                "SELECT class_id, count FROM media_class_counts"
-            ).fetchall()
+            rows = (
+                index._get_connection()
+                .execute("SELECT class_id, count FROM media_class_counts")
+                .fetchall()
+            )
             assert [tuple(row) for row in rows] == [(2, 1)]
     finally:
         services.undo_manager.clear()
