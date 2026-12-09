@@ -184,6 +184,15 @@ class DiscardReconciler:
                     annotation_path.unlink(missing_ok=True)
                     if not annotation_entry_missing(annotation_path.parent):
                         sync_directory(annotation_path.parent)
+                elif classify_repo_path(
+                    result.rel_path
+                ) == "annotation" and result.letter in (
+                    "A",
+                    "U",
+                ):
+                    annotation_path = self._project.path / result.rel_path
+                    if not annotation_entry_missing(annotation_path.parent):
+                        sync_directory(annotation_path.parent)
             with index.transaction():
                 for result in results:
                     kind = classify_repo_path(result.rel_path)
