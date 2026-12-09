@@ -254,19 +254,20 @@ class MainWindowController(QMainWindow):
         # wired in .ui file
 
     def _reload_selected_annotations(self) -> None:
+        reload_error: str | None = None
         try:
             if self._require_services().undo_manager.reload_failed_delete_annotations(
                 self._app_state.project.current_project
             ):
                 self.statusBar().showMessage("", 0)
-                return
         except Exception as exc:
             _logger.exception("Unable to reload annotations for image deletion")
-            self.statusBar().showMessage(f"Unable to reload annotations: {exc}", 0)
-            return
+            reload_error = f"Unable to reload annotations: {exc}"
         image_path = self._app_state.selection.selected_image_path
         if image_path is not None:
             self._handle_selected_image_path_changed(image_path)
+        if reload_error is not None:
+            self.statusBar().showMessage(reload_error, 0)
 
     def _run_history_action(self, action: str) -> None:
         try:

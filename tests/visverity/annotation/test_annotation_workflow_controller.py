@@ -1904,6 +1904,27 @@ def test_empty_project_clears_active_block_but_preserves_load_errors() -> None:
     assert controller._annotation_load_errors[key] == "Unable to load annotations"
 
 
+def test_annotation_history_does_not_run_without_selected_image() -> None:
+    state = AppState()
+    state.project.current_project = _typed_project_stub(Path("/project"))
+    state.selection.selected_image_path = Path("/project/media/a.png")
+    state.project.selected_image_info = _media_record(1)
+    state.project.selected_image_annotations = [CaptionAnnotation(id=1, caption="old")]
+    controller, services = _build_controller(state)
+    manager = UndoManager()
+    manager.set_annotation_guard(controller._annotation_command_guard)
+    services.undo_manager = manager  # type: ignore[assignment]
+    controller.replace_annotations([CaptionAnnotation(id=2, caption="new")])
+    assert manager.index() == 1
+
+    state.selection.selected_image_path = None
+    controller.load_selected_image_data(None)
+    manager.undo()
+    assert manager.index() == 1
+    assert state.project.selected_image_annotations == []
+    assert not controller.has_pending_annotation_saves
+
+
 def test_update_selected_image_resets_state_and_calls_render_refresh_load_and_queue() -> (
     None
 ):

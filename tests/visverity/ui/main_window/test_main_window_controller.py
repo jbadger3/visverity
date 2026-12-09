@@ -197,12 +197,13 @@ def test_reload_annotations_recovers_failed_delete_undo(
     MainWindowController._reload_selected_annotations(window)
     assert manager.index() == 1
     assert str(annotation_path) in messages[-1]
+    assert selected_reloads == ([selection] if selection is not None else [])
     annotation_path.write_text("")
     MainWindowController._run_history_action(window, "undo")
     assert manager.index() == 1
     MainWindowController._reload_selected_annotations(window)
     assert messages[-1] == ""
-    assert selected_reloads == []
+    assert selected_reloads == ([selection, selection] if selection is not None else [])
     assert state.selection.selected_image_path == selection
     MainWindowController._run_history_action(window, "undo")
     assert manager.index() == 0

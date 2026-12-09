@@ -190,6 +190,9 @@ def test_interrupted_deletion_after_unlink_recovers_tombstone(
     with pytest.raises(OSError, match="directory sync failed"):
         project.delete_image(image)
     assert not annotation_path.exists()
+    with pytest.raises(ValueError, match="directory sync failed"):
+        project.get_index()
+    monkeypatch.setattr("visverity.projects.project.sync_directory", original_sync)
     with closing(project.get_index()) as index:
         assert index.get_media(media_id) is None
         assert index.get_media(media_id, include_deleted=True) is not None

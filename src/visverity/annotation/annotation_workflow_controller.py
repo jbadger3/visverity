@@ -422,6 +422,8 @@ class AnnotationWorkflowController:
         image_path = self._app_state.selection.selected_image_path
         media_id = self._selected_media_id_for_writes()
         transition = AnnotationTransition()
+        if image_path is None:
+            transition.allowed = False
         with ExitStack() as stack:
             if (
                 isinstance(project, Project)

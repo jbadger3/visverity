@@ -349,6 +349,8 @@ class Project:
                         )
                         if not result.ok:
                             raise ValueError(result.error)
+                    else:
+                        sync_directory(annotation_path.parent)
                     with index.transaction():
                         if missing and not media.is_deleted:
                             index.delete_media(media_id)
