@@ -111,7 +111,7 @@ class UndoManager(QObject):
 
     def _class_transition_blocked(self, command: QUndoCommand | None) -> bool:
         return isinstance(command, ClassCommand) and (
-            self._class_blocked or getattr(command, "blocked_by_import", False)
+            self._class_blocked or command.blocked_by_import
         )
 
     def push_command(self, command: QUndoCommand) -> None:

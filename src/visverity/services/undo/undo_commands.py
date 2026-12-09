@@ -288,6 +288,7 @@ class ClassCommand(VisverityCommand):
             description: Human-readable description.
         """
         super().__init__(description)
+        self.blocked_by_import = False
 
     def redo(self) -> None:
         """Execute the class change."""
