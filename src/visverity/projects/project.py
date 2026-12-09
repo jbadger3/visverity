@@ -726,6 +726,11 @@ class Project:
                 _annotation_load_errors.pop(key, None)
             return result
 
+    def record_annotation_load_failure(self, image_path: Path, error: str) -> None:
+        """Latch an annotation load failure until a successful explicit reload."""
+        annotation_path = self.annotation_path_for_image(image_path)
+        _annotation_load_errors[annotation_path.resolve()] = error
+
     def _read_annotations(
         self, image_path: Path, index: ProjectIndex | None
     ) -> AnnotationLoadResult:

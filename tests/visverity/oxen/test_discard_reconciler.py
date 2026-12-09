@@ -153,6 +153,33 @@ def test_discarding_modified_media_is_not_a_media_set_change(tmp_path: Path) -> 
     assert _reconciler(project).reconcile(DiscardResult("media/a.png", "M")) is False
 
 
+def test_annotation_load_failure_is_latched_until_successful_reload(
+    tmp_path: Path,
+) -> None:
+    project = _project(tmp_path)
+    media_id = _add_media(project, "media/a.png")
+    image_path = project.media_dir / "a.png"
+    annotation_path = project.annotation_path_for_image(image_path)
+    annotation_path.write_bytes(b"bad json\n")
+    index = project.get_index()
+    try:
+        reconciler = _reconciler(project)
+        with pytest.raises(ValueError, match="Unable to load annotations"):
+            reconciler._apply_annotation_state(
+                index, media_id, "media/a.png", restored=True
+            )
+    finally:
+        index.close()
+
+    failed_load = project.load_annotations_for_image(image_path, for_mutation=True)
+    assert not failed_load.ok
+
+    annotation_path.write_text("", encoding="utf-8")
+    assert not project.load_annotations_for_image(image_path, for_mutation=True).ok
+    assert project.load_annotations_for_image(image_path).ok
+    assert project.load_annotations_for_image(image_path, for_mutation=True).ok
+
+
 def test_discarding_uncommitted_annotation_resets_counts_and_status(
     tmp_path: Path,
 ) -> None:

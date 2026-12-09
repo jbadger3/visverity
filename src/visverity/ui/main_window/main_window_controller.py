@@ -536,6 +536,9 @@ class MainWindowController(QMainWindow):
         self.ui.mediaDockWidget.oxen_controller.changesDiscarded.connect(
             self._handle_changes_discarded
         )
+        self.ui.mediaDockWidget.oxen_controller.annotationLoadFailed.connect(
+            self._handle_discard_annotation_load_failure
+        )
         self.ui.mediaDockWidget.oxen_controller.branchChanged.connect(
             self._handle_branch_changed
         )
@@ -1445,6 +1448,22 @@ class MainWindowController(QMainWindow):
             view.invalidate_annotations_snapshot()
         self.annotation_workflow_controller.block_published_import(
             project.path, payload["media_paths"], payload["error"]
+        )
+
+    def _handle_discard_annotation_load_failure(self, payload: dict[str, Any]) -> None:
+        project = self._app_state.project.current_project
+        if project is None or Path(payload["project_path"]) != project.path:
+            return
+        media_path = Path(payload["media_path"])
+        view = self._app_state.workspace_dataset_view
+        snapshot = view.annotations_snapshot
+        if (
+            snapshot is not None
+            and snapshot.media_path.resolve() == media_path.resolve()
+        ):
+            view.invalidate_annotations_snapshot()
+        self.annotation_workflow_controller.block_published_import(
+            project.path, [media_path], payload["error"]
         )
 
     def _handle_import_payload(self, payload: dict[str, Any]) -> None:

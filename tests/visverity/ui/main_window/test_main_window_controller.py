@@ -37,6 +37,42 @@ from visverity.ui.main_window.annotation_view.annotation_item_presentation impor
 )
 
 
+def test_discard_annotation_load_failure_invalidates_and_blocks_snapshot(
+    tmp_path: Path,
+) -> None:
+    project = Project.create(tmp_path / "project")
+    media_path = project.media_dir / "a.png"
+    snapshot = SimpleNamespace(media_path=media_path)
+    invalidated: list[bool] = []
+    blocked: list[tuple[Path, list[Path], str]] = []
+    view = SimpleNamespace(
+        annotations_snapshot=snapshot,
+        invalidate_annotations_snapshot=lambda: invalidated.append(True),
+    )
+    handler = SimpleNamespace(
+        _app_state=SimpleNamespace(
+            project=SimpleNamespace(current_project=project),
+            workspace_dataset_view=view,
+        ),
+        annotation_workflow_controller=SimpleNamespace(
+            block_published_import=lambda *args: blocked.append(args)
+        ),
+    )
+    error = "Unable to load annotations: malformed JSONL"
+
+    MainWindowController._handle_discard_annotation_load_failure(
+        handler,
+        {
+            "project_path": project.path,
+            "media_path": media_path,
+            "error": error,
+        },
+    )
+
+    assert invalidated == [True]
+    assert blocked == [(project.path, [media_path], error)]
+
+
 class _FakeSignal:
     def __init__(self) -> None:
         self._callbacks: list[object] = []

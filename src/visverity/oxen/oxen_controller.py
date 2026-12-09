@@ -90,6 +90,7 @@ class OxenController(QWidget):
 
     # True when discarding added or removed visible media, so the media list must reload.
     changesDiscarded = Signal(bool)
+    annotationLoadFailed = Signal(object)
     # Emitted after a branch checkout replaced the working tree.
     branchChanged = Signal()
     checkoutRequested = Signal(str, bool)
@@ -1214,8 +1215,10 @@ class OxenController(QWidget):
             QMessageBox.warning(self, "Discard Changes Failed", message)
             self._refresh_snapshot()
 
+        worker = DiscardJob(services.oxen_manager, project, items)
+        worker.annotationLoadFailed.connect(self.annotationLoadFailed)
         services.runtime_jobs.submit_worker(
-            worker=DiscardJob(services.oxen_manager, project, items),
+            worker=worker,
             category="oxen_discard",
             on_finished=finished,
             on_failed=failed,

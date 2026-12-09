@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
-import polars as pl
+from pathlib import Path
 from typing import Sequence
 
+import polars as pl
+
+from PySide6.QtCore import Signal
 from PySide6.QtGui import QImageReader
 
 from visverity.oxen.oxen_types import DiscardResult
@@ -51,6 +54,7 @@ class DiscardReconciler:
         self._project = project
         # rel_path -> (status, run id), or None when the committed value is unusable; loaded once per batch.
         self._committed_states: dict[str, tuple[str, int | None] | None] | None = None
+        self.annotation_load_failure: tuple[Path, str] | None = None
 
     def reconcile(self, result: DiscardResult) -> bool:
         """Return True when the set of visible media changed and the media list must be reloaded."""
@@ -289,7 +293,10 @@ class DiscardReconciler:
         # A discarded uncommitted file is intentionally absent.
         load = self._project._read_annotations(path, None)
         if not load.ok:
-            raise ValueError(load.error)
+            error = load.error or "Unable to load annotations"
+            self._project.record_annotation_load_failure(path, error)
+            self.annotation_load_failure = (path, error)
+            raise ValueError(error)
         annotations = load.annotations
 
         committed = self._committed_media_state(media_rel_path)
@@ -369,6 +376,7 @@ class _ReconcileWorker(BaseWorker):
     def __init__(self, project, results):
         super().__init__(cancelable=False)
         self._project, self._results = project, results
+        self.annotation_load_failure: tuple[Path, str] | None = None
 
     def run(self):
         reconciler = DiscardReconciler(self._project)
@@ -378,6 +386,9 @@ class _ReconcileWorker(BaseWorker):
             index.initialize()
             reconciler._mark_pending(self._results, index, validate=False)
             changed = reconciler._reconcile_many(self._results, index)
+        except Exception:
+            self.annotation_load_failure = reconciler.annotation_load_failure
+            raise
         finally:
             index.close()
         self.finished.emit({"media_set_changed": changed})
@@ -385,6 +396,8 @@ class _ReconcileWorker(BaseWorker):
 
 class DiscardJob(SignalWorker):
     """Keep repository discard and local index reconciliation in one tracked job."""
+
+    annotationLoadFailed = Signal(object)
 
     def __init__(self, manager, project, items):
         super().__init__(cancelable=False)
@@ -440,11 +453,24 @@ class DiscardJob(SignalWorker):
             self._manager_failed(str(exc))
 
     def _reconcile(self, payload):
+        worker = _ReconcileWorker(self._project, self._results)
         self.run_local(
-            _ReconcileWorker(self._project, self._results),
+            worker,
             on_finished=self._finished,
-            on_failed=self._fail,
+            on_failed=lambda message: self._reconcile_failed(worker, message),
         )
+
+    def _reconcile_failed(self, worker: _ReconcileWorker, message: str) -> None:
+        if worker.annotation_load_failure is not None:
+            media_path, error = worker.annotation_load_failure
+            self.annotationLoadFailed.emit(
+                {
+                    "project_path": self._project.path,
+                    "media_path": media_path,
+                    "error": error,
+                }
+            )
+        self._fail(message)
 
     def _finished(self, payload):
         self._lease.end()
