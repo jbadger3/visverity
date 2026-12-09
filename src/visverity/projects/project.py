@@ -27,6 +27,7 @@ from visverity.projects.project_index import (
     DISCARD_DELETED_ABSENT,
     DISCARD_DELETED_MEDIA,
     DISCARD_DELETED_MEDIA_ABSENT,
+    DISCARD_UNCOMMITTED_MEDIA,
     ProjectIndex,
 )
 from visverity.projects.external_mutation import (
@@ -337,6 +338,11 @@ class Project:
                 raise ValueError(f"Cannot reconcile pending media {media_id}: no path")
             restore_sha256 = index.pending_restore_sha256(media_id)
             restore_matches = True
+            if restore_sha256 == DISCARD_UNCOMMITTED_MEDIA:
+                raise ValueError(
+                    f"Pending uncommitted media discard for {media.rel_path} requires "
+                    "explicit reconciliation; media removal may have been interrupted"
+                )
             if restore_sha256 == _DELETE_IMAGE_INTENT:
                 annotation_path = self.annotation_path_for_image(
                     self.path / media.rel_path

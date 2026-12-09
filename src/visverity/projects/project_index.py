@@ -67,6 +67,7 @@ _logger = logging.getLogger(__name__)
 DISCARD_DELETED_ABSENT = "discard-deleted-absent"
 DISCARD_DELETED_MEDIA = "discard-deleted-media"
 DISCARD_DELETED_MEDIA_ABSENT = "discard-deleted-media-and-annotation-absent"
+DISCARD_UNCOMMITTED_MEDIA = "discard-uncommitted-media"
 if TYPE_CHECKING:
     from visverity.dataset.domain import DatasetQuery
 

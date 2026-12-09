@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Fixed
+
+- Preserve interrupted uncommitted-media discard intents and block stale edits
+  when restored annotation files are missing.
+
 ### Added
 
 - Add project/index schema 3 with persistent local pending annotation

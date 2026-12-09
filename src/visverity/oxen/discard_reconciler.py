@@ -19,6 +19,7 @@ from visverity.projects.project_index import (
     DISCARD_DELETED_ABSENT,
     DISCARD_DELETED_MEDIA,
     DISCARD_DELETED_MEDIA_ABSENT,
+    DISCARD_UNCOMMITTED_MEDIA,
     ProjectIndex,
 )
 from visverity.projects.schema import VALID_STATUSES
@@ -82,6 +83,7 @@ class DiscardReconciler:
         records = {}
         deleted_paths = set()
         deleted_media = set()
+        uncommitted_media = set()
         for result in results:
             kind = classify_repo_path(result.rel_path)
             if kind in ("media", "annotation") and result.letter not in (
@@ -104,6 +106,8 @@ class DiscardReconciler:
                     deleted_paths.add(record.id)
                 if kind == "media" and result.letter == "D" and record.is_deleted:
                     deleted_media.add(record.id)
+                if kind == "media" and result.letter in ("A", "U"):
+                    uncommitted_media.add(record.id)
         # Validate all inputs before creating any marker or changing any file.
         initially_absent = set()
         media_initially_absent = set()
@@ -160,7 +164,9 @@ class DiscardReconciler:
                 index.mark_annotation_pending(
                     media_id,
                     restore_sha256=(
-                        DISCARD_DELETED_MEDIA_ABSENT
+                        DISCARD_UNCOMMITTED_MEDIA
+                        if media_id in uncommitted_media
+                        else DISCARD_DELETED_MEDIA_ABSENT
                         if media_id in media_initially_absent
                         else DISCARD_DELETED_MEDIA
                         if media_id in deleted_media
@@ -289,7 +295,10 @@ class DiscardReconciler:
         path = self._project.path / media_rel_path
         annotation_path = self._project.annotation_path_for_image(path)
         if require_file and not annotation_path.is_file():
-            raise ValueError(f"Missing restored annotation JSONL: {annotation_path}")
+            error = f"Missing restored annotation JSONL: {annotation_path}"
+            self._project.record_annotation_load_failure(path, error)
+            self.annotation_load_failure = (path, error)
+            raise ValueError(error)
         # A discarded uncommitted file is intentionally absent.
         load = self._project._read_annotations(path, None)
         if not load.ok:

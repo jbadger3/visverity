@@ -24,6 +24,7 @@ from visverity.projects.external_mutation import (
 from visverity.projects.project_index import (
     DISCARD_DELETED_ABSENT,
     DISCARD_DELETED_MEDIA,
+    DISCARD_UNCOMMITTED_MEDIA,
 )
 
 
@@ -178,6 +179,46 @@ def test_annotation_load_failure_is_latched_until_successful_reload(
     assert not project.load_annotations_for_image(image_path, for_mutation=True).ok
     assert project.load_annotations_for_image(image_path).ok
     assert project.load_annotations_for_image(image_path, for_mutation=True).ok
+
+
+@pytest.mark.parametrize("letter", ["M", "D"])
+def test_missing_restored_annotation_failure_is_propagated_and_latched(
+    tmp_path: Path, letter: str
+) -> None:
+    project = _project(tmp_path)
+    _add_media(project, "media/a.png")
+    image_path = project.media_dir / "a.png"
+    annotation = project.annotation_path_for_image(image_path)
+    annotation.write_text("", encoding="utf-8")
+    lease = ExternalMutationLease(project.path)
+    _PrepareWorker(project, [["annotations/a.png.jsonl", letter]], lease).run()
+    annotation.unlink()
+    worker = _ReconcileWorker(
+        project, [DiscardResult("annotations/a.png.jsonl", letter)]
+    )
+    try:
+        with pytest.raises(ValueError, match="Missing restored annotation") as exc:
+            worker.run()
+        assert worker.annotation_load_failure == (image_path, str(exc.value))
+        job = DiscardJob(None, project, [])
+        failures: list[dict[str, object]] = []
+        job.annotationLoadFailed.connect(failures.append)
+        job._reconcile_failed(worker, str(exc.value))
+        assert failures == [
+            {
+                "project_path": project.path,
+                "media_path": image_path,
+                "error": str(exc.value),
+            }
+        ]
+    finally:
+        lease.end()
+
+    annotation.write_text("", encoding="utf-8")
+    assert not project.load_annotations_for_image(image_path, for_mutation=True).ok
+    assert project.load_annotations_for_image(image_path).ok
+    assert project.load_annotations_for_image(image_path, for_mutation=True).ok
+    assert _pending(project) == []
 
 
 def test_discarding_uncommitted_annotation_resets_counts_and_status(
@@ -654,8 +695,15 @@ def test_deleted_media_reconciliation_failure_preserves_marker_and_tombstone(
 
 
 @pytest.mark.parametrize("letter", ["A", "U"])
+@pytest.mark.parametrize("annotation_present", [False, True])
+@pytest.mark.parametrize("media_present", [False, True])
+@pytest.mark.parametrize("paired", [False, True])
 def test_interrupted_uncommitted_media_discard_keeps_unresolved_marker(
-    tmp_path: Path, letter: str
+    tmp_path: Path,
+    letter: str,
+    annotation_present: bool,
+    media_present: bool,
+    paired: bool,
 ) -> None:
     project = _project(tmp_path)
     media_id = _add_media(project, "media/a.png")
@@ -681,14 +729,27 @@ def test_interrupted_uncommitted_media_discard_keeps_unresolved_marker(
     finally:
         index.close()
     lease = ExternalMutationLease(project.path)
-    _PrepareWorker(project, [["media/a.png", letter]], lease).run()
-    media_path.unlink()
-    annotation.unlink()
+    items = [["media/a.png", letter]]
+    if paired:
+        items.insert(0, ["annotations/a.png.jsonl", letter])
+    _PrepareWorker(project, items, lease).run()
+    if not media_present:
+        media_path.unlink()
+    if not annotation_present:
+        annotation.unlink()
     lease.end()
 
-    with pytest.raises(ValueError, match="Missing required annotation"):
-        project.get_index()
+    with pytest.raises(ValueError, match="Pending uncommitted media discard"):
+        Project(project.path).get_index()
     assert _pending(project) == [media_id]
+    index = ProjectIndex(project.index_path)
+    try:
+        assert index.pending_restore_sha256(media_id) == DISCARD_UNCOMMITTED_MEDIA
+        assert index.get_media(media_id).object_count == 1
+    finally:
+        index.close()
+    assert media_path.exists() is media_present
+    assert annotation.exists() is annotation_present
 
 
 def _delete_annotated_media(project: Project) -> tuple[int, Path, bytes]:
