@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "visverity"
-version = "0.2.0"
+version = "0.3.0"
 description = "Cross platform computer vision labeling tool"
 readme = "README.md"
 license = "MIT"
@@ -79,7 +79,7 @@ ignore = [
 [tool.briefcase]
 project_name = "VisVerity"
 bundle = "com.dabblingbadgerllc"
-version = "0.2.0"
+version = "0.3.0"
 url = "https://example.com/visverity"
 license = "MIT"
 license_files = [
