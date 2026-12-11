@@ -51,6 +51,39 @@ overwritten. A changed, missing, or unrecognized file fails the check. Review
 and update the manifest only after reviewing the new artifact and its sources;
 do not simply update hashes to make the check pass.
 
+## Bundled Python Dependencies
+
+Briefcase installs the app's packages with its own pip run; it does not read
+`uv.lock`. `build-constraints.txt` therefore pins every bundled distribution,
+including transitive ones, and `requirement_installer_args` passes it to pip on
+every platform. pip ignores pins for packages a platform does not install, so
+one file serves Linux and macOS. Identical pins produce an identical
+distribution inventory, so the manifest's `distribution_metadata_sha256` only
+changes when the constraints change.
+
+`tests/visverity/test_release_workflow.py` requires that every bundled
+requirement is pinned, that each pin satisfies its declared range, and that
+each pin matches `uv.lock` so tests run against the shipped versions. Listed
+exceptions must document why; `pyqtdarktheme` 2.x declares
+`Requires-Python <3.12`, which uv ignores but pip honours, so the app bundles
+0.1.7.
+
+To update a bundled dependency:
+
+1. Change its pin in `build-constraints.txt`, adding or removing any
+   transitive pins the new version requires.
+2. Run `uv lock --python 3.12 -P <name>==<version>` so `uv.lock` agrees, then
+   run the test suite.
+3. Build each platform. The verifier reports the new inventory and hash.
+4. Review the changed distributions' licenses and notices, update
+   `third-party-notices-inventory.md`, and only then record the new
+   `distribution_count` and `distribution_metadata_sha256` in the manifest.
+
+The Linux job runs on `ubuntu-24.04` because Briefcase's `linux system`
+packages use the distribution's Python (3.12 on Ubuntu 24.04); the resulting
+package depends on `libpython3.12`. Targeting another release needs its own
+runner, Python version, and reviewed baseline.
+
 ## Packaged Qt Smoke Test
 
 After creating a Debian package, run the Qt runtime smoke test without

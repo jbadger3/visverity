@@ -12,9 +12,12 @@ import textwrap
 import tomllib
 
 import pytest
+from packaging.requirements import Requirement
+from packaging.utils import canonicalize_name
 
 
 WORKFLOW = Path(__file__).resolve().parents[2] / ".github/workflows/release.yml"
+ROOT = WORKFLOW.parents[2]
 
 
 def test_briefcase_bundles_existing_license_notices() -> None:
@@ -57,6 +60,80 @@ def test_qt_license_texts_match_upstream(name: str, expected: str) -> None:
     root = WORKFLOW.parents[2]
     content = (root / "src/visverity/licensing" / name).read_bytes()
     assert hashlib.sha256(content).hexdigest() == expected
+
+
+# Bundled versions that intentionally differ from uv.lock, with the reason.
+LOCK_EXCEPTIONS = {
+    # 2.x declares Requires-Python <3.12; uv ignores that bound, pip does not.
+    "pyqtdarktheme": ("2.1.0", "0.1.7"),
+}
+
+
+def _build_constraints() -> dict[str, str]:
+    pins: dict[str, str] = {}
+    for line in (ROOT / "build-constraints.txt").read_text().splitlines():
+        if not line.strip() or line.startswith("#"):
+            continue
+        name, separator, version = line.partition("==")
+        assert separator and name and version, f"constraint must be exact: {line}"
+        key = canonicalize_name(name)
+        assert key not in pins, f"duplicate constraint: {name}"
+        pins[key] = version
+    return pins
+
+
+def test_briefcase_installs_with_build_constraints() -> None:
+    briefcase = tomllib.loads((ROOT / "pyproject.toml").read_text())["tool"][
+        "briefcase"
+    ]
+    app = briefcase["app"]["visverity"]
+    assert app["requirement_installer_args"] == [
+        "--constraint",
+        "./build-constraints.txt",
+    ]
+    # Platform settings replace, rather than extend, installer arguments.
+    for platform, settings in app.items():
+        if isinstance(settings, dict):
+            assert "requirement_installer_args" not in settings, platform
+
+
+def test_build_constraints_pin_every_bundled_requirement() -> None:
+    config = tomllib.loads((ROOT / "pyproject.toml").read_text())
+    app = config["tool"]["briefcase"]["app"]["visverity"]
+    requirements = [
+        *config["project"]["dependencies"],
+        *app["requires"],
+        *app["macOS"]["requires"],
+        *app["linux"]["requires"],
+    ]
+    pins = _build_constraints()
+    for text in requirements:
+        requirement = Requirement(text)
+        if requirement.marker and "win32" in str(requirement.marker):
+            continue  # Windows builds are not released.
+        name = canonicalize_name(requirement.name)
+        assert name in pins, f"{requirement.name} is bundled but not pinned"
+        assert requirement.specifier.contains(pins[name], prereleases=True), (
+            f"pinned {name}=={pins[name]} does not satisfy {text}"
+        )
+
+
+def test_build_constraints_match_uv_lock() -> None:
+    lock = tomllib.loads((ROOT / "uv.lock").read_text())
+    locked = {
+        canonicalize_name(package["name"]): package["version"]
+        for package in lock["package"]
+    }
+    for name, version in _build_constraints().items():
+        if name in LOCK_EXCEPTIONS:
+            assert (locked.get(name), version) == LOCK_EXCEPTIONS[name], (
+                f"update or remove the {name} lock exception"
+            )
+            continue
+        assert locked.get(name) == version, (
+            f"{name}: uv.lock has {locked.get(name)}, build-constraints.txt "
+            f"pins {version}"
+        )
 
 
 def test_linux_cleanup_preserves_wayland_client(tmp_path: Path) -> None:
@@ -236,6 +313,8 @@ def test_public_release_waits_for_build_verification() -> None:
     assert "draft: true" in release_job
     assert "Verify Qt release artifact" in build_job
     assert "continue-on-error: ${{ matrix.os == 'windows-latest' }}" in workflow
+    # linux system packages need the runner's system Python to match the build.
+    assert "- os: ubuntu-24.04" in build_job
     assert build_job.index("Verify Qt release artifact") < build_job.index(
         "Upload candidate package"
     )

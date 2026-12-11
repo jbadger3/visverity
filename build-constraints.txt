@@ -1,0 +1,41 @@
+# Exact versions Briefcase bundles into release builds on every platform.
+# pip ignores pins for packages a platform does not install.
+# Update deliberately; see docs/qt-release-verification.md.
+certifi==2026.11.20
+charset-normalizer==3.5.3
+colorcet==3.2.1
+flatbuffers==25.12.19
+fsspec==2026.9.0
+ftfy==6.3.1
+icnsutil==1.1.0
+idna==3.22
+iniconfig==2.3.1
+maturin==1.16.0
+numpy==2.5.5
+onnxruntime==1.32.0
+orjson==3.13.0
+oxenai==0.70.2
+packaging==26.4
+pandas==3.1.2
+pillow==13.0.0
+pluggy==1.7.0
+polars-runtime-32==1.44.2
+polars==1.44.2
+protobuf==7.37.0
+pyarrow==26.0.1
+pycocotools==2.0.11
+pygments==2.21.0
+pyqtdarktheme==0.1.7
+pyside6-essentials==6.12.0
+pytest-datadir==1.9.0
+pytest==9.2.0
+python-dateutil==4.0.0
+regex==2026.12.10
+requests==2.34.2
+ruff==0.17.7
+shiboken6==6.12.0
+toml==0.10.2
+tqdm==4.70.1
+tzdata==2026.6
+urllib3==2.8.0
+wcwidth==0.9.6

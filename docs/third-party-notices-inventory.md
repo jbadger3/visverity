@@ -8,8 +8,10 @@ release artifacts before distribution.
 ## Inventory
 
 Versions below refer to the previously inspected Linux 0.2.0 candidate, unless
-otherwise stated. They are not a substitute for inspecting the final installer:
-Briefcase can resolve dependencies independently of the development lockfile.
+otherwise stated. They are not a substitute for inspecting the final installer.
+Bundled versions are now pinned in `build-constraints.txt`. The current pins
+differ from the Linux snapshot only for idna 3.22, oxenai 0.70.2, regex
+2026.12.10, and ruff 0.17.7; their PyPI license metadata is unchanged.
 Windows and macOS release artifacts have not yet been inventoried.
 
 | Component | Distribution | License evidence | Notice and source status |

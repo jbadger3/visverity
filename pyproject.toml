@@ -117,6 +117,8 @@ requires = [
     "orjson>=3.10.0",
     "polars>=1.44.2",
 ]
+# Pin every bundled distribution; see docs/qt-release-verification.md.
+requirement_installer_args = ["--constraint", "./build-constraints.txt"]
 
 [tool.briefcase.app.visverity.macOS]
 min_os_version = "15.0"
