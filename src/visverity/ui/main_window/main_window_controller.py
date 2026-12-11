@@ -1,7 +1,6 @@
 from __future__ import annotations
 import logging
 import sqlite3
-import sys
 
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -263,10 +262,7 @@ class MainWindowController(QMainWindow):
         self.action_about.setObjectName("actionAboutVisVerity")
         self.action_about.setMenuRole(QAction.MenuRole.AboutRole)
         self.action_about.triggered.connect(self.show_about_dialog)
-        if sys.platform == "darwin":
-            self.ui.menubar.addAction(self.action_about)
-        else:
-            self.ui.menuHelp.addAction(self.action_about)
+        self.ui.menuHelp.addAction(self.action_about)
         # Edit menu
         self.ui.actionUndo.triggered.connect(self._undo)
         self.ui.actionRedo.triggered.connect(self._redo)

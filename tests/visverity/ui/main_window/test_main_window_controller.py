@@ -6,7 +6,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 from PySide6.QtCore import QCoreApplication, QEvent, QPointF, Qt, SIGNAL
-from PySide6.QtGui import QColor, QPixmap, QStandardItem, QUndoCommand
+from PySide6.QtGui import QAction, QColor, QPixmap, QStandardItem, QUndoCommand
 from PySide6.QtWidgets import (
     QApplication,
     QDialog,
@@ -468,13 +468,9 @@ def test_file_settings_opens_modal_dialog_without_project(monkeypatch) -> None:
     controller.deleteLater()
 
 
-@pytest.mark.parametrize("platform", ["linux", "darwin"])
-def test_about_menu_uses_platform_placement_and_opens_license_browser(
-    monkeypatch, platform: str
-) -> None:
+def test_about_menu_uses_native_role_and_opens_dialog(monkeypatch) -> None:
     controller = _new_controller()
     controller._services = _FakeRuntimeServices()
-    monkeypatch.setattr(mw_module.sys, "platform", platform)
     controller._wire_menu_actions()
     opened: list[str] = []
 
@@ -484,13 +480,10 @@ def test_about_menu_uses_platform_placement_and_opens_license_browser(
         lambda _dialog: opened.append("about") or 0,
     )
     actions = controller.ui.menuHelp.actions()
-    if platform == "darwin":
-        assert controller.action_about in controller.ui.menubar.actions()
-        assert controller.action_about not in actions
-        assert actions == []
-    else:
-        assert controller.action_about in actions
-        assert len(actions) == 1
+    assert controller.action_about in actions
+    assert len(actions) == 1
+    assert controller.action_about not in controller.ui.menubar.actions()
+    assert controller.action_about.menuRole() == QAction.MenuRole.AboutRole
     controller.action_about.trigger()
 
     assert opened == ["about"]
