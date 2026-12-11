@@ -41,6 +41,8 @@
 - Refuse to modify projects created by newer VisVerity versions.
 - License the public VisVerity core under MIT.
 - Reduce package size by removing unused Qt components.
+- Pin every bundled dependency for reproducible release builds, matching the
+  development lockfile, and build Linux packages on Ubuntu 24.04.
 
 ### Fixed
 
