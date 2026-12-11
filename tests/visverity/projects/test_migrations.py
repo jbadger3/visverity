@@ -208,8 +208,9 @@ def test_failed_fresh_creation_does_not_leave_an_unversioned_partial_index(tmp_p
         index.close()
 
 
+@pytest.mark.parametrize("historical", [False, True])
 def test_rehydrate_imports_historical_schema_then_migrates(
-    tmp_path, future_index, monkeypatch
+    tmp_path, future_index, monkeypatch, historical
 ):
     source = ProjectIndex(tmp_path / "source.sqlite")
     metadata = tmp_path / "metadata"
@@ -225,7 +226,18 @@ def test_rehydrate_imports_historical_schema_then_migrates(
     monkeypatch.setattr(archive_tracking, "INDEX_SCHEMA_VERSION", 3)
     restored = ProjectIndex(tmp_path / "restored.sqlite")
     try:
-        restored.rehydrate(metadata)
+        if historical:
+            annotations = tmp_path / "annotations"
+            annotations.mkdir()
+            (annotations / "orphan.jsonl").write_bytes(b"not-json\n")
+            restored.rehydrate(
+                metadata,
+                historical=True,
+                project_format_version=1,
+                annotations_dir=annotations,
+            )
+        else:
+            restored.rehydrate(metadata)
         assert restored.list_classes()[0].name == "PRESERVED"
         assert read_index_version(restored._get_connection(), restored._db_path) == 3
         assert future_index[0] == [3]

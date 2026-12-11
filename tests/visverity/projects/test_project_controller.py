@@ -7,7 +7,7 @@ from typing import Any
 import pytest
 
 from visverity.projects.project_controller import ProjectController
-from visverity.state.app_state import AppState, app_state
+from visverity.state.app_state import AppState
 
 
 @pytest.fixture
@@ -35,6 +35,39 @@ class _FakeSignal:
     def emit(self, *args: Any, **kwargs: Any) -> None:
         for callback in list(self._callbacks):
             callback(*args, **kwargs)
+
+
+class _FakeCheckoutProbe:
+    def __init__(self) -> None:
+        self.workerStopped = _FakeSignal()
+        self.worker_running = False
+        self.open_callbacks = {}
+        self.detached_callbacks = {}
+
+    def open(self, path, **callbacks):
+        self.worker_running = True
+        self.path = path
+        self.open_callbacks = callbacks
+
+    def is_detached(self, **callbacks):
+        self.detached_callbacks = callbacks
+
+    def stop_worker(self):
+        self.worker_running = False
+        self.workerStopped.emit()
+
+    def deleteLater(self):
+        pass
+
+
+class _ImmediateCheckoutProbe(_FakeCheckoutProbe):
+    def open(self, path, **callbacks):
+        super().open(path, **callbacks)
+        callbacks["on_finished"]({})
+
+    def is_detached(self, **callbacks):
+        super().is_detached(**callbacks)
+        callbacks["on_finished"]({"value": False})
 
 
 class _FakeAction:
@@ -135,6 +168,7 @@ class _FakeWorkspaceDatasetView:
 
 def _build_services() -> tuple[Any, _FakeWindow, AppState, Any, Any, Any]:
     window = _FakeWindow()
+    app_state = AppState()
 
     media_controller = SimpleNamespace(
         set_project_calls=[],
@@ -171,6 +205,7 @@ def _build_services() -> tuple[Any, _FakeWindow, AppState, Any, Any, Any]:
     oxen_manager = SimpleNamespace(
         oxen_configured=lambda: True,
         repository_ready=False,
+        active_repo_path=None,
         init_calls=[],
         add_calls=[],
         commit_calls=[],
@@ -208,6 +243,12 @@ def _build_services() -> tuple[Any, _FakeWindow, AppState, Any, Any, Any]:
         else:
             kwargs["on_finished"]({})
 
+    def submit_worker(**kwargs: Any) -> None:
+        worker = kwargs["worker"]
+        worker.finished.connect(kwargs["on_finished"])
+        worker.failed.connect(kwargs["on_failed"])
+        worker.run()
+
     services = SimpleNamespace(
         window=window,
         app_state=app_state,
@@ -236,11 +277,23 @@ def _build_services() -> tuple[Any, _FakeWindow, AppState, Any, Any, Any]:
         workspace_dataset_view=workspace_dataset_view,
         runtime_jobs=SimpleNamespace(
             active_jobs=lambda: [],
+            submit_worker=submit_worker,
             submit_worker_with_progress=submit_worker_with_progress,
         ),
         oxen_manager=oxen_manager,
     )
     return services, window, app_state, media_controller, annotations_controller, trace
+
+
+def test_project_lifecycle_respects_shared_operation_state() -> None:
+    services, _window, state, *_rest = _build_services()
+    state.project.operation_active = True
+    controller = ProjectController(services)
+
+    with pytest.raises(RuntimeError, match="current repository operation"):
+        controller.close_active_project()
+
+    assert state.project.operation_active
 
 
 def test_set_active_project_updates_state_and_ui() -> None:
@@ -316,6 +369,350 @@ def test_open_project_path_rejects_non_project_folder(monkeypatch) -> None:
 
     assert len(warnings) == 1
     assert warnings[0][0] == "Open Project"
+
+
+@pytest.mark.parametrize(
+    "outcome",
+    ["malformed", "missing_state", "probe_failed", "state_failed"],
+)
+def test_tracked_open_preflight_fails_before_project_preparation(
+    tmp_path, monkeypatch, outcome
+):
+    from visverity.projects import project_controller as module
+    from visverity.projects.project import Project
+
+    services, _window, app_state, *_rest = _build_services()
+    controller = ProjectController(services)
+    project = Project.create(tmp_path / "demo")
+    (project.path / ".oxen").mkdir()
+    project.project_descriptor_path.write_text('{"version":1}\n')
+    project.index_path.unlink()
+    before = {
+        path.relative_to(project.path): path.read_bytes()
+        for path in project.path.rglob("*")
+        if path.is_file()
+    }
+    current = app_state.project.current_project
+    probe = _FakeCheckoutProbe()
+    monkeypatch.setattr(module, "OxenManager", lambda: probe, raising=False)
+    messages = []
+    monkeypatch.setattr(
+        module.QMessageBox,
+        "warning",
+        lambda _parent, _title, text: messages.append(text),
+    )
+    monkeypatch.setattr(
+        module.QMessageBox,
+        "question",
+        lambda *args: pytest.fail("Preflight must run before upgrade or recovery"),
+    )
+    controller.set_active_project = lambda _project: pytest.fail("Must not activate")
+
+    controller.open_project_path(project.path)
+    assert controller._lifecycle_active
+    assert probe.path == project.path
+    if outcome == "probe_failed":
+        probe.open_callbacks["on_failed"]("Unable to read repository")
+    else:
+        probe.open_callbacks["on_finished"]({})
+        if outcome == "state_failed":
+            probe.detached_callbacks["on_failed"]("Unable to read checkout")
+        else:
+            payload = {
+                "malformed": {"value": "false"},
+                "missing_state": {},
+            }[outcome]
+            probe.detached_callbacks["on_finished"](payload)
+
+    assert not controller._lifecycle_active
+    assert len(messages) == 1
+    assert "checkout" in messages[0].lower()
+    assert app_state.project.current_project is current
+    assert not probe.worker_running
+    assert before == {
+        path.relative_to(project.path): path.read_bytes()
+        for path in project.path.rglob("*")
+        if path.is_file()
+    }
+
+
+@pytest.mark.parametrize("version", [1, 2])
+@pytest.mark.parametrize("index_state", ["stale", "missing", "corrupt"])
+def test_detached_open_rebuilds_read_only_without_writing_sources(
+    tmp_path, monkeypatch, version, index_state
+):
+    from visverity.projects import project_controller as module
+    from visverity.projects.project import Project, ProjectAccessMode
+
+    services, _window, state, *_rest = _build_services()
+    controller = ProjectController(services)
+    project = Project.create(tmp_path / "demo")
+    (project.path / ".oxen").mkdir()
+    project.save_classes([{"id": 1, "name": "Committed"}])
+    project.archive_project_index()
+    project.save_classes([{"id": 1, "name": "Stale local index"}])
+    if version == 1:
+        project.project_descriptor_path.write_text('{"version":1}\n')
+        (project.metadata_dir / "manifest.jsonl").unlink()
+    if index_state == "missing":
+        project.index_path.unlink()
+    elif index_state == "corrupt":
+        project.index_path.write_bytes(b"corrupt")
+    before = {
+        path.relative_to(project.path): path.read_bytes()
+        for path in project.path.rglob("*")
+        if path.is_file() and not path.name.startswith("project_index.sqlite")
+    }
+    probe = _FakeCheckoutProbe()
+    monkeypatch.setattr(module, "OxenManager", lambda: probe)
+    monkeypatch.setattr(
+        module.QMessageBox,
+        "question",
+        lambda *_args: pytest.fail(
+            "Historical opens must not prompt for upgrades or recovery"
+        ),
+    )
+    controller.require_oxen_user_configured = lambda *_args: pytest.fail(
+        "Read-only browsing must not require Oxen identity"
+    )
+    submissions, activated = [], []
+    controller.activeProjectChanged.connect(activated.append)
+    monkeypatch.setattr(
+        module,
+        "run_tracked_worker_with_progress",
+        lambda **kwargs: submissions.append(kwargs),
+    )
+
+    controller.open_project_path(project.path)
+    probe.open_callbacks["on_finished"]({})
+    probe.detached_callbacks["on_finished"]({"value": True})
+
+    assert controller._lifecycle_active
+    submission = submissions[0]
+    worker = submission["worker"]
+    assert worker.cancelable
+    worker.finished.connect(submission["on_finished"])
+    worker.run()
+
+    opened = state.project.current_project
+    assert opened.access_mode is ProjectAccessMode.HISTORICAL_READ_ONLY
+    assert opened.classes[0]["name"] == "Committed"
+    assert activated == [opened]
+    assert not controller._lifecycle_active
+    assert services.oxen_manager.open_calls == [project.path]
+    assert before == {
+        path.relative_to(project.path): path.read_bytes()
+        for path in project.path.rglob("*")
+        if path.is_file() and not path.name.startswith("project_index.sqlite")
+    }
+
+
+@pytest.mark.parametrize("failure", ["corrupt_archive", "cancelled"])
+def test_detached_open_failure_keeps_current_project_and_index(
+    tmp_path, monkeypatch, failure
+):
+    from visverity.projects import project_controller as module
+    from visverity.projects.project import Project
+
+    services, _window, state, *_rest = _build_services()
+    controller = ProjectController(services)
+    current = _FakeProject(tmp_path / "current")
+    state.project.current_project = current
+    project = Project.create(tmp_path / "historical")
+    (project.path / ".oxen").mkdir()
+    project.save_classes([{"id": 1, "name": "Committed"}])
+    project.archive_project_index()
+    if failure == "corrupt_archive":
+        csv = project.metadata_dir / "classes.csv"
+        csv.write_bytes(csv.read_bytes().replace(b"Committed", b"Corrupted"))
+    before = {
+        path.relative_to(project.path): path.read_bytes()
+        for path in project.path.rglob("*")
+        if path.is_file()
+    }
+    probe = _FakeCheckoutProbe()
+    monkeypatch.setattr(module, "OxenManager", lambda: probe)
+    submissions, errors = [], []
+    monkeypatch.setattr(
+        module,
+        "run_tracked_worker_with_progress",
+        lambda **kwargs: submissions.append(kwargs),
+    )
+    monkeypatch.setattr(
+        module.QMessageBox,
+        "critical",
+        lambda _parent, _title, text: errors.append(text),
+    )
+    controller.open_project_path(project.path)
+    probe.open_callbacks["on_finished"]({})
+    probe.detached_callbacks["on_finished"]({"value": True})
+    submission = submissions[0]
+    worker = submission["worker"]
+    if failure == "cancelled":
+        worker.progress.connect(lambda *_args: worker.request_cancel())
+    with pytest.raises((ValueError, InterruptedError)) as caught:
+        worker.run()
+    submission["on_failed"](str(caught.value))
+
+    assert bool(errors) == (failure == "corrupt_archive")
+    assert state.project.current_project is current
+    assert not controller._lifecycle_active
+    assert not state.project.operation_active
+    assert services.oxen_manager.close_calls == []
+    assert before == {
+        path.relative_to(project.path): path.read_bytes()
+        for path in project.path.rglob("*")
+        if path.is_file()
+    }
+
+
+def test_tracked_open_uses_active_repository_for_checkout_probe(tmp_path, monkeypatch):
+    from visverity.projects import project_controller as module
+    from visverity.projects.project import Project
+
+    services, *_rest = _build_services()
+    controller = ProjectController(services)
+    project = Project.create(tmp_path / "demo")
+    (project.path / ".oxen").mkdir()
+    services.oxen_manager.repository_ready = True
+    services.oxen_manager.active_repo_path = project.path.resolve()
+    callbacks = {}
+    services.oxen_manager.is_detached = lambda **kwargs: callbacks.update(kwargs)
+    monkeypatch.setattr(
+        module,
+        "OxenManager",
+        lambda: pytest.fail("Do not reopen the active repo"),
+        raising=False,
+    )
+    monkeypatch.setattr(module.QMessageBox, "warning", lambda *_args: None)
+    controller.set_active_project = lambda _project: pytest.fail("Must not activate")
+    prepared = []
+    controller._prepare_project_open = lambda candidate, _version, **kwargs: (
+        prepared.append((candidate.path, kwargs))
+    )
+
+    controller.open_project_path(project.path)
+    assert controller._lifecycle_active
+    callbacks["on_finished"]({"value": True})
+
+    assert not controller._lifecycle_active
+    assert prepared == [(project.path, {"historical": True})]
+
+
+def test_tracked_open_rejects_unavailable_active_repository(tmp_path, monkeypatch):
+    from visverity.projects import project_controller as module
+    from visverity.projects.project import Project
+
+    services, *_rest = _build_services()
+    controller = ProjectController(services)
+    project = Project.create(tmp_path / "demo")
+    (project.path / ".oxen").mkdir()
+    services.oxen_manager.repository_ready = False
+    services.oxen_manager.active_repo_path = project.path.resolve()
+    monkeypatch.setattr(
+        module, "OxenManager", lambda: pytest.fail("Do not reopen the active repo")
+    )
+    warnings = []
+    monkeypatch.setattr(
+        module.QMessageBox,
+        "warning",
+        lambda _parent, _title, text: warnings.append(text),
+    )
+
+    controller.open_project_path(project.path)
+
+    assert warnings and "unavailable" in warnings[0].lower()
+    assert not controller._lifecycle_active
+
+
+def test_tracked_open_waits_for_probe_exit_before_continuing(tmp_path, monkeypatch):
+    from visverity.projects import project_controller as module
+    from visverity.projects.project import Project
+
+    services, *_rest = _build_services()
+    controller = ProjectController(services)
+    project = Project.create(tmp_path / "demo")
+    (project.path / ".oxen").mkdir()
+    probe = _FakeCheckoutProbe()
+    stops, warnings = [], []
+    prepared = []
+    controller._prepare_project_open = lambda candidate, _version, **kwargs: (
+        prepared.append((candidate.path, kwargs))
+    )
+    probe.stop_worker = lambda: stops.append(True)
+    monkeypatch.setattr(module, "OxenManager", lambda: probe)
+    monkeypatch.setattr(
+        module.QMessageBox,
+        "warning",
+        lambda _parent, _title, text: warnings.append(text),
+    )
+    controller.open_project_path(project.path)
+    probe.open_callbacks["on_finished"]({})
+    probe.detached_callbacks["on_finished"]({"value": True})
+
+    assert stops == [True]
+    assert controller._lifecycle_active
+    assert warnings == []
+    assert prepared == []
+    probe.worker_running = False
+    probe.workerStopped.emit()
+    assert not controller._lifecycle_active
+    assert warnings == []
+    assert prepared == [(project.path, {"historical": True})]
+
+
+def test_malformed_oxen_marker_cannot_bypass_preflight(tmp_path, monkeypatch):
+    from visverity.projects import project_controller as module
+    from visverity.projects.project import Project
+
+    services, *_rest = _build_services()
+    controller = ProjectController(services)
+    project = Project.create(tmp_path / "demo")
+    (project.path / ".oxen").write_text("not a repository")
+    probe = _FakeCheckoutProbe()
+    monkeypatch.setattr(module, "OxenManager", lambda: probe)
+    warnings = []
+    monkeypatch.setattr(
+        module.QMessageBox,
+        "warning",
+        lambda _parent, _title, text: warnings.append(text),
+    )
+    controller.set_active_project = lambda _project: pytest.fail("Must not activate")
+
+    controller.open_project_path(project.path)
+    probe.open_callbacks["on_failed"]("Not an Oxen repository")
+
+    assert warnings and "checkout" in warnings[0].lower()
+    assert not controller._lifecycle_active
+
+
+def test_tracked_open_reports_descriptor_changes_during_preflight(
+    tmp_path, monkeypatch
+):
+    from visverity.projects import project_controller as module
+    from visverity.projects.project import Project
+
+    services, *_rest = _build_services()
+    controller = ProjectController(services)
+    project = Project.create(tmp_path / "demo")
+    (project.path / ".oxen").mkdir()
+    probe = _FakeCheckoutProbe()
+    warnings = []
+    monkeypatch.setattr(module, "OxenManager", lambda: probe)
+    monkeypatch.setattr(
+        module.QMessageBox,
+        "warning",
+        lambda _parent, _title, text: warnings.append(text),
+    )
+    controller.set_active_project = lambda _project: pytest.fail("Must not activate")
+
+    controller.open_project_path(project.path)
+    project.project_descriptor_path.write_text('{"version":999}\n')
+    probe.open_callbacks["on_finished"]({})
+    probe.detached_callbacks["on_finished"]({"value": False})
+
+    assert warnings and "version 999" in warnings[0]
+    assert not controller._lifecycle_active
 
 
 def test_open_project_reports_future_project_version(
@@ -401,6 +798,9 @@ def test_open_project_uses_worker_only_for_unavailable_index(
     services, _window, _app_state, *_rest = _build_services()
     controller = ProjectController(services)
     project = Project.create(tmp_path / "demo")
+    monkeypatch.setattr(
+        module, "OxenManager", lambda: pytest.fail("Untracked projects skip Oxen")
+    )
     activated = []
     controller.set_active_project = activated.append
     submissions = []
@@ -494,20 +894,14 @@ def test_open_project_recovery_runs_through_runtime_queue(
     assert not controller._lifecycle_active
 
 
-@pytest.mark.parametrize("upgrade", [False, True])
-def test_declining_project_confirmation_does_not_submit_work(
-    tmp_path, monkeypatch, upgrade
-):
+def test_declining_index_recovery_does_not_submit_work(tmp_path, monkeypatch):
     from visverity.projects import project_controller as module
     from visverity.projects.project import Project
 
     services, *_rest = _build_services()
     controller = ProjectController(services)
     project = Project.create(tmp_path / "demo")
-    if upgrade:
-        project.project_descriptor_path.write_text('{"version":1}\n')
-    else:
-        project.index_path.unlink()
+    project.index_path.unlink()
     original_descriptor = project.project_descriptor_path.read_bytes()
     prompts = []
 
@@ -525,10 +919,81 @@ def test_declining_project_confirmation_does_not_submit_work(
 
     controller.open_project_path(project.path)
 
-    assert prompts == ["Upgrade Project" if upgrade else "Restore Project Index"]
+    assert prompts == ["Restore Project Index"]
     assert project.project_descriptor_path.read_bytes() == original_descriptor
-    assert project.index_path.exists() == upgrade
+    assert not project.index_path.exists()
     assert not controller._lifecycle_active
+
+
+@pytest.mark.parametrize("index_present", [True, False])
+def test_declining_upgrade_opens_read_only_and_banner_upgrade_reopens_editable(
+    tmp_path, monkeypatch, index_present
+):
+    from visverity.projects import project_controller as module
+    from visverity.projects.project import Project, ProjectAccessMode
+
+    services, _window, app_state, *_rest = _build_services()
+    controller = ProjectController(services)
+    project = Project.create(tmp_path / "demo")
+    project.save_classes([{"id": 3, "name": "cat", "color": "#123456"}])
+    project.archive_project_index()
+    project.project_descriptor_path.write_bytes(b'{"version":1}\n')
+    (project.metadata_dir / "manifest.jsonl").unlink()
+    if not index_present:
+        project.index_path.unlink()
+    tracked = {
+        path: path.read_bytes()
+        for path in project.path.rglob("*")
+        if path.is_file() and path != project.index_path
+    }
+    answers = [module.QMessageBox.StandardButton.No]
+    prompts = []
+
+    def answer(_parent, title, text, *args):
+        prompts.append(text)
+        return answers.pop(0)
+
+    activated, submissions = [], []
+    monkeypatch.setattr(module.QMessageBox, "question", answer)
+    monkeypatch.setattr(
+        module,
+        "run_tracked_worker_with_progress",
+        lambda **kwargs: submissions.append(kwargs),
+    )
+
+    def activate(opened):
+        activated.append(opened)
+        app_state.project.current_project = opened
+
+    controller.set_active_project = activate
+    controller.require_oxen_user_configured = lambda _project=None: True
+
+    controller.open_project_path(project.path)
+    submission = submissions.pop()
+    submission["worker"].finished.connect(submission["on_finished"])
+    submission["worker"].run()
+
+    viewed = activated[-1]
+    assert "Choose No to open the project read-only." in prompts[-1]
+    assert viewed.access_mode is ProjectAccessMode.UPGRADE_REQUIRED
+    assert viewed.classes == [{"id": 3, "name": "cat", "color": "#123456"}]
+    assert {path: path.read_bytes() for path in tracked} == tracked
+
+    answers.append(module.QMessageBox.StandardButton.No)
+    controller.upgrade_active_project()
+    assert "Choose No" not in prompts[-1]
+    assert not submissions and len(activated) == 1
+
+    answers.append(module.QMessageBox.StandardButton.Yes)
+    controller.upgrade_active_project()
+    submission = submissions.pop()
+    submission["worker"].finished.connect(submission["on_finished"])
+    submission["worker"].run()
+
+    upgraded = activated[-1]
+    assert upgraded.was_upgraded
+    assert upgraded.access_mode is ProjectAccessMode.EDITABLE
+    assert upgraded.classes == [{"id": 3, "name": "cat", "color": "#123456"}]
 
 
 @pytest.mark.parametrize("tracked", [False, True])
@@ -546,6 +1011,7 @@ def test_project_upgrade_uses_worker_and_requests_a_followup_oxen_commit(
     (project.metadata_dir / "manifest.jsonl").unlink()
     if tracked:
         (project.path / ".oxen").mkdir()
+        monkeypatch.setattr(module, "OxenManager", _ImmediateCheckoutProbe)
     activated, submissions, notices = [], [], []
     controller.set_active_project = activated.append
     monkeypatch.setattr(

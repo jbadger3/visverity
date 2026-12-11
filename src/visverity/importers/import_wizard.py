@@ -146,7 +146,7 @@ class ImportWizard(QObject):
 
         source_root = Path(source_dir)
 
-        worker = RawImportWorker(project.path, source_root)
+        worker = RawImportWorker(project, source_root)
         self.importStarted.emit()
         run_import_worker(
             self._window,
@@ -190,7 +190,7 @@ class ImportWizard(QObject):
 
         images_root = Path(selected_images_root)
 
-        worker = CocoImportWorker(project.path, coco_json_path, images_root)
+        worker = CocoImportWorker(project, coco_json_path, images_root)
         self.importStarted.emit()
         run_import_worker(
             self._window,

@@ -211,3 +211,5 @@ logs/
 
 # Briefcase
 .briefcase/
+# macOS
+.DS_Store

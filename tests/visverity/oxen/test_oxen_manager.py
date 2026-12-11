@@ -41,6 +41,29 @@ def test_shared_types_import_without_qt_or_native_oxen():
     assert result.returncode == 0, result.stderr
 
 
+@pytest.mark.parametrize("detached", [None, 0, "false"])
+def test_snapshot_decoder_rejects_invalid_checkout_state(detached):
+    from dataclasses import asdict
+
+    from visverity.oxen.oxen_types import OxenStatusSnapshot, snapshot_from_dict
+
+    payload = asdict(OxenStatusSnapshot())
+    payload["is_detached"] = detached
+    with pytest.raises(ValueError, match="is_detached"):
+        snapshot_from_dict(payload)
+
+
+def test_snapshot_decoder_requires_explicit_checkout_state():
+    from dataclasses import asdict
+
+    from visverity.oxen.oxen_types import OxenStatusSnapshot, snapshot_from_dict
+
+    payload = asdict(OxenStatusSnapshot())
+    payload.pop("is_detached", None)
+    with pytest.raises(ValueError, match="is_detached"):
+        snapshot_from_dict(payload)
+
+
 def test_local_configuration_methods_remain_synchronous(monkeypatch, tmp_path):
     from types import SimpleNamespace
     from visverity.oxen import oxen_manager as module

@@ -11,6 +11,7 @@ from visverity.services.runtime_jobs import (
     run_tracked_worker_with_progress,
 )
 from visverity.importers.base import ImportWorkerBase
+from visverity.projects.project import ProjectAccessError
 
 
 class _ImportJob(SignalWorker):
@@ -103,6 +104,14 @@ def run_import_worker(
     project = services.app_state.project.current_project
     if project is None:
         on_failed("Open or create a project first.")
+        return
+    if worker.project is not project:
+        on_failed("The active project changed before the import started.")
+        return
+    try:
+        project.require_editable()
+    except ProjectAccessError as exc:
+        on_failed(str(exc))
         return
     worker.stage_with_oxen = (project.path / ".oxen").is_dir()
     worker.cancelable = False

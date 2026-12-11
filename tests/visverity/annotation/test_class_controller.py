@@ -17,6 +17,12 @@ from visverity.annotation.shared.class_colors import (
 from visverity.state.app_state import AppState, app_state
 
 
+@pytest.fixture(autouse=True)
+def _clear_shared_project() -> Any:
+    yield
+    app_state.project.current_project = None
+
+
 class _FakeSignal:
     def __init__(self) -> None:
         self.callbacks: list[Any] = []
@@ -92,6 +98,12 @@ class _FakeClassesTableController:
     def set_color_palette(self, palette_name: str) -> None:
         self.color_palette = palette_name
 
+    def set_classes_editable(self, editable: bool) -> None:
+        self.editable = editable
+
+    def update_class_name(self, class_id: int, name: str) -> None:
+        self.name_update = (class_id, name)
+
     def update_class_colors(self, colors: dict[int, str]) -> None:
         self.color_updates = dict(colors)
 
@@ -117,6 +129,11 @@ class _FakeClassesTableController:
 class _FakeProject:
     classes: list[dict[str, Any]]
     save_calls: int = 0
+    write_block_reason: str | None = None
+
+    def require_editable(self) -> None:
+        if self.write_block_reason is not None:
+            raise PermissionError(self.write_block_reason)
 
     def save_metadata(self) -> None:
         self.save_calls += 1
@@ -249,6 +266,94 @@ def test_on_class_color_and_name_changed_updates_state_and_project() -> None:
     assert project.classes[0]["name"] == "New Name"
     assert project.save_calls == 2
     assert services.refresh_calls == 2
+
+
+@pytest.mark.parametrize("field", ["name", "color"])
+def test_class_field_save_failure_restores_view_and_preserves_state(
+    monkeypatch, field: str
+) -> None:
+    state = AppState()
+    original = [{"id": 4, "name": "Old", "color": "#101010"}]
+    state.project.classes = [dict(entry) for entry in original]
+    state.project.class_colors = {4: "#101010"}
+    project = _FakeProject(classes=[dict(entry) for entry in original])
+    state.project.current_project = project
+    table = _FakeClassesTableController()
+    services = _FakeServices()
+    controller = _controller(state, table, app_services=services)
+    warnings = []
+
+    def fail_save(_classes):
+        raise OSError("save failed")
+
+    monkeypatch.setattr(project, "save_classes", fail_save)
+    monkeypatch.setattr(
+        class_controller_module.QMessageBox,
+        "warning",
+        lambda _window, _title, message: warnings.append(message),
+    )
+    if field == "name":
+        controller.on_class_name_changed(4, "New")
+        assert table.name_update == (4, "Old")
+    else:
+        controller.on_class_color_changed(4, "#ABCDEF")
+        assert table.color_updates == {4: "#101010"}
+
+    assert state.project.classes == original
+    assert state.project.class_colors == {4: "#101010"}
+    assert project.classes == original
+    assert services.refresh_calls == 0
+    assert warnings == ["save failed"]
+
+
+def test_set_classes_save_failure_preserves_state_and_view(monkeypatch) -> None:
+    state = AppState()
+    original = [{"id": 1, "name": "Original", "color": "#123456"}]
+    state.project.classes = [dict(entry) for entry in original]
+    state.project.class_colors = {1: "#123456"}
+    state.project.class_visibility = {1: False}
+    project = _FakeProject(classes=[dict(entry) for entry in original])
+    state.project.current_project = project
+    table = _FakeClassesTableController()
+    controller = _controller(state, table, app_services=_FakeServices())
+
+    def fail_save(_classes):
+        raise OSError("save failed")
+
+    monkeypatch.setattr(project, "save_classes", fail_save)
+    with pytest.raises(OSError, match="save failed"):
+        controller.set_classes_in_state([{"id": 2, "name": "New"}])
+
+    assert state.project.classes == original
+    assert state.project.class_colors == {1: "#123456"}
+    assert state.project.class_visibility == {1: False}
+    assert project.classes == original
+    assert table.set_classes_calls == []
+
+
+@pytest.mark.parametrize("operation", ["add", "remove", "palette"])
+def test_direct_class_mutations_reject_read_only_project(operation: str) -> None:
+    state = AppState()
+    original = [{"id": 1, "name": "Cat", "color": "#123456"}]
+    state.project.classes = [dict(entry) for entry in original]
+    project = _FakeProject(classes=[dict(entry) for entry in original])
+    project.write_block_reason = "Project is read-only"
+    state.project.current_project = project
+    table = _FakeClassesTableController(selected_id=1)
+    services = _FakeServices()
+    controller = _controller(state, table, app_services=services)
+    operation_fn = {
+        "add": controller.add_class,
+        "remove": controller.remove_selected_class,
+        "palette": controller.map_classes_to_palette,
+    }[operation]
+
+    with pytest.raises(PermissionError, match="read-only"):
+        operation_fn()
+
+    assert state.project.classes == original
+    assert project.classes == original
+    assert services.pushed == []
 
 
 def test_add_class_pushes_add_command_with_fallback_name(monkeypatch) -> None:

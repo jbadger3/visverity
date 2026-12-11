@@ -3,12 +3,13 @@ from __future__ import annotations
 from visverity.app_support import performance_trace as perf
 
 from copy import deepcopy
-from dataclasses import dataclass, replace
+from dataclasses import replace
 from pathlib import Path
 from typing import Any, Callable, TYPE_CHECKING
 
 import numpy as np
 from pycocotools import mask as coco_mask
+from PySide6.QtCore import QObject, Signal
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import QInputDialog, QMessageBox
 
@@ -46,9 +47,6 @@ if TYPE_CHECKING:
     from visverity.ui.main_window.main_window_controller import MainWindowController
 
 from visverity.state.app_state import AppState
-from visverity.dataset.project_workspace_dataset_writer import (
-    ProjectWorkspaceDatasetWriter,
-)
 from visverity.projects.project import Project
 from visverity.sam.sam_manager import SAM_MODELS_BY_SELECTION
 from visverity.state.sam_preview_masks import CroppedPreviewMasks, iter_preview_masks
@@ -68,19 +66,9 @@ from visverity.ui.main_window.annotation_view.annotation_item_presentation impor
 )
 
 _WRITE_FAILURE_MESSAGE = "Unable to save annotation changes."
-_STATUS_MESSAGE_TIMEOUT_MS = 5000
 
 
-@dataclass(slots=True)
-class _PendingAnnotationSave:
-    project: Project | None
-    media_id: int | None
-    image_path: Path | None
-    annotations: list[Annotation]
-    error: str
-
-
-class AnnotationWorkflowController:
+class AnnotationWorkflowController(QObject):
     """Coordinates high-level annotation edit workflows with reactive SAM integration.
 
     This controller centralizes multi-step annotation actions (selection, SAM commit, bulk delete)
@@ -88,6 +76,10 @@ class AnnotationWorkflowController:
     logic and updates SAMState reactively; this controller responds to those state changes via
     on-demand commit (when user clicks save) and undo/redo operations.
     """
+
+    saveFailureStarted = Signal(object)
+    saveFailureResolved = Signal(object)
+    saveFailureCloseRequested = Signal(object)
 
     def __init__(
         self,
@@ -99,16 +91,13 @@ class AnnotationWorkflowController:
         annotations_tableview_controller: AnnotationTableViewController,
         annotation_view_controller: AnnotationViewController,
     ) -> None:
+        super().__init__()
         self._window = window
         self._app_state = app_state
         self._app_services = app_services
         self._selected_class_id = selected_class_id
         self._annotations_tableview_controller = annotations_tableview_controller
         self._annotation_view_controller = annotation_view_controller
-        self._pending_annotation_saves: dict[
-            tuple[Path | None, Path | None], _PendingAnnotationSave
-        ] = {}
-
         self._wire()
         self.on_toolModeChanged(app_state.tool.current_tool_mode)
 
@@ -387,85 +376,85 @@ class AnnotationWorkflowController:
         selected_image_info = self._app_state.project.selected_image_info
         return selected_image_info.id if selected_image_info is not None else None
 
-    def _annotation_save_key(self) -> tuple[Path | None, Path | None]:
-        project = self._app_state.project.current_project
-        return (
-            Path(project.path) if project is not None else None,
-            self._app_state.selection.selected_image_path,
-        )
-
-    @property
-    def has_pending_annotation_saves(self) -> bool:
-        return bool(self._pending_annotation_saves)
-
-    def _record_annotation_save_result(self, ok: bool, error: str | None) -> bool:
-        key = self._annotation_save_key()
-        if ok:
-            self._pending_annotation_saves.pop(key, None)
-            return True
+    def _resolve_annotation_save_failure(
+        self,
+        project: Project | None,
+        media_id: int | None,
+        annotations: list[Annotation],
+        error: str | None,
+        preexisting_suspension: bool,
+    ) -> bool:
+        snapshot = deepcopy(annotations)
         message = error or _WRITE_FAILURE_MESSAGE
-        self._pending_annotation_saves[key] = _PendingAnnotationSave(
-            project=self._app_state.project.current_project,
-            media_id=self._selected_media_id_for_writes(),
-            image_path=self._app_state.selection.selected_image_path,
-            annotations=deepcopy(
-                self._app_state.project.selected_image_annotations or []
-            ),
-            error=message,
-        )
-        self._window.statusBar().showMessage(message, _STATUS_MESSAGE_TIMEOUT_MS)
-        return False
-
-    def save_pending_annotation_changes(self) -> list[str]:
-        errors: list[str] = []
-        for key, pending in list(self._pending_annotation_saves.items()):
-            try:
-                if pending.project is None or pending.media_id is None:
-                    raise ValueError(
-                        "Unable to identify the project or image for unsaved annotations"
-                    )
-                if pending.project is self._app_state.project.current_project:
-                    result = self._app_state.workspace_dataset_view.replace_annotations(
-                        media_id=pending.media_id,
-                        annotations=deepcopy(pending.annotations),
-                        reason="Save pending annotations before closing",
-                    )
-                else:
-                    result = ProjectWorkspaceDatasetWriter(
-                        project=pending.project
-                    ).replace_annotations(
-                        media_id=pending.media_id,
-                        annotations=deepcopy(pending.annotations),
-                        reason="Save pending annotations before closing",
-                    )
-                if not result.ok:
-                    raise OSError(result.error or _WRITE_FAILURE_MESSAGE)
-            except Exception as exc:
-                pending.error = str(exc)
-                label = (
-                    str(pending.image_path)
-                    if pending.image_path is not None
-                    else "Unknown image"
+        self.saveFailureStarted.emit(project)
+        while True:
+            choice = QMessageBox.critical(
+                self._window,
+                "Unable to Save Annotations",
+                f"{message}\n\nRetry the save, or close the project. "
+                "Closing discards unsaved edits; if the file was saved but the "
+                "index update failed, the index may need to be rebuilt.",
+                QMessageBox.StandardButton.Retry | QMessageBox.StandardButton.Close,
+                QMessageBox.StandardButton.Retry,
+            )
+            if choice != QMessageBox.StandardButton.Retry:
+                self.saveFailureCloseRequested.emit(project)
+                return False
+            if self._app_state.project.current_project is not project:
+                QMessageBox.critical(
+                    self._window,
+                    "Unable to Retry",
+                    "The active project changed. The annotation changes could not be saved.",
                 )
-                errors.append(f"{label}: {exc}")
+                self.saveFailureCloseRequested.emit(project)
+                return False
+            dataset = self._app_state.workspace_dataset_view
+            if preexisting_suspension and dataset.suspended:
+                message = (
+                    "Wait for the current project operation to finish before retrying."
+                )
+                continue
+            suspended = dataset.suspended
+            dataset.set_suspended(False)
+            saved = False
+            try:
+                result = dataset.replace_annotations(
+                    media_id=media_id,
+                    annotations=deepcopy(snapshot),
+                    reason="Retry annotation save",
+                )
+            except Exception as exc:
+                message = str(exc) or _WRITE_FAILURE_MESSAGE
             else:
-                self._pending_annotation_saves.pop(key, None)
-        return errors
+                saved = result.ok
+                if not saved:
+                    message = result.error or _WRITE_FAILURE_MESSAGE
+            finally:
+                dataset.set_suspended(suspended)
+            if saved:
+                self.saveFailureResolved.emit(project)
+                return True
 
     def _persist_annotations_replace(self, *, reason: str) -> bool:
         annotations = self._app_state.project.selected_image_annotations
         if annotations is None:
             return False
-
+        project = self._app_state.project.current_project
+        media_id = self._selected_media_id_for_writes()
+        suspended = self._app_state.workspace_dataset_view.suspended
         try:
             result = self._app_state.workspace_dataset_view.replace_annotations(
-                media_id=self._selected_media_id_for_writes(),
+                media_id=media_id,
                 annotations=annotations,
                 reason=reason,
             )
         except Exception as exc:
-            return self._record_annotation_save_result(False, str(exc))
-        return self._record_annotation_save_result(result.ok, result.error)
+            return self._resolve_annotation_save_failure(
+                project, media_id, annotations, str(exc), suspended
+            )
+        return result.ok or self._resolve_annotation_save_failure(
+            project, media_id, annotations, result.error, suspended
+        )
 
     def _persist_annotation_patch(
         self,
@@ -473,19 +462,23 @@ class AnnotationWorkflowController:
         annotation_key: str,
         annotation: Annotation,
     ) -> bool:
-        if self._annotation_save_key() in self._pending_annotation_saves:
-            return self._persist_annotations_replace(
-                reason="Save pending annotation changes"
-            )
+        project = self._app_state.project.current_project
+        media_id = self._selected_media_id_for_writes()
+        annotations = self._app_state.project.selected_image_annotations or []
+        suspended = self._app_state.workspace_dataset_view.suspended
         try:
             result = self._app_state.workspace_dataset_view.update_annotation(
-                media_id=self._selected_media_id_for_writes(),
+                media_id=media_id,
                 annotation_key=annotation_key,
                 annotation=annotation,
             )
         except Exception as exc:
-            return self._record_annotation_save_result(False, str(exc))
-        return self._record_annotation_save_result(result.ok, result.error)
+            return self._resolve_annotation_save_failure(
+                project, media_id, annotations, str(exc), suspended
+            )
+        return result.ok or self._resolve_annotation_save_failure(
+            project, media_id, annotations, result.error, suspended
+        )
 
     def _apply_annotations_snapshot(
         self,
@@ -1301,12 +1294,7 @@ class AnnotationWorkflowController:
             return
 
         self._app_state.project.selected_annotation_path = snapshot.annotation_path
-        pending = self._pending_annotation_saves.get(self._annotation_save_key())
-        selected_annotations = (
-            deepcopy(pending.annotations)
-            if pending is not None
-            else list(snapshot.annotations)
-        )
+        selected_annotations = list(snapshot.annotations)
         self._app_state.project.selected_image_annotations = selected_annotations
         self._app_state.project.selected_image_info = snapshot.image_info
         if perf.enabled():
@@ -1317,7 +1305,6 @@ class AnnotationWorkflowController:
                     isinstance(annotation, MaskAnnotation)
                     for annotation in selected_annotations
                 ),
-                pending_edits=pending is not None,
             )
 
     def change_selected_annotation_class(self) -> None:

@@ -12,6 +12,7 @@ from visverity.dataset.empty_workspace_dataset_provider import (
 )
 from visverity.dataset.empty_workspace_dataset_writer import EmptyWorkspaceDatasetWriter
 from visverity.oxen.oxen_exceptions import OxenNoUserConfiguredError
+from visverity.oxen.oxen_manager import OxenManager
 from visverity.dataset.project_workspace_dataset_provider import (
     ProjectWorkspaceDatasetProvider,
 )
@@ -19,7 +20,7 @@ from visverity.dataset.project_workspace_dataset_writer import (
     ProjectWorkspaceDatasetWriter,
 )
 from visverity.services.app_services import AppServices
-from visverity.projects.project import Project
+from visverity.projects.project import Project, ProjectAccessMode
 from visverity.projects.format_versions import PROJECT_FORMAT_VERSION
 from visverity.projects.index_archive_worker import (
     ProjectIndexArchiveWorker,
@@ -27,7 +28,67 @@ from visverity.projects.index_archive_worker import (
 )
 from visverity.projects.recent_projects_controller import RecentProjectsController
 from visverity.ui.dialogs import NewProjectDialog, OxenUserConfigInputDialog
-from visverity.services.runtime_jobs import run_tracked_worker_with_progress
+from visverity.services.runtime_jobs import (
+    SignalWorker,
+    run_tracked_worker_with_progress,
+)
+
+
+class _CheckoutPreflightJob(SignalWorker):
+    """Inspect a checkout without replacing the active repository."""
+
+    def __init__(self, manager: OxenManager, path: Path) -> None:
+        super().__init__(cancelable=False)
+        self._manager = manager
+        self._path = path.resolve()
+        self._probe: OxenManager | None = None
+        self._result: dict[str, Any] | None = None
+        self._error: str | None = None
+
+    def run(self) -> None:
+        if self._manager.active_repo_path == self._path:
+            if not self._manager.repository_ready:
+                self.failed.emit("The active Oxen repository is unavailable.")
+                return
+            self._manager.is_detached(on_finished=self._checked, on_failed=self._failed)
+            return
+        self._probe = OxenManager()
+        self._probe.open(
+            self._path, on_finished=self._probe_opened, on_failed=self._failed
+        )
+
+    def _probe_opened(self, _payload: dict[str, Any]) -> None:
+        assert self._probe is not None
+        self._probe.is_detached(on_finished=self._checked, on_failed=self._failed)
+
+    def _checked(self, payload: dict[str, Any]) -> None:
+        if type(payload.get("value")) is not bool:
+            self._failed("Oxen returned an invalid checkout state.")
+            return
+        self._result = payload
+        self._retire_probe()
+
+    def _failed(self, message: str) -> None:
+        self._error = message or "Oxen did not report a checkout state."
+        self._retire_probe()
+
+    def _retire_probe(self) -> None:
+        probe = self._probe
+        if probe is not None and probe.worker_running:
+            probe.workerStopped.connect(self._complete)
+            probe.stop_worker()
+        else:
+            self._complete()
+
+    def _complete(self) -> None:
+        probe, self._probe = self._probe, None
+        if probe is not None:
+            probe.deleteLater()
+        if self._error is not None:
+            self.failed.emit(self._error)
+        else:
+            assert self._result is not None
+            self.finished.emit(self._result)
 
 
 class ProjectController(QObject):
@@ -153,7 +214,7 @@ class ProjectController(QObject):
         project_path = Path(project_path)
         candidate = Project(path=project_path)
         try:
-            candidate.validate_project_folder()
+            descriptor_version = candidate.validate_project_folder()
         except ValueError as exc:
             QMessageBox.warning(
                 window,
@@ -161,31 +222,74 @@ class ProjectController(QObject):
                 f"Unable to open project:\n{exc}",
             )
             return
-        needs_upgrade = (
-            candidate.validate_project_descriptor() < PROJECT_FORMAT_VERSION
-            or candidate.upgrade_pending
-        )
-        if (
-            needs_upgrade
-            and QMessageBox.question(
-                window,
-                "Upgrade Project",
-                "Upgrade this project before editing? Older VisVerity versions will no "
-                "longer open it. Temporary recovery copies will be removed after success. "
-                "If using Oxen, commit the upgrade changes afterward.",
-                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-                QMessageBox.StandardButton.No,
-            )
-            != QMessageBox.StandardButton.Yes
-        ):
+        oxen_path = candidate.path / ".oxen"
+        if oxen_path.exists() or oxen_path.is_symlink():
+            self._begin_lifecycle()
+
+            def checked(payload: dict[str, Any]) -> None:
+                self._end_lifecycle()
+                # The descriptor can change while the preflight runs.
+                try:
+                    version = candidate.validate_project_descriptor()
+                except ValueError as exc:
+                    QMessageBox.warning(
+                        window, "Open Project", f"Unable to open project:\n{exc}"
+                    )
+                    return
+                self._prepare_project_open(
+                    candidate, version, historical=payload["value"]
+                )
+
+            def failed(message: str) -> None:
+                self._end_lifecycle()
+                QMessageBox.warning(
+                    window,
+                    "Open Project",
+                    f"Unable to verify the Oxen checkout state:\n{message}",
+                )
+
+            try:
+                services.runtime_jobs.submit_worker(
+                    worker=_CheckoutPreflightJob(services.oxen_manager, candidate.path),
+                    category="project_checkout_preflight",
+                    on_finished=checked,
+                    on_failed=failed,
+                )
+            except Exception:
+                self._end_lifecycle()
+                raise
             return
-        needs_recovery = not candidate.project_index_valid()
+        self._prepare_project_open(candidate, descriptor_version)
+
+    def _prepare_project_open(
+        self,
+        candidate: Project,
+        descriptor_version: int,
+        *,
+        historical: bool = False,
+        decline_opens_read_only: bool = True,
+    ) -> None:
+        services = self._services
+        window = services.window
+        project_path = candidate.path
+        needs_upgrade = not historical and (
+            descriptor_version < PROJECT_FORMAT_VERSION or candidate.upgrade_pending
+        )
+        defer_upgrade = False
+        if needs_upgrade and not self._confirm_project_upgrade(decline_opens_read_only):
+            if not decline_opens_read_only:
+                return
+            needs_upgrade = False
+            defer_upgrade = True
+        needs_recovery = (
+            not historical and not defer_upgrade and not candidate.project_index_valid()
+        )
         if (
             needs_recovery
             and QMessageBox.question(
                 window,
                 "Restore Project Index",
-                "Restore the missing or corrupt index from a temporary upgrade copy "
+                "Restore the missing or corrupt index from a temporary update copy "
                 "or metadata CSVs and current annotation JSONL? Newer unarchived index-only changes may be "
                 "unrecoverable. Files will be validated before replacing the index.",
                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
@@ -205,18 +309,25 @@ class ProjectController(QObject):
         def activate(project: Project) -> None:
             self._end_lifecycle()
             if (
-                project.path / ".oxen"
-            ).is_dir() and not self.require_oxen_user_configured(project):
+                project.access_mode is ProjectAccessMode.EDITABLE
+                and (project.path / ".oxen").is_dir()
+                and not self.require_oxen_user_configured(project)
+            ):
                 return
             self.set_active_project(project)
             if project.was_upgraded and (project.path / ".oxen").is_dir():
                 QMessageBox.information(
                     window,
-                    "Project Upgraded",
-                    "Commit the project upgrade changes to Oxen before switching revisions.",
+                    "Project Updated",
+                    "Commit the project update changes to Oxen before switching revisions.",
                 )
 
-        if not needs_recovery and not needs_upgrade:
+        if (
+            not historical
+            and not needs_recovery
+            and not needs_upgrade
+            and not defer_upgrade
+        ):
             try:
                 project = Project.open(project_path)
             except (OSError, ValueError, sqlite3.Error) as exc:
@@ -234,17 +345,64 @@ class ProjectController(QObject):
                     str(project_path),
                     allow_upgrade=needs_upgrade,
                     allow_recovery=needs_recovery,
+                    historical=historical,
+                    defer_upgrade=defer_upgrade,
                 ),
                 category="project_open",
                 on_finished=lambda payload: activate(payload["project"]),
                 on_failed=failed,
                 title="Loading project ..",
-                preparing_message="Preparing project index...",
+                preparing_message=(
+                    "Building read-only historical index; tracked files stay unchanged..."
+                    if historical
+                    else "Opening project read-only; tracked files stay unchanged..."
+                    if defer_upgrade
+                    else "Preparing project index..."
+                ),
                 canceling_message="Canceling project loading...",
             )
         except Exception:
             self._end_lifecycle()
             raise
+
+    def _confirm_project_upgrade(self, decline_opens_read_only: bool) -> bool:
+        message = (
+            "VisVerity needs to update this project to enable editing. Older versions "
+            "of VisVerity won't be able to open it afterward. Update now?"
+        )
+        if decline_opens_read_only:
+            message += "\n\nChoose No to open the project read-only."
+        return (
+            QMessageBox.question(
+                self._services.window,
+                "Update Project",
+                message,
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No,
+            )
+            == QMessageBox.StandardButton.Yes
+        )
+
+    def upgrade_active_project(self) -> None:
+        """Ask to update the active read-only project and reopen it editable."""
+        project = self._services.app_state.project.current_project
+        if (
+            project is None
+            or project.access_mode is not ProjectAccessMode.UPGRADE_REQUIRED
+        ):
+            return
+        self._ensure_project_idle()
+        candidate = Project(path=project.path)
+        try:
+            version = candidate.validate_project_folder()
+        except ValueError as exc:
+            QMessageBox.warning(
+                self._services.window,
+                "Update Project",
+                f"Unable to update project:\n{exc}",
+            )
+            return
+        self._prepare_project_open(candidate, version, decline_opens_read_only=False)
 
     def open_project(self) -> None:
         self._ensure_project_idle()
@@ -424,15 +582,11 @@ class ProjectController(QObject):
 
     def _begin_lifecycle(self) -> None:
         self._lifecycle_active = True
-        setter = getattr(self._services.window, "_set_project_operation_active", None)
-        if callable(setter):
-            setter(True)
+        self._services.app_state.project.operation_active = True
 
     def _end_lifecycle(self) -> None:
         self._lifecycle_active = False
-        setter = getattr(self._services.window, "_set_project_operation_active", None)
-        if callable(setter):
-            setter(False)
+        self._services.app_state.project.operation_active = False
 
     def _lifecycle_failed(self, message: str) -> None:
         def finish(payload=None):
@@ -457,7 +611,7 @@ class ProjectController(QObject):
         jobs = getattr(self._services, "runtime_jobs", None)
         if jobs is not None and jobs.active_jobs():
             raise RuntimeError("Wait for background jobs before changing projects.")
-        if getattr(self._services.window, "project_operation_active", False) is True:
+        if self._services.app_state.project.operation_active:
             raise RuntimeError(
                 "Wait for the current repository operation to finish before changing projects."
             )

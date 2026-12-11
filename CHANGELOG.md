@@ -4,39 +4,49 @@
 
 ### Added
 
-- Add frozen index definitions and ordered project/index migrations, with
-  transactional schema steps and resumable project upgrade checkpoints.
-- Track which project-index tables may need a fresh CSV archive using persistent,
-  transactional triggers and a compatible index-schema-2 upgrade.
-- Add project-format-2 archive manifests, recoverable incremental CSV exports,
-  explicit upgrade/recovery confirmation, and JSONL-validated index restoration.
-- Automate Linux and macOS releases, including signed and notarized macOS DMGs;
-  keep Windows builds non-blocking and exclude Windows packages from releases.
-- Bundle and surface application, Qt/PySide, ICU, and third-party license
-  notices, with an inventory for dependency and model terms.
-- Verify and publish versioned Qt and PySide source archives with release-
-  specific links in the license viewer.
-- Add release artifact verification and packaged Qt runtime smoke tests.
-
 ### Changed
-
-- Use lightweight CSV archive checks for routine exports; retain full checksum
-  verification for recovery and upgrades.
-- Detect unsupported or unrecognized project indexes before writing or
-  rebuilding them, and preserve newer-format projects in recent projects.
-- License the public VisVerity core under MIT and update the About/license views.
-- Remove unused Qt compositor components, developer tools, modules, and QML
-  while preserving Wayland client support.
-- Make Oxen versioning optional, require `.visverity` project descriptors, and
-  rebuild missing indexes in a cancelable background task.
 
 ### Fixed
 
-- Include index-only changes in Oxen checkout checks, stage matching project
-  metadata together, and keep temporary recovery files out of tracking.
-- Fail tests on unexpected message boxes instead of blocking for user input.
-- Preserve dock visibility when the main window is hidden and restore saved
-  visibility for all four docks without treating window hiding as a user action.
+## 0.3.0
+
+### Added
+
+- Browse Oxen history read-only. Checking out an individual commit, or opening a
+  project that is already on one, rebuilds the local index from that commit's
+  metadata without changing tracked files. Switch to a branch to resume editing.
+- Show an amber read-only banner above the annotation workspace explaining why
+  editing is unavailable. All edits are blocked while read-only; viewing,
+  export, and select mode (without geometry changes) remain available.
+- Introduce project format 2 with recoverable incremental CSV archives and
+  JSONL-validated index restoration. Older projects open read-only until you
+  accept the update, using the banner's "Update Project…" button or the prompt
+  shown when opening.
+- Automate signed macOS releases with artifact verification and
+  packaged Qt runtime smoke tests.
+- Bundle and show application and third-party license notices, and publish
+  matching Qt and PySide source archives with each release.
+
+### Changed
+
+- Commit and discard Oxen changes for the whole project, including index-only
+  metadata changes. Pending changes must be resolved before switching revisions.
+- Check out branch tips selected in Oxen history as named branches.
+- Temporarily disable Oxen branch merging until conflict resolution is
+  supported (#54).
+- Save annotations atomically and offer Retry or Close Project when a save fails.
+- Make Oxen versioning optional, require `.visverity` project descriptors, and
+  rebuild missing indexes in a cancelable background task.
+- Default COCO exports to the home directory, outside the project folder.
+- Refuse to modify projects created by newer VisVerity versions.
+- License the public VisVerity core under MIT.
+- Reduce package size by removing unused Qt components.
+
+### Fixed
+
+- Prevent revision-switch confirmation button labels from being clipped.
+- Preserve dock visibility when the main window is hidden.
+- Dock visibility bug that would occasionally lead to a blank window on app launch
 
 ## 0.2.0
 

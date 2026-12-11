@@ -63,18 +63,19 @@ def _write_coco_annotations(job) -> None:
 class CocoImportWorker(ImportWorkerBase):
     def __init__(
         self,
-        project_path: Path,
+        project: Project,
         coco_json_path: Path,
         images_root: Path,
     ) -> None:
-        super().__init__()
-        self._project_path = Path(project_path)
+        super().__init__(project)
         self._coco_json_path = Path(coco_json_path)
         self._images_root = Path(images_root)
 
     @Slot()
     def run(self) -> None:
         try:
+            project = self.project
+            project.require_editable()
             with open(self._coco_json_path, "r", encoding="utf-8") as handle:
                 coco_data = orjson.loads(handle.read())
 
@@ -96,7 +97,6 @@ class CocoImportWorker(ImportWorkerBase):
                 self.failed.emit("COCO JSON categories must be a list.")
                 return
 
-            project = Project.open(self._project_path)
             copied_count = 0
             imported_count = 0
             missing_count = 0

@@ -17,7 +17,7 @@
       <string>Search file names, paths and tags</string>
      </property>
      <property name="placeholderText">
-      <string>Search files, tags...</string>
+      <string>Search files, class names, tags...</string>
      </property>
      <property name="clearButtonEnabled">
       <bool>true</bool>

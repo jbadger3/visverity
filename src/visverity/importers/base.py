@@ -35,8 +35,9 @@ def parallel_import_map(
 
 
 class ImportWorkerBase(BaseWorker):
-    def __init__(self) -> None:
+    def __init__(self, project: Project) -> None:
         super().__init__()
+        self.project = project
         self.stage_with_oxen = False
 
     def _is_canceled(self) -> bool:

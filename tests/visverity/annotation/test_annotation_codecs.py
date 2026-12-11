@@ -14,8 +14,10 @@ from visverity.annotation.codecs import (
     annotation_to_json,
 )
 from visverity.exporters.coco_annotations import annotation_to_coco
-from visverity.exporters.coco import CocoExportWorker, Project
+from visverity.exporters.coco import CocoExportWorker
 from visverity.importers.coco_annotations import annotation_from_coco
+from visverity.projects.index_archive import recovery_dir
+from visverity.projects.project import Project, ProjectAccessMode
 from visverity.annotation.types import (
     AnnotationOrigin,
     BBoxAnnotation,
@@ -41,26 +43,27 @@ def _sample_mask_rle() -> RLEMask:
 
 
 def test_coco_export_assigns_annotation_and_image_ids(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path,
 ) -> None:
     annotation = BBoxAnnotation(id=99, image_id=42, class_id=3, bbox=(1, 2, 4, 5))
     annotation_path = tmp_path / "annotations.jsonl"
     annotation_path.write_bytes(orjson.dumps(annotation_to_json(annotation)) + b"\n")
     media = SimpleNamespace(rel_path="image.png", width=12, height=10)
     index = SimpleNamespace(
+        list_classes=lambda: [SimpleNamespace(id=3, name="object", color=None)],
         total_media=lambda: 1,
         query_media=lambda _query, limit, offset: [media] if offset == 0 else [],
         close=lambda: None,
     )
     project = SimpleNamespace(
         classes=[{"id": 3, "name": "object"}],
-        path=tmp_path,
+        path=tmp_path / "project",
         name="test project",
+        write_block_reason=None,
         get_index=lambda: index,
         annotation_path_for_image=lambda _image_path: annotation_path,
     )
-    monkeypatch.setattr(Project, "open", lambda _path: project)
-    worker = CocoExportWorker(tmp_path, tmp_path, "export", "annotations", False)
+    worker = CocoExportWorker(project, tmp_path, "export", "annotations", False)
     failures: list[str] = []
     worker.failed.connect(failures.append)
 
@@ -70,6 +73,181 @@ def test_coco_export_assigns_annotation_and_image_ids(
     payload = orjson.loads((tmp_path / "export" / "annotations.json").read_bytes())
     assert payload["annotations"][0]["id"] == 1
     assert payload["annotations"][0]["image_id"] == 1
+
+
+@pytest.mark.parametrize("failing_read", ["total_media", "list_classes"])
+def test_coco_export_closes_index_when_initial_read_fails(
+    tmp_path: Path, failing_read: str
+) -> None:
+    closed = []
+
+    def fail() -> None:
+        raise OSError("index read failed")
+
+    index = SimpleNamespace(
+        total_media=fail if failing_read == "total_media" else lambda: 0,
+        list_classes=fail if failing_read == "list_classes" else lambda: [],
+        close=lambda: closed.append(True),
+    )
+    project = SimpleNamespace(
+        path=tmp_path / "project", write_block_reason=None, get_index=lambda: index
+    )
+    worker = CocoExportWorker(project, tmp_path, "dataset", "annotations", False)
+    failures: list[str] = []
+    worker.failed.connect(failures.append)
+
+    worker.run()
+
+    assert closed == [True]
+    assert len(failures) == 1
+    assert "index read failed" in failures[0]
+
+
+@pytest.mark.parametrize("version", [1, 2])
+def test_historical_coco_export_preserves_sources_and_pending_recovery(
+    tmp_path: Path, version: int
+) -> None:
+    project = Project.create(tmp_path / "project")
+    project.save_classes([{"id": 3, "name": "object"}])
+    index = project.get_index()
+    try:
+        media_id = index.upsert_media(rel_path="media/image.png", width=12, height=10)
+    finally:
+        index.close()
+    (project.media_dir / "image.png").write_bytes(b"image")
+    annotation = BBoxAnnotation(id=99, image_id=media_id, class_id=3, bbox=(1, 2, 4, 5))
+    project.annotation_path_for_image(project.media_dir / "image.png").write_bytes(
+        orjson.dumps(annotation_to_json(annotation)) + b"\n"
+    )
+    project.project_descriptor_path.write_bytes(orjson.dumps({"version": version}))
+    if version == 1:
+        (project.metadata_dir / "manifest.jsonl").unlink()
+    journal = recovery_dir(project.metadata_dir) / "journal.json"
+    journal.parent.mkdir(parents=True)
+    journal.write_bytes(b"pending rollback must not be read")
+    project.set_access_mode(ProjectAccessMode.HISTORICAL_READ_ONLY)
+    project.classes = [{"id": 999, "name": "stale cache"}]
+    before = {
+        path.relative_to(project.path): (path.read_bytes(), path.stat().st_mtime_ns)
+        for path in project.path.rglob("*")
+        if path.is_file() and not path.name.startswith(project.index_path.name)
+    }
+    worker = CocoExportWorker(project, tmp_path / "out", "dataset", "annotations", True)
+    failures, completed = [], []
+    worker.failed.connect(failures.append)
+    worker.finished.connect(completed.append)
+
+    worker.run()
+
+    assert failures == []
+    assert len(completed) == 1
+    payload = orjson.loads((tmp_path / "out/dataset/annotations.json").read_bytes())
+    assert payload["categories"][0]["name"] == "object"
+    assert payload["annotations"][0]["category_id"] == 3
+    assert (tmp_path / "out/dataset/images/media/image.png").read_bytes() == b"image"
+    assert before == {
+        path.relative_to(project.path): (path.read_bytes(), path.stat().st_mtime_ns)
+        for path in project.path.rglob("*")
+        if path.is_file() and not path.name.startswith(project.index_path.name)
+    }
+
+
+@pytest.mark.parametrize(
+    "mode",
+    [
+        ProjectAccessMode.EDITABLE,
+        ProjectAccessMode.HISTORICAL_READ_ONLY,
+        ProjectAccessMode.BLOCKED,
+    ],
+)
+@pytest.mark.parametrize(
+    "destination",
+    [
+        "inside",
+        "symlink",
+        "annotation_symlink",
+        "image_symlink",
+        "annotation_hardlink",
+        "image_hardlink",
+    ],
+)
+def test_coco_export_rejects_unsafe_destinations(
+    tmp_path: Path, mode: ProjectAccessMode, destination: str
+) -> None:
+    project = Project.create(tmp_path / "project")
+    index = project.get_index()
+    try:
+        index.upsert_media(rel_path="media/image.png")
+    finally:
+        index.close()
+    (project.media_dir / "image.png").write_bytes(b"original image")
+    project.set_access_mode(
+        mode, reason="Project blocked" if mode is ProjectAccessMode.BLOCKED else None
+    )
+    root = tmp_path / "outside"
+    root.mkdir()
+    if destination == "inside":
+        root = project.path
+    elif destination == "symlink":
+        root = tmp_path / "project-link"
+        try:
+            root.symlink_to(project.path, target_is_directory=True)
+        except OSError as exc:
+            pytest.skip(f"Symlinks unavailable: {exc}")
+    elif destination == "annotation_symlink":
+        (root / "dataset").mkdir()
+        try:
+            (root / "dataset" / "annotations.json").symlink_to(
+                project.path / "protected.json"
+            )
+        except OSError as exc:
+            pytest.skip(f"Symlinks unavailable: {exc}")
+    elif destination == "annotation_hardlink":
+        protected = project.path / "protected.json"
+        protected.write_bytes(b"protected")
+        (root / "dataset").mkdir()
+        try:
+            (root / "dataset" / "annotations.json").hardlink_to(protected)
+        except OSError as exc:
+            pytest.skip(f"Hard links unavailable: {exc}")
+    else:
+        images = root / "dataset" / "images"
+        images.mkdir(parents=True)
+        if destination == "image_symlink":
+            try:
+                (images / "media").symlink_to(
+                    project.media_dir, target_is_directory=True
+                )
+            except OSError as exc:
+                pytest.skip(f"Symlinks unavailable: {exc}")
+        else:
+            protected = project.path / "protected.png"
+            protected.write_bytes(b"protected")
+            (images / "media").mkdir()
+            try:
+                (images / "media" / "image.png").hardlink_to(protected)
+            except OSError as exc:
+                pytest.skip(f"Hard links unavailable: {exc}")
+    before = {
+        path.relative_to(project.path): path.read_bytes()
+        for path in project.path.rglob("*")
+        if path.is_file() and not path.name.startswith(project.index_path.name)
+    }
+    worker = CocoExportWorker(project, root, "dataset", "annotations", True)
+    failures, completed = [], []
+    worker.failed.connect(failures.append)
+    worker.finished.connect(completed.append)
+
+    worker.run()
+
+    assert len(failures) == 1
+    assert ("hard-linked" if "hardlink" in destination else "outside") in failures[0]
+    assert completed == []
+    assert before == {
+        path.relative_to(project.path): path.read_bytes()
+        for path in project.path.rglob("*")
+        if path.is_file() and not path.name.startswith(project.index_path.name)
+    }
 
 
 @pytest.mark.parametrize(

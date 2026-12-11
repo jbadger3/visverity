@@ -24,15 +24,23 @@ class ProjectIndexArchiveWorker(BaseWorker):
 
 
 class ProjectOpenWorker(BaseWorker):
-    """Rebuild a missing project index and open the project off the UI thread."""
+    """Prepare an editable or historical project off the UI thread."""
 
     def __init__(
-        self, path: str, *, allow_upgrade: bool = False, allow_recovery: bool = False
+        self,
+        path: str,
+        *,
+        allow_upgrade: bool = False,
+        allow_recovery: bool = False,
+        historical: bool = False,
+        defer_upgrade: bool = False,
     ) -> None:
         super().__init__(cancelable=not allow_upgrade)
         self._path = path
         self._allow_upgrade = allow_upgrade
         self._allow_recovery = allow_recovery
+        self._historical = historical
+        self._defer_upgrade = defer_upgrade
 
     @Slot()
     def run(self) -> None:
@@ -46,6 +54,8 @@ class ProjectOpenWorker(BaseWorker):
             progress=report,
             allow_upgrade=self._allow_upgrade,
             allow_recovery=self._allow_recovery,
+            historical=self._historical,
+            defer_upgrade=self._defer_upgrade,
         )
         self.check_interruption_points()
         self.finished.emit({"project": project})

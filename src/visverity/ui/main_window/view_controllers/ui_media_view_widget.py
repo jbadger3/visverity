@@ -3,7 +3,7 @@
 ################################################################################
 ## Form generated from reading UI file 'media_view_widget.ui'
 ##
-## Created by: Qt User Interface Compiler version 6.11.0
+## Created by: Qt User Interface Compiler version 6.12.0
 ##
 ## WARNING! All changes made in this file will be lost when recompiling UI file!
 ################################################################################
@@ -49,7 +49,7 @@ class Ui_MediaViewWidgetController(object):
 #if QT_CONFIG(tooltip)
         self.searchLineEdit.setToolTip(QCoreApplication.translate("MediaViewWidgetController", u"Search file names, paths and tags", None))
 #endif // QT_CONFIG(tooltip)
-        self.searchLineEdit.setPlaceholderText(QCoreApplication.translate("MediaViewWidgetController", u"Search files, tags...", None))
+        self.searchLineEdit.setPlaceholderText(QCoreApplication.translate("MediaViewWidgetController", u"Search files, class names, tags...", None))
         pass
     # retranslateUi
 

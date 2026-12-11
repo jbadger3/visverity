@@ -1,14 +1,14 @@
 from __future__ import annotations
 
 from pathlib import PurePosixPath
+import sqlite3
 from typing import Any, Callable, Generator, Mapping, Sequence
 from time import perf_counter
 
-from PySide6.QtCore import QEvent, QObject, QPoint, Qt, QTimer, Signal
+from PySide6.QtCore import QPoint, Qt, QTimer, Signal, Slot
 from PySide6.QtGui import (
     QBrush,
     QColor,
-    QCursor,
     QFont,
     QIcon,
     QPalette,
@@ -29,11 +29,11 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from visverity.oxen.discard_reconciler import DiscardJob, classify_repo_path
 from visverity.oxen.graph_layout import GraphRow
 from visverity.oxen.history_graph import (
     GRAPH_ROLE,
     HEAD_ROLE,
+    REFS_ROLE,
     HistoryGraphDelegate,
     build_history_model,
 )
@@ -43,16 +43,19 @@ from visverity.oxen.oxen_manager import (
     OxenStatusSnapshot,
 )
 from visverity.oxen.ui_oxen_widget import Ui_OxenController
-from visverity.projects.project import Project
+from visverity.projects.project import Project, ProjectAccessMode
+from visverity.projects.format_versions import PROJECT_FORMAT_VERSION
+from visverity.projects.index_archive_worker import ProjectIndexArchiveWorker
+from visverity.projects.project_index import ProjectIndex
 from visverity.resources.icon_utils import load_themed_icon
 from visverity.services.app_services import AppServices
+from visverity.services.runtime_jobs import BaseWorker
 from visverity.services.settings import settings_defaults as defaults
 from visverity.state.app_state import AppState
 
 QWIDGETSIZE_MAX = 16777215
 BRANCH_NAME_ROLE = Qt.ItemDataRole.UserRole + 1
 BRANCH_CURRENT_ROLE = Qt.ItemDataRole.UserRole + 2
-STATUS_ACTION_ROLE = Qt.ItemDataRole.UserRole + 3
 _ORIGIN_UNSET = object()
 
 
@@ -88,13 +91,16 @@ def _group_for_path(path: str) -> tuple[str, str]:
 class OxenController(QWidget):
     """Wraps the Oxen commit/staging UI for use as a tab page in MediaDockController."""
 
-    # True when discarding added or removed visible media, so the media list must reload.
-    changesDiscarded = Signal(bool)
     # Emitted after a branch checkout replaced the working tree.
     branchChanged = Signal()
     checkoutRequested = Signal(str, bool)
+    createBranchRequested = Signal(str)
     commitRequested = Signal(str)
     refreshBusyChanged = Signal(bool)
+    operationPreparationRequested = Signal(object, int, str)
+    operationActiveRequested = Signal(object, int, bool)
+    checkoutCompleted = Signal(object, int)
+    statusMessageRequested = Signal(str, int)
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -107,10 +113,15 @@ class OxenController(QWidget):
         self._app_state: AppState | None = None
         self._wired = False
         self._closing = False
-        self._discard_buttons: list[tuple[QWidget, QStandardItem]] = []
         self._last_snapshot: OxenStatusSnapshot | None = None
+        self._metadata_dirty = False
+        self._metadata_status_error = False
         self._commit_in_flight = False
         self._project_operation_active = False
+        self._operation_generation = 0
+        self._pending_revision: (
+            tuple[Project, int, str, str | None, bool, bool] | None
+        ) = None
         self._pending_snapshot: OxenStatusSnapshot | None = None
         self._refresh_job_id: int | None = None
         self._refresh_generation = 0
@@ -153,8 +164,6 @@ class OxenController(QWidget):
         tree = self.ui.statusTreeView
         tree.setUniformRowHeights(True)
         tree.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
-        tree.viewport().setMouseTracking(True)
-        tree.viewport().installEventFilter(self)
         history = self.ui.historyTreeView
         history.setRootIsDecorated(False)
         history.setUniformRowHeights(True)
@@ -204,57 +213,6 @@ class OxenController(QWidget):
 
         button.toggled.connect(apply)
         apply(False)
-
-    def eventFilter(self, watched: QObject, event: QEvent) -> bool:
-        tree = getattr(self.ui, "statusTreeView", None)
-        if tree is None:
-            return False
-        if event.type() == QEvent.Type.Show and isinstance(watched, QToolButton):
-            # The view re-shows index widgets on layout; re-apply visibility once it has finished.
-            QTimer.singleShot(0, self._update_row_button_visibility)
-        elif watched is tree.viewport() and event.type() in (
-            QEvent.Type.MouseMove,
-            QEvent.Type.Leave,
-        ):
-            self._update_row_button_visibility()
-        return super().eventFilter(watched, event)
-
-    def _update_row_button_visibility(self) -> None:
-        tree = self.ui.statusTreeView
-        viewport = tree.viewport()
-        # Cursor position is used instead of event data because hovering a button sends Leave to the viewport.
-        pos = viewport.mapFromGlobal(QCursor.pos())
-        hovered = tree.indexAt(pos) if viewport.rect().contains(pos) else None
-        selection = tree.selectionModel()
-        candidates = list(selection.selectedRows()) if selection is not None else []
-        if hovered is not None and hovered.isValid():
-            candidates.append(hovered)
-        for candidate in candidates:
-            index = candidate.siblingAtColumn(1)
-            spec = index.data(STATUS_ACTION_ROLE)
-            if spec is not None and tree.indexWidget(index) is None:
-                staged, path, letter, group = spec
-                buttons = self._make_row_buttons(
-                    tree, self._button_actions(staged, path, letter, group)
-                )
-                tree.setIndexWidget(index, buttons)
-                model = tree.model()
-                if isinstance(model, QStandardItemModel):
-                    item = model.itemFromIndex(index)
-                    if item is not None:
-                        self._discard_buttons.append((buttons, item))
-        for buttons, item in self._discard_buttons:
-            index = item.index()
-            is_hovered = (
-                hovered is not None
-                and hovered.isValid()
-                and hovered.parent() == index.parent()
-                and hovered.row() == index.row()
-            )
-            is_selected = selection is not None and selection.isRowSelected(
-                index.row(), index.parent()
-            )
-            buttons.setVisible(is_hovered or is_selected)
 
     def bind_and_wire(self, services: AppServices, app_state: AppState) -> None:
         self._services = services
@@ -469,8 +427,9 @@ class OxenController(QWidget):
         self._history_stale = True
         self._history_commit_id = None
         self._last_snapshot = None
+        self._metadata_dirty = False
+        self._metadata_status_error = False
         self._pending_snapshot = None
-        self._discard_buttons = []
         self._checkout_buttons = []
         self._return_branch = None
         self.ui.detachedBanner.hide()
@@ -503,10 +462,15 @@ class OxenController(QWidget):
         message = self.ui.messageLineEdit.text().strip()
         if not message or project is None:
             return
-        if self._last_snapshot is None or not self._last_snapshot.staged:
-            QMessageBox.information(
-                self, "Commit", "Stage at least one change before committing."
-            )
+        if project.write_block_reason is not None:
+            QMessageBox.warning(self, "Commit", project.write_block_reason)
+            return
+        if self._last_snapshot is None or not (
+            self._last_snapshot.staged
+            or self._last_snapshot.unstaged
+            or self._metadata_dirty
+        ):
+            QMessageBox.information(self, "Commit", "There are no changes to commit.")
             return
         self.commitRequested.emit(message)
 
@@ -516,22 +480,33 @@ class OxenController(QWidget):
 
     def _update_commit_enabled(self, *_args) -> None:
         snapshot = self._last_snapshot
-        has_staged = snapshot is not None and bool(snapshot.staged)
+        has_changes = snapshot is not None and bool(
+            snapshot.staged or snapshot.unstaged or self._metadata_dirty
+        )
         has_message = bool(self.ui.messageLineEdit.text().strip())
         merging = snapshot is not None and snapshot.merge_in_progress
+        project = (
+            self._app_state.project.current_project
+            if self._app_state is not None
+            else None
+        )
         self.ui.commitPushButton.setEnabled(
-            has_staged
+            has_changes
             and has_message
             and not merging
+            and not self._metadata_status_error
             and not self._commit_in_flight
             and not self._project_operation_active
+            and (project is None or project.write_block_reason is None)
         )
-        if not has_staged:
-            tip = "Stage changes to commit them"
+        if self._metadata_status_error:
+            tip = "Refresh project metadata status before committing"
+        elif not has_changes:
+            tip = "No changes to commit"
         elif not has_message:
             tip = "Enter a commit message"
         else:
-            tip = "Commit staged changes"
+            tip = "Commit all changes"
         self.ui.commitPushButton.setToolTip(tip)
 
     def _on_snapshot_changed(self, snapshot: OxenStatusSnapshot) -> None:
@@ -602,26 +577,48 @@ class OxenController(QWidget):
     ) -> Generator[None, None, None]:
         self.ui.mergeBanner.setVisible(snapshot.merge_in_progress)
         self._last_snapshot = snapshot
+        self._metadata_dirty = False
+        self._metadata_status_error = False
+        project = (
+            self._app_state.project.current_project
+            if self._app_state is not None
+            else None
+        )
+        if (
+            isinstance(project, Project)
+            and project.access_mode is ProjectAccessMode.EDITABLE
+        ):
+            index = ProjectIndex(project.index_path)
+            try:
+                self._metadata_dirty = index.archive_needs_refresh()
+            except (OSError, sqlite3.Error, ValueError) as exc:
+                self._metadata_status_error = True
+                self._refresh_message.setText(
+                    f"Unable to read index metadata status: {exc}"
+                )
+                self._refresh_message.show()
+            finally:
+                index.close()
         self._update_commit_enabled()
         model = QStandardItemModel(self)
         self._status_model = model
         model.setHorizontalHeaderLabels(["Changes", "", ""])
         bold = QFont()
         bold.setBold(True)
-        # (buttons item, is staged, path or None for a section header, letter, group)
-        button_specs: list[tuple[QStandardItem, bool, str | None, str, str]] = []
+        discard_item: QStandardItem | None = None
 
-        for title, changes, staged in (
-            ("Staged Changes", snapshot.staged, True),
-            ("Changes", snapshot.unstaged, False),
-        ):
-            changes = tuple(
-                (path, letter)
-                for path, letter in changes
-                if not _is_metadata_path(path)
-            )
-            if not changes:
-                continue
+        combined = dict(snapshot.staged)
+        combined.update(snapshot.unstaged)
+        metadata_changed = self._metadata_dirty or any(
+            _is_metadata_path(path) for path in combined
+        )
+        visible_changes = tuple(
+            (path, letter)
+            for path, letter in combined.items()
+            if not _is_metadata_path(path)
+        )
+        if visible_changes or metadata_changed:
+            changes = visible_changes
             groups: dict[str, list[tuple[str, str, str]]] = {
                 "Media": [],
                 "Annotations": [],
@@ -631,14 +628,16 @@ class OxenController(QWidget):
                 group, display = _group_for_path(str(path))
                 groups[group].append((display, letter, str(path)))
 
-            section_item = QStandardItem(f"{title} ({len(changes)})")
+            section_item = QStandardItem(
+                f"Changes ({len(changes) + int(metadata_changed)})"
+            )
             section_item.setFont(bold)
             section_item.setEditable(False)
             section_buttons = QStandardItem()
             section_buttons.setEditable(False)
             section_spacer = QStandardItem()
             section_spacer.setEditable(False)
-            button_specs.append((section_buttons, staged, None, "", ""))
+            discard_item = section_buttons
 
             for group, rows in groups.items():
                 if not rows:
@@ -656,7 +655,6 @@ class OxenController(QWidget):
                     name_item.setEditable(False)
                     buttons_item = QStandardItem()
                     buttons_item.setEditable(False)
-                    button_specs.append((buttons_item, staged, path, letter, group))
                     label, color = _CHANGE_BADGES[letter]
                     badge_item = QStandardItem(letter)
                     badge_item.setEditable(False)
@@ -667,11 +665,16 @@ class OxenController(QWidget):
                     if row_index % 100 == 0:
                         yield
                 section_item.appendRow([group_item, group_buttons, group_spacer])
+            if metadata_changed:
+                metadata_item = QStandardItem("Index metadata")
+                metadata_item.setEditable(False)
+                section_item.appendRow(
+                    [metadata_item, QStandardItem(), QStandardItem()]
+                )
             model.appendRow([section_item, section_buttons, section_spacer])
 
         tree = self.ui.statusTreeView
         previous_model = tree.model()
-        self._discard_buttons = []
         tree.setModel(model)
         self._status_model = None
         if previous_model is not None and previous_model.parent() is self:
@@ -691,45 +694,12 @@ class OxenController(QWidget):
         header.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
         header.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
         header.setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
-        for item, staged, path, letter, group in button_specs:
-            if path is not None and len(snapshot.staged) + len(snapshot.unstaged) > 500:
-                item.setData((staged, path, letter, group), STATUS_ACTION_ROLE)
-                continue
-            actions = self._button_actions(staged, path, letter, group)
-            buttons = self._make_row_buttons(tree, actions)
-            tree.setIndexWidget(item.index(), buttons)
-            if path is not None:
-                self._discard_buttons.append((buttons, item))
-        selection = tree.selectionModel()
-        if selection is not None:
-            selection.selectionChanged.connect(
-                lambda *_: self._update_row_button_visibility()
+        if discard_item is not None:
+            buttons = self._make_row_buttons(
+                tree, [("🢱", "Discard All Changes", self._on_discard_all_clicked)]
             )
-        self._update_row_button_visibility()
+            tree.setIndexWidget(discard_item.index(), buttons)
         self._refresh_history()
-
-    def _button_actions(
-        self, staged: bool, path: str | None, letter: str, group: str
-    ) -> list[tuple[str, str, Callable[[], None]]]:
-        """(text, tooltip, callback) for a row; a path of None is a section header."""
-        if path is None:
-            if staged:
-                return [("\u2212", "Unstage All Changes", self._on_unstage_all_clicked)]
-            return [
-                ("🢱", "Discard All Changes", self._on_discard_all_clicked),
-                ("+", "Stage All Changes", self._on_stage_all_clicked),
-            ]
-        if staged:
-            return [
-                ("\u2212", "Unstage Changes", lambda: self._on_unstage_clicked(path))
-            ]
-        actions: list[tuple[str, str, Callable[[], None]]] = []
-        if group != "Other":
-            actions.append(
-                ("🢱", "Discard Changes", lambda: self._on_discard_clicked(path, letter))
-            )
-        actions.append(("+", "Stage Changes", lambda: self._on_stage_clicked(path)))
-        return actions
 
     def _make_row_buttons(
         self, tree: QWidget, actions: Sequence[tuple[str, str, Callable[[], None]]]
@@ -741,13 +711,8 @@ class OxenController(QWidget):
         for text, tooltip, callback in actions:
             button = QToolButton(container)
             button.setText(text)
-            if text in ("+", "\u2212"):
-                font = button.font()
-                font.setPointSize(font.pointSize() + 4)
-                button.setFont(font)
             button.setAutoRaise(True)
             button.setToolTip(tooltip)
-            button.installEventFilter(self)
             # Deferred so the tree rebuild triggered by the action does not delete the button mid-click.
             button.clicked.connect(
                 lambda _checked=False, cb=callback: QTimer.singleShot(0, cb)
@@ -755,55 +720,833 @@ class OxenController(QWidget):
             layout.addWidget(button)
         return container
 
+    def _start_commit(self, message: str) -> None:
+        message = message.strip()
+        if (
+            self._project_operation_active
+            or self._pending_revision is not None
+            or not message
+        ):
+            return
+        services = self._require_services()
+        if not services.oxen_manager.repository_ready:
+            QMessageBox.warning(
+                self,
+                "Repository Unavailable",
+                "Reopen the project before committing. Inspect history before retrying an interrupted commit.",
+            )
+            return
+        project = self._require_app_state().project.current_project
+        if project is None:
+            return
+        if project.write_block_reason is not None:
+            QMessageBox.warning(self, "Commit", project.write_block_reason)
+            return
+        if services.runtime_jobs.active_jobs():
+            QMessageBox.information(
+                self,
+                "Commit",
+                "Wait for the current background tasks to finish before committing.",
+            )
+            return
+        self._request_revision_preparation(project, "commit", message)
+
+    def _request_revision_preparation(
+        self,
+        project: Project,
+        kind: str,
+        target: str | None,
+        detached: bool = False,
+        create_branch: bool = False,
+    ) -> None:
+        self._operation_generation += 1
+        generation = self._operation_generation
+        self._pending_revision = (
+            project,
+            generation,
+            kind,
+            target,
+            detached,
+            create_branch,
+        )
+        title = {
+            "commit": "Commit",
+            "discard": "Discard Changes",
+            "checkout": "Switch Revision",
+        }[kind]
+        self.operationPreparationRequested.emit(project, generation, title)
+
+    @Slot(object, int, bool)
+    def _operation_prepared(
+        self, project: Project, generation: int, ready: bool
+    ) -> None:
+        pending = self._pending_revision
+        if pending is None or pending[0] is not project or pending[1] != generation:
+            return
+        self._pending_revision = None
+        if not ready:
+            return
+        if self._require_app_state().project.current_project is not project:
+            self.operationActiveRequested.emit(project, generation, False)
+            return
+        _, _, kind, target, detached, create_branch = pending
+        if kind == "commit":
+            assert target is not None
+            self._set_commit_in_flight(True)
+            self._submit_commit(project, generation, target)
+        elif kind == "discard":
+            self._submit_checkout(project, None, False, generation, discard_only=True)
+        else:
+            self._submit_checkout(
+                project, target, detached, generation, create_branch=create_branch
+            )
+
+    def _submit_commit(self, project: Project, generation: int, message: str) -> None:
+        services = self._require_services()
+        state = {
+            "phase": "preflight",
+            "staging_started": False,
+            "commit_started": False,
+            "terminal": False,
+        }
+        try:
+            operation = services.runtime_jobs.begin_operation(
+                window=services.window,
+                category="oxen_commit",
+                title="Commit",
+                on_finished=lambda payload: self._commit_finished(
+                    project, generation, payload
+                ),
+                on_failed=lambda error: self._commit_failed(
+                    project, generation, state, error
+                ),
+            )
+        except Exception as exc:
+            self._commit_failed(project, generation, state, str(exc))
+            return
+
+        def fail(error):
+            if not state["terminal"]:
+                state["terminal"] = True
+                operation.failed.emit(error)
+
+        def complete(refresh_error="", *, no_changes=False):
+            if not state["terminal"]:
+                state["terminal"] = True
+                payload: dict[str, str | bool] = {
+                    "message": message,
+                    "refresh_error": refresh_error,
+                }
+                if no_changes:
+                    payload["no_changes"] = True
+                operation.finished.emit(payload)
+
+        def refreshed(payload):
+            services.oxen_manager.oxenSnapshotChanged.emit(payload["snapshot"])
+            complete()
+
+        def committed(payload):
+            state["phase"] = "refresh"
+            operation.progress.emit(0, 0, "Refreshing repository...")
+            services.oxen_manager.request(
+                "refresh",
+                {"include_history": True},
+                on_finished=refreshed,
+                on_failed=complete,
+            )
+
+        def staged(payload):
+            state["phase"] = "commit"
+            state["commit_started"] = True
+            operation.progress.emit(0, 0, "Committing staged changes...")
+            services.oxen_manager.request(
+                "commit",
+                {"message": message},
+                on_finished=committed,
+                on_failed=fail,
+                on_output=lambda text: operation.output.emit("stderr", text),
+            )
+
+        def stage_remaining(payload):
+            snapshot = payload["snapshot"]
+            changes = snapshot.unstaged
+            if changes:
+                services.oxen_manager.request(
+                    "stage",
+                    {"paths": [path for path, _letter in changes]},
+                    on_finished=staged,
+                    on_failed=fail,
+                )
+            elif snapshot.staged:
+                staged({})
+            else:
+                services.oxen_manager.oxenSnapshotChanged.emit(snapshot)
+                complete(no_changes=True)
+
+        def metadata_staged(_payload):
+            services.oxen_manager.request(
+                "read_oxen_snapshot",
+                {},
+                on_finished=stage_remaining,
+                on_failed=fail,
+            )
+
+        def stage_metadata(_payload):
+            services.oxen_manager.request(
+                "add",
+                {"path": str(project.metadata_dir)},
+                on_finished=metadata_staged,
+                on_failed=fail,
+                on_output=lambda text: operation.output.emit("stderr", text),
+            )
+
+        def stage_ignore(_payload):
+            services.oxen_manager.request(
+                "add",
+                {"path": str(project.oxenignore_path)},
+                on_finished=stage_metadata,
+                on_failed=fail,
+            )
+
+        def exported(payload):
+            state["phase"] = "staging"
+            state["staging_started"] = True
+            operation.progress.emit(0, 0, "Staging project metadata...")
+            services.oxen_manager.request(
+                "add",
+                {"path": str(project.project_descriptor_path)},
+                on_finished=stage_ignore,
+                on_failed=fail,
+                on_output=lambda text: operation.output.emit("stderr", text),
+            )
+
+        def checked(payload):
+            state["phase"] = "export"
+            operation.progress.emit(0, 0, "Exporting project index...")
+            operation.run_local(
+                ProjectIndexArchiveWorker(project), on_finished=exported, on_failed=fail
+            )
+
+        operation.progress.emit(0, 0, "Checking repository...")
+        services.oxen_manager.request(
+            "ensure_no_merge",
+            {"action": "committing"},
+            on_finished=checked,
+            on_failed=fail,
+        )
+
+    def _commit_finished(
+        self, project: Project, generation: int, payload: dict[str, Any]
+    ) -> None:
+        if generation != self._operation_generation:
+            return
+        if (
+            self._require_app_state().project.current_project is project
+            and not payload.get("no_changes")
+        ):
+            self.ui.messageLineEdit.clear()
+        self._set_commit_in_flight(False)
+        self.operationActiveRequested.emit(project, generation, False)
+        if self._require_app_state().project.current_project is not project:
+            return
+        if payload.get("no_changes"):
+            self.statusMessageRequested.emit(
+                "No changes to commit; project metadata is already up to date.", 7000
+            )
+            return
+        message = str(payload.get("message", ""))
+        self.statusMessageRequested.emit(f"Committed: {message}", 7000)
+        if payload.get("refresh_error"):
+            QMessageBox.warning(
+                self,
+                "Commit Completed",
+                f"The commit succeeded, but the repository view could not be refreshed. Do not repeat the commit; refresh the view instead.\n\n{payload['refresh_error']}",
+            )
+
+    def _commit_failed(
+        self, project: Project, generation: int, state: dict, message: str
+    ) -> None:
+        if generation != self._operation_generation:
+            return
+        self._set_commit_in_flight(False)
+        self.operationActiveRequested.emit(project, generation, False)
+        if self._require_app_state().project.current_project is not project:
+            return
+        if state["commit_started"]:
+            prefix = "The commit did not report success. Verify repository history before retrying; exported metadata and staged changes were retained."
+        elif state["staging_started"]:
+            prefix = "Commit not performed. Staging metadata failed; some files may already be staged."
+        elif state["phase"] == "export":
+            prefix = "Commit not performed. Project index export failed."
+        else:
+            prefix = "Commit not performed. Repository checks failed."
+        QMessageBox.warning(self, "Commit Failed", f"{prefix}\n\n{message}")
+
+    def _start_branch_creation(self, name: str) -> None:
+        self._start_checkout(name, create_branch=True)
+
+    def _start_checkout(
+        self, target: str | None, detached: bool = False, *, create_branch: bool = False
+    ) -> None:
+        if self._project_operation_active or self._pending_revision is not None:
+            return
+        services = self._require_services()
+        if not services.oxen_manager.repository_ready:
+            QMessageBox.warning(
+                self,
+                "Repository Unavailable",
+                "Reopen the project before switching revisions.",
+            )
+            return
+        project = self._require_app_state().project.current_project
+        if project is None:
+            return
+        if services.runtime_jobs.active_jobs():
+            QMessageBox.information(
+                self,
+                "Switch Revision",
+                "Wait for the current background tasks to finish before switching revisions.",
+            )
+            return
+        self._request_revision_preparation(
+            project, "checkout", target, detached, create_branch
+        )
+
+    def _submit_checkout(
+        self,
+        project: Project,
+        target: str | None,
+        detached: bool,
+        generation: int,
+        *,
+        create_branch: bool = False,
+        discard_only: bool = False,
+    ) -> None:
+        services = self._require_services()
+        started = perf_counter()
+        checkout_started: float | None = None
+        state: dict[str, Any] = {
+            "requires_recovery": target is None and not discard_only,
+            "checkout_completed": target is None and not discard_only,
+            "rebuild_permitted": True,
+            "discard_confirmed": False,
+            "discard_only": discard_only,
+            "failure_step": "Preparing to switch revisions",
+            "canceled": False,
+            "terminal": False,
+        }
+        source_mode = project.access_mode
+        try:
+            operation = services.runtime_jobs.begin_operation(
+                window=services.window,
+                category="oxen_checkout",
+                title="Discard Changes" if discard_only else "Switch Revision",
+                on_finished=lambda payload: self._checkout_finished(
+                    project, generation
+                ),
+                on_failed=lambda message: self._checkout_failed(
+                    project, generation, state, message
+                ),
+            )
+        except Exception as exc:
+            self._checkout_failed(project, generation, state, str(exc))
+            return
+
+        def report(value: int, total: int, message: str) -> None:
+            operation.progress.emit(value, total, message)
+            operation.output.emit(
+                "stdout", f"[{perf_counter() - started:.1f}s] {message}\n"
+            )
+
+        def fail(message):
+            if not state["terminal"]:
+                state["terminal"] = True
+                operation.output.emit(
+                    "stderr",
+                    f"[{perf_counter() - started:.1f}s] Revision switch failed: {message}\n",
+                )
+                operation.failed.emit(message)
+
+        def complete(payload):
+            if not state["terminal"]:
+                state["terminal"] = True
+                operation.finished.emit(payload)
+
+        def cancel(message):
+            state["canceled"] = True
+            fail(message)
+
+        def rebuild(payload):
+            state["failure_step"] = "Rebuilding the project index"
+            is_detached = payload.get("value")
+            if type(is_detached) is not bool:
+                fail("Oxen returned an invalid checkout state.")
+                return
+            if checkout_started is not None:
+                operation.output.emit(
+                    "stdout",
+                    f"Oxen revision file restoration completed in {perf_counter() - checkout_started:.1f}s.\n",
+                )
+            report(0, 0, "Rebuilding project index from metadata CSVs...")
+            try:
+                version = project.validate_project_descriptor()
+                needs_upgrade = not is_detached and (
+                    version < PROJECT_FORMAT_VERSION or project.upgrade_pending
+                )
+            except ValueError as exc:
+                fail(str(exc))
+                return
+            defer_upgrade = False
+            if (
+                needs_upgrade
+                and QMessageBox.question(
+                    self,
+                    "Update Project",
+                    "VisVerity needs to update this project to enable editing. Older "
+                    "versions of VisVerity won't be able to open it afterward. Update now?"
+                    "\n\nChoose No to view it read-only.",
+                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                    QMessageBox.StandardButton.No,
+                )
+                != QMessageBox.StandardButton.Yes
+            ):
+                needs_upgrade = False
+                defer_upgrade = True
+            read_only = is_detached or defer_upgrade
+
+            def rehydrate(progress):
+                rebuild_started = perf_counter()
+                project.rehydrate_project_index(progress=report, historical=read_only)
+                if not read_only:
+                    if needs_upgrade:
+                        project.upgrade(progress=report)
+                    project.annotations_dir.mkdir(exist_ok=True)
+                    project.media_dir.mkdir(exist_ok=True)
+                report(
+                    0,
+                    0,
+                    f"Project index rebuilt in {perf_counter() - rebuild_started:.1f}s. Reloading project views...",
+                )
+                return {"upgraded": needs_upgrade}
+
+            def rebuilt(result):
+                project.set_access_mode(
+                    ProjectAccessMode.HISTORICAL_READ_ONLY
+                    if is_detached
+                    else ProjectAccessMode.UPGRADE_REQUIRED
+                    if defer_upgrade
+                    else ProjectAccessMode.EDITABLE
+                )
+                if result.get("upgraded"):
+                    QMessageBox.information(
+                        self,
+                        "Project Updated",
+                        "Commit the project update changes to Oxen before switching revisions.",
+                    )
+                complete(result)
+
+            # Normal rehydration and upgrades require editable access, but the
+            # project remains locked until the worker and view reload finish.
+            if not read_only:
+                project.set_access_mode(ProjectAccessMode.EDITABLE)
+            operation.run_local(
+                BaseWorker(cancelable=False, task=rehydrate),
+                on_finished=rebuilt,
+                on_failed=fail,
+            )
+
+        def inspect_checkout(_payload):
+            state["failure_step"] = "Inspecting the current revision"
+            state["checkout_completed"] = True
+            services.oxen_manager.request(
+                "is_detached", {}, on_finished=rebuild, on_failed=fail
+            )
+
+        def verify_checkout(_payload):
+            state["failure_step"] = "Checking the restored revision"
+            services.oxen_manager.request(
+                "ensure_clean",
+                {"action": "rebuilding the project index"},
+                on_finished=inspect_checkout,
+                on_failed=fail,
+            )
+
+        def finish_checkout(_payload):
+            state["failure_step"] = "Completing the revision checkout"
+            state["checkout_completed"] = True
+            services.oxen_manager.request(
+                "complete_checkout",
+                {},
+                on_finished=verify_checkout,
+                on_failed=fail,
+            )
+
+        def checked(payload):
+            nonlocal checkout_started
+            state["requires_recovery"] = True
+            state["failure_step"] = "Switching revisions"
+            checkout_started = perf_counter()
+            report(
+                0,
+                0,
+                "Restoring revision files with Oxen (media, annotations and metadata)...",
+            )
+            action = (
+                "create_branch"
+                if create_branch
+                else "checkout_commit"
+                if detached
+                else "checkout_branch"
+            )
+            data = {"commit_id": target} if detached else {"name": target}
+            services.oxen_manager.request(
+                action,
+                data,
+                on_finished=finish_checkout,
+                on_failed=fail,
+                on_output=lambda text: operation.output.emit("stderr", text),
+            )
+
+        def ensure_clean(_payload):
+            state["failure_step"] = "Checking repository changes before checkout"
+            services.oxen_manager.request(
+                "ensure_clean",
+                {"action": "switching revisions"},
+                on_finished=finish_checkout if discard_only else checked,
+                on_failed=fail,
+            )
+
+        def discard_changes(snapshot):
+            if discard_only and not snapshot.commit_id:
+                fail("There is no committed revision to restore.")
+                return
+            dialog = QMessageBox(
+                QMessageBox.Icon.Critical,
+                "Discard All Repository Changes",
+                "Permanently discard all uncommitted project metadata and repository changes, "
+                "including staged changes, untracked files and files outside VisVerity's "
+                "media and annotations?\n\n"
+                "Committed files will be restored and the project index rebuilt. "
+                "This may take a while for large projects.\n\n"
+                "This cannot be undone.",
+                QMessageBox.StandardButton.Discard | QMessageBox.StandardButton.Cancel,
+                self,
+            )
+            dialog.setDefaultButton(QMessageBox.StandardButton.Cancel)
+            dialog.setEscapeButton(QMessageBox.StandardButton.Cancel)
+            if dialog.exec() != QMessageBox.StandardButton.Discard:
+                cancel("Revision switch canceled; no changes were discarded.")
+                return
+            state["requires_recovery"] = True
+            state["discard_confirmed"] = True
+            state["failure_step"] = "Discarding repository changes"
+
+            def after_unstage(_payload):
+                state["failure_step"] = "Checking repository changes after unstaging"
+                services.oxen_manager.request(
+                    "read_oxen_snapshot",
+                    {},
+                    on_finished=discard_unstaged,
+                    on_failed=fail,
+                )
+
+            def discard_unstaged(payload):
+                changes = payload["snapshot"].unstaged
+                if changes:
+                    state["failure_step"] = "Discarding unstaged repository changes"
+                    services.oxen_manager.request(
+                        "discard_many",
+                        {"items": [list(item) for item in changes]},
+                        on_finished=ensure_clean,
+                        on_failed=fail,
+                    )
+                else:
+                    ensure_clean({})
+
+            if snapshot.staged:
+                state["failure_step"] = "Unstaging repository changes"
+                services.oxen_manager.request(
+                    "unstage_all", {}, on_finished=after_unstage, on_failed=fail
+                )
+            else:
+                discard_unstaged({"snapshot": snapshot})
+
+        def resolve_changes(payload):
+            snapshot = payload["snapshot"]
+            if snapshot.merge_in_progress:
+                fail("Abort the merge before switching revisions.")
+                return
+            if snapshot.is_repo_clean:
+                ensure_clean({})
+                return
+            dialog = QMessageBox(
+                QMessageBox.Icon.Warning,
+                "Uncommitted Changes",
+                "Resolve all project and repository changes before switching revisions.",
+                parent=self,
+            )
+            commit = dialog.addButton(
+                "Save and Commit", QMessageBox.ButtonRole.AcceptRole
+            )
+            discard = dialog.addButton(
+                "Discard Changes", QMessageBox.ButtonRole.DestructiveRole
+            )
+            cancel_button = dialog.addButton(QMessageBox.StandardButton.Cancel)
+            dialog.setDefaultButton(cancel_button)
+            dialog.setEscapeButton(cancel_button)
+            commit.setEnabled(source_mode is ProjectAccessMode.EDITABLE)
+            for button in (commit, discard, cancel_button):
+                button.setMinimumWidth(button.sizeHint().width())
+            dialog.exec()
+            if dialog.clickedButton() is discard:
+                discard_changes(snapshot)
+                return
+            if dialog.clickedButton() is not commit:
+                cancel("Revision switch canceled; changes were retained.")
+                return
+            message, accepted = QInputDialog.getText(
+                self, "Commit Changes", "Commit message:"
+            )
+            if not accepted or not message.strip():
+                cancel("Revision switch canceled; changes were retained.")
+                return
+
+            def stage_all_changes(payload):
+                changes = payload["snapshot"].unstaged
+                if changes:
+                    services.oxen_manager.request(
+                        "stage",
+                        {"paths": [path for path, _letter in changes]},
+                        on_finished=commit_changes,
+                        on_failed=fail,
+                    )
+                else:
+                    commit_changes({})
+
+            def commit_changes(_payload):
+                services.oxen_manager.request(
+                    "commit",
+                    {"message": message.strip()},
+                    on_finished=ensure_clean,
+                    on_failed=fail,
+                )
+
+            def archived_for_commit(_payload):
+                services.oxen_manager.request(
+                    "read_oxen_snapshot",
+                    {},
+                    on_finished=stage_all_changes,
+                    on_failed=fail,
+                )
+
+            operation.run_local(
+                ProjectIndexArchiveWorker(project),
+                on_finished=archived_for_commit,
+                on_failed=fail,
+            )
+
+        def archived_for_checkout(_payload):
+            services.oxen_manager.request(
+                "read_oxen_snapshot", {}, on_finished=resolve_changes, on_failed=fail
+            )
+
+        def initial_snapshot(payload):
+            snapshot = payload["snapshot"]
+            if snapshot.is_detached != (
+                source_mode is ProjectAccessMode.HISTORICAL_READ_ONLY
+            ):
+                state["requires_recovery"] = True
+                state["rebuild_permitted"] = False
+                fail("The repository checkout changed outside the application.")
+                return
+            if source_mode is ProjectAccessMode.EDITABLE:
+                report(0, 0, "Archiving index-only changes before checkout...")
+                operation.run_local(
+                    ProjectIndexArchiveWorker(project),
+                    on_finished=archived_for_checkout,
+                    on_failed=fail,
+                )
+                return
+            if source_mode is ProjectAccessMode.UPGRADE_REQUIRED:
+                index = ProjectIndex(project.index_path)
+                try:
+                    unexported = index.archive_needs_refresh()
+                except (OSError, sqlite3.Error, ValueError) as exc:
+                    fail(f"Unable to read index metadata status: {exc}")
+                    return
+                finally:
+                    index.close()
+                if unexported:
+                    fail(
+                        "The project index has changes that have not been exported. "
+                        "Update the project and commit its changes before switching revisions."
+                    )
+                    return
+            resolve_changes(payload)
+
+        def initial_discard_snapshot(payload):
+            snapshot = payload["snapshot"]
+            if snapshot.merge_in_progress:
+                fail("Abort the merge before discarding changes.")
+            elif snapshot.is_detached:
+                fail("Changes cannot be discarded from a historical checkout.")
+            else:
+                discard_changes(snapshot)
+
+        if discard_only:
+            if source_mode is not ProjectAccessMode.EDITABLE:
+                fail("The project must be editable to discard changes.")
+            else:
+                services.oxen_manager.request(
+                    "read_oxen_snapshot",
+                    {},
+                    on_finished=initial_discard_snapshot,
+                    on_failed=fail,
+                )
+        elif target is None:
+            services.oxen_manager.request(
+                "ensure_clean",
+                {"action": "rebuilding the project index"},
+                on_finished=inspect_checkout,
+                on_failed=fail,
+            )
+        elif source_mode is ProjectAccessMode.BLOCKED:
+            fail("The project must be recovered before switching revisions.")
+        else:
+            services.oxen_manager.request(
+                "read_oxen_snapshot", {}, on_finished=initial_snapshot, on_failed=fail
+            )
+
+    def _checkout_finished(self, project: Project, generation: int) -> None:
+        if generation != self._operation_generation:
+            return
+        if self._require_app_state().project.current_project is not project:
+            self.operationActiveRequested.emit(project, generation, False)
+            return
+        self.checkoutCompleted.emit(project, generation)
+        self._request_refresh(include_history=True)
+
+    @Slot(object, int)
+    def _retry_checkout_rebuild(self, project: Project, generation: int) -> None:
+        if (
+            generation == self._operation_generation
+            and self._require_app_state().project.current_project is project
+        ):
+            self._submit_checkout(project, None, False, generation)
+
+    def _checkout_failed(
+        self, project: Project, generation: int, state: dict, message: str
+    ) -> None:
+        if generation != self._operation_generation:
+            return
+        if self._require_app_state().project.current_project is not project:
+            self.operationActiveRequested.emit(project, generation, False)
+            return
+        if not state["requires_recovery"]:
+            self.operationActiveRequested.emit(project, generation, False)
+            if not state.get("canceled", False):
+                QMessageBox.warning(
+                    self,
+                    "Discard Changes Failed"
+                    if state.get("discard_only")
+                    else "Revision Switch Failed",
+                    message,
+                )
+            return
+        project.set_access_mode(
+            ProjectAccessMode.BLOCKED,
+            reason="The revision or project index needs recovery.",
+        )
+        if state.get("discard_confirmed", False):
+            QMessageBox.critical(
+                self,
+                "Discard Changes Failed"
+                if state.get("discard_only")
+                else "Revision Switch Failed",
+                f"{state['failure_step']} failed:\n{message}\n\n"
+                "The project files and index may be out of sync. Use Oxen to restore "
+                "a known-good commit on a named branch. The project index must be "
+                "rebuilt before editing.\n\n"
+                "The Rebuild Index action is not available yet. Do not reopen this "
+                "project for editing until it is available.",
+            )
+            self.operationActiveRequested.emit(project, generation, False)
+            try:
+                self._require_services().project_controller.close_active_project()
+            except Exception as exc:
+                self.operationActiveRequested.emit(project, generation, True)
+                QMessageBox.critical(
+                    self,
+                    "Unable to Close Project",
+                    f"The project remains blocked because it could not be closed:\n{exc}",
+                )
+            return
+        prefix = (
+            "The revision switched, but its project index could not be rebuilt."
+            if state["checkout_completed"]
+            else "Checkout did not complete. The working tree may have changed."
+        )
+        if not state.get("rebuild_permitted", True):
+            message += (
+                "\n\nThe local index may contain unexported work. Close the project "
+                "and preserve its files before attempting recovery."
+            )
+        self._show_checkout_recovery(
+            project,
+            generation,
+            f"{prefix}\n\n{message}",
+            allow_retry=state.get("rebuild_permitted", True),
+        )
+
+    def _show_checkout_recovery(
+        self,
+        project: Project,
+        generation: int,
+        message: str,
+        *,
+        allow_retry: bool = True,
+    ) -> None:
+        dialog = QMessageBox(
+            QMessageBox.Icon.Warning, "Project Recovery Required", message, parent=self
+        )
+        retry = (
+            dialog.addButton("Retry Rebuild", QMessageBox.ButtonRole.AcceptRole)
+            if allow_retry
+            else None
+        )
+        close = dialog.addButton(
+            "Close Project", QMessageBox.ButtonRole.DestructiveRole
+        )
+        dialog.setEscapeButton(close)
+        dialog.exec()
+        if retry is not None and dialog.clickedButton() is retry:
+            self._submit_checkout(project, None, False, generation)
+        else:
+            self.operationActiveRequested.emit(project, generation, False)
+            self._require_services().project_controller.close_active_project()
+
     def _run_manager_action(
         self, action: str, data: dict | None = None, *, reload=False
     ) -> None:
         if not self._working_tree_mutation_available():
             return
-        window = self._require_services().window
-        set_operation_active = getattr(window, "_set_project_operation_active")
-        set_operation_active(True)
+        project_state = self._require_app_state().project
+        project_state.operation_active = True
 
         def finish(payload):
-            set_operation_active(False)
+            project_state.operation_active = False
             if reload:
                 self.branchChanged.emit()
             self._refresh_snapshot()
 
         def fail(message):
-            set_operation_active(False)
+            project_state.operation_active = False
             QMessageBox.warning(self, "Repository Operation Failed", message)
             self._refresh_snapshot()
 
         self._require_services().oxen_manager.request(
             action, data, on_finished=finish, on_failed=fail
         )
-
-    def _on_stage_clicked(self, path: str) -> None:
-        if _is_metadata_path(path):
-            return
-        self._run_manager_action("stage", {"paths": [path]})
-
-    def _on_unstage_clicked(self, path: str) -> None:
-        if _is_metadata_path(path):
-            return
-        self._run_manager_action("unstage", {"paths": [path]})
-
-    def _on_stage_all_clicked(self) -> None:
-        snapshot = self._last_snapshot
-        if snapshot is None:
-            return
-        paths = [path for path, _ in snapshot.unstaged if not _is_metadata_path(path)]
-        if paths:
-            self._run_manager_action("stage", {"paths": paths})
-
-    def _on_unstage_all_clicked(self) -> None:
-        snapshot = self._last_snapshot
-        if snapshot is None:
-            return
-        paths = [path for path, _ in snapshot.staged if not _is_metadata_path(path)]
-        if paths:
-            self._run_manager_action("unstage", {"paths": paths})
 
     def _refresh_history(self) -> None:
         if (
@@ -866,7 +1609,9 @@ class OxenController(QWidget):
             else "Return to branch"
         )
 
-    def _working_tree_mutation_available(self) -> bool:
+    def _working_tree_mutation_available(
+        self, *, allow_historical: bool = False
+    ) -> bool:
         if self._project_operation_active or self._refresh_job_id is not None:
             return False
         manager = self._require_services().oxen_manager
@@ -879,6 +1624,21 @@ class OxenController(QWidget):
                 "Repository Busy",
                 "Wait for background tasks to finish before changing the working tree.",
             )
+            return False
+        project = self._require_app_state().project.current_project
+        if (
+            project is not None
+            and project.write_block_reason is not None
+            and not (
+                allow_historical
+                and project.access_mode
+                in (
+                    ProjectAccessMode.HISTORICAL_READ_ONLY,
+                    ProjectAccessMode.UPGRADE_REQUIRED,
+                )
+            )
+        ):
+            QMessageBox.warning(self, "Read-only Project", project.write_block_reason)
             return False
         return True
 
@@ -964,15 +1724,47 @@ class OxenController(QWidget):
         row = index.siblingAtColumn(0).data(GRAPH_ROLE) if index.isValid() else None
         if not isinstance(row, GraphRow):
             return
-        menu = QMenu(tree)
-        action = menu.addAction(
-            self._themed_icon(":/icons/push-pin.svg"), "Checkout commit (detached HEAD)"
+        branches: tuple[str, ...] = tuple(
+            index.siblingAtColumn(0).data(REFS_ROLE) or ()
         )
-        action.setEnabled(
-            not index.siblingAtColumn(0).data(HEAD_ROLE)
-        )  # Already the checked-out commit.
-        if menu.exec(tree.viewport().mapToGlobal(pos)) is action:
+        snapshot = self._last_snapshot
+        current_branch = (
+            snapshot.branch_name
+            if snapshot is not None and not snapshot.is_detached
+            else None
+        )
+        if branches:
+            label = (
+                f"Switch to {branches[0]}" if len(branches) == 1 else "Choose branch..."
+            )
+            enabled = len(branches) > 1 or branches[0] != current_branch
+            icon = ":/icons/git-branch.svg"
+        else:
+            label = "Checkout commit (detached HEAD)"
+            enabled = not index.siblingAtColumn(0).data(HEAD_ROLE)
+            icon = ":/icons/push-pin.svg"
+        menu = QMenu(tree)
+        action = menu.addAction(self._themed_icon(icon), label)
+        action.setEnabled(enabled and not self._project_operation_active)
+        if menu.exec(tree.viewport().mapToGlobal(pos)) is not action:
+            return
+        if not branches:
             self._on_checkout_commit_requested(row.commit_id)
+            return
+        name = branches[0]
+        if len(branches) > 1:
+            name, accepted = QInputDialog.getItem(
+                self,
+                "Switch Branch",
+                "Several branches point to this commit. Select a branch:",
+                list(branches),
+                0,
+                False,
+            )
+            if not accepted:
+                return
+        if name != current_branch:
+            self._on_checkout_clicked(name)
 
     def _on_checkout_commit_requested(self, commit_id: str) -> None:
         if not self._project_operation_active:
@@ -999,9 +1791,19 @@ class OxenController(QWidget):
         if chosen is checkout_action:
             self._on_checkout_clicked(name)
         elif chosen is action:
-            self._on_merge_requested(name)
+            self._show_merge_unsupported(name)
         elif chosen is delete_action:
             self._on_delete_branch_requested(name)
+
+    def _show_merge_unsupported(self, name: str) -> None:
+        # Merges stay disabled until conflict resolution is supported; the
+        # existing merge workflow in _on_merge_requested is kept for that work.
+        QMessageBox.information(
+            self,
+            "Merge Branch",
+            f"Merging '{name}' isn't supported yet. VisVerity can't resolve merge "
+            "conflicts, so branch merging is temporarily unavailable.",
+        )
 
     def _on_delete_branch_requested(self, name: str) -> None:
         if not self._working_tree_mutation_available():
@@ -1073,12 +1875,13 @@ class OxenController(QWidget):
             )
 
     def _on_new_branch_clicked(self) -> None:
-        if not self._working_tree_mutation_available():
+        if not self._working_tree_mutation_available(allow_historical=True):
             return
         name, accepted = QInputDialog.getText(self, "New Branch", "Branch name:")
         if not accepted:
             return
-        self._run_manager_action("create_branch", {"name": name})
+        if name.strip():
+            self.createBranchRequested.emit(name.strip())
 
     def _on_checkout_clicked(self, name: str) -> None:
         if not self._project_operation_active:
@@ -1138,117 +1941,29 @@ class OxenController(QWidget):
             return None
         return widths
 
-    def _on_discard_clicked(self, path: str, letter: str) -> None:
-        if self._refresh_job_id is not None or _is_metadata_path(path):
-            return
-        project = self._require_app_state().project.current_project
-        if project is None:
-            return
-        _group, display = _group_for_path(path)
-        if not self._confirm_discard(project, path, letter, display):
-            return
-        self._discard_items(project, [[path, letter]])
-
     def _on_discard_all_clicked(self) -> None:
-        if self._refresh_job_id is not None:
-            return
-        snapshot = self._last_snapshot
-        project = self._require_app_state().project.current_project
-        if snapshot is None or project is None:
-            return
-        # Same scope as the per-file discard button: other files are left alone.
-        changes = [
-            (path, letter)
-            for path, letter in snapshot.unstaged
-            if not _is_metadata_path(path)
-        ]
-        items = [
-            (path, letter)
-            for path, letter in changes
-            if classify_repo_path(path) != "other"
-        ]
-        skipped = len(changes) - len(items)
-        if not items:
-            QMessageBox.information(
-                self,
-                "Discard All Changes",
-                "There are no media or annotation changes to discard.",
-            )
-            return
-        untracked = sum(1 for _path, letter in items if letter == "U")
-        text = f"Discard all {len(items)} unstaged media and annotation changes?\n\n"
-        text += f"{len(items) - untracked} modified or deleted files are restored to their last committed version."
-        if untracked:
-            text += f" {untracked} untracked files are permanently deleted, along with the annotations of any untracked media."
-        if skipped:
-            text += f"\n\n{skipped} other unstaged files are not touched."
-        text += "\n\nThis cannot be undone."
-        answer = QMessageBox.question(
-            self,
-            "Discard All Changes",
-            text,
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-            QMessageBox.StandardButton.No,
-        )
-        if answer != QMessageBox.StandardButton.Yes:
-            return
-        self._discard_items(project, [list(item) for item in items])
-
-    def _discard_items(self, project, items):
-        items = [item for item in items if not _is_metadata_path(item[0])]
-        if not items:
-            return
-        if not self._working_tree_mutation_available():
+        if self._refresh_job_id is not None or self._project_operation_active:
             return
         services = self._require_services()
-        set_operation_active = getattr(services.window, "_set_project_operation_active")
-        set_operation_active(True)
-
-        def finished(payload):
-            set_operation_active(False)
-            self.changesDiscarded.emit(payload["media_set_changed"])
-            self._refresh_snapshot()
-
-        def failed(message):
-            set_operation_active(False)
-            QMessageBox.warning(self, "Discard Changes Failed", message)
-            self._refresh_snapshot()
-
-        services.runtime_jobs.submit_worker(
-            worker=DiscardJob(services.oxen_manager, project, items),
-            category="oxen_discard",
-            on_finished=finished,
-            on_failed=failed,
-        )
-
-    def _confirm_discard(
-        self, project: Project, path: str, letter: str, display: str
-    ) -> bool:
-        kind = classify_repo_path(path)
-        if letter in ("A", "U") and kind == "media":
-            text = (
-                f"'{display}' has never been committed.\n\n"
-                "Discarding permanently deletes the media file and its entry in the project index"
+        project = self._require_app_state().project.current_project
+        if project is None or self._last_snapshot is None:
+            return
+        if not services.oxen_manager.repository_ready:
+            QMessageBox.warning(
+                self,
+                "Repository Unavailable",
+                "Reopen the project before discarding changes.",
             )
-            if project.annotation_path_for_image(project.path / path).exists():
-                text += ", and also deletes its annotation file"
-            text += ". This cannot be undone.\n\nProceed anyway?"
-        elif letter in ("A", "U") and kind == "annotation":
-            text = (
-                f"The annotations for '{display}' have never been committed.\n\n"
-                "Discarding permanently deletes them and resets the item's annotation status "
-                "to its last committed state. This cannot be undone.\n\nProceed anyway?"
+            return
+        if project.write_block_reason is not None:
+            QMessageBox.warning(self, "Read-only Project", project.write_block_reason)
+            return
+        if services.runtime_jobs.active_jobs():
+            QMessageBox.information(
+                self, "Discard Changes", "Wait for background tasks to finish."
             )
-        else:
-            text = f"Restore '{display}' to its last committed version? Current changes will be lost."
-        answer = QMessageBox.question(
-            self,
-            "Discard Changes",
-            text,
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-            QMessageBox.StandardButton.No,
-        )
-        return answer == QMessageBox.StandardButton.Yes
+            return
+        self._request_revision_preparation(project, "discard", None)
 
     def prepare_shutdown(self) -> None:
         self._closing = True

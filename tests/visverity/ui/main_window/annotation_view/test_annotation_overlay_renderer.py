@@ -2,9 +2,9 @@ from __future__ import annotations
 
 import numpy as np
 import pytest
-from PySide6.QtCore import QRectF, Qt
+from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QColor
-from PySide6.QtWidgets import QApplication, QGraphicsScene
+from PySide6.QtWidgets import QApplication, QGraphicsItem, QGraphicsScene
 
 from visverity.ui.main_window.annotation_view.annotation_overlay_renderer import (
     AnnotationOverlayRenderer,
@@ -14,6 +14,9 @@ from visverity.ui.main_window.annotation_view.annotation_overlay_renderer import
 from visverity.annotation.types import BBoxAnnotation, MaskAnnotation, RLEMask
 from visverity.ui.main_window.annotation_view.label_primitives.bbox_qgraphicitem import (
     BBoxQGraphicItem,
+)
+from visverity.ui.main_window.annotation_view.label_primitives.polygon_qgraphicitem import (
+    PolygonQGraphicItem,
 )
 from visverity.ui.main_window.annotation_view.annotation_item_presentation import (
     AnnotationItemPresentation,
@@ -387,6 +390,81 @@ def test_bbox_width_change_invalidates_cached_overlay() -> None:
     item = renderer._bbox_overlay_items["id:1"]
     renderer.set_bbox_overlays(overlays, border_width=3.5, **options)
     assert renderer._bbox_overlay_items["id:1"] is item
+
+
+def test_read_only_select_mode_keeps_selection_but_blocks_geometry_edits() -> None:
+    scene = QGraphicsScene()
+    scene.setSceneRect(0.0, 0.0, 100.0, 100.0)
+    renderer = AnnotationOverlayRenderer(
+        scene, MaskRasterBridge(), runtime_jobs=_FakeRuntimeJobs()
+    )
+    bbox_changes: list[object] = []
+    polygon_changes: list[object] = []
+    bbox_overlays = [
+        (
+            BBoxAnnotation(id=1, class_id=1, bbox=(10.0, 10.0, 20.0, 20.0)),
+            (10.0, 10.0, 20.0, 20.0),
+            AnnotationItemPresentation(
+                annotation_key="id:1", color=QColor("red"), selected=True
+            ),
+        )
+    ]
+    polygon_overlays = [
+        (
+            None,
+            (((50.0, 50.0), (80.0, 50.0), (80.0, 80.0)),),
+            AnnotationItemPresentation(
+                annotation_key="id:2", color=QColor("blue"), selected=True
+            ),
+        )
+    ]
+
+    def render(editable: bool) -> tuple[BBoxQGraphicItem, PolygonQGraphicItem]:
+        renderer.set_bbox_overlays(
+            bbox_overlays,
+            is_select_mode=True,
+            on_overlay_selected=None,
+            on_bbox_geometry_changed=lambda *args: bbox_changes.append(args),
+            geometry_editable=editable,
+        )
+        renderer.set_segmentation_overlays(
+            polygon_overlays,
+            [],
+            is_select_mode=True,
+            on_overlay_selected=None,
+            on_polygon_geometry_changed=lambda *args: polygon_changes.append(args),
+            geometry_editable=editable,
+        )
+        polygon = renderer._polygon_overlay_items["id:2"][0]
+        assert isinstance(polygon, PolygonQGraphicItem)
+        return renderer._bbox_overlay_items["id:1"], polygon
+
+    bbox, polygon = render(editable=False)
+    movable = QGraphicsItem.GraphicsItemFlag.ItemIsMovable
+    assert bbox.isSelected() and polygon.isSelected()
+    assert not bbox.flags() & movable
+    assert not any(handle.isVisible() for handle in bbox._handle_map.values())
+    assert not any(handle.isVisible() for handle in polygon._vertex_handles)
+    bbox.start_resize("se", QPointF(30.0, 30.0))
+    bbox.update_resize(QPointF(60.0, 60.0))
+    bbox.finish_resize()
+    polygon.start_vertex_drag(0)
+    polygon.update_vertex_drag(0, QPointF(10.0, 10.0))
+    polygon.finish_vertex_drag()
+    assert bbox.current_bbox() == (10.0, 10.0, 20.0, 20.0)
+    assert polygon.polygon().at(0) == QPointF(50.0, 50.0)
+    assert bbox_changes == [] and polygon_changes == []
+
+    bbox, polygon = render(editable=True)
+    assert bbox.flags() & movable
+    assert all(handle.isVisible() for handle in bbox._handle_map.values())
+    assert all(handle.isVisible() for handle in polygon._vertex_handles)
+    bbox.start_resize("se", QPointF(30.0, 30.0))
+    bbox.update_resize(QPointF(40.0, 40.0))
+    bbox.finish_resize()
+    assert bbox_changes == [
+        ("id:1", (10.0, 10.0, 20.0, 20.0), (10.0, 10.0, 30.0, 30.0))
+    ]
 
 
 def test_mask_border_option_rebuilds_raster_and_updates_editing_preview() -> None:

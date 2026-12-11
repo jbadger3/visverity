@@ -2,8 +2,11 @@ from __future__ import annotations
 
 from typing import Any
 
+import pytest
+
 from visverity.services.undo.undo_commands import (
     DeleteImageAnnotationsCommand,
+    DeleteProjectImageCommand,
     ReplaceImageAnnotationsCommand,
     UpdateAnnotationBBoxCommand,
     UpdateAnnotationPolygonCommand,
@@ -116,3 +119,37 @@ def test_delete_image_annotations_command_redo_undo_use_callback_signature_witho
         ([(1, {"id": 2}), (3, {"id": 4})], [], False),
         ([(1, {"id": 2}), (3, {"id": 4})], ["id:4"], True),
     ]
+
+
+def test_image_delete_undo_is_blocked_after_access_changes(tmp_path) -> None:
+    from visverity.projects.project import (
+        Project,
+        ProjectAccessError,
+        ProjectAccessMode,
+    )
+
+    project = Project.create(tmp_path / "project")
+    image = project.media_dir / "image.png"
+    image.write_bytes(b"image")
+    index = project.get_index()
+    try:
+        media_id = index.upsert_media(rel_path="media/image.png")
+    finally:
+        index.close()
+    annotation = project.annotation_path_for_image(image)
+    annotation.write_text("saved annotation")
+    command = DeleteProjectImageCommand(project=project, image_path=image)
+    command.redo()
+    assert not annotation.exists()
+    project.set_access_mode(ProjectAccessMode.HISTORICAL_READ_ONLY)
+
+    with pytest.raises(ProjectAccessError, match="individual commit"):
+        command.undo()
+
+    assert not annotation.exists()
+    index = project.get_index()
+    try:
+        media = index.get_media(media_id)
+        assert media is None or media.is_deleted
+    finally:
+        index.close()

@@ -4,10 +4,14 @@ from __future__ import annotations
 
 from contextlib import closing
 from dataclasses import dataclass, field
+from enum import Enum
 import logging
+import os
 from pathlib import Path
 import shutil
 import sqlite3
+import stat
+from uuid import uuid4
 
 import orjson
 from typing import Any, Callable
@@ -49,6 +53,19 @@ class ProjectUpgradeRequired(ValueError):
 
 class ProjectRecoveryRequired(ValueError):
     """A missing or corrupt index requires explicit restoration consent."""
+
+
+class ProjectAccessMode(Enum):
+    """Runtime access mode; independent of the project's saved format."""
+
+    EDITABLE = "editable"
+    HISTORICAL_READ_ONLY = "historical_read_only"
+    UPGRADE_REQUIRED = "upgrade_required"
+    BLOCKED = "blocked"
+
+
+class ProjectAccessError(PermissionError):
+    """A project mutation was rejected by the current access policy."""
 
 
 @dataclass(slots=True)
@@ -94,6 +111,66 @@ class Project:
     path: Path
     classes: list[dict[str, Any]] = field(default_factory=list)
     was_upgraded: bool = field(default=False, init=False)
+    _access: tuple[ProjectAccessMode, str | None] = field(
+        default=(ProjectAccessMode.EDITABLE, None),
+        init=False,
+        repr=False,
+        compare=False,
+    )
+
+    @property
+    def access_mode(self) -> ProjectAccessMode:
+        """Return the runtime access mode shared by this project's consumers."""
+        return self._access[0]
+
+    @property
+    def write_block_reason(self) -> str | None:
+        """Return why project edits are blocked, or None when editable."""
+        return self._access[1]
+
+    def set_access_mode(
+        self, mode: ProjectAccessMode, *, reason: str | None = None
+    ) -> None:
+        """Set the runtime access mode without modifying project files.
+
+        Args:
+            mode: The new access mode.
+            reason: Explanation required for a blocked project; optional for a
+                historical checkout or a project awaiting upgrade. Editable mode
+                does not accept a reason.
+
+        Raises:
+            TypeError: If mode is not a ProjectAccessMode.
+            ValueError: If the reason is missing, empty, or inappropriate.
+        """
+        if not isinstance(mode, ProjectAccessMode):
+            raise TypeError("mode must be a ProjectAccessMode")
+        if reason is not None and not reason.strip():
+            raise ValueError("Access reason must not be empty")
+        if mode is ProjectAccessMode.EDITABLE:
+            if reason is not None:
+                raise ValueError("Editable access does not accept a reason")
+            block_reason = None
+        elif mode is ProjectAccessMode.HISTORICAL_READ_ONLY:
+            block_reason = reason or (
+                "You're viewing an individual commit. "
+                "Switch to a branch to resume editing at its latest commit."
+            )
+        elif mode is ProjectAccessMode.UPGRADE_REQUIRED:
+            block_reason = reason or (
+                "This project uses an older format. Update it to enable editing."
+            )
+        else:
+            if reason is None:
+                raise ValueError("Blocked access requires a reason")
+            block_reason = reason
+        self._access = (mode, block_reason)
+
+    def require_editable(self) -> None:
+        """Raise ProjectAccessError when project edits are not permitted."""
+        reason = self.write_block_reason
+        if reason is not None:
+            raise ProjectAccessError(reason)
 
     @property
     def name(self) -> str:
@@ -158,19 +235,23 @@ class Project:
             )
         return descriptor["version"]
 
-    def validate_project_folder(self) -> None:
+    def validate_project_folder(self) -> int:
         """Validate the project descriptor and required project directories.
+
+        Returns:
+            The project format version from the descriptor.
 
         Raises:
             ValueError: If the descriptor or required directories are invalid.
         """
-        self.validate_project_descriptor()
+        version = self.validate_project_descriptor()
         if not all(
             directory.is_dir() for directory in (self.annotations_dir, self.media_dir)
         ):
             raise ValueError(
                 f"Missing required VisVerity project directories: {self.path}"
             )
+        return version
 
     def project_index_valid(self) -> bool:
         """Return whether the existing project index can be opened."""
@@ -214,6 +295,12 @@ class Project:
             descriptor_file.write(orjson.dumps({"version": PROJECT_FORMAT_VERSION}))
 
     def write_oxenignore(self) -> None:
+        """Add required ignore rules to an editable project.
+
+        Raises:
+            ProjectAccessError: If the project is not editable.
+        """
+        self.require_editable()
         try:
             contents = self.oxenignore_path.read_bytes()
         except FileNotFoundError:
@@ -234,16 +321,35 @@ class Project:
                 ignore_file.write(b"\n".join(missing) + b"\n")
 
     def get_index(self) -> ProjectIndex:
-        """Return an initialized project index instance."""
-        if self.project_descriptor_path.exists():
-            if (
-                self.validate_project_descriptor() < PROJECT_FORMAT_VERSION
-                or self.upgrade_pending
+        """Return an initialized project index instance.
+
+        Non-editable access leaves pending archive recovery untouched. The
+        local SQLite index may still be initialized or migrated. Historical and
+        upgrade-required access require an existing index; callers must first
+        rebuild or verify it for the checked-out revision.
+
+        Raises:
+            ProjectRecoveryRequired: If a read-only viewing index is missing.
+            ProjectUpgradeRequired: If editable access requires an upgrade.
+        """
+        viewing = self.access_mode in (
+            ProjectAccessMode.HISTORICAL_READ_ONLY,
+            ProjectAccessMode.UPGRADE_REQUIRED,
+        )
+        if viewing or self.project_descriptor_path.exists():
+            version = self.validate_project_descriptor()
+            if not viewing and (
+                version < PROJECT_FORMAT_VERSION or self.upgrade_pending
             ):
                 raise ProjectUpgradeRequired(
-                    f"Upgrade project before editing: {self.path}"
+                    f"Update project before editing: {self.path}"
                 )
-            recover_archive(self.metadata_dir)
+            if self.access_mode is ProjectAccessMode.EDITABLE:
+                recover_archive(self.metadata_dir)
+        if viewing and not self.index_path.is_file():
+            raise ProjectRecoveryRequired(
+                f"Missing read-only project index; rebuild it from the project metadata: {self.index_path}"
+            )
         index = ProjectIndex(self.index_path)
         index.initialize()
         return index
@@ -264,6 +370,7 @@ class Project:
 
     def save_classes(self, classes: list[dict[str, Any]]) -> None:
         """Persist the full class set to the project index."""
+        self.require_editable()
         index = self.get_index()
         try:
             index.replace_classes(classes)
@@ -273,6 +380,7 @@ class Project:
         self.classes = [dict(class_def) for class_def in classes]
 
     def save_class_colors(self, colors: dict[int, str]) -> None:
+        self.require_editable()
         index = self.get_index()
         try:
             index.update_class_colors(colors)
@@ -384,20 +492,39 @@ class Project:
         self, annotation_path: Path, annotations: list[Annotation]
     ) -> SaveResult:
         """Write the JSONL annotation payload for a given annotation path."""
+        reason = self.write_block_reason
+        if reason is not None:
+            return SaveResult(annotation_path=annotation_path, error=reason)
+        temporary: Path | None = None
         try:
-            annotation_path.parent.mkdir(parents=True, exist_ok=True)
-            with open(annotation_path, "w", encoding="utf-8") as handle:
+            target = annotation_path.resolve()
+            target.parent.mkdir(parents=True, exist_ok=True)
+            candidate = target.with_name(f".{target.name}.{uuid4().hex}.tmp")
+            descriptor = os.open(candidate, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o666)
+            temporary = candidate
+            with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
                 for annotation in annotations:
                     handle.write(
                         orjson.dumps(annotation_to_json(annotation)).decode("utf-8")
                     )
                     handle.write("\n")
+            if target.exists():
+                os.chmod(temporary, stat.S_IMODE(target.stat().st_mode))
+            temporary.replace(target)
         except (OSError, ValueError, TypeError) as exc:
             _logger.exception("Annotation save failed")
             return SaveResult(
                 annotation_path=annotation_path,
                 error=f"Unable to save annotations: {annotation_path} ({exc})",
             )
+        finally:
+            if temporary is not None:
+                try:
+                    temporary.unlink(missing_ok=True)
+                except OSError:
+                    _logger.exception(
+                        "Unable to remove temporary annotation file: %s", temporary
+                    )
         return SaveResult(annotation_path=annotation_path)
 
     def list_annotations(self) -> list[Path]:
@@ -414,6 +541,7 @@ class Project:
 
     def delete_image(self, image_path: Path | str) -> None:
         """Remove image media from the index and delete associated annotation files."""
+        self.require_editable()
         candidate = Path(image_path)
         try:
             normalized_path = candidate.resolve()
@@ -444,32 +572,71 @@ class Project:
         progress: Callable[[int, int, str], None] | None = None,
         allow_upgrade: bool = False,
         allow_recovery: bool = False,
+        historical: bool = False,
+        defer_upgrade: bool = False,
     ) -> Project:
         """Open an existing project.
+
+        Historical opening replaces the local index from the selected revision.
+        Callers must resolve unexported metadata and close index readers first.
 
         Args:
             project_path: Path to the VisVerity project folder.
             progress: Optional callback for project index rehydration progress.
-            allow_upgrade: Explicit consent to upgrade an older project.
-            allow_recovery: Explicit consent to restore unavailable index data.
+            allow_upgrade: Explicit consent to upgrade an older editable project.
+            allow_recovery: Explicit consent to restore unavailable editable index data.
+            historical: Rebuild the local index and open the project read-only,
+                without modifying tracked files.
+            defer_upgrade: Open a project that needs an upgrade read-only instead
+                of raising. The existing local index is kept; a missing index is
+                rebuilt from metadata without modifying tracked files. Projects
+                that do not need an upgrade open normally.
 
         Returns:
             Project instance with loaded classes.
 
         Raises:
-            ValueError: If the project descriptor or required directories are invalid.
+            ValueError: If the project descriptor or required directories are
+                invalid, or incompatible open flags are combined.
+            ProjectRecoveryRequired: If a deferred upgrade cannot be viewed
+                because its local index is unavailable and must be restored by
+                the upgrade.
         """
+        if historical and (allow_upgrade or allow_recovery or defer_upgrade):
+            raise ValueError(
+                "Editable upgrade or recovery flags cannot be used with historical opening."
+            )
+        if defer_upgrade and allow_upgrade:
+            raise ValueError("An upgrade cannot be both allowed and deferred.")
         path = Path(project_path)
         project = cls(path=path)
-        project.validate_project_folder()
-        if (
-            project.validate_project_descriptor() < PROJECT_FORMAT_VERSION
-            or project.upgrade_pending
-        ):
+        version = project.validate_project_folder()
+        if historical:
+            project.set_access_mode(ProjectAccessMode.HISTORICAL_READ_ONLY)
+            project.rehydrate_project_index(progress=progress, historical=True)
+            project.load_classes()
+            return project
+        if version < PROJECT_FORMAT_VERSION or project.upgrade_pending:
+            if defer_upgrade:
+                project.set_access_mode(ProjectAccessMode.UPGRADE_REQUIRED)
+                index_missing = not (
+                    project.index_path.exists() or project.index_path.is_symlink()
+                )
+                # A pending upgrade may hold the only copy of index-only changes.
+                if index_missing and not project.upgrade_pending:
+                    project.rehydrate_project_index(progress=progress, historical=True)
+                elif not project.project_index_valid():
+                    raise ProjectRecoveryRequired(
+                        f"The project index is unavailable: {path}. Update the "
+                        "project to restore it before viewing."
+                    )
+                project.load_classes()
+                return project
             if not allow_upgrade:
                 raise ProjectUpgradeRequired(
-                    f"Project upgrade required: {path}. Older apps will no longer "
-                    "open this project. Commit upgrade changes if using Oxen."
+                    f"Project update required: {path}. Older versions of VisVerity "
+                    "won't be able to open it afterward. Commit the update changes "
+                    "if using Oxen."
                 )
             if not project.project_index_valid() and not allow_recovery:
                 raise ProjectRecoveryRequired(
@@ -695,7 +862,12 @@ class Project:
         chunk_size: int = 100_000,
         progress: Callable[[int, int, str], None] | None = None,
     ) -> None:
-        """Archives all tables in the project index to the specified path."""
+        """Archive all tables in the project index to the specified path.
+
+        Raises:
+            ProjectAccessError: If the project is not editable.
+        """
+        self.require_editable()
         if metadata_dir is None:
             metadata_dir = self.metadata_dir
         index = self.get_index()
@@ -712,25 +884,55 @@ class Project:
         metadata_dir: Path | None = None,
         *,
         progress: Callable[[int, int, str], None] | None = None,
+        historical: bool = False,
     ) -> None:
-        """Rehydrates the project index from the specified path.
+        """Rehydrate the local index from saved CSV metadata.
+
+        Historical mode preserves source files and archived counts without
+        applying pending archive rollback, scanning JSONL, or repairing project
+        directories. Index schemas migrate locally to the current runtime.
+
+        Callers must protect unexported metadata and close existing index readers
+        before replacement. Normal rehydration requires an editable project;
+        historical rehydration is permitted in any access mode.
 
         Args:
-            metadata_dir: Directory containing the exported project index tables.
-            progress: Optional callback for rehydration progress.
+            metadata_dir: Directory containing exported tables; defaults to the
+                project's metadata directory.
+            progress: Optional progress callback; exceptions cancel the rebuild
+                before publication and retain the existing index.
+            historical: Rebuild from the checked-out CSVs without source recovery
+                or annotation reconciliation.
 
+        Raises:
+            ProjectAccessError: If normal rehydration is requested for a
+                non-editable project.
+            ValueError: If the project or archive is unsupported or invalid,
+                or normal-mode annotation reconciliation fails.
+            sqlite3.Error: If index validation or publication fails.
+            OSError: If project files or the local index cannot be accessed.
         """
+        if not historical:
+            self.require_editable()
         if metadata_dir is None:
             metadata_dir = self.metadata_dir
+        version = (
+            self.validate_project_folder()
+            if historical
+            else self.validate_project_descriptor()
+        )
         index = ProjectIndex(self.index_path)
         try:
             index.rehydrate(
                 metadata_dir,
                 progress=progress,
                 annotations_dir=self.annotations_dir,
-                require_manifest=self.validate_project_descriptor() >= 2,
+                require_manifest=version >= 2,
+                historical=historical,
+                project_format_version=version if historical else None,
             )
         finally:
             index.close()
-        self.annotations_dir.mkdir(exist_ok=True)
-        self.media_dir.mkdir(exist_ok=True)
+        if not historical:
+            self.annotations_dir.mkdir(exist_ok=True)
+            self.media_dir.mkdir(exist_ok=True)

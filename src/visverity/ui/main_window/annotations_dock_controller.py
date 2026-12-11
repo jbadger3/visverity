@@ -68,7 +68,19 @@ class AnnotationsDockController(QDockWidget):
                 tableview_controller is not None
                 and tableview_controller.selected_annotation_keys()
             )
-            self._change_annotation_class_button.setEnabled(has_selection)
+            project = (
+                self._app_state.project.current_project
+                if self._app_state is not None
+                else None
+            )
+            self._change_annotation_class_button.setEnabled(
+                has_selection
+                and (project is None or project.write_block_reason is None)
+            )
+
+    def refresh_editability(self) -> None:
+        """Refresh annotation edit controls after the project access changes."""
+        self._sync_change_annotation_class_button_state()
 
     def _refresh_annotation_visibility(self) -> None:
         if self._services is not None:

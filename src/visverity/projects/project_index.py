@@ -1278,30 +1278,76 @@ class ProjectIndex:
         progress: Callable[[int, int, str], None] | None = None,
         annotations_dir: Path | None = None,
         require_manifest: bool = False,
+        historical: bool = False,
+        project_format_version: int | None = None,
     ) -> None:
-        """Build and validate a replacement index before publishing it."""
+        """Build and validate a replacement index before publishing it.
+
+        Historical mode trusts archived counts and does not recover source
+        archives or scan JSONL. Both modes import the saved CSV schema and
+        migrate the replacement SQLite index locally before publication.
+
+        Args:
+            metadata_dir: Directory containing the exported CSV tables.
+            progress: Optional progress callback; exceptions cancel the rebuild.
+            annotations_dir: Optional JSONL directory for reconciliation in
+                normal mode. Not read in historical mode.
+            require_manifest: Reject legacy archives without a manifest.
+            historical: Preserve the source archive, skip pending archive
+                rollback, and rebuild from CSVs without JSONL reconciliation.
+            project_format_version: Expected saved project version, if known.
+                Any present manifest must match. Formats 2 and newer require a
+                manifest; format 1 permits legacy archives unless
+                require_manifest is True.
+
+        Raises:
+            ArchiveRecoveryError: If the source versions or archive are invalid.
+            ValueError: If requested annotation reconciliation fails.
+            sqlite3.Error: If index validation or publication fails.
+            OSError: If source files or the local index cannot be accessed.
+        """
+        if project_format_version is not None and (
+            type(project_format_version) is not int
+            or project_format_version not in PROJECT_FORMATS
+        ):
+            raise UnsupportedArchiveVersionError(
+                f"Unsupported project version {project_format_version}"
+            )
+        if project_format_version is not None and project_format_version >= 2:
+            require_manifest = True
         with archive_lock(metadata_dir):
+            if not metadata_dir.is_dir():
+                raise FileNotFoundError(
+                    f"Project metadata directory does not exist: {metadata_dir}"
+                )
+            if not historical:
+                recover_archive(metadata_dir)
+            manifest = validate_archive(metadata_dir, allow_legacy=not require_manifest)
+            if (
+                manifest is not None
+                and project_format_version is not None
+                and manifest["project_format_version"] != project_format_version
+            ):
+                raise ArchiveRecoveryError(
+                    f"Archive project version {manifest['project_format_version']} "
+                    f"does not match project descriptor version {project_format_version}: "
+                    f"{metadata_dir}"
+                )
             self._restore_archive(
                 metadata_dir,
+                manifest=manifest,
                 progress=progress,
-                annotations_dir=annotations_dir,
-                require_manifest=require_manifest,
+                annotations_dir=None if historical else annotations_dir,
             )
 
     def _restore_archive(
         self,
         metadata_dir: Path,
         *,
+        manifest: dict[str, Any] | None,
         progress: Callable[[int, int, str], None] | None,
         annotations_dir: Path | None,
-        require_manifest: bool,
     ) -> None:
-        if not metadata_dir.is_dir():
-            raise FileNotFoundError(
-                f"Project metadata directory does not exist: {metadata_dir}"
-            )
-        recover_archive(metadata_dir)
-        manifest = validate_archive(metadata_dir, allow_legacy=not require_manifest)
         self.close()
         if self._db_path.exists():
             try:
@@ -1334,8 +1380,19 @@ class ProjectIndex:
                 if manifest is not None
                 else 1,
             )
-            if annotations_dir is not None:
-                try:
+            try:
+                if (
+                    manifest is not None
+                    and manifest["index_schema_version"] == INDEX_SCHEMA_VERSION
+                    and metadata_dir.resolve()
+                    == (self._db_path.parent / "metadata").resolve()
+                ):
+                    # The imported current-schema tables match the canonical
+                    # archive; subsequent reconciliation must track real repairs.
+                    replacement._get_connection().execute(
+                        "DELETE FROM archive_dirty_tables"
+                    )
+                if annotations_dir is not None:
                     replacement.reconcile_archive_annotations(
                         annotations_dir, progress=progress
                     )
@@ -1344,8 +1401,8 @@ class ProjectIndex:
                         raise sqlite3.IntegrityError(
                             "Invalid annotation class references"
                         )
-                finally:
-                    replacement.close()
+            finally:
+                replacement.close()
             if self._db_path.exists():
                 try:
                     with closing(

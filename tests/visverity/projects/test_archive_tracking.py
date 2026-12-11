@@ -260,13 +260,33 @@ def test_archive_clears_markers_and_excludes_local_state(index, tmp_path):
     restored = ProjectIndex(tmp_path / "restored.sqlite")
     try:
         restored.rehydrate(metadata)
-        assert restored.dirty_archive_tables() == frozenset(TABLE_NAMES)
+        assert not restored.archive_needs_refresh()
         connection = restored._get_connection()
-        connection.execute("DELETE FROM archive_dirty_tables")
         connection.execute("INSERT INTO tags(name) VALUES ('restored')")
         assert restored.dirty_archive_tables() == {"tags"}
     finally:
         restored.close()
+
+
+@pytest.mark.parametrize("historical", [False, True])
+@pytest.mark.parametrize("archive_kind", ["canonical", "alternate", "legacy"])
+def test_rehydration_baselines_only_matching_canonical_archive(
+    index, tmp_path, historical, archive_kind
+):
+    metadata = tmp_path / (
+        "alternate-metadata" if archive_kind == "alternate" else "metadata"
+    )
+    index.archive(metadata)
+    if archive_kind == "legacy":
+        (metadata / "manifest.jsonl").unlink()
+    before = {path.name: path.read_bytes() for path in metadata.iterdir()}
+
+    index.rehydrate(metadata, historical=historical)
+
+    assert index.archive_needs_refresh() == (archive_kind != "canonical")
+    if archive_kind == "canonical":
+        index.archive(metadata)
+    assert {path.name: path.read_bytes() for path in metadata.iterdir()} == before
 
 
 def test_new_index_and_failed_export_stay_dirty(tmp_path):

@@ -48,15 +48,15 @@ def _collect_image_paths(images_root: Path) -> list[Path]:
 
 
 class RawImportWorker(ImportWorkerBase):
-    def __init__(self, project_path: Path, source_root: Path) -> None:
-        super().__init__()
-        self._project_path = Path(project_path)
+    def __init__(self, project: Project, source_root: Path) -> None:
+        super().__init__(project)
         self._source_root = Path(source_root)
 
     @Slot()
     def run(self) -> None:
         try:
-            project = Project.open(self._project_path)
+            project = self.project
+            project.require_editable()
             image_paths = _collect_image_paths(self._source_root)
             if not image_paths:
                 self.failed.emit("No supported image files were found.")

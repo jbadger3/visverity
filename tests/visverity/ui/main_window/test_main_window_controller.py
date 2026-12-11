@@ -5,9 +5,16 @@ from types import SimpleNamespace
 
 import numpy as np
 import pytest
-from PySide6.QtCore import QCoreApplication, QEvent, QPointF, Qt
-from PySide6.QtGui import QColor, QPixmap
-from PySide6.QtWidgets import QApplication, QDialog, QLineEdit, QMenu, QMessageBox
+from PySide6.QtCore import QCoreApplication, QEvent, QPointF, Qt, SIGNAL
+from PySide6.QtGui import QColor, QPixmap, QStandardItem, QUndoCommand
+from PySide6.QtWidgets import (
+    QApplication,
+    QDialog,
+    QDockWidget,
+    QLineEdit,
+    QMenu,
+    QPushButton,
+)
 from shiboken6 import isValid
 
 from visverity.annotation.shared.class_colors import palette_colors
@@ -16,7 +23,8 @@ from visverity.dataset.empty_workspace_dataset_provider import (
     EmptyWorkspaceDatasetProvider,
 )
 from visverity.dataset.workspace_dataset_view import WorkspaceDatasetView
-from visverity.projects.project import Project
+from visverity.projects.project import Project, ProjectAccessMode
+from visverity.services.undo.undo_manager import UndoManager
 from visverity.state.app_state import AppState, app_state
 from visverity.sam.sam_manager import SAMManager
 import visverity.ui.main_window.main_window_controller as mw_module
@@ -24,6 +32,13 @@ from visverity.ui.main_window.main_window_controller import MainWindowController
 from visverity.ui.main_window.annotation_view.annotation_item_presentation import (
     AnnotationItemPresentation,
 )
+from visverity.ui.main_window.view_controllers import (
+    classes_tableview_controller as class_table_module,
+)
+from visverity.ui.main_window.view_controllers.classes_tableview_controller import (
+    ClassesTableViewController,
+)
+from visverity.ui.main_window.view_controllers._shared import IMAGE_PATH_ROLE
 
 
 class _FakeSignal:
@@ -136,6 +151,8 @@ class _FakeRuntimeServices:
                 canUndoChanged=_FakeSignal(),
                 canRedoChanged=_FakeSignal(),
                 indexChanged=_FakeSignal(),
+                canUndo=lambda: False,
+                canRedo=lambda: False,
             ),
         )
         self.working_tree_monitor = SimpleNamespace(
@@ -165,6 +182,215 @@ def _new_controller() -> MainWindowController:
         provider=EmptyWorkspaceDatasetProvider()
     )
     return MainWindowController(app_state)
+
+
+@pytest.mark.parametrize("active_before_wiring", [False, True])
+def test_project_operation_state_controls_window_and_dataset(
+    monkeypatch, active_before_wiring
+) -> None:
+    _ensure_qapplication()
+    state = AppState()
+    transitions = []
+    state.project.operationActiveChanged.connect(transitions.append)
+    state.project.operation_active = active_before_wiring
+    controller = MainWindowController(state)
+    services = _FakeRuntimeServices()
+    monitor_calls = []
+    services.working_tree_monitor.hold = lambda: monitor_calls.append("hold")
+    services.working_tree_monitor.release = lambda: monitor_calls.append("release")
+    monkeypatch.setattr(mw_module, "ImportWizard", _FakeImportWizard)
+    controller.bind_and_wire(services)
+
+    state.project.operation_active = True
+    state.project.operation_active = True
+    assert controller.project_operation_active
+    assert state.workspace_dataset_view.suspended
+    assert not controller.menuBar().isEnabled()
+    assert monitor_calls == ["hold"]
+
+    state.project.operation_active = False
+    state.project.operation_active = False
+    assert not controller.project_operation_active
+    assert not state.workspace_dataset_view.suspended
+    assert controller.menuBar().isEnabled()
+    assert monitor_calls == ["hold", "release"]
+    assert transitions == [True, False]
+    controller.deleteLater()
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+
+
+def test_oxen_action_updates_shared_project_operation_state(monkeypatch) -> None:
+    _ensure_qapplication()
+    state = AppState()
+    controller = MainWindowController(state)
+    services = _FakeRuntimeServices()
+    services.oxen_manager.repository_ready = True
+    services.oxen_manager.busy = False
+    requests = []
+    services.oxen_manager.request = lambda action, data, **callbacks: requests.append(
+        (action, data, callbacks)
+    )
+    monkeypatch.setattr(mw_module, "ImportWizard", _FakeImportWizard)
+    controller.bind_and_wire(services)
+    oxen = controller.ui.mediaDockWidget.oxen_controller
+    monkeypatch.setattr(oxen, "_refresh_snapshot", lambda: None)
+
+    oxen._run_manager_action("delete_branch", {"name": "feature"})
+    assert state.project.operation_active
+    assert state.workspace_dataset_view.suspended
+    assert requests[0][:2] == ("delete_branch", {"name": "feature"})
+    requests[0][2]["on_finished"]({})
+    assert not state.project.operation_active
+    assert not state.workspace_dataset_view.suspended
+    controller.deleteLater()
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+
+
+@pytest.mark.parametrize("wire_twice", [False, True])
+def test_checkout_prepares_then_reloads_after_oxen_completion(
+    monkeypatch, tmp_path, wire_twice
+) -> None:
+    _ensure_qapplication()
+    state = AppState()
+    project = Project.create(tmp_path / "project")
+    state.project.current_project = project
+    controller = MainWindowController(state)
+    services = _FakeRuntimeServices()
+    services.oxen_manager.repository_ready = True
+    monkeypatch.setattr(mw_module, "ImportWizard", _FakeImportWizard)
+    controller.bind_and_wire(services)
+    if wire_twice:
+        controller._wire_connections_with_runtime_dependencies()
+    oxen = controller.ui.mediaDockWidget.oxen_controller
+    calls = []
+    monkeypatch.setattr(
+        controller.annotation_view_controller,
+        "flush_brush_session",
+        lambda: calls.append("flush"),
+    )
+    monkeypatch.setattr(
+        oxen,
+        "_submit_checkout",
+        lambda *args, **kwargs: calls.append(
+            ("submit", args, state.workspace_dataset_view.suspended)
+        ),
+    )
+    monkeypatch.setattr(
+        controller,
+        "_reload_after_branch_change",
+        lambda: calls.append(("reload", state.workspace_dataset_view.suspended)),
+    )
+    monkeypatch.setattr(
+        oxen, "_request_refresh", lambda **kwargs: calls.append(("refresh", kwargs))
+    )
+
+    oxen.checkoutRequested.emit("main", False)
+    assert state.project.operation_active
+    assert calls == [
+        "flush",
+        ("submit", (project, "main", False, 1), True),
+    ]
+
+    oxen._checkout_finished(project, 0)
+    oxen.checkoutCompleted.emit(object(), 1)
+    assert state.project.operation_active
+    assert len(calls) == 2
+    oxen._checkout_finished(project, 1)
+    assert not state.project.operation_active
+    assert calls[-2:] == [
+        ("reload", False),
+        ("refresh", {"include_history": True}),
+    ]
+    state.project.operation_active = True
+    oxen.operationActiveRequested.emit(project, 1, False)
+    oxen.checkoutCompleted.emit(project, 1)
+    assert state.project.operation_active
+    assert len(calls) == 4
+    state.project.operation_active = False
+    controller.deleteLater()
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+
+
+def test_failed_view_reload_can_request_revision_rebuild(monkeypatch, tmp_path) -> None:
+    _ensure_qapplication()
+    state = AppState()
+    project = Project.create(tmp_path / "project")
+    state.project.current_project = project
+    controller = MainWindowController(state)
+    services = _FakeRuntimeServices()
+    services.oxen_manager.repository_ready = True
+    monkeypatch.setattr(mw_module, "ImportWizard", _FakeImportWizard)
+    controller.bind_and_wire(services)
+    oxen = controller.ui.mediaDockWidget.oxen_controller
+    submitted = []
+    monkeypatch.setattr(
+        controller.annotation_view_controller, "flush_brush_session", lambda: None
+    )
+    monkeypatch.setattr(
+        oxen, "_submit_checkout", lambda *args, **kwargs: submitted.append(args)
+    )
+    monkeypatch.setattr(oxen, "_request_refresh", lambda **kwargs: None)
+
+    def fail_reload():
+        raise OSError("reload failed")
+
+    def choose_retry(dialog):
+        next(
+            button for button in dialog.buttons() if button.text() == "Retry Rebuild"
+        ).click()
+        return dialog.result()
+
+    monkeypatch.setattr(controller, "_reload_after_branch_change", fail_reload)
+    monkeypatch.setattr(mw_module.QMessageBox, "exec", choose_retry)
+    oxen.checkoutRequested.emit("main", False)
+    oxen._checkout_finished(project, 1)
+
+    assert project.access_mode is ProjectAccessMode.BLOCKED
+    assert state.project.operation_active
+    assert submitted == [
+        (project, "main", False, 1),
+        (project, None, False, 1),
+    ]
+    state.project.operation_active = False
+    controller.deleteLater()
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+
+
+def test_commit_prepares_and_unlocks_via_oxen_controller(monkeypatch, tmp_path) -> None:
+    _ensure_qapplication()
+    state = AppState()
+    project = Project.create(tmp_path / "project")
+    state.project.current_project = project
+    controller = MainWindowController(state)
+    services = _FakeRuntimeServices()
+    services.oxen_manager.repository_ready = True
+    monkeypatch.setattr(mw_module, "ImportWizard", _FakeImportWizard)
+    controller.bind_and_wire(services)
+    oxen = controller.ui.mediaDockWidget.oxen_controller
+    calls = []
+    monkeypatch.setattr(
+        controller.annotation_view_controller,
+        "flush_brush_session",
+        lambda: calls.append("flush"),
+    )
+    monkeypatch.setattr(
+        oxen,
+        "_submit_commit",
+        lambda *args: calls.append(
+            ("submit", args, state.workspace_dataset_view.suspended)
+        ),
+    )
+
+    oxen.commitRequested.emit("save")
+    assert state.project.operation_active
+    assert calls == ["flush", ("submit", (project, 1, "save"), True)]
+    oxen._commit_finished(project, 0, {"message": "old"})
+    assert state.project.operation_active
+    oxen._commit_finished(project, 1, {"message": "save"})
+    assert not state.project.operation_active
+    assert controller.statusBar().currentMessage() == "Committed: save"
+    controller.deleteLater()
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
 
 
 @pytest.mark.parametrize(
@@ -292,7 +518,11 @@ def test_settings_map_classes_button_updates_and_saves_current_project(
         )
 
     project = SimpleNamespace(
-        classes=[], save_classes=save_classes, save_class_colors=save_class_colors
+        classes=[],
+        save_classes=save_classes,
+        save_class_colors=save_class_colors,
+        write_block_reason=None,
+        require_editable=lambda: None,
     )
     state.project.current_project = project
     controller.classes_dock_controller.set_classes_in_state(
@@ -361,6 +591,485 @@ def test_project_activation_populates_classes_without_saving(
     controller._handle_active_project_changed(None)
     assert state.project.classes == []
     assert project.classes == saved_classes
+    controller.deleteLater()
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+
+
+def test_undo_stack_disconnects_from_destroyed_window() -> None:
+    _ensure_qapplication()
+    controller = MainWindowController(AppState())
+    services = _FakeRuntimeServices()
+    services.undo_manager = UndoManager()
+    controller._services = services
+    controller._wire_menu_actions()
+    stack = services.undo_manager.undo_stack
+    undo_signal = SIGNAL("canUndoChanged(bool)")
+    redo_signal = SIGNAL("canRedoChanged(bool)")
+    assert stack.receivers(undo_signal) == 1
+    assert stack.receivers(redo_signal) == 1
+
+    controller.deleteLater()
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+
+    assert stack.receivers(undo_signal) == 0
+    assert stack.receivers(redo_signal) == 0
+    services.undo_manager.push_command(QUndoCommand())
+    services.undo_manager.undo()
+
+
+@pytest.mark.parametrize(
+    "mode",
+    [
+        ProjectAccessMode.HISTORICAL_READ_ONLY,
+        ProjectAccessMode.UPGRADE_REQUIRED,
+        ProjectAccessMode.BLOCKED,
+    ],
+)
+def test_read_only_ui_blocks_annotation_edits_and_restores_editable_controls(
+    monkeypatch, tmp_path: Path, mode: ProjectAccessMode
+) -> None:
+    _ensure_qapplication()
+    state = AppState()
+    project = Project.create(tmp_path / "project")
+    state.project.current_project = project
+    controller = MainWindowController(state)
+    monkeypatch.setattr(mw_module, "ImportWizard", _FakeImportWizard)
+    services = _FakeRuntimeServices()
+    services.undo_manager = UndoManager()
+    controller.bind_and_wire(services)
+
+    controller.ui.actionModeBBox.trigger()
+    assert state.tool.current_tool_mode == "bbox"
+    services.undo_manager.push_command(QUndoCommand())
+    assert controller.ui.actionUndo.isEnabled()
+
+    project.set_access_mode(
+        mode, reason="Project blocked" if mode is ProjectAccessMode.BLOCKED else None
+    )
+    controller._handle_active_project_changed(project)
+
+    assert not controller._read_only_indicator.isHidden()
+    assert controller._read_only_indicator.toolTip() == project.write_block_reason
+    expected_title = (
+        "Editing blocked" if mode is ProjectAccessMode.BLOCKED else "Read-only"
+    )
+    assert controller._read_only_label.text() == (
+        f"🔒 {expected_title}: {project.write_block_reason}"
+    )
+    assert controller._read_only_indicator.accessibleName() == expected_title
+    assert (
+        controller._read_only_indicator.accessibleDescription()
+        == project.write_block_reason
+    )
+    upgrade_button = controller._upgrade_project_button
+    assert upgrade_button.isHidden() == (mode is not ProjectAccessMode.UPGRADE_REQUIRED)
+    if mode is ProjectAccessMode.UPGRADE_REQUIRED:
+        assert controller._read_only_label.text() == (
+            "🔒 Read-only: This project uses an older format. "
+            "Update it to enable editing."
+        )
+        upgrade_calls = []
+        services.project_controller = SimpleNamespace(
+            upgrade_active_project=lambda: upgrade_calls.append(True)
+        )
+        upgrade_button.click()
+        assert upgrade_calls == [True]
+    assert (
+        controller.ui.verticalLayout.itemAt(0).widget()
+        is controller._read_only_indicator
+    )
+    controller.show()
+    controller.statusBar().hide()
+    for dock in controller.findChildren(QDockWidget):
+        dock.hide()
+    QCoreApplication.processEvents()
+    assert controller._read_only_indicator.isVisible()
+    assert (
+        controller._read_only_indicator.geometry().bottom()
+        < controller.ui.annotationView.geometry().top()
+    )
+    controller.statusBar().showMessage("Another status message")
+    assert not controller._read_only_indicator.isHidden()
+    assert state.tool.current_tool_mode == "pan_zoom"
+    assert controller.ui.actionModePan.isChecked()
+    assert controller.ui.actionModePan.isEnabled()
+    assert controller.ui.actionExport.isEnabled()
+    assert not controller.ui.actionImport.isEnabled()
+    wizard = controller._require_import_wizard()
+    controller.ui.actionImport.trigger()
+    controller.show_import_wizard_dialog()
+    assert wizard.run_calls == 0
+    assert controller.statusBar().currentMessage() == (
+        f"Cannot import: {project.write_block_reason}"
+    )
+    for action in (
+        controller.ui.actionModeBBox,
+        controller.ui.actionModeKeyPoint,
+        controller.ui.actionModePolygon,
+        controller.ui.actionModeBrush,
+        controller.ui.actionModeEraser,
+        controller.ui.actionModeSAM,
+        controller.ui.actionUndo,
+        controller.ui.actionRedo,
+    ):
+        assert not action.isEnabled()
+    assert controller.ui.actionModeSelect.isEnabled()
+    assert not controller.annotation_view_controller.geometry_editable
+    controller.ui.actionModeSelect.trigger()
+    assert state.tool.current_tool_mode == "select"
+    controller._refresh_project_access_ui()
+    assert state.tool.current_tool_mode == "select"
+    controller.ui.actionModePan.trigger()
+    assert all(
+        not shortcut.isEnabled() for shortcut in controller._annotation_delete_shortcuts
+    )
+    accept = controller.sam_dock_controller.accept_push_button
+    assert accept is not None and not accept.isEnabled()
+
+    annotations = controller.annotations_tableview_controller
+    annotations.set_annotations([("annotation-1", True, "1", "Cat", "bbox", "")])
+    annotations.selectRow(0)
+    assert annotations.selected_annotation_keys() == ["annotation-1"]
+    assert not controller.ui.annotationsDockController.change_annotation_class_button.isEnabled()
+
+    services.undo_manager.undo()
+    assert not controller.ui.actionRedo.isEnabled()
+    controller.ui.actionModeBBox.trigger()
+    controller.ui.actionRedo.trigger()
+    assert state.tool.current_tool_mode == "pan_zoom"
+    assert services.undo_manager.undo_stack.index() == 0
+
+    state.project.operation_active = True
+    state.project.operation_active = False
+    assert not controller.ui.actionModeBBox.isEnabled()
+    assert not controller.ui.actionRedo.isEnabled()
+
+    project.set_access_mode(ProjectAccessMode.EDITABLE)
+    controller._refresh_project_access_ui()
+    assert controller._read_only_indicator.isHidden()
+    assert controller.annotation_view_controller.geometry_editable
+    assert controller.ui.actionModeBBox.isEnabled()
+    assert controller.ui.actionRedo.isEnabled()
+    assert controller.ui.actionImport.isEnabled()
+    controller.ui.actionImport.trigger()
+    assert wizard.run_calls == 1
+    assert all(
+        shortcut.isEnabled() for shortcut in controller._annotation_delete_shortcuts
+    )
+    assert accept.isEnabled()
+    assert controller.ui.annotationsDockController.change_annotation_class_button.isEnabled()
+    controller.ui.actionRedo.trigger()
+    assert services.undo_manager.undo_stack.index() == 1
+
+    state.project.current_project = None
+    controller._handle_active_project_changed(None)
+    assert controller._read_only_indicator.isHidden()
+    controller.deleteLater()
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+
+
+@pytest.mark.parametrize(
+    "mode", [ProjectAccessMode.HISTORICAL_READ_ONLY, ProjectAccessMode.BLOCKED]
+)
+@pytest.mark.parametrize("key", [Qt.Key.Key_Delete, Qt.Key.Key_Backspace])
+def test_read_only_media_delete_keys_leave_project_and_undo_unchanged(
+    monkeypatch, tmp_path: Path, qtbot, mode: ProjectAccessMode, key: Qt.Key
+) -> None:
+    _ensure_qapplication()
+    state = AppState()
+    project = Project.create(tmp_path / "project")
+    image_path = project.media_dir / "image.png"
+    image_path.write_bytes(b"image")
+    annotation_path = project.annotation_path_for_image(image_path)
+    annotation_path.write_bytes(b"{}\n")
+    index = project.get_index()
+    try:
+        media_id = index.upsert_media(rel_path="media/image.png")
+    finally:
+        index.close()
+    project.set_access_mode(
+        mode, reason="Project blocked" if mode is ProjectAccessMode.BLOCKED else None
+    )
+    state.project.current_project = project
+    controller = MainWindowController(state)
+    monkeypatch.setattr(mw_module, "ImportWizard", _FakeImportWizard)
+    services = _FakeRuntimeServices()
+    services.undo_manager = UndoManager()
+    controller.bind_and_wire(services)
+    state.selection.selectedImagePathChanged.disconnect(
+        controller._handle_selected_image_path_changed
+    )
+    view = controller.ui.mediaDockWidget.media_list_view
+    item = QStandardItem("image.png")
+    item.setData(str(image_path), IMAGE_PATH_ROLE)
+    view._model.appendRow(item)
+    view.setCurrentIndex(view._model.index(0, 0))
+    services.undo_manager.push_command(QUndoCommand())
+    assert state.selection.selected_image_path == image_path
+    command_type = mw_module.DeleteProjectImageCommand
+    constructed = []
+
+    def create_command(**kwargs):
+        constructed.append(kwargs["image_path"])
+        return command_type(**kwargs)
+
+    monkeypatch.setattr(mw_module, "DeleteProjectImageCommand", create_command)
+
+    qtbot.keyClick(view, key)
+
+    assert constructed == []
+    assert view._model.rowCount() == 1
+    assert state.selection.selected_image_path == image_path
+    assert image_path.read_bytes() == b"image"
+    assert annotation_path.read_bytes() == b"{}\n"
+    assert services.undo_manager.undo_stack.count() == 1
+    assert services.undo_manager.undo_stack.index() == 1
+    assert controller.statusBar().currentMessage() == (
+        f"Cannot delete media: {project.write_block_reason}"
+    )
+    index = project.get_index()
+    try:
+        assert index.get_media(media_id) is not None
+    finally:
+        index.close()
+
+    project.set_access_mode(ProjectAccessMode.EDITABLE)
+    controller._refresh_project_access_ui()
+    qtbot.keyClick(view, key)
+    assert constructed == [str(image_path)]
+    assert view._model.rowCount() == 0
+    assert not annotation_path.exists()
+    assert services.undo_manager.undo_stack.count() == 2
+    index = project.get_index()
+    try:
+        assert index.get_media(media_id) is None
+    finally:
+        index.close()
+    controller.deleteLater()
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+
+
+def test_read_only_space_shortcut_does_not_commit_sam(
+    monkeypatch, tmp_path: Path
+) -> None:
+    _ensure_qapplication()
+    state = AppState()
+    project = Project.create(tmp_path / "project")
+    project.set_access_mode(ProjectAccessMode.HISTORICAL_READ_ONLY)
+    state.project.current_project = project
+    controller = MainWindowController(state)
+    monkeypatch.setattr(mw_module, "ImportWizard", _FakeImportWizard)
+    controller.bind_and_wire(_FakeRuntimeServices())
+    commits = []
+    workflow = SimpleNamespace(commit_sam_preview_annotations=lambda: commits.append(1))
+
+    controller._handle_space_shortcut(workflow)
+
+    assert commits == []
+    controller.deleteLater()
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+
+
+@pytest.mark.parametrize(
+    "mode", [ProjectAccessMode.HISTORICAL_READ_ONLY, ProjectAccessMode.BLOCKED]
+)
+def test_read_only_classes_remain_selectable_and_visible(
+    monkeypatch, tmp_path: Path, mode: ProjectAccessMode
+) -> None:
+    _ensure_qapplication()
+    state = AppState()
+    project = Project.create(tmp_path / "project")
+    project.save_classes([{"id": 1, "name": "Cat", "color": "#123456"}])
+    state.project.current_project = project
+    controller = MainWindowController(state)
+    monkeypatch.setattr(mw_module, "ImportWizard", _FakeImportWizard)
+    controller.bind_and_wire(_FakeRuntimeServices())
+    controller._handle_active_project_changed(project)
+    table = controller.classes_dock_controller.findChild(ClassesTableViewController)
+    add = controller.classes_dock_controller.findChild(QPushButton, "addClassButton")
+    remove = controller.classes_dock_controller.findChild(
+        QPushButton, "removeClassButton"
+    )
+    assert table is not None and add is not None and remove is not None
+    assert table.select_class_id(1)
+    assert add.isEnabled() and remove.isEnabled()
+
+    project.set_access_mode(
+        mode, reason="Project blocked" if mode is ProjectAccessMode.BLOCKED else None
+    )
+    controller._refresh_project_access_ui()
+    assert not add.isEnabled() and not remove.isEnabled()
+    assert table.selected_class_id() == 1
+    assert not table.class_table_model.item(0, 2).isEditable()
+    table.class_table_model.item(0, 0).setCheckState(Qt.CheckState.Unchecked)
+    assert state.project.class_visibility[1] is False
+    monkeypatch.setattr(
+        class_table_module.QColorDialog,
+        "getColor",
+        lambda *_args: pytest.fail("Read-only class color must not be editable"),
+    )
+    table._on_index_double_clicked(table._proxy_model.index(0, 3))
+
+    def execute(dialog):
+        assert not dialog.ui.mapClassesToPaletteButton.isEnabled()
+        return 0
+
+    monkeypatch.setattr(mw_module.SettingsDialog, "exec", execute)
+    controller.show_settings_dialog()
+    project.set_access_mode(ProjectAccessMode.EDITABLE)
+    controller._refresh_project_access_ui()
+    assert add.isEnabled() and remove.isEnabled()
+    assert table.class_table_model.item(0, 2).isEditable()
+    controller.deleteLater()
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+
+
+@pytest.mark.parametrize("field", ["name", "color"])
+def test_failed_class_edit_restores_real_table(
+    monkeypatch, tmp_path: Path, field: str
+) -> None:
+    _ensure_qapplication()
+    state = AppState()
+    project = Project.create(tmp_path / "project")
+    project.save_classes([{"id": 1, "name": "Cat", "color": "#123456"}])
+    state.project.current_project = project
+    controller = MainWindowController(state)
+    monkeypatch.setattr(mw_module, "ImportWizard", _FakeImportWizard)
+    controller.bind_and_wire(_FakeRuntimeServices())
+    controller._handle_active_project_changed(project)
+    table = controller.classes_dock_controller.findChild(ClassesTableViewController)
+    assert table is not None and table.select_class_id(1)
+    original = [dict(entry) for entry in state.project.classes]
+    warnings = []
+
+    def fail_save(_classes):
+        raise OSError("disk unavailable")
+
+    monkeypatch.setattr(project, "save_classes", fail_save)
+    monkeypatch.setattr(
+        mw_module.QMessageBox,
+        "warning",
+        lambda _parent, _title, text: warnings.append(text),
+    )
+    if field == "name":
+        table.class_table_model.item(0, 2).setText("Dog")
+    else:
+        monkeypatch.setattr(
+            class_table_module.QColorDialog,
+            "getColor",
+            lambda *_args: QColor("#ABCDEF"),
+        )
+        table._on_index_double_clicked(table._proxy_model.index(0, 3))
+
+    assert table.class_table_model.item(0, 2).text() == "Cat"
+    assert (
+        table.class_table_model.item(0, 3).data(class_table_module.CLASS_COLOR_ROLE)
+        == "#123456"
+    )
+    assert table.selected_class_id() == 1
+    assert state.project.classes == original
+    assert project.classes == original
+    index = project.get_index()
+    try:
+        assert [(entry.name, entry.color) for entry in index.list_classes()] == [
+            ("Cat", "#123456")
+        ]
+    finally:
+        index.close()
+    assert warnings == ["disk unavailable"]
+    controller.deleteLater()
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+
+
+@pytest.mark.parametrize("operation", ["add", "undo", "redo"])
+def test_failed_class_command_keeps_state_and_clears_undo_history(
+    monkeypatch, tmp_path: Path, operation: str
+) -> None:
+    _ensure_qapplication()
+    state = AppState()
+    project = Project.create(tmp_path / "project")
+    state.project.current_project = project
+    controller = MainWindowController(state)
+    monkeypatch.setattr(mw_module, "ImportWizard", _FakeImportWizard)
+    services = _FakeRuntimeServices()
+    services.undo_manager = UndoManager()
+    controller.bind_and_wire(services)
+    controller._handle_active_project_changed(project)
+    add = controller.classes_dock_controller.findChild(QPushButton, "addClassButton")
+    assert add is not None
+    warnings = []
+    monkeypatch.setattr(
+        mw_module.QMessageBox, "warning", lambda *_args: warnings.append(_args[2])
+    )
+    monkeypatch.setattr(
+        "visverity.ui.main_window.class_controller.QInputDialog.getText",
+        lambda *_args: ("Cat", True),
+    )
+    if operation != "add":
+        add.click()
+        assert len(state.project.classes) == 1
+        if operation == "redo":
+            controller.ui.actionUndo.trigger()
+            assert state.project.classes == []
+    original = [dict(entry) for entry in state.project.classes]
+
+    def fail_save(_classes):
+        raise OSError("disk unavailable")
+
+    monkeypatch.setattr(project, "save_classes", fail_save)
+    if operation == "add":
+        add.click()
+    elif operation == "undo":
+        controller.ui.actionUndo.trigger()
+    else:
+        controller.ui.actionRedo.trigger()
+
+    assert state.project.classes == original
+    assert project.classes == original
+    index = project.get_index()
+    try:
+        assert [(entry.id, entry.name) for entry in index.list_classes()] == [
+            (entry["id"], entry["name"]) for entry in original
+        ]
+    finally:
+        index.close()
+    assert services.undo_manager.undo_stack.count() == 0
+    assert len(warnings) == 1 and "Undo history was cleared" in warnings[0]
+    controller.deleteLater()
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+
+
+def test_successful_class_edits_update_index_and_state(
+    monkeypatch, tmp_path: Path
+) -> None:
+    _ensure_qapplication()
+    state = AppState()
+    project = Project.create(tmp_path / "project")
+    project.save_classes([{"id": 1, "name": "Cat", "color": "#123456"}])
+    state.project.current_project = project
+    controller = MainWindowController(state)
+    monkeypatch.setattr(mw_module, "ImportWizard", _FakeImportWizard)
+    controller.bind_and_wire(_FakeRuntimeServices())
+    controller._handle_active_project_changed(project)
+    table = controller.classes_dock_controller.findChild(ClassesTableViewController)
+    assert table is not None
+    table.class_table_model.item(0, 2).setText("Dog")
+    monkeypatch.setattr(
+        class_table_module.QColorDialog, "getColor", lambda *_args: QColor("#ABCDEF")
+    )
+    table._on_index_double_clicked(table._proxy_model.index(0, 3))
+
+    assert state.project.classes[0]["name"] == "Dog"
+    assert state.project.class_colors[1] == "#ABCDEF"
+    assert project.classes[0]["name"] == "Dog"
+    assert project.classes[0]["color"] == "#ABCDEF"
+    index = project.get_index()
+    try:
+        assert [(entry.name, entry.color) for entry in index.list_classes()] == [
+            ("Dog", "#ABCDEF")
+        ]
+    finally:
+        index.close()
     controller.deleteLater()
     QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
 
@@ -456,63 +1165,120 @@ def test_mask_border_preference_binds_restored_value_and_live_toggle(
     QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
 
 
-@pytest.mark.parametrize(
-    "choice,allowed,retries",
-    [
-        (QMessageBox.StandardButton.Cancel, False, 0),
-        (QMessageBox.StandardButton.Discard, True, 0),
-        (QMessageBox.StandardButton.Save, True, 1),
-    ],
-)
-def test_close_prompt_save_discard_cancel(
-    monkeypatch, choice, allowed, retries
-) -> None:
+def test_window_close_waits_for_failed_brush_save_project_close(monkeypatch) -> None:
     _ensure_qapplication()
     controller = MainWindowController(AppState())
-    calls = []
-    workflow = SimpleNamespace(has_pending_annotation_saves=True)
-
-    def save():
-        calls.append("save")
-        workflow.has_pending_annotation_saves = False
-        return []
-
-    workflow.save_pending_annotation_changes = save
-    controller._annotation_workflow_controller = workflow
+    controller._annotation_workflow_controller = SimpleNamespace()
     monkeypatch.setattr(
         controller.annotation_view_controller,
         "flush_brush_session",
-        lambda: calls.append("flush"),
+        lambda: setattr(controller, "_annotation_save_close_pending", True),
     )
-    monkeypatch.setattr(mw_module.QMessageBox, "warning", lambda *args: choice)
-    assert controller._confirm_close_with_unsaved_changes() is allowed
-    assert calls.count("save") == retries
-    assert calls[0] == "flush"
+    assert not controller._confirm_close_with_unsaved_changes()
     controller.deleteLater()
     QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
 
 
-def test_failed_save_blocks_close_and_keeps_pending_changes(monkeypatch) -> None:
+def test_brush_flush_exception_blocks_window_close(monkeypatch) -> None:
     _ensure_qapplication()
     controller = MainWindowController(AppState())
-    controller._annotation_workflow_controller = SimpleNamespace(
-        has_pending_annotation_saves=True,
-        save_pending_annotation_changes=lambda: ["image.png: disk full"],
-    )
+    controller._annotation_workflow_controller = SimpleNamespace()
+
+    def fail_flush():
+        raise OSError("disk full")
+
     monkeypatch.setattr(
-        controller.annotation_view_controller, "flush_brush_session", lambda: None
-    )
-    monkeypatch.setattr(
-        mw_module.QMessageBox, "warning", lambda *args: QMessageBox.StandardButton.Save
+        controller.annotation_view_controller, "flush_brush_session", fail_flush
     )
     errors = []
     monkeypatch.setattr(
         mw_module.QMessageBox, "critical", lambda *args: errors.append(args[2])
     )
     assert not controller._confirm_close_with_unsaved_changes()
-    assert controller._annotation_workflow_controller.has_pending_annotation_saves
     assert "disk full" in errors[0]
     assert controller.isEnabled()
+    controller.deleteLater()
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+
+
+def test_annotation_save_failure_defers_project_close_until_undo_returns(
+    monkeypatch, tmp_path
+) -> None:
+    from PySide6.QtGui import QUndoCommand, QUndoStack
+    from visverity.projects.project import Project, ProjectAccessMode
+
+    _ensure_qapplication()
+    state = AppState()
+    project = Project.create(tmp_path / "project")
+    state.project.current_project = project
+    controller = MainWindowController(state)
+    calls = []
+    stack = QUndoStack()
+
+    state.project.operationActiveChanged.connect(
+        lambda active: calls.append(("lock", active))
+    )
+
+    def close():
+        calls.append("close")
+        stack.clear()
+        state.project.current_project = None
+
+    controller._services = SimpleNamespace(
+        project_controller=SimpleNamespace(close_active_project=close)
+    )
+
+    class FailedSaveCommand(QUndoCommand):
+        def redo(self):
+            controller._annotation_save_failure_started(project)
+            controller._annotation_save_close_requested(project)
+            calls.append("redo returned")
+
+    stack.push(FailedSaveCommand())
+    assert stack.count() == 1
+    assert project.access_mode is ProjectAccessMode.BLOCKED
+    assert calls == [("lock", True), "redo returned"]
+    QCoreApplication.processEvents()
+    assert calls == [("lock", True), "redo returned", ("lock", False), "close"]
+    assert stack.count() == 0
+    controller.deleteLater()
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+
+
+@pytest.mark.parametrize("operation_active", [False, True])
+def test_annotation_save_close_failure_keeps_project_blocked(
+    monkeypatch, tmp_path, operation_active
+) -> None:
+    from visverity.projects.project import Project, ProjectAccessMode
+
+    _ensure_qapplication()
+    state = AppState()
+    project = Project.create(tmp_path / "project")
+    state.project.current_project = project
+    controller = MainWindowController(state)
+    state.project.operation_active = operation_active
+    lock_changes = []
+
+    state.project.operationActiveChanged.connect(lock_changes.append)
+
+    def close():
+        raise OSError("close failed")
+
+    controller._services = SimpleNamespace(
+        project_controller=SimpleNamespace(close_active_project=close)
+    )
+    errors = []
+    monkeypatch.setattr(
+        mw_module.QMessageBox, "critical", lambda *args: errors.append(args[2])
+    )
+    controller._annotation_save_failure_started(project)
+    controller._annotation_save_close_requested(project)
+    QCoreApplication.processEvents()
+
+    assert project.access_mode is ProjectAccessMode.BLOCKED
+    assert state.project.current_project is project
+    assert "close failed" in errors[0]
+    assert lock_changes == ([] if operation_active else [True, False])
     controller.deleteLater()
     QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
 
@@ -1053,7 +1819,7 @@ def test_on_delete_selected_image_pushes_undoable_command_and_refreshes(
     services = _FakeRuntimeServices()
     controller.bind_and_wire(services)
 
-    project = object()
+    project = SimpleNamespace(write_block_reason=None)
     app_state.project.current_project = project
     app_state.selection.selected_annotation_keys = ["ann-1"]
     app_state.project.selected_image_annotations = [{"id": 1}]

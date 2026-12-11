@@ -6,6 +6,14 @@ from PySide6.QtCore import QEventLoop, QTimer
 from PySide6.QtWidgets import QApplication
 
 from visverity.oxen.oxen_manager import OxenManager
+from visverity.oxen.oxen_controller import OxenController
+
+
+def _submit_checkout(window, *args, **kwargs):
+    services = window._require_services()
+    services.window = window
+    window._require_services = lambda: services
+    OxenController._submit_checkout(window, *args, **kwargs)
 
 
 def _wait_until(predicate, timeout=10000):
@@ -664,6 +672,7 @@ def test_project_lifecycle_publishes_only_after_worker_acknowledgement(
     from PySide6.QtWidgets import QMainWindow
     from visverity.projects.project import Project
     from visverity.projects.project_controller import ProjectController
+    from visverity.state.project_state import ProjectState
 
     project = Project.create(tmp_path / "project")
     manager = manager_factory()
@@ -673,9 +682,10 @@ def test_project_lifecycle_publishes_only_after_worker_acknowledgement(
     assert errors == []
     window = QMainWindow()
     locks, recent = [], []
-    window._set_project_operation_active = locks.append
+    project_state = ProjectState()
+    project_state.operationActiveChanged.connect(locks.append)
     state = SimpleNamespace(
-        project=SimpleNamespace(current_project=None),
+        project=project_state,
         selection=SimpleNamespace(),
         display_name="Test",
         workspace_dataset_view=SimpleNamespace(
@@ -706,6 +716,97 @@ def test_project_lifecycle_publishes_only_after_worker_acknowledgement(
     window.deleteLater()
 
 
+def test_checkout_preflight_releases_probe_and_preserves_active_repository(
+    manager_factory, tmp_path
+):
+    from visverity.projects.project import Project
+    from visverity.projects.project_controller import _CheckoutPreflightJob
+    from visverity.services.runtime_jobs import RuntimeJobsService
+
+    active = Project.create(tmp_path / "active")
+    target = Project.create(tmp_path / "target")
+    manager = manager_factory()
+
+    def request(action, data=None):
+        finished, failed = [], []
+        manager.request(
+            action, data, on_finished=finished.append, on_failed=failed.append
+        )
+        _wait_until(lambda: bool(finished or failed))
+        assert failed == []
+        return finished[0]
+
+    request("init", {"path": str(target.path)})
+    request("stage_all")
+    request("commit", {"message": "Initial project"})
+    commit_id = request("log")["commits"][0].id
+    request("checkout_commit", {"commit_id": commit_id})
+    request("close")
+    request("init", {"path": str(active.path)})
+
+    sources_before = {
+        path.relative_to(target.path): path.read_bytes()
+        for path in target.path.rglob("*")
+        if path.is_file() and ".oxen" not in path.relative_to(target.path).parts
+    }
+    service = RuntimeJobsService()
+    completed, failed = [], []
+    service.submit_worker(
+        worker=_CheckoutPreflightJob(manager, target.path),
+        category="project_checkout_preflight",
+        on_finished=completed.append,
+        on_failed=failed.append,
+    )
+    assert service.active_jobs()
+    _wait_until(lambda: bool(completed or failed))
+    assert failed == []
+    assert completed == [{"value": True}]
+    assert not service.active_jobs()
+    assert manager.active_repo_path == active.path.resolve()
+    assert manager.repository_ready
+    assert sources_before == {
+        path.relative_to(target.path): path.read_bytes()
+        for path in target.path.rglob("*")
+        if path.is_file() and ".oxen" not in path.relative_to(target.path).parts
+    }
+
+    completed.clear()
+    service.submit_worker(
+        worker=_CheckoutPreflightJob(manager, active.path),
+        category="project_checkout_preflight",
+        on_finished=completed.append,
+        on_failed=failed.append,
+    )
+    _wait_until(lambda: bool(completed or failed))
+    assert failed == []
+    assert completed == [{"value": False}]
+    assert manager.active_repo_path == active.path.resolve()
+    assert manager.repository_ready
+
+    invalid = Project.create(tmp_path / "invalid")
+    (invalid.path / ".oxen").mkdir()
+    completed.clear()
+    service.submit_worker(
+        worker=_CheckoutPreflightJob(manager, invalid.path),
+        category="project_checkout_preflight",
+        on_finished=completed.append,
+        on_failed=failed.append,
+    )
+    _wait_until(lambda: bool(completed or failed))
+    assert completed == []
+    assert failed
+    assert not service.active_jobs()
+    assert manager.active_repo_path == active.path.resolve()
+    assert manager.repository_ready
+
+    second = manager_factory()
+    opened, errors = [], []
+    second.open(target.path, on_finished=opened.append, on_failed=errors.append)
+    _wait_until(lambda: bool(opened or errors))
+    assert errors == []
+    assert second.repository_ready
+
+
 def test_import_staging_and_discard_reconciliation_use_one_process_owner(
     manager_factory, tmp_path
 ):
@@ -731,7 +832,7 @@ def test_import_staging_and_discard_reconciliation_use_one_process_owner(
             index.close()
             self._complete_import(project, {"oxen_paths": ["media/imported.png"]})
 
-    importer = Import()
+    importer = Import(project)
     importer.stage_with_oxen = True
     service = RuntimeJobsService()
     imported = []
@@ -831,11 +932,10 @@ def test_window_close_drains_signal_jobs_before_stopping_worker(manager_factory)
 
 
 def test_real_process_commit_and_checkout_jobs_keep_local_index_work_in_app(
-    manager_factory, tmp_path
+    manager_factory, tmp_path, monkeypatch
 ):
     from types import SimpleNamespace
     from PySide6.QtWidgets import QMainWindow
-    from visverity.ui.main_window.main_window_controller import MainWindowController
     from visverity.projects.project import Project
     from visverity.services.runtime_jobs import RuntimeJobsService
 
@@ -863,6 +963,7 @@ def test_real_process_commit_and_checkout_jobs_keep_local_index_work_in_app(
     window._app_state = SimpleNamespace(
         project=SimpleNamespace(current_project=project)
     )
+    window._annotation_workflow_controller = None
     window.annotation_view_controller = SimpleNamespace(
         flush_brush_session=lambda: None
     )
@@ -876,18 +977,16 @@ def test_real_process_commit_and_checkout_jobs_keep_local_index_work_in_app(
         oxen_manager=manager,
         ui_state=SimpleNamespace(image_update_generation=0),
     )
+    services.window = window
     window._require_services = lambda: services
-    window._set_project_operation_active = lambda active: setattr(
-        window, "_project_operation_active", active
-    )
     window._commit_finished = lambda project, generation, payload: (
         committed.append(payload),
-        window._set_project_operation_active(False),
+        setattr(window, "_project_operation_active", False),
     )
     window._commit_failed = lambda project, generation, state, message: failed.append(
         message
     )
-    MainWindowController._start_commit(window, "Exported metadata")
+    OxenController._submit_commit(window, project, 1, "Exported metadata")
     assert service.active_jobs()
     _wait_until(lambda: bool(committed or failed))
     assert failed == []
@@ -903,12 +1002,15 @@ def test_real_process_commit_and_checkout_jobs_keep_local_index_work_in_app(
     window._checkout_failed = lambda project, generation, state, message: failed.append(
         message
     )
-    MainWindowController._submit_checkout(
-        window, project, "main", False, window._operation_generation
+    from PySide6.QtWidgets import QMessageBox
+
+    monkeypatch.setattr(
+        QMessageBox, "exec", lambda self: QMessageBox.StandardButton.Cancel
     )
+    _submit_checkout(window, project, "main", False, window._operation_generation)
     _wait_until(lambda: bool(checked_out or failed))
     assert len(failed) == 1
-    assert "Commit or discard all pending changes" in failed[0]
+    assert "changes were retained" in failed[0]
     assert checked_out == []
     assert service.active_jobs() == []
     index = project.get_index()
@@ -918,13 +1020,505 @@ def test_real_process_commit_and_checkout_jobs_keep_local_index_work_in_app(
     finally:
         index.close()
     failed.clear()
-    MainWindowController._start_commit(window, "Preserve index-only changes")
+    OxenController._submit_commit(window, project, 1, "Preserve index-only changes")
     _wait_until(lambda: len(committed) == 2 or bool(failed))
     assert failed == []
-    MainWindowController._submit_checkout(
-        window, project, "main", False, window._operation_generation
-    )
+    _submit_checkout(window, project, "main", False, window._operation_generation)
     _wait_until(lambda: bool(checked_out or failed))
     assert failed == []
     assert checked_out == [True]
+    snapshot = []
+    manager.request(
+        "read_oxen_snapshot",
+        on_finished=lambda payload: snapshot.append(payload["snapshot"]),
+        on_failed=failed.append,
+    )
+    _wait_until(lambda: bool(snapshot or failed))
+    assert not failed
+    assert snapshot[0].is_repo_clean
+    index = project.get_index()
+    try:
+        assert not index.archive_needs_refresh()
+        # A redundant write still conservatively marks its table dirty.
+        index._get_connection().execute("UPDATE media SET updated_at = updated_at")
+        assert index.archive_needs_refresh()
+    finally:
+        index.close()
+    OxenController._submit_commit(window, project, 1, "Nothing new")
+    _wait_until(lambda: len(committed) == 3 or bool(failed))
+    assert not failed
+    assert committed[-1]["no_changes"]
+    after = []
+    manager.request(
+        "read_oxen_snapshot",
+        on_finished=lambda payload: after.append(payload["snapshot"]),
+        on_failed=failed.append,
+    )
+    _wait_until(lambda: bool(after or failed))
+    assert not failed
+    assert after[0].is_repo_clean
+    assert after[0].commit_id == snapshot[0].commit_id
+    window.deleteLater()
+
+
+def test_real_commit_includes_all_current_annotations_and_metadata(
+    manager_factory, tmp_path
+):
+    from types import SimpleNamespace
+
+    from PySide6.QtWidgets import QMainWindow
+    from visverity.projects.project import Project
+    from visverity.services.runtime_jobs import RuntimeJobsService
+
+    project = Project.create(tmp_path / "project")
+    images = [project.media_dir / "one.png", project.media_dir / "two.png"]
+    index = project.get_index()
+    index.upsert_class(class_id=1, name="Cat", color=None)
+    media_ids = []
+    for image in images:
+        image.write_bytes(b"image")
+        media_ids.append(index.upsert_media(rel_path=f"media/{image.name}"))
+        project.annotation_path_for_image(image).write_text("")
+    index.close()
+    project.archive_project_index()
+    removed = project.path / "removed.txt"
+    removed.write_text("remove me")
+
+    manager = manager_factory()
+    results, errors = [], []
+
+    def request(action, data=None):
+        manager.request(
+            action, data or {}, on_finished=results.append, on_failed=errors.append
+        )
+        _wait_until(lambda: bool(results or errors))
+        assert not errors, errors
+        return results.pop()
+
+    request("init", {"path": str(project.path)})
+    request("stage_all")
+    request("commit", {"message": "initial"})
+    first_commit = request("read_oxen_snapshot")["snapshot"].commit_id
+    annotation = '{"annotation_type":"bbox","id":1,"class_id":1,"bbox":[1,2,3,4]}\n'
+    annotation_paths = [project.annotation_path_for_image(image) for image in images]
+    annotation_paths[0].write_text(annotation.replace('"id":1', '"id":2'))
+    request("stage", {"paths": [str(annotation_paths[0].relative_to(project.path))]})
+    for path in annotation_paths:
+        path.write_text(annotation)
+    index = project.get_index()
+    for media_id in media_ids:
+        index.replace_media_class_counts(media_id, {1: 1}, object_count=1)
+    index.close()
+    extra = project.path / "notes.txt"
+    extra.write_text("included")
+    removed.unlink()
+
+    window = QMainWindow()
+    service = RuntimeJobsService()
+    window._require_services = lambda: SimpleNamespace(
+        window=window, runtime_jobs=service, oxen_manager=manager
+    )
+    finished, failed = [], []
+    window._commit_finished = lambda _project, _generation, payload: finished.append(
+        payload
+    )
+    window._commit_failed = lambda _project, _generation, _state, error: failed.append(
+        error
+    )
+    OxenController._submit_commit(window, project, 1, "all changes")
+    _wait_until(lambda: bool(finished or failed), timeout=30000)
+    assert failed == []
+    assert request("read_oxen_snapshot")["snapshot"].is_repo_clean
+
+    request("checkout_commit", {"commit_id": first_commit})
+    request("complete_checkout")
+    assert all(path.read_text() == "" for path in annotation_paths)
+    assert not extra.exists()
+    assert removed.read_text() == "remove me"
+    request("checkout_branch", {"name": "main"})
+    request("complete_checkout")
+    assert all(path.read_text() == annotation for path in annotation_paths)
+    assert extra.read_text() == "included"
+    assert not removed.exists()
+    project.rehydrate_project_index(historical=True)
+    index = project.get_index()
+    try:
+        assert [
+            index.find_media_by_rel_path(f"media/{image.name}").object_count
+            for image in images
+        ] == [1, 1]
+    finally:
+        index.close()
+    window.deleteLater()
+
+
+@pytest.mark.parametrize("outcome", ["cancel", "success", "rebuild_failure"])
+def test_real_discard_all_restores_committed_metadata_and_files(
+    manager_factory, tmp_path, monkeypatch, outcome
+):
+    from types import SimpleNamespace
+
+    from PySide6.QtWidgets import QMainWindow, QMessageBox
+    from visverity.projects.project import Project, ProjectAccessMode
+    from visverity.services.runtime_jobs import RuntimeJobsService
+
+    project = Project.create(tmp_path / "project")
+    notes = project.path / "notes.txt"
+    notes.write_text("committed")
+    index = project.get_index()
+    index.upsert_class(class_id=1, name="Original", color=None)
+    index.close()
+    project.archive_project_index()
+    manager = manager_factory()
+    results, errors = [], []
+
+    def request(action, data=None):
+        manager.request(
+            action, data or {}, on_finished=results.append, on_failed=errors.append
+        )
+        _wait_until(lambda: bool(results or errors))
+        assert not errors, errors
+        return results.pop()
+
+    request("init", {"path": str(project.path)})
+    request("stage_all")
+    request("commit", {"message": "initial"})
+    notes.write_text("staged")
+    request("stage", {"paths": ["notes.txt"]})
+    notes.write_text("unstaged")
+    extra = project.path / "untracked.txt"
+    extra.write_text("new")
+    index = project.get_index()
+    index.upsert_class(class_id=1, name="Exported change", color=None)
+    index.close()
+    project.archive_project_index()
+    index = project.get_index()
+    index.upsert_class(class_id=1, name="Index-only change", color=None)
+    index.close()
+
+    window = QMainWindow()
+    service = RuntimeJobsService()
+    window._require_services = lambda: SimpleNamespace(
+        runtime_jobs=service, oxen_manager=manager
+    )
+    finished, failed = [], []
+    window._checkout_finished = lambda *_args: finished.append(True)
+    window._checkout_failed = lambda _project, _generation, state, message: (
+        failed.append((dict(state), message))
+    )
+
+    def choose_dialog(dialog):
+        assert "untracked files" in dialog.text()
+        assert dialog.defaultButton() is dialog.button(
+            QMessageBox.StandardButton.Cancel
+        )
+        dialog.button(
+            QMessageBox.StandardButton.Discard
+            if outcome != "cancel"
+            else QMessageBox.StandardButton.Cancel
+        ).click()
+        return dialog.result()
+
+    monkeypatch.setattr(QMessageBox, "exec", choose_dialog)
+    monkeypatch.setattr(
+        project,
+        "archive_project_index",
+        lambda **_kwargs: pytest.fail("Discard must not export the current index"),
+    )
+    if outcome == "rebuild_failure":
+
+        def fail_rebuild(**_kwargs):
+            raise OSError("index rebuild failed")
+
+        monkeypatch.setattr(project, "rehydrate_project_index", fail_rebuild)
+    _submit_checkout(window, project, None, False, 1, discard_only=True)
+    _wait_until(lambda: bool(finished or failed), timeout=30000)
+    if outcome == "rebuild_failure":
+        assert failed[0][0]["discard_confirmed"]
+        assert failed[0][0]["requires_recovery"]
+        assert "index rebuild failed" in failed[0][1]
+        assert notes.read_text() == "committed"
+        assert not extra.exists()
+        window.deleteLater()
+        return
+    if outcome == "success":
+        assert failed == []
+        assert finished == [True]
+        assert notes.read_text() == "committed"
+        assert not extra.exists()
+        assert project.access_mode is ProjectAccessMode.EDITABLE
+        assert request("read_oxen_snapshot")["snapshot"].is_repo_clean
+        expected = "Original"
+    else:
+        assert failed[0][0]["canceled"]
+        assert not failed[0][0]["requires_recovery"]
+        assert notes.read_text() == "unstaged"
+        assert extra.read_text() == "new"
+        expected = "Index-only change"
+    index = project.get_index()
+    try:
+        assert index.list_classes()[0].name == expected
+    finally:
+        index.close()
+    window.deleteLater()
+
+
+def test_real_discard_requires_a_previous_commit(
+    manager_factory, tmp_path, monkeypatch
+):
+    from types import SimpleNamespace
+
+    from PySide6.QtWidgets import QMainWindow, QMessageBox
+    from visverity.projects.project import Project
+    from visverity.services.runtime_jobs import RuntimeJobsService
+
+    project = Project.create(tmp_path / "project")
+    extra = project.path / "untracked.txt"
+    extra.write_text("keep")
+    manager = manager_factory()
+    results, errors = [], []
+    manager.request(
+        "init",
+        {"path": str(project.path)},
+        on_finished=results.append,
+        on_failed=errors.append,
+    )
+    _wait_until(lambda: bool(results or errors))
+    assert not errors
+
+    window = QMainWindow()
+    window._require_services = lambda: SimpleNamespace(
+        runtime_jobs=RuntimeJobsService(), oxen_manager=manager
+    )
+    failures = []
+    window._checkout_finished = lambda *_args: pytest.fail("No commit to restore")
+    window._checkout_failed = lambda _project, _generation, state, message: (
+        failures.append((dict(state), message))
+    )
+    monkeypatch.setattr(
+        QMessageBox, "exec", lambda _dialog: pytest.fail("Must not ask to discard")
+    )
+    _submit_checkout(window, project, None, False, 1, discard_only=True)
+    _wait_until(lambda: bool(failures), timeout=30000)
+    assert "no committed revision" in failures[0][1]
+    assert not failures[0][0]["requires_recovery"]
+    assert extra.read_text() == "keep"
+    window.deleteLater()
+
+
+@pytest.mark.parametrize("confirm", [False, True])
+def test_real_checkout_discards_all_changes_and_round_trips_history(
+    manager_factory, tmp_path, monkeypatch, confirm
+):
+    from types import SimpleNamespace
+
+    from PySide6.QtWidgets import QMainWindow, QMessageBox
+    from visverity.projects.project import Project, ProjectAccessMode
+    from visverity.services.runtime_jobs import RuntimeJobsService
+
+    project = Project.create(tmp_path / "project")
+    notes = project.path / "notes.txt"
+    notes.write_text("committed")
+    project.archive_project_index()
+    manager = manager_factory()
+    results, errors = [], []
+
+    def request(action, data=None):
+        manager.request(
+            action,
+            data or {},
+            on_finished=results.append,
+            on_failed=errors.append,
+        )
+        _wait_until(lambda: bool(results or errors))
+        assert not errors, errors
+        return results.pop()
+
+    request("init", {"path": str(project.path)})
+    request("stage_all")
+    request("commit", {"message": "initial"})
+    first_commit = request("read_oxen_snapshot")["snapshot"].commit_id
+    notes.write_text("second")
+    request("stage", {"paths": ["notes.txt"]})
+    request("commit", {"message": "second"})
+
+    notes.write_text("staged change")
+    request("stage", {"paths": ["notes.txt"]})
+    notes.write_text("unstaged change")
+    extra = project.path / "untracked.txt"
+    extra.write_text("untracked")
+    index = project.get_index()
+    index.upsert_media(rel_path="media/not-exported.png")
+    index.close()
+
+    service = RuntimeJobsService()
+    window = QMainWindow()
+    window._annotation_workflow_controller = None
+    window._require_services = lambda: SimpleNamespace(
+        runtime_jobs=service, oxen_manager=manager
+    )
+    finished, failed, warnings = [], [], []
+    window._checkout_finished = lambda *_args: finished.append(True)
+    window._checkout_failed = lambda _project, _generation, state, message: (
+        failed.append((dict(state), message))
+    )
+
+    def choose_dialog(dialog):
+        if "Resolve all project" in dialog.text():
+            assert dialog.defaultButton() is dialog.button(
+                QMessageBox.StandardButton.Cancel
+            )
+            next(
+                button
+                for button in dialog.buttons()
+                if button.text() == "Discard Changes"
+            ).click()
+        else:
+            assert "Permanently discard" in dialog.text()
+            warnings.append(dialog.text())
+            assert dialog.icon() == QMessageBox.Icon.Critical
+            assert dialog.defaultButton() is dialog.button(
+                QMessageBox.StandardButton.Cancel
+            )
+            dialog.button(
+                QMessageBox.StandardButton.Discard
+                if confirm
+                else QMessageBox.StandardButton.Cancel
+            ).click()
+        return dialog.result()
+
+    monkeypatch.setattr(QMessageBox, "exec", choose_dialog)
+    _submit_checkout(window, project, first_commit, True, 1)
+    _wait_until(lambda: bool(finished or failed), timeout=30000)
+    if not confirm:
+        assert not finished
+        assert failed[0][0]["canceled"]
+        assert not failed[0][0]["requires_recovery"]
+        assert extra.read_text() == "untracked"
+        assert notes.read_text() == "unstaged change"
+        assert project.access_mode is ProjectAccessMode.EDITABLE
+        window.deleteLater()
+        return
+    assert failed == []
+    assert finished == [True]
+    assert warnings and "untracked files" in warnings[0]
+    assert notes.read_text() == "committed"
+    assert not extra.exists()
+    assert project.access_mode is ProjectAccessMode.HISTORICAL_READ_ONLY
+    index = project.get_index()
+    try:
+        assert index.find_media_by_rel_path("media/not-exported.png") is None
+    finally:
+        index.close()
+
+    def unexpected_archive(*_args, **_kwargs):
+        pytest.fail("Historical index must not be archived")
+
+    monkeypatch.setattr(project, "archive_project_index", unexpected_archive)
+    finished.clear()
+    _submit_checkout(window, project, "main", False, 2)
+    _wait_until(lambda: bool(finished or failed), timeout=30000)
+    assert failed == []
+    assert finished == [True]
+    assert notes.read_text() == "second"
+    assert project.access_mode is ProjectAccessMode.EDITABLE
+    index = project.get_index()
+    try:
+        assert not index.archive_needs_refresh()
+    finally:
+        index.close()
+    assert request("read_oxen_snapshot")["snapshot"].is_repo_clean
+    window.deleteLater()
+
+
+def test_real_checkout_commits_all_changes_before_opening_history(
+    manager_factory, tmp_path, monkeypatch
+):
+    from types import SimpleNamespace
+
+    from PySide6.QtWidgets import QInputDialog, QMainWindow, QMessageBox
+    from visverity.projects.project import Project, ProjectAccessMode
+    from visverity.services.runtime_jobs import RuntimeJobsService
+
+    project = Project.create(tmp_path / "project")
+    project.archive_project_index()
+    manager = manager_factory()
+    results, errors = [], []
+
+    def request(action, data=None):
+        manager.request(
+            action,
+            data or {},
+            on_finished=results.append,
+            on_failed=errors.append,
+        )
+        _wait_until(lambda: bool(results or errors))
+        assert not errors, errors
+        return results.pop()
+
+    request("init", {"path": str(project.path)})
+    request("stage_all")
+    request("commit", {"message": "initial"})
+    first_commit = request("read_oxen_snapshot")["snapshot"].commit_id
+    notes = project.path / "notes.txt"
+    notes.write_text("staged")
+    request("stage", {"paths": ["notes.txt"]})
+    notes.write_text("latest")
+    image = project.media_dir / "image.png"
+    image.write_bytes(b"image")
+    index = project.get_index()
+    index.upsert_media(rel_path="media/image.png")
+    index.close()
+
+    service = RuntimeJobsService()
+    window = QMainWindow()
+    window._annotation_workflow_controller = None
+    window._require_services = lambda: SimpleNamespace(
+        runtime_jobs=service, oxen_manager=manager
+    )
+    finished, failed = [], []
+    window._checkout_finished = lambda *_args: finished.append(True)
+    window._checkout_failed = lambda _project, _generation, state, message: (
+        failed.append((dict(state), message))
+    )
+
+    def choose_commit(dialog):
+        next(
+            button for button in dialog.buttons() if button.text() == "Save and Commit"
+        ).click()
+        return dialog.result()
+
+    monkeypatch.setattr(QMessageBox, "exec", choose_commit)
+    monkeypatch.setattr(QInputDialog, "getText", lambda *_args: ("save all", True))
+    _submit_checkout(window, project, first_commit, True, 1)
+    _wait_until(lambda: bool(finished or failed), timeout=30000)
+    assert failed == []
+    assert project.access_mode is ProjectAccessMode.HISTORICAL_READ_ONLY
+    assert not notes.exists()
+    assert not image.exists()
+    historical_status = request("read_oxen_snapshot")["snapshot"]
+    assert historical_status.is_repo_clean, historical_status
+
+    finished.clear()
+    _submit_checkout(window, project, "main", False, 2)
+    _wait_until(lambda: bool(finished or failed), timeout=30000)
+    assert failed == []
+    assert notes.read_text() == "latest"
+    assert image.read_bytes() == b"image"
+    index = project.get_index()
+    try:
+        assert index.find_media_by_rel_path("media/image.png") is not None
+    finally:
+        index.close()
+    finished.clear()
+    _submit_checkout(window, project, first_commit, True, 3)
+    _wait_until(lambda: bool(finished or failed), timeout=30000)
+    assert failed == []
+    assert project.access_mode is ProjectAccessMode.HISTORICAL_READ_ONLY
+    finished.clear()
+    _submit_checkout(window, project, "from-history", False, 4, create_branch=True)
+    _wait_until(lambda: bool(finished or failed), timeout=30000)
+    assert failed == []
+    assert project.access_mode is ProjectAccessMode.EDITABLE
+    assert request("read_oxen_snapshot")["snapshot"].branch_name == "from-history"
     window.deleteLater()

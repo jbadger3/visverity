@@ -167,16 +167,21 @@ def _export_coco_dataset(
 
     options_dialog = CocoExportOptionsDialog(
         project.name,
-        project.path,
+        Path.home(),
         window,
     )
     if options_dialog.exec() != QDialog.DialogCode.Accepted:
+        return
+    if app_state.project.current_project is not project:
+        QMessageBox.warning(
+            window, "Export", "The active project changed before the export started."
+        )
         return
 
     export_root = Path(options_dialog.export_root_text)
 
     worker = CocoExportWorker(
-        project.path,
+        project,
         export_root,
         options_dialog.dataset_folder_name,
         options_dialog.annotations_file_name,
