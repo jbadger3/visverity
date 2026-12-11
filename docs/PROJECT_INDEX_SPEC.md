@@ -3,7 +3,7 @@
 `project_index.sqlite` is a local, rebuildable index over the project's media and annotations. Its tables are archived as CSV files into `metadata/` and can be rebuilt with `ProjectIndex.rehydrate`. When Oxen tracking is enabled, `metadata/` is versioned with the dataset; otherwise, the archive remains local. Annotation content lives in JSONL files under `annotations/`; the index holds queryable summaries.
 
 SQLite also holds authoritative project metadata, including class definitions
-and workflow state; JSONL alone cannot reconstruct that information. CSVs
+and workflow state; The media JSONL annotation files alone cannot reconstruct that information. CSVs
 primarily make an Oxen revision's index reconstructible. Outside tracking they
 are a local metadata recovery convenience, not a whole-project backup.
 
@@ -11,17 +11,19 @@ Schema: [src/visverity/projects/schema.py](src/visverity/projects/schema.py). Ac
 
 ## Agreed lifecycle policy
 
-The [project persistence policy](CHECKPOINT_RECOVERY_DESIGN.md) specifies changes
-still to implement:
+The [project persistence policy](CHECKPOINT_RECOVERY_DESIGN.md) governs
+lifecycle behavior:
 
-- Export metadata after pending saves complete on orderly close/switch/exit of
-  an editable project; surface export failures explicitly and retain a usable
-  live database. Reuse an already validated clean archive where possible.
-- Resolve annotation and SQLite-only metadata changes before Oxen checkout.
-  Saving/committing must include corresponding CSVs/manifest and project files;
-  no automatic commit or mandatory new commit for an already clean revision.
-- Never export CSVs from a read-only historical view merely because its local
-  index was rebuilt/migrated or the view is closing.
+- Annotation and SQLite-only metadata changes must be committed or discarded
+  before Oxen checkout. Commits include the corresponding CSVs/manifest and
+  project files; there is no automatic commit or mandatory new commit for an
+  already clean revision.
+- Read-only views never export CSVs, even when their local index was
+  rebuilt/migrated or the view is closing.
+- Still to implement (#51): export metadata after flushing active edits on
+  orderly close/switch/exit of an editable project; surface export failures
+  explicitly and retain a usable live database. Reuse an already validated
+  clean archive where possible.
 - No periodic whole-project/JSONL snapshots or automatic backup service.
   Recovery from older CSVs plus current JSONL can lose newer metadata or fail
   on unresolved references; do not promise a universally recoverable checkpoint.
@@ -111,4 +113,18 @@ erDiagram
 - Archives contain all `TABLE_NAMES` as pipe-separated CSVs, including header-only empty tables. `manifest.jsonl` is one newline-terminated JSON object containing project/index versions and each CSV's byte size and SHA-256 digest.
 - Export blocks SQLite writers through publication. Stable paths are replaced with a rollback journal under ignored `.visverity-recovery/`. Interrupted publication restores the previous archive, never resumes it; missing rollback data stops recovery. Without a previous complete archive, retain the live index and require a fresh export.
 - Restore requires every CSV and a manifest for format 2. Recognized legacy archives need no manifest. Project recovery requires consent, reconciles counts from JSONL, and validates foreign keys, SQLite and search integrity before replacing the index. Missing required JSONL, unmatched media files, or unknown class references stop recovery; unannotated or deleted media may lack JSONL. Media are matched by JSONL path because embedded image IDs may belong to a source dataset. Workflow metadata and JSONL are preserved.
+- Historical reconstruction uses `Project.rehydrate_project_index(historical=True)`
+  / `ProjectIndex.rehydrate(..., historical=True)`. It validates checked-out CSVs
+  without applying pending archive rollback or rewriting tracked files.
+  It preserves archived counts without reading or enumerating JSONL, even when
+  an annotations directory is supplied; this is not an annotation integrity audit.
+  The manifest's project version must match the descriptor; only format 1 permits
+  manifest-free archives. The saved index schema migrates locally before
+  validated replacement. Detached project opening uses this through
+  `Project.open(historical=True)` in a cancelable progress worker; callers must
+  protect unexported metadata and close index readers first.
 - Healthy indexes remain usable with incomplete archives. Temporary copies are deleted after success. Concurrent external readers or commits during publication are unsupported.
+- Restoring a validated current-schema archive from the project's canonical
+  metadata directory clears rebuild-only dirty markers before JSONL
+  reconciliation. Actual count repairs remain dirty, as do legacy-schema
+  restores and restores from alternate metadata directories.

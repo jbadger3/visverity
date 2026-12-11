@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import copy
+import logging
+import sqlite3
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable, Literal
 
@@ -13,6 +15,8 @@ if TYPE_CHECKING:
     from visverity.state.app_state import AppState
     from visverity.projects.project import Project
     from visverity.projects.project_index import MediaRecord
+
+_logger = logging.getLogger(__name__)
 
 
 class VisverityCommand(QUndoCommand):
@@ -256,6 +260,10 @@ class UpdateAnnotationPolygonCommand(AnnotationCommand):
         )
 
 
+class ClassCommandError(RuntimeError):
+    """A class undo command failed to persist its change."""
+
+
 class ClassCommand(VisverityCommand):
     """Base class for class-related undo commands."""
 
@@ -266,6 +274,21 @@ class ClassCommand(VisverityCommand):
             description: Human-readable description.
         """
         super().__init__(description)
+        self.error: Exception | None = None
+
+    def _apply_classes(
+        self,
+        on_apply: Callable[[list[dict[str, Any]]], None],
+        classes: list[dict[str, Any]],
+    ) -> None:
+        self.error = None
+        try:
+            on_apply(classes)
+        except (OSError, sqlite3.Error, ValueError, TypeError) as exc:
+            # Report after Qt returns; exceptions escaping its virtual callback
+            # can be diverted into an unrelated signal handler.
+            self.error = exc
+            _logger.exception("Could not save class command")
 
     def redo(self) -> None:
         """Execute the class change."""
@@ -302,11 +325,11 @@ class AddClassCommand(ClassCommand):
         """Add the class."""
         new_classes = [dict(c) for c in self.old_classes]
         new_classes.append(dict(self.class_def))
-        self.on_apply(new_classes)
+        self._apply_classes(self.on_apply, new_classes)
 
     def undo(self) -> None:
         """Remove the class."""
-        self.on_apply(self.old_classes)
+        self._apply_classes(self.on_apply, self.old_classes)
 
 
 class RemoveClassCommand(ClassCommand):
@@ -343,11 +366,11 @@ class RemoveClassCommand(ClassCommand):
         new_classes = [
             dict(c) for c in self.old_classes if c.get("id") != self.class_id
         ]
-        self.on_apply(new_classes)
+        self._apply_classes(self.on_apply, new_classes)
 
     def undo(self) -> None:
         """Restore the class."""
-        self.on_apply(self.old_classes)
+        self._apply_classes(self.on_apply, self.old_classes)
 
 
 class ReplaceImageAnnotationsCommand(AnnotationCommand):
@@ -484,6 +507,7 @@ class DeleteProjectImageCommand(VisverityCommand):
         self._after_apply("redo")
 
     def undo(self) -> None:
+        self._project.require_editable()
         media = self._media_snapshot
         if media is not None:
             index = self._project.get_index()

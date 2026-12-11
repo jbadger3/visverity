@@ -4,13 +4,12 @@
 
 The [project persistence policy](CHECKPOINT_RECOVERY_DESIGN.md) separates
 ordinary saves, reconstructible Oxen revisions, and user-managed backups. Its
-orderly-close exports and revised checkout/error handling are design requirements,
-not claims that all behavior is implemented:
+orderly-close exports remain design requirements, not fully implemented behavior:
 
-- Editable projects flush pending saves and export metadata on orderly project
+- Editable projects flush active edits and export metadata on orderly project
   close/switch or application exit. Export failures are surfaced with explicit
-  retry/cancel/close-without-export choices; pending-save failures are not
-  permission to discard unsaved work.
+  retry/cancel/close-without-export choices; failed annotation saves require
+  their own Retry or Close Project decision.
 - Non-Oxen users manage backups; no automatic annotation snapshots, periodic
   full-project checkpoints, or backup retention service are required.
 - Before Oxen checkout, resolve working changes with Save and commit, Discard,
@@ -18,6 +17,99 @@ not claims that all behavior is implemented:
   not establish a matching committed revision. Clean projects need no new commit.
 - Read-only historical views never export their locally migrated index or
   rewrite tracked files on close/checkout.
+- Check Oxen's actual checkout state on every project open and revision change
+  before enabling editing. Named branches remain eligible for editing regardless
+  of age, subject to format compatibility and successful preparation. Explicit
+  commit-ID checkouts are read-only snapshots, even when a branch points to the
+  same commit.
+
+The Oxen status snapshot explicitly reports detached checkout state, including
+after reopening the repository and without requesting history. Missing or
+non-boolean checkout state in a worker snapshot is rejected, not assumed editable.
+`Project.rehydrate_project_index(historical=True)` reconstructs the local SQLite
+index from supported saved project formats 1 and 2, using historical CSV schemas
+and local index migrations. It validates CSV checksums and database integrity
+without upgrading/exporting tracked files or applying pending archive rollback.
+It preserves archived counts without reading or scanning JSONL; individual
+annotations are validated when loaded, not audited during index reconstruction.
+Manifest project versions must match the descriptor; format 2 requires a manifest.
+`Project.open(..., historical=True)` rebuilds that local index and returns a
+read-only project. Both storage operations replace the local index, so callers
+must resolve unexported working metadata and close readers first. Revision
+switching uses historical rehydration; opening an already-detached project uses
+the historical opener in a cancelable progress worker.
+
+`Project` now carries a runtime access mode (editable, historical read-only,
+or blocked with an explicit reason). The workspace annotation writer, direct
+annotation/class saves, media deletion, media-delete undo, raw/COCO import
+entry points, Oxen discard jobs, index export, `.oxenignore` updates, and normal
+index rehydration consult this shared state. Import workers
+use the active project object and check again when starting; stale workers cannot
+be scheduled for a different project. Discard jobs check before requesting any
+Oxen file changes. Historical index reconstruction remains permitted.
+COCO export reads from the active project rather than reopening it, defaults to
+the user's home directory, and must write outside the project directory. To
+avoid changing project files through hard links, exports also refuse to overwrite
+files with multiple hard links.
+The main window shows a persistent amber banner above the annotation workspace,
+distinguishing read-only history from editing blocked by an error. It remains
+visible when docks or the status bar are hidden. For individual commit checkouts,
+it says: "🔒 Read-only: You're viewing an individual commit. Switch to a branch to
+resume editing at its latest commit." When an older-format project's update is
+declined, it says: "🔒 Read-only: This project uses an older format. Update it to
+enable editing." and shows an "Update Project…" button that asks for consent,
+updates, and reopens the project editable. The consent dialog says: "VisVerity
+needs to update this project to enable editing. Older versions of VisVerity won't
+be able to open it afterward. Update now?" The window disables annotation
+editing tools, annotation class changes, SAM acceptance, and undo/redo when the
+active project is non-editable. Import is disabled and media deletion is rejected
+before an undo command is created. Class creation, removal, renaming, recoloring,
+and palette remapping are also disabled; class selection and visibility remain
+available. Class changes are persisted before application state is updated;
+failed name or color saves restore the table. A failed class undo command
+clears the undo history and reports the failure, since Qt has advanced the
+stack. Pan/zoom, select mode, annotation-table inspection, and export remain
+available. In select mode, overlays can be selected but bounding boxes cannot be
+moved or resized and polygon vertices cannot be dragged.
+Revision transitions update the active project's access mode and refresh these
+controls after resolving pending edits.
+`Project.get_index()` skips archive recovery in non-editable modes; it can still
+initialize or migrate the local SQLite index. Historical access accepts supported
+older project formats but requires an existing local index. Callers must rebuild
+or verify that index for the selected revision; access alone does not establish
+its provenance. Pending project-upgrade files are left untouched.
+Declining an upgrade opens the project in `UPGRADE_REQUIRED` access: the
+existing local index is kept, or a missing one is rebuilt from metadata CSVs
+using the historical reader. A missing index with a pending upgrade is not
+rebuilt, since the upgrade workspace may hold the only copy of index-only
+changes. Switching revisions from this mode is refused while the local index
+has unexported changes.
+
+When opening an Oxen-tracked project, the controller checks its checkout state
+before prompting for upgrades or recovery and before preparing project files.
+Already-detached checkouts open read-only with the amber banner, without
+upgrade/recovery prompts or requiring an Oxen commit identity. Their local index
+is rebuilt from the selected revision's CSVs, even if an index already exists;
+tracked files stay unchanged. Invalid archives or checkout
+inspection failures prevent opening. A separate, short-lived Oxen worker
+inspects other repositories without replacing the active repository, and exits
+before project preparation. Non-Oxen project opening remains unchanged.
+
+Before switching revisions, the app exports editable index-only changes and
+requires unresolved changes to be committed or explicitly discarded. Discard
+includes untracked repository files after a critical confirmation whose default
+is Cancel. Historical views are never exported before checkout. The app verifies
+the actual checkout state and rebuilds accordingly; uncertain failures keep
+editing blocked. A new branch from history uses the same transition and upgrade
+checks. Oxen may omit an absent tracked project directory during checkout; the
+checkout completion restores it from the selected revision without overwriting
+an existing directory.
+
+History graph navigation uses named checkout when the selected commit is a branch
+tip. If several branches share that tip, the user chooses which branch to switch
+to; canceling leaves the checkout unchanged. Other commits use detached checkout.
+This also permits attaching to a named branch at an already selected commit.
+Opening an existing commit-ID checkout does not automatically attach it to a branch.
 
 The structure and version descriptions below document the current baseline.
 
@@ -62,10 +154,8 @@ The structure and version descriptions below document the current baseline.
 
 The `.visverity` JSON project descriptor records the project format version,
 independently of the application release. Project format 2 uses index schema 2 and annotation
-JSONL format 1. The current implementation requires upgrading format 1 projects
-before opening them, including after historical Oxen checkout. The agreed policy
-instead permits supported historical read-only access and requires consent only
-before preparing old working files for editing. Upgrades retain temporary
+JSONL format 1. Format 1 projects require an upgrade before editable use;
+supported historical commits can be viewed without upgrading them. Upgrades retain temporary
 recovery copies until completion; Oxen users are reminded to commit afterward.
 The component mapping is defined in
 [`format_versions.py`](../src/visverity/projects/format_versions.py). Newer

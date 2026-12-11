@@ -43,6 +43,25 @@ def _worker_request(worker, output, action, data=None):
     return json.loads(output.getvalue())
 
 
+def test_complete_checkout_restores_only_missing_project_directories(tmp_path):
+    existing = tmp_path / "annotations"
+    existing.mkdir()
+    (existing / "keep.jsonl").write_text("unchanged")
+    restored = []
+    worker = OxenProcessWorker(StringIO(), StringIO())
+    worker._repo = SimpleNamespace(
+        path=str(tmp_path),
+        status=lambda: SimpleNamespace(
+            unstaged_removed_files=lambda: ["media", "annotations", "notes.txt"]
+        ),
+        restore=restored.append,
+    )
+
+    assert worker._complete_checkout({}) == {}
+    assert restored == [str(tmp_path / "media")]
+    assert (existing / "keep.jsonl").read_text() == "unchanged"
+
+
 @pytest.fixture(scope="module")
 def shared_worker_session():
     from tempfile import TemporaryFile
@@ -281,6 +300,110 @@ def test_native_branch_checkout_merge_delete_and_detached_history(
     assert worker("is_detached")["value"]
     assert worker("detached_origin")["origin"] is None
     assert len(worker("history")["history"]["commits"]) == 1
+
+
+def test_native_snapshot_identifies_commit_checkouts_after_reopen(
+    worker_session, tmp_path
+):
+    from visverity.oxen.oxen_types import snapshot_from_dict
+
+    worker = worker_session
+
+    def snapshot():
+        return snapshot_from_dict(worker("read_oxen_snapshot")["snapshot"])
+
+    worker("init", {"path": str(tmp_path)})
+    base = _commit_file(worker, tmp_path, "base.txt", "base", "base")
+    assert not snapshot().is_detached
+
+    worker("checkout_commit", {"commit_id": base})
+    detached = snapshot()
+    assert detached.is_detached
+    assert detached.commit_id == base
+    assert detached.is_repo_clean
+    assert worker("refresh", {"include_history": False})["snapshot"]["is_detached"]
+
+    worker("close")
+    worker("open", {"path": str(tmp_path)})
+    reopened = snapshot()
+    assert reopened.is_detached
+    assert reopened.commit_id == base
+    assert worker("detached_origin")["origin"] is None
+
+    worker("create_branch", {"name": "experiment"})
+    branch = snapshot()
+    assert not branch.is_detached
+    assert branch.branch_name == "experiment"
+    assert branch.commit_id == base
+    _commit_file(worker, tmp_path, "experiment.txt", "experiment", "experiment")
+
+    worker("checkout_branch", {"name": "main"})
+    older_branch = snapshot()
+    assert not older_branch.is_detached
+    assert older_branch.branch_name == "main"
+    assert older_branch.commit_id == base
+    assert older_branch.is_repo_clean
+    assert (tmp_path / "base.txt").read_text() == "base"
+    assert not (tmp_path / "experiment.txt").exists()
+
+
+def test_native_historical_rehydrate_round_trip_leaves_tracked_files_clean(
+    worker_session, tmp_path
+):
+    from visverity.projects.project import Project
+    from visverity.projects.project_index import ProjectIndex
+
+    project = Project.create(tmp_path / "project")
+    project.save_classes([{"id": 7, "name": "historical"}])
+    (project.media_dir / "sample.png").write_bytes(b"sample")
+    project.archive_project_index()
+    project.project_descriptor_path.write_bytes(b'{"version":1}\n')
+    (project.metadata_dir / "manifest.jsonl").unlink()
+    project.oxenignore_path.write_bytes(
+        b"project_index.sqlite\nproject_index.sqlite-*\n"
+    )
+    worker = worker_session
+    worker("init", {"path": str(project.path)})
+    worker("stage_all")
+    worker("commit", {"message": "legacy"})
+    historical_id = worker("log")["commits"][0]["id"]
+
+    current = Project.open(project.path, allow_upgrade=True)
+    current.save_classes([{"id": 7, "name": "current"}])
+    current.archive_project_index()
+    worker("stage_all")
+    worker("commit", {"message": "current"})
+
+    for target, detached, expected in (
+        (historical_id, True, "historical"),
+        ("main", False, "current"),
+    ):
+        worker(
+            "checkout_commit" if detached else "checkout_branch",
+            {"commit_id" if detached else "name": target},
+        )
+        before = {
+            path.relative_to(project.path).as_posix(): path.read_bytes()
+            for path in project.path.rglob("*")
+            if path.is_file()
+            and ".oxen" not in path.relative_to(project.path).parts
+            and not path.name.startswith(project.index_path.name)
+        }
+
+        project.rehydrate_project_index(historical=True)
+
+        index = ProjectIndex(project.index_path)
+        try:
+            assert index.list_classes()[0].name == expected
+        finally:
+            index.close()
+        assert all(
+            (project.path / relative).read_bytes() == contents
+            for relative, contents in before.items()
+        )
+        snapshot = worker("read_oxen_snapshot")["snapshot"]
+        assert snapshot["is_repo_clean"], snapshot
+        assert snapshot["is_detached"] is detached
 
 
 @pytest.mark.parametrize("change", ["modified", "untracked", "staged"])
@@ -1057,6 +1180,7 @@ def test_snapshot_without_repository_and_optional_history(worker_session):
     without_history = worker_session("refresh", {"include_history": False})
     with_history = worker_session("refresh", {"include_history": True})
     assert snapshot["snapshot"]["branch_name"] == "No repo set"
+    assert snapshot["snapshot"]["is_detached"] is False
     assert set(without_history) == {"snapshot"}
     assert with_history["history"] == {
         "commits": [],
@@ -1208,6 +1332,7 @@ def test_subprocess_reads_empty_repository_and_nested_untracked_files(tmp_path):
     )
     result = responses[2]["result"]
     assert result["snapshot"]["branch_name"] == "No commits"
+    assert result["snapshot"]["is_detached"] is False
     assert result["snapshot"]["untracked"] == ["media/nested/new.txt"]
     assert not result["snapshot"]["is_repo_clean"]
     assert result["history"] == {"commits": [], "head_id": None, "is_detached": False}

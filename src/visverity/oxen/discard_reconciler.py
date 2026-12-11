@@ -10,7 +10,7 @@ from PySide6.QtGui import QImageReader
 from visverity.annotation.shared.transform_utils import annotation_class_id
 from visverity.oxen.oxen_types import DiscardResult
 from visverity.services.runtime_jobs import BaseWorker, SignalWorker
-from visverity.projects.project import Project
+from visverity.projects.project import Project, ProjectAccessError
 from visverity.projects.project_index import ProjectIndex
 from visverity.projects.schema import VALID_STATUSES
 
@@ -193,6 +193,11 @@ class DiscardJob(SignalWorker):
         self._changed_files = False
 
     def run(self):
+        try:
+            self._project.require_editable()
+        except ProjectAccessError as exc:
+            self.failed.emit(str(exc))
+            return
         self._manager.request(
             "discard_many",
             {"items": self._items},

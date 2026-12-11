@@ -14,7 +14,7 @@ annotation workflow behavior.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -74,7 +74,7 @@ class _FakeWindow:
 
 
 def _typed_project_stub(path: Path) -> Project:
-    return SimpleNamespace(path=path)  # type: ignore[return-value]
+    return SimpleNamespace(path=path, write_block_reason=None)  # type: ignore[return-value]
 
 
 def _media_record(media_id: int) -> MediaRecord:
@@ -91,6 +91,17 @@ def _bbox_annotation(annotation_id: int, class_id: int = 1) -> BBoxAnnotation:
 
 def _caption_annotation(annotation_id: int, caption: str) -> CaptionAnnotation:
     return CaptionAnnotation(id=annotation_id, caption=caption)
+
+
+def _close_on_save_failure(monkeypatch) -> list[str]:
+    messages = []
+
+    def close(_window, _title, text, *_args):
+        messages.append(text)
+        return workflow_module.QMessageBox.StandardButton.Close
+
+    monkeypatch.setattr(workflow_module.QMessageBox, "critical", close)
+    return messages
 
 
 def _image_class_annotation(
@@ -265,6 +276,10 @@ class _FakeWorkspaceDatasetView:
     replace_error: str | None = None
     update_error: str | None = None
     delete_error: str | None = None
+    suspended: bool = False
+
+    def set_suspended(self, suspended: bool) -> None:
+        self.suspended = suspended
 
     def resolve_media(
         self,
@@ -650,36 +665,7 @@ def test_render_sam_boxes_keeps_positive_and_negative_prompts(monkeypatch) -> No
     assert [item.color.name() for item in presentations] == ["#00ff00", "#ff4040"]
 
 
-def test_failed_annotation_save_retains_snapshot_until_retry_succeeds() -> None:
-    state = AppState()
-    state.project.current_project = SimpleNamespace(path=Path("/project"))
-    state.project.selected_image_info = SimpleNamespace(id=7)
-    state.selection.selected_image_path = Path("/project/media/a.png")
-    state.project.selected_image_annotations = [
-        BBoxAnnotation(id=1, class_id=1, bbox=(1, 2, 3, 4))
-    ]
-    view = _FakeWorkspaceDatasetView(replace_ok=False, replace_error="disk full")
-    controller, services = _build_controller(state, workspace_dataset_view=view)
-    assert not controller._persist_annotations_replace(reason="Edit")
-    assert controller.has_pending_annotation_saves
-    current = state.project.selected_image_annotations[0]
-    assert isinstance(current, BBoxAnnotation)
-    state.project.selected_image_annotations[0] = replace(
-        current, bbox=(99.0, 2.0, 3.0, 4.0)
-    )
-
-    errors = controller.save_pending_annotation_changes()
-    assert errors and "disk full" in errors[0]
-    assert controller.has_pending_annotation_saves
-    view.replace_ok = True
-    assert controller.save_pending_annotation_changes() == []
-    assert not controller.has_pending_annotation_saves
-    assert view.replace_calls[-1][1] == [
-        BBoxAnnotation(id=1, class_id=1, bbox=(1, 2, 3, 4))
-    ]
-
-
-def test_pending_annotation_patch_retries_the_complete_file() -> None:
+def test_failed_annotation_patch_retries_complete_snapshot(monkeypatch) -> None:
     state = AppState()
     state.project.current_project = SimpleNamespace(path=Path("/project"))
     state.project.selected_image_info = SimpleNamespace(id=7)
@@ -687,99 +673,66 @@ def test_pending_annotation_patch_retries_the_complete_file() -> None:
     state.project.selected_image_annotations = [
         CaptionAnnotation(id=1, caption="first edit")
     ]
-    view = _FakeWorkspaceDatasetView(update_ok=False, update_error="disk full")
-    controller, services = _build_controller(state, workspace_dataset_view=view)
-    assert not controller._persist_annotation_patch(
+    view = _FakeWorkspaceDatasetView(
+        update_ok=False, update_error="disk full", replace_ok=False
+    )
+    controller, _services = _build_controller(state, workspace_dataset_view=view)
+    notices, events = [], []
+    controller.saveFailureStarted.connect(
+        lambda project: events.append(("start", project))
+    )
+    controller.saveFailureResolved.connect(
+        lambda project: events.append(("resolved", project))
+    )
+
+    def retry(_window, _title, text, buttons, default):
+        notices.append(text)
+        assert buttons == (
+            workflow_module.QMessageBox.StandardButton.Retry
+            | workflow_module.QMessageBox.StandardButton.Close
+        )
+        assert default == workflow_module.QMessageBox.StandardButton.Retry
+        if len(notices) == 2:
+            view.replace_ok = True
+        return workflow_module.QMessageBox.StandardButton.Retry
+
+    monkeypatch.setattr(workflow_module.QMessageBox, "critical", retry)
+    assert controller._persist_annotation_patch(
         annotation_key="id:1",
         annotation=CaptionAnnotation(id=1, caption="first edit"),
     )
-    state.project.selected_image_annotations.append(
-        CaptionAnnotation(id=2, caption="second edit")
-    )
-    assert controller._persist_annotation_patch(
-        annotation_key="id:2",
-        annotation=CaptionAnnotation(id=2, caption="second edit"),
-    )
     assert len(view.update_calls) == 1
-    assert view.replace_calls[-1][1] == state.project.selected_image_annotations
-    assert not controller.has_pending_annotation_saves
-
-
-def test_pending_annotation_saves_keep_each_image_snapshot() -> None:
-    state = AppState()
-    state.project.current_project = SimpleNamespace(path=Path("/project"))
-    view = _FakeWorkspaceDatasetView(replace_ok=False, replace_error="disk full")
-    controller, services = _build_controller(state, workspace_dataset_view=view)
-    for media_id, name in [(7, "a"), (12, "b")]:
-        state.project.selected_image_info = SimpleNamespace(id=media_id)
-        state.selection.selected_image_path = Path(f"/project/media/{name}.png")
-        state.project.selected_image_annotations = [_caption_annotation(media_id, name)]
-        assert not controller._persist_annotations_replace(reason="Edit")
-    view.replace_ok = True
-    assert controller.save_pending_annotation_changes() == []
-    assert view.replace_calls[-2][0:2] == (7, [CaptionAnnotation(id=7, caption="a")])
-    assert view.replace_calls[-1][0:2] == (12, [CaptionAnnotation(id=12, caption="b")])
-    assert not controller.has_pending_annotation_saves
-
-
-def test_reloading_an_image_preserves_its_failed_edits() -> None:
-    state = AppState()
-    image_path = Path("/project/media/a.png")
-    state.project.current_project = SimpleNamespace(path=Path("/project"))
-    state.project.selected_image_info = SimpleNamespace(id=7)
-    state.selection.selected_image_path = image_path
-    state.project.selected_image_annotations = [
-        CaptionAnnotation(id=1, caption="unsaved")
-    ]
-    view = _FakeWorkspaceDatasetView(
-        replace_ok=False,
-        replace_error="disk full",
-        resolved_media_by_path={image_path: SimpleNamespace(media_id=7)},
-        snapshot_by_media_id={
-            7: SimpleNamespace(
-                annotation_path=Path("/project/annotations/a.jsonl"),
-                annotations=[CaptionAnnotation(id=1, caption="saved")],
-                image_info=SimpleNamespace(id=7),
-            )
-        },
+    assert len(view.replace_calls) == 2
+    assert all(
+        call[0:2] == (7, [CaptionAnnotation(id=1, caption="first edit")])
+        for call in view.replace_calls
     )
-    controller, services = _build_controller(state, workspace_dataset_view=view)
-    assert not controller._persist_annotations_replace(reason="Edit")
-    state.project.selected_image_annotations = []
-    controller.load_selected_image_data(image_path)
-    assert state.project.selected_image_annotations == [
-        CaptionAnnotation(id=1, caption="unsaved")
+    assert "disk full" in notices[0]
+    assert events == [
+        ("start", state.project.current_project),
+        ("resolved", state.project.current_project),
     ]
-    assert controller.has_pending_annotation_saves
 
 
-def test_retry_after_project_switch_uses_original_project(monkeypatch) -> None:
+def test_failed_annotation_save_requests_project_close(monkeypatch) -> None:
     state = AppState()
-    original_project = SimpleNamespace(path=Path("/original"))
-    state.project.current_project = original_project
+    project = SimpleNamespace(path=Path("/project"))
+    state.project.current_project = project
     state.project.selected_image_info = SimpleNamespace(id=7)
-    state.selection.selected_image_path = Path("/original/media/a.png")
     state.project.selected_image_annotations = [
         CaptionAnnotation(id=1, caption="unsaved")
     ]
     view = _FakeWorkspaceDatasetView(replace_ok=False, replace_error="disk full")
-    controller, services = _build_controller(state, workspace_dataset_view=view)
+    controller, _services = _build_controller(state, workspace_dataset_view=view)
+    closed = []
+    controller.saveFailureCloseRequested.connect(closed.append)
+    monkeypatch.setattr(
+        workflow_module.QMessageBox,
+        "critical",
+        lambda *_args: workflow_module.QMessageBox.StandardButton.Close,
+    )
     assert not controller._persist_annotations_replace(reason="Edit")
-    state.project.current_project = SimpleNamespace(path=Path("/other"))
-    writes = []
-
-    def writer(*, project):
-        assert project is original_project
-        return SimpleNamespace(
-            replace_annotations=lambda **kwargs: (
-                writes.append(kwargs) or SimpleNamespace(ok=True, error=None)
-            )
-        )
-
-    monkeypatch.setattr(workflow_module, "ProjectWorkspaceDatasetWriter", writer)
-    assert controller.save_pending_annotation_changes() == []
-    assert writes[0]["media_id"] == 7
-    assert writes[0]["annotations"] == [CaptionAnnotation(id=1, caption="unsaved")]
+    assert closed == [project]
     assert len(view.replace_calls) == 1
 
 
@@ -823,17 +776,75 @@ def test_failed_annotation_file_is_saved_when_retry_succeeds(
         provider=ProjectWorkspaceDatasetProvider(project=project), writer=writer
     )
     controller, services = _build_controller(state, workspace_dataset_view=view)
+    controller.saveFailureStarted.connect(lambda _project: view.set_suspended(True))
+    controller.saveFailureResolved.connect(lambda _project: view.set_suspended(False))
 
-    assert not controller._persist_annotations_replace(reason="Edit")
-    assert project.load_annotations_for_image(
-        state.selection.selected_image_path
-    ).annotations == [CaptionAnnotation(id=1, caption="saved")]
-    monkeypatch.setattr(project, "save_annotations", original_save)
-    assert controller.save_pending_annotation_changes() == []
+    def retry(*_args):
+        assert view.suspended
+        assert project.load_annotations_for_image(
+            state.selection.selected_image_path
+        ).annotations == [CaptionAnnotation(id=1, caption="saved")]
+        monkeypatch.setattr(project, "save_annotations", original_save)
+        return workflow_module.QMessageBox.StandardButton.Retry
+
+    monkeypatch.setattr(workflow_module.QMessageBox, "critical", retry)
+    assert controller._persist_annotations_replace(reason="Edit")
     assert project.load_annotations_for_image(
         state.selection.selected_image_path
     ).annotations == [CaptionAnnotation(id=1, caption="unsaved")]
-    assert not controller.has_pending_annotation_saves
+    assert not view.suspended
+
+
+def test_retry_repairs_index_after_annotation_file_was_written(monkeypatch, tmp_path):
+    from visverity.dataset.project_workspace_dataset_provider import (
+        ProjectWorkspaceDatasetProvider,
+    )
+    from visverity.dataset.project_workspace_dataset_writer import (
+        ProjectWorkspaceDatasetWriter,
+    )
+    from visverity.dataset.workspace_dataset_view import WorkspaceDatasetView
+
+    project = Project.create(tmp_path / "project")
+    index = project.get_index()
+    media_id = index.upsert_media(rel_path="media/a.png")
+    info = index.get_media(media_id)
+    index.close()
+    writer = ProjectWorkspaceDatasetWriter(project=project)
+    sync_counts = writer._sync_index_counts
+    attempts = []
+
+    def fail_first(media_id, annotations):
+        attempts.append(True)
+        if len(attempts) == 1:
+            raise OSError("index unavailable")
+        sync_counts(media_id, annotations)
+
+    monkeypatch.setattr(writer, "_sync_index_counts", fail_first)
+    state = AppState()
+    state.project.current_project = project
+    state.project.selected_image_info = info
+    state.selection.selected_image_path = project.media_dir / "a.png"
+    state.project.selected_image_annotations = [CaptionAnnotation(id=1, caption="new")]
+    view = WorkspaceDatasetView(
+        provider=ProjectWorkspaceDatasetProvider(project=project), writer=writer
+    )
+    controller, _services = _build_controller(state, workspace_dataset_view=view)
+    monkeypatch.setattr(
+        workflow_module.QMessageBox,
+        "critical",
+        lambda *_args: workflow_module.QMessageBox.StandardButton.Retry,
+    )
+
+    assert controller._persist_annotations_replace(reason="Edit")
+    assert len(attempts) == 2
+    assert project.load_annotations_for_image(
+        project.media_dir / "a.png"
+    ).annotations == [CaptionAnnotation(id=1, caption="new")]
+    index = project.get_index()
+    try:
+        assert index.get_media(media_id).object_count == 1
+    finally:
+        index.close()
 
 
 def test_change_class_returns_when_selection_key_invalid(monkeypatch) -> None:
@@ -1576,7 +1587,10 @@ def test_apply_annotation_polygon_change_uses_workspace_dataset_view_update_writ
     ]
 
 
-def test_apply_annotation_polygon_change_reports_workspace_write_error() -> None:
+def test_apply_annotation_polygon_change_reports_workspace_write_error(
+    monkeypatch,
+) -> None:
+    messages = _close_on_save_failure(monkeypatch)
     app_state.selection.selected_image_path = Path("/tmp/frame.png")
     app_state.project.selected_image_info = _media_record(21)
     app_state.project.selected_image_annotations = [
@@ -1618,7 +1632,7 @@ def test_apply_annotation_polygon_change_reports_workspace_write_error() -> None
             ),
         )
     ]
-    assert window.status_messages == [("polygon rejected", 5000)]
+    assert "polygon rejected" in messages[0]
 
 
 def test_apply_annotation_mask_change_uses_workspace_dataset_view_update_writer(
@@ -1672,6 +1686,7 @@ def test_apply_annotation_mask_change_uses_workspace_dataset_view_update_writer(
 def test_apply_annotation_mask_change_reports_workspace_write_error(
     monkeypatch,
 ) -> None:
+    messages = _close_on_save_failure(monkeypatch)
     app_state.selection.selected_image_path = Path("/tmp/frame.png")
     app_state.project.selected_image_info = _media_record(64)
     app_state.project.selected_image_annotations = [
@@ -1720,7 +1735,7 @@ def test_apply_annotation_mask_change_reports_workspace_write_error(
             ),
         )
     ]
-    assert window.status_messages == [("mask rejected", 5000)]
+    assert "mask rejected" in messages[0]
 
 
 def test_apply_annotations_snapshot_uses_none_media_id_when_asset_missing() -> None:
@@ -1742,7 +1757,8 @@ def test_apply_annotations_snapshot_uses_none_media_id_when_asset_missing() -> N
     ]
 
 
-def test_apply_annotations_snapshot_reports_workspace_write_error() -> None:
+def test_apply_annotations_snapshot_reports_workspace_write_error(monkeypatch) -> None:
+    messages = _close_on_save_failure(monkeypatch)
     app_state.selection.selected_image_path = Path("/tmp/frame.png")
     app_state.project.selected_image_info = _media_record(5)
     workspace_dataset_view = _FakeWorkspaceDatasetView(
@@ -1764,12 +1780,13 @@ def test_apply_annotations_snapshot_reports_workspace_write_error() -> None:
     assert workspace_dataset_view.replace_calls == [
         (5, [ImageClassAnnotation(id=1, class_id=1)], "Replace annotations")
     ]
-    assert window.status_messages == [("disk full", 5000)]
+    assert "disk full" in messages[0]
 
 
-def test_apply_annotations_snapshot_reports_default_workspace_write_error_when_missing_error_text() -> (
-    None
-):
+def test_apply_annotations_snapshot_reports_default_workspace_write_error_when_missing_error_text(
+    monkeypatch,
+) -> None:
+    messages = _close_on_save_failure(monkeypatch)
     app_state.selection.selected_image_path = Path("/tmp/frame.png")
     app_state.project.selected_image_info = _media_record(5)
     workspace_dataset_view = _FakeWorkspaceDatasetView(
@@ -1787,10 +1804,13 @@ def test_apply_annotations_snapshot_reports_default_workspace_write_error_when_m
     )
 
     assert saved is False
-    assert window.status_messages == [("Unable to save annotation changes.", 5000)]
+    assert "Unable to save annotation changes." in messages[0]
 
 
-def test_apply_annotation_bbox_change_reports_workspace_write_error() -> None:
+def test_apply_annotation_bbox_change_reports_workspace_write_error(
+    monkeypatch,
+) -> None:
+    messages = _close_on_save_failure(monkeypatch)
     app_state.selection.selected_image_path = Path("/tmp/frame.png")
     app_state.project.selected_image_info = _media_record(42)
     app_state.project.selected_image_annotations = [
@@ -1813,12 +1833,13 @@ def test_apply_annotation_bbox_change_reports_workspace_write_error() -> None:
     assert workspace_dataset_view.update_calls == [
         (42, "id:1", BBoxAnnotation(id=1, class_id=1, bbox=(1.0, 2.0, 9.0, 8.0)))
     ]
-    assert window.status_messages == [("write rejected", 5000)]
+    assert "write rejected" in messages[0]
 
 
-def test_apply_annotation_bbox_change_reports_default_workspace_write_error_when_missing_error_text() -> (
-    None
-):
+def test_apply_annotation_bbox_change_reports_default_workspace_write_error_when_missing_error_text(
+    monkeypatch,
+) -> None:
+    messages = _close_on_save_failure(monkeypatch)
     app_state.selection.selected_image_path = Path("/tmp/frame.png")
     app_state.project.selected_image_info = _media_record(42)
     app_state.project.selected_image_annotations = [
@@ -1837,10 +1858,11 @@ def test_apply_annotation_bbox_change_reports_default_workspace_write_error_when
     saved = controller.apply_annotation_bbox_change("id:1", (1.0, 2.0, 9.0, 8.0))
 
     assert saved is False
-    assert window.status_messages == [("Unable to save annotation changes.", 5000)]
+    assert "Unable to save annotation changes." in messages[0]
 
 
-def test_apply_deleted_annotations_reports_workspace_write_error() -> None:
+def test_apply_deleted_annotations_reports_workspace_write_error(monkeypatch) -> None:
+    messages = _close_on_save_failure(monkeypatch)
     app_state.selection.selected_image_path = Path("/tmp/frame.png")
     app_state.project.selected_image_info = _media_record(7)
     app_state.project.selected_image_annotations = [
@@ -1868,12 +1890,13 @@ def test_apply_deleted_annotations_reports_workspace_write_error() -> None:
     assert workspace_dataset_view.replace_calls == [
         (7, [ImageClassAnnotation(id=2, class_id=1)], "Delete annotations")
     ]
-    assert window.status_messages == [("delete failed", 5000)]
+    assert "delete failed" in messages[0]
 
 
-def test_apply_deleted_annotations_reports_default_workspace_write_error_when_missing_error_text() -> (
-    None
-):
+def test_apply_deleted_annotations_reports_default_workspace_write_error_when_missing_error_text(
+    monkeypatch,
+) -> None:
+    messages = _close_on_save_failure(monkeypatch)
     app_state.selection.selected_image_path = Path("/tmp/frame.png")
     app_state.project.selected_image_info = _media_record(7)
     app_state.project.selected_image_annotations = [
@@ -1897,7 +1920,7 @@ def test_apply_deleted_annotations_reports_default_workspace_write_error_when_mi
     )
 
     assert saved is False
-    assert window.status_messages == [("Unable to save annotation changes.", 5000)]
+    assert "Unable to save annotation changes." in messages[0]
 
 
 # -----------------------------------------------------------------------------

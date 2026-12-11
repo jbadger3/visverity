@@ -62,6 +62,7 @@ class BBoxQGraphicItem(QGraphicsRectItem):
         line_style: Qt.PenStyle = Qt.PenStyle.SolidLine,
         border_width: float = defaults.BBOX_BORDER_WIDTH,
         bbox: tuple[float, float, float, float] | None = None,
+        editable: bool = True,
     ) -> None:
         bbox = annotation.bbox if annotation is not None else bbox
         if bbox is None:
@@ -78,11 +79,15 @@ class BBoxQGraphicItem(QGraphicsRectItem):
         self._start_scene_pos = QPointF()
         self._handle_map: dict[str, _ResizeHandle] = {}
         self._interactive = interactive
+        # Selectable-but-not-editable items support read-only selection.
+        self._editable = editable
         self._line_style = line_style
         self._border_width = float(border_width)
 
         self.setPos(float(bbox[0]), float(bbox[1]))
-        self.setFlag(QGraphicsItem.GraphicsItemFlag.ItemIsMovable, interactive)
+        self.setFlag(
+            QGraphicsItem.GraphicsItemFlag.ItemIsMovable, interactive and editable
+        )
         self.setFlag(QGraphicsItem.GraphicsItemFlag.ItemIsSelectable, interactive)
         self.setFlag(QGraphicsItem.GraphicsItemFlag.ItemSendsGeometryChanges, True)
         self.setAcceptedMouseButtons(
@@ -145,7 +150,7 @@ class BBoxQGraphicItem(QGraphicsRectItem):
 
     def _set_handles_visible(self, visible: bool) -> None:
         for handle in self._handle_map.values():
-            handle.setVisible(visible and self._interactive)
+            handle.setVisible(visible and self._interactive and self._editable)
 
     def current_bbox(self) -> tuple[float, float, float, float]:
         rect = self.rect()
@@ -174,6 +179,8 @@ class BBoxQGraphicItem(QGraphicsRectItem):
         return (x, y, w, h)
 
     def start_resize(self, role: str, scene_pos: QPointF) -> None:
+        if not self._editable:
+            return
         self._resizing = True
         self._resize_role = role
         self._start_bbox = self.current_bbox()
@@ -259,7 +266,7 @@ class BBoxQGraphicItem(QGraphicsRectItem):
             return
         before = self._start_bbox
         after = self.current_bbox()
-        if self._on_changed is not None and before != after:
+        if self._editable and self._on_changed is not None and before != after:
             self._on_changed(self.annotation_key, before, after)
         callback = self._on_selected
         if callback is not None:

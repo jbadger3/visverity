@@ -16,6 +16,7 @@ class ProjectState(QObject):
     """Persistent and project-scoped runtime state."""
 
     classesChanged = Signal(list)
+    operationActiveChanged = Signal(bool)
 
     def __init__(
         self,
@@ -41,6 +42,20 @@ class ProjectState(QObject):
         self.class_visibility = dict(class_visibility or {})
         self.class_colors = dict(class_colors or {})
         self.is_dirty = bool(is_dirty)
+        self._operation_active = False
+
+    @property
+    def operation_active(self) -> bool:
+        """Whether a project-wide operation currently restricts access."""
+        return self._operation_active
+
+    @operation_active.setter
+    def operation_active(self, value: bool) -> None:
+        active = bool(value)
+        if active == self._operation_active:
+            return
+        self._operation_active = active
+        self.operationActiveChanged.emit(active)
 
     @property
     def classes(self) -> list[dict[str, Any]]:

@@ -1,8 +1,8 @@
 # Project migrations
 
 This guide separates the agreed migration policy from the current
-implementation. Historical read-only access and independent local index
-upgrades described below are design requirements, not implemented behavior.
+implementation. Revision switching and opening projects already checked out at
+detached commits support historical read-only access.
 They complement the [project persistence policy](CHECKPOINT_RECOVERY_DESIGN.md).
 
 ## Agreed migration policy
@@ -50,17 +50,55 @@ Building a local index is allowed; modifying the saved snapshot is not.
 Checking out another revision must rebuild or otherwise validate the local
 index against that revision, rather than reuse stale project metadata.
 
+When the UI rebuilds or migrates the local index, show the operation in the
+existing progress UI. Explain that this updates only the local index, not the
+historical project files; reconstruction can take time for large projects.
+
 The internal model stays current. Historical readers and converters adapt
 supported saved formats to that model; they do not introduce separate editing
 implementations or writers for every old version.
+
+### Current storage-only reconstruction
+
+`Project.rehydrate_project_index(historical=True)` reads supported project
+formats 1 and 2 without upgrading the project. It calls
+`ProjectIndex.rehydrate(..., historical=True)` to validate the checked-out CSV
+archive, import its saved index schema, and migrate the replacement SQLite index
+locally. It preserves archived counts and workflow metadata, checks database
+integrity, and publishes the replacement only after validation.
+
+Historical mode does not read or enumerate JSONL, even if an annotations
+directory is supplied. The committed CSVs are the metadata for that revision;
+reconstruction is not an audit or repair of inconsistencies with annotations.
+Validate individual annotation files when loaded. Optional JSONL reconciliation
+remains available in normal recovery mode, not historical navigation.
+
+The source archive is read-only: do not recover a pending export journal, rewrite
+the descriptor or ignore file, or export migrated CSVs. A pending rollback may
+belong to another revision. Read the selected revision's valid files as they are;
+invalid CSV archives fail explicitly instead of being restored from local rollback data.
+A manifest must match the descriptor's project version; only format 1 permits a
+legacy archive without a manifest.
+
+`Project.open(..., historical=True)` provides the historical opener:
+it rebuilds the local index and returns the project in historical read-only mode.
+Revision switching uses historical reconstruction after verifying the actual
+checkout state. Opening an already-detached Oxen project uses this opener in a
+cancelable progress worker, without editable upgrade/recovery prompts or an Oxen
+commit identity requirement. Invalid archives fail explicitly; cancellation or
+failed reconstruction leaves the existing index intact. Callers must protect unexported
+metadata and close existing index readers before replacement. `Project.get_index()`
+alone does not verify that the index corresponds to the selected revision. Normal
+editable opening and its upgrade/recovery consent behavior remain unchanged.
 
 ### Preparing an older project for editing
 
 - On an older branch, require explicit consent to upgrade its working files
   before enabling edits. The upgrade becomes an ordinary working-tree change
   that can be committed; it does not rewrite existing commits.
-- From a detached historical commit, offer to create an editable branch and
-  upgrade its working files. Do not automatically upgrade the historical view.
+- A detached historical commit stays read-only. VisVerity does not offer to
+  create an editable branch from it, because branches cannot yet be merged back
+  (#54). Do not automatically upgrade the historical view.
 - For a non-Oxen project, retain a straightforward upgrade-before-editing
   workflow with the existing temporary migration backups.
 - Declining an upgrade must not force a supported historical view to close.
@@ -159,10 +197,11 @@ Its journal records source, target, and last completed project versions. The
 project descriptor may advance early to prevent older apps from opening the
 project; the journal, not that descriptor, identifies migration progress.
 
-Currently, upgrading is required to open an older project. Declining cancels
-opening. Interrupted upgrades block normal project use until completed; after
-historical checkout, users must retry the upgrade or close. This behavior is
-superseded by the agreed policy but has not yet been changed in code.
+Upgrading is required to edit an older project. Declining opens it read-only
+(`UPGRADE_REQUIRED`) without changing tracked files, including after checkout
+of an older named branch; the read-only banner offers the upgrade again.
+Interrupted upgrades block editing until completed. A detached historical
+commit does not require an upgrade.
 
 Each index step commits data and its SQLite version together. Project progress
 is written after a step validates. A crash between those writes can repeat a

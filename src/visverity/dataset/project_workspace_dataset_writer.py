@@ -25,6 +25,9 @@ class ProjectWorkspaceDatasetWriter:
         reason: str,
     ) -> WorkspaceDatasetWriteResult:
         del reason
+        block_reason = self._project.write_block_reason
+        if block_reason is not None:
+            return WorkspaceDatasetWriteResult(ok=False, error=block_reason)
         media_path = self._resolve_media_path(media_id)
         if media_path is None:
             return WorkspaceDatasetWriteResult(
@@ -54,6 +57,9 @@ class ProjectWorkspaceDatasetWriter:
         annotation_key: str,
         annotation: Annotation,
     ) -> WorkspaceDatasetWriteResult:
+        block_reason = self._project.write_block_reason
+        if block_reason is not None:
+            return WorkspaceDatasetWriteResult(ok=False, error=block_reason)
         media_path = self._resolve_media_path(media_id)
         if (
             media_path is None
@@ -95,6 +101,9 @@ class ProjectWorkspaceDatasetWriter:
         reason: str,
     ) -> WorkspaceDatasetWriteResult:
         del reason
+        block_reason = self._project.write_block_reason
+        if block_reason is not None:
+            return WorkspaceDatasetWriteResult(ok=False, error=block_reason)
         media_path = self._resolve_media_path(media_id)
         if media_path is None:
             return WorkspaceDatasetWriteResult(

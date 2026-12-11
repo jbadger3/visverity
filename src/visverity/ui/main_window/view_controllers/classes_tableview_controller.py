@@ -61,6 +61,7 @@ class ClassesTableViewController(QTableView):
         self.class_table_model = ClassesTableModel(self)
         self._proxy_model = _ClassSortProxyModel(self)
         self._suppress_changes = False
+        self._classes_editable = True
         self._sort_section = 1
         self._sort_order = Qt.SortOrder.AscendingOrder
         self._color_palette = defaults.COLOR_PALETTE
@@ -104,6 +105,18 @@ class ClassesTableViewController(QTableView):
             raise ValueError(f"Unsupported color palette: {palette_name}")
         self._color_palette = palette_name
 
+    def set_classes_editable(self, editable: bool) -> None:
+        """Enable class name and color editing without disabling selection."""
+        self._classes_editable = editable
+        self._suppress_changes = True
+        try:
+            for row in range(self.class_table_model.rowCount()):
+                item = self.class_table_model.item(row, 2)
+                if item is not None:
+                    item.setEditable(editable)
+        finally:
+            self._suppress_changes = False
+
     def set_classes(
         self,
         classes: list[dict[str, Any]],
@@ -130,7 +143,7 @@ class ClassesTableViewController(QTableView):
             id_item.setEditable(False)
 
             name_item = QStandardItem(class_label(class_def, class_id))
-            name_item.setEditable(True)
+            name_item.setEditable(self._classes_editable)
 
             color_hex = colors_by_id.get(
                 class_id,
@@ -165,6 +178,19 @@ class ClassesTableViewController(QTableView):
         finally:
             self._suppress_changes = False
 
+    def update_class_name(self, class_id: int, name: str) -> None:
+        """Restore or update a displayed class name without emitting an edit."""
+        self._suppress_changes = True
+        try:
+            for row in range(self.class_table_model.rowCount()):
+                if self._class_id_for_row(row) == class_id:
+                    item = self.class_table_model.item(row, 2)
+                    if item is not None:
+                        item.setText(name)
+                    break
+        finally:
+            self._suppress_changes = False
+
     def _on_item_changed(self, item: QStandardItem) -> None:
         if self._suppress_changes:
             return
@@ -188,7 +214,7 @@ class ClassesTableViewController(QTableView):
             self.classNameChanged.emit(class_id, cleaned_name)
 
     def _on_index_double_clicked(self, index: QModelIndex) -> None:
-        if not index.isValid() or index.column() != 3:
+        if not self._classes_editable or not index.isValid() or index.column() != 3:
             return
 
         source_index = self._proxy_model.mapToSource(index)

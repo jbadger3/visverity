@@ -50,11 +50,13 @@ class PolygonQGraphicItem(QGraphicsPolygonItem):
         | None,
         scene_bounds: QRectF,
         parent: QGraphicsItem | None = None,
+        editable: bool = True,
     ) -> None:
         super().__init__(parent)
         self.annotation = annotation
         self.annotation_key = annotation_key
         self._interactive = interactive
+        self._editable = editable
         self._on_selected = on_selected
         self._on_changed = on_changed
         self._scene_bounds = scene_bounds
@@ -82,7 +84,9 @@ class PolygonQGraphicItem(QGraphicsPolygonItem):
         for index, handle in enumerate(self._vertex_handles):
             point = self.polygon().at(index)
             handle.setRect(point.x() - half, point.y() - half, hs, hs)
-            handle.setVisible(self._interactive and self.isSelected())
+            handle.setVisible(
+                self._interactive and self._editable and self.isSelected()
+            )
 
     def setPolygon(
         self, polygon: QPolygonF | Sequence[QPointF] | QPolygon | QRectF
@@ -91,6 +95,8 @@ class PolygonQGraphicItem(QGraphicsPolygonItem):
         self._layout_handles()
 
     def start_vertex_drag(self, index: int) -> None:
+        if not self._editable:
+            return
         if index < 0 or index >= self.polygon().count():
             return
         self._vertex_drag_active = True

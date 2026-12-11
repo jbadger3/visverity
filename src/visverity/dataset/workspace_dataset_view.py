@@ -53,6 +53,10 @@ class WorkspaceDatasetView(QObject):
         self._suspended = bool(suspended)
 
     @property
+    def suspended(self) -> bool:
+        return self._suspended
+
+    @property
     def active_query(self) -> DatasetQuery:
         return self._active_query
 

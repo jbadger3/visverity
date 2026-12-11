@@ -86,14 +86,14 @@ def _normalize_classes(raw_classes: list[dict[str, Any]]) -> list[dict[str, Any]
 class CocoExportWorker(ExportWorkerBase):
     def __init__(
         self,
-        project_path: Path,
+        project: Project,
         export_root: Path,
         dataset_folder_name: str,
         annotations_file_name: str,
         include_images: bool,
     ) -> None:
         super().__init__()
-        self._project_path = Path(project_path)
+        self._project = project
         self._export_root = Path(export_root)
         self._dataset_folder_name = dataset_folder_name.strip() or "coco_export"
         self._annotations_file_name = (
@@ -109,6 +109,14 @@ class CocoExportWorker(ExportWorkerBase):
         if not annotations_name.lower().endswith(".json"):
             annotations_name = f"{annotations_name}.json"
         return self._dataset_path() / annotations_name
+
+    @staticmethod
+    def _ensure_outside_project(path: Path, project_root: Path) -> None:
+        resolved = path.resolve()
+        if resolved.is_relative_to(project_root):
+            raise ValueError("Choose an export location outside the project.")
+        if resolved.is_file() and resolved.stat().st_nlink > 1:
+            raise ValueError("Cannot overwrite a hard-linked file during export.")
 
     @staticmethod
     def _unique_image_relative_path(
@@ -137,13 +145,14 @@ class CocoExportWorker(ExportWorkerBase):
     @Slot()
     def run(self) -> None:
         try:
-            project = Project.open(self._project_path)
-            categories = _normalize_classes(
-                [item for item in project.classes if isinstance(item, dict)]
-            )
+            project = self._project
             dataset_path = self._dataset_path()
             output_json_path = self._output_json_path()
             images_output_root = dataset_path / "images"
+            project_root = project.path.resolve()
+            self._ensure_outside_project(dataset_path, project_root)
+            self._ensure_outside_project(output_json_path, project_root)
+            self._ensure_outside_project(images_output_root, project_root)
 
             images: list[dict[str, Any]] = []
             annotations: list[dict[str, Any]] = []
@@ -155,10 +164,16 @@ class CocoExportWorker(ExportWorkerBase):
             copied_images = 0
             page_size = 200
             offset = 0
-            total_media = index.total_media()
             processed_media = 0
 
             try:
+                total_media = index.total_media()
+                categories = _normalize_classes(
+                    [
+                        {"id": record.id, "name": record.name, "color": record.color}
+                        for record in index.list_classes()
+                    ]
+                )
                 while True:
                     media_records = index.query_media(
                         DatasetQuery(), limit=page_size, offset=offset
@@ -198,6 +213,7 @@ class CocoExportWorker(ExportWorkerBase):
                             )
 
                             destination = images_output_root / Path(export_file_name)
+                            self._ensure_outside_project(destination, project_root)
                             destination.parent.mkdir(parents=True, exist_ok=True)
                             if image_path.exists() and image_path.is_file():
                                 shutil.copy2(image_path, destination)

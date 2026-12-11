@@ -6,22 +6,196 @@ import sqlite3
 import orjson
 import pytest
 
+from visverity.annotation.types import CaptionAnnotation
+from visverity.projects import project as project_module
 from visverity.projects.format_versions import INDEX_SCHEMA_VERSION
 from visverity.projects.index_archive import validate_archive
 from visverity.projects.index_version import IndexVersionError
 from visverity.projects.project import (
     PROJECT_FORMAT_VERSION,
     Project,
+    ProjectAccessError,
+    ProjectAccessMode,
     ProjectRecoveryRequired,
     ProjectUpgradeRequired,
 )
 from visverity.projects.project_index import ProjectIndex
 from visverity.projects.schema import TABLE_NAMES
+from visverity.projects.versions import index_v1
 
 
 def _new_project(tmp_path: Path) -> Project:
     project_path = tmp_path / "demo"
     return Project.create(project_path)
+
+
+@pytest.mark.parametrize("failure", ["write", "replace"])
+def test_annotation_save_failure_preserves_existing_file(
+    tmp_path, monkeypatch, failure
+):
+    project = _new_project(tmp_path)
+    path = project.annotations_dir / "a.jsonl"
+    original = b'{"id":1,"caption":"original"}\n'
+    path.write_bytes(original)
+    annotations = [
+        CaptionAnnotation(id=1, caption="new"),
+        CaptionAnnotation(id=2, caption="new"),
+    ]
+
+    if failure == "write":
+        serialize = project_module.annotation_to_json
+        calls = 0
+
+        def fail_second(annotation):
+            nonlocal calls
+            calls += 1
+            if calls == 2:
+                raise OSError("disk full")
+            return serialize(annotation)
+
+        monkeypatch.setattr(project_module, "annotation_to_json", fail_second)
+    else:
+        monkeypatch.setattr(
+            Path, "replace", lambda *_args: (_ for _ in ()).throw(OSError("disk full"))
+        )
+
+    result = project.save_annotations(path, annotations)
+
+    assert not result.ok
+    assert "disk full" in result.error
+    assert path.read_bytes() == original
+    assert sorted(project.annotations_dir.iterdir()) == [path]
+
+
+def test_annotation_save_replaces_existing_file_and_preserves_mode(tmp_path):
+    project = _new_project(tmp_path)
+    path = project.annotations_dir / "a.jsonl"
+    path.write_text("original")
+    path.chmod(0o640)
+    annotation = CaptionAnnotation(id=1, caption="saved")
+
+    result = project.save_annotations(path, [annotation])
+
+    assert result.ok
+    assert project.load_annotations_for_image(project.media_dir / "a").annotations == [
+        annotation
+    ]
+    assert path.stat().st_mode & 0o777 == 0o640
+    assert sorted(project.annotations_dir.iterdir()) == [path]
+
+
+def test_annotation_save_follows_existing_symlink(tmp_path):
+    project = _new_project(tmp_path)
+    target = tmp_path / "target.jsonl"
+    target.write_text("original")
+    path = project.annotations_dir / "a.jsonl"
+    path.symlink_to(target)
+    annotation = CaptionAnnotation(id=1, caption="saved")
+
+    assert project.save_annotations(path, [annotation]).ok
+    assert path.is_symlink()
+    assert orjson.loads(target.read_bytes())["caption"] == "saved"
+
+
+@pytest.mark.parametrize(
+    "mode, detail",
+    [
+        (ProjectAccessMode.HISTORICAL_READ_ONLY, None),
+        (ProjectAccessMode.UPGRADE_REQUIRED, None),
+        (ProjectAccessMode.BLOCKED, "Checkout failed"),
+    ],
+)
+def test_project_access_blocks_direct_persistent_mutations(tmp_path, mode, detail):
+    project = _new_project(tmp_path)
+    project.save_classes([{"id": 1, "name": "car", "color": "#123456"}])
+    index = project.get_index()
+    try:
+        media_id = index.upsert_media(rel_path="media/a.png")
+    finally:
+        index.close()
+    annotation = project.annotation_path_for_image(project.media_dir / "a.png")
+    annotation.write_text("existing\n")
+    before_classes = [dict(entry) for entry in project.classes]
+    project.set_access_mode(mode, reason=detail)
+    reason = project.write_block_reason
+    assert reason
+
+    result = project.save_annotations(annotation, [])
+    assert not result.ok and result.error == reason
+    with pytest.raises(ProjectAccessError, match=reason):
+        project.save_classes([{"id": 1, "name": "changed"}])
+    with pytest.raises(ProjectAccessError, match=reason):
+        project.save_class_colors({1: "#ffffff"})
+    with pytest.raises(ProjectAccessError, match=reason):
+        project.delete_image(project.media_dir / "a.png")
+
+    assert annotation.read_text() == "existing\n"
+    assert project.classes == before_classes
+    index = project.get_index()
+    try:
+        assert index.get_media(media_id) is not None
+        assert index.list_classes()[0].name == "car"
+    finally:
+        index.close()
+
+
+def test_access_requires_explicit_block_reason(tmp_path):
+    project = _new_project(tmp_path)
+    with pytest.raises(ValueError, match="reason"):
+        project.set_access_mode(ProjectAccessMode.BLOCKED)
+    with pytest.raises(ValueError, match="reason"):
+        project.set_access_mode(ProjectAccessMode.BLOCKED, reason="  ")
+    assert project.access_mode is ProjectAccessMode.EDITABLE
+    assert project.write_block_reason is None
+
+
+@pytest.mark.parametrize(
+    "mode, detail",
+    [
+        (ProjectAccessMode.HISTORICAL_READ_ONLY, None),
+        (ProjectAccessMode.UPGRADE_REQUIRED, None),
+        (ProjectAccessMode.BLOCKED, "Checkout failed"),
+    ],
+)
+@pytest.mark.parametrize("operation", ["archive", "oxenignore", "rehydrate"])
+def test_non_editable_project_rejects_maintenance_writes(
+    tmp_path, mode, detail, operation
+):
+    project = _new_project(tmp_path)
+    project.save_classes([{"id": 1, "name": "unarchived"}])
+    project.oxenignore_path.write_text("custom-rule\n")
+    project.set_access_mode(mode, reason=detail)
+    source_before = _project_source_state(project)
+    index_before = project.index_path.read_bytes()
+
+    with pytest.raises(ProjectAccessError, match=project.write_block_reason):
+        if operation == "archive":
+            project.archive_project_index()
+        elif operation == "oxenignore":
+            project.write_oxenignore()
+        else:
+            project.rehydrate_project_index()
+
+    assert _project_source_state(project) == source_before
+    assert project.index_path.read_bytes() == index_before
+
+
+def test_blocked_project_permits_historical_index_rehydration(tmp_path):
+    project = _new_project(tmp_path)
+    project.save_classes([{"id": 1, "name": "archived"}])
+    project.archive_project_index()
+    project.save_classes([{"id": 2, "name": "local"}])
+    project.set_access_mode(ProjectAccessMode.BLOCKED, reason="Checkout failed")
+    source_before = _project_source_state(project)
+
+    project.rehydrate_project_index(historical=True)
+
+    index = ProjectIndex(project.index_path)
+    try:
+        assert [record.name for record in index.list_classes()] == ["archived"]
+    finally:
+        index.close()
+    assert _project_source_state(project) == source_before
 
 
 def test_create_writes_versioned_descriptor_without_creating_oxen(
@@ -469,7 +643,7 @@ def test_legacy_upgrade_requires_consent_and_preserves_unarchived_data(
     (project.metadata_dir / "manifest.jsonl").unlink()
     before = project.index_path.read_bytes()
 
-    with pytest.raises(ProjectUpgradeRequired, match="Commit upgrade changes"):
+    with pytest.raises(ProjectUpgradeRequired, match="Commit the update changes"):
         Project.open(project.path)
     with pytest.raises(ProjectUpgradeRequired):
         project.get_index()
@@ -546,6 +720,31 @@ def test_interrupted_upgrade_is_gated_and_resumes_with_temporary_copies(
     assert not copies.parent.exists()
 
 
+def test_deferred_upgrade_keeps_pending_upgrade_index_copy(tmp_path, monkeypatch):
+    project = _new_project(tmp_path)
+    project.save_classes([{"id": 7, "name": "live"}])
+    project.project_descriptor_path.write_bytes(b'{"version":1}\n')
+    (project.metadata_dir / "manifest.jsonl").unlink()
+    with monkeypatch.context() as patch:
+        patch.setattr(
+            ProjectIndex, "archive", lambda *a, **k: (_ for _ in ()).throw(OSError())
+        )
+        with pytest.raises(OSError):
+            Project.open(project.path, allow_upgrade=True)
+
+    viewed = Project.open(project.path, defer_upgrade=True)
+    assert viewed.access_mode is ProjectAccessMode.UPGRADE_REQUIRED
+    assert viewed.classes[0]["name"] == "live"
+    assert viewed.upgrade_pending
+
+    project.index_path.unlink()
+    with pytest.raises(ProjectRecoveryRequired, match="Update the project"):
+        Project.open(project.path, defer_upgrade=True)
+    assert not project.index_path.exists()
+    upgraded = Project.open(project.path, allow_upgrade=True, allow_recovery=True)
+    assert upgraded.classes[0]["name"] == "live"
+
+
 def test_legacy_upgrade_and_recovery_require_separate_permissions(tmp_path):
     project = _new_project(tmp_path)
     project.project_descriptor_path.write_bytes(b'{"version":1}\n')
@@ -616,6 +815,417 @@ def _annotated_archive(project):
     return media_id, annotation
 
 
+def _project_source_state(project):
+    return {
+        path.relative_to(project.path).as_posix(): (
+            path.read_bytes(),
+            path.stat().st_ino,
+            path.stat().st_mtime_ns,
+        )
+        for path in project.path.rglob("*")
+        if path.is_file() and not path.name.startswith(project.index_path.name)
+    }
+
+
+@pytest.mark.parametrize("version", [1, 2])
+@pytest.mark.parametrize("index_missing", [False, True])
+def test_historical_open_rebuilds_index_without_changing_sources(
+    tmp_path, version, index_missing
+):
+    project = _new_project(tmp_path)
+    media_id, _annotation = _annotated_archive(project)
+    project.save_classes([{"id": 1, "name": "stale"}])
+    project.project_descriptor_path.write_bytes(orjson.dumps({"version": version}))
+    if version == 1:
+        (project.metadata_dir / "manifest.jsonl").unlink()
+    if index_missing:
+        project.index_path.unlink()
+    before = _project_source_state(project)
+    progress = []
+
+    opened = Project.open(
+        project.path, historical=True, progress=lambda *args: progress.append(args)
+    )
+
+    assert opened.access_mode is ProjectAccessMode.HISTORICAL_READ_ONLY
+    assert [entry["name"] for entry in opened.classes] == ["car"]
+    assert not opened.was_upgraded
+    assert any("Migrating restored project index" in event[2] for event in progress)
+    index = opened.get_index()
+    try:
+        media = index.get_media(media_id)
+        assert media is not None
+        assert (media.object_count, media.annotation_status) == (2, "done")
+    finally:
+        index.close()
+    with pytest.raises(ProjectAccessError, match="individual commit"):
+        opened.save_classes([{"id": 1, "name": "changed"}])
+    assert _project_source_state(project) == before
+
+
+def test_historical_open_preserves_pending_archive_rollback(tmp_path, monkeypatch):
+    project, journal = _project_with_pending_archive_rollback(tmp_path, monkeypatch)
+    before = _project_source_state(project)
+
+    opened = Project.open(project.path, historical=True)
+
+    assert [entry["name"] for entry in opened.classes] == ["selected-revision"]
+    assert journal.exists()
+    assert _project_source_state(project) == before
+
+
+def test_historical_open_skips_jsonl_and_pending_upgrade(tmp_path):
+    project = _new_project(tmp_path)
+    _media_id, annotation = _annotated_archive(project)
+    annotation.write_bytes(b"invalid JSONL\n")
+    project.project_descriptor_path.write_bytes(b'{"version":1}\n')
+    (project.metadata_dir / "manifest.jsonl").unlink()
+    pending = project.path / ".visverity-recovery" / "upgrade"
+    pending.mkdir(parents=True)
+    (pending / "marker").write_text("pending upgrade")
+    before = _project_source_state(project)
+
+    opened = Project.open(project.path, historical=True)
+
+    assert [entry["name"] for entry in opened.classes] == ["car"]
+    assert _project_source_state(project) == before
+
+
+@pytest.mark.parametrize("failure", ["corrupt_archive", "cancelled"])
+def test_failed_historical_open_preserves_index_and_sources(tmp_path, failure):
+    project = _new_project(tmp_path)
+    _annotated_archive(project)
+    if failure == "corrupt_archive":
+        path = project.metadata_dir / "classes.csv"
+        path.write_bytes(path.read_bytes().replace(b"car", b"bus"))
+    before = _project_source_state(project)
+    index_before = project.index_path.read_bytes()
+
+    def progress(_done, _total, message):
+        if failure == "cancelled" and message == "Publishing rebuilt project index...":
+            raise RuntimeError("cancelled")
+
+    with pytest.raises(
+        (ValueError, RuntimeError), match="mismatched archive file|cancelled"
+    ):
+        Project.open(project.path, historical=True, progress=progress)
+
+    assert project.index_path.read_bytes() == index_before
+    assert _project_source_state(project) == before
+
+
+@pytest.mark.parametrize("flag", ["allow_upgrade", "allow_recovery"])
+def test_historical_open_rejects_editable_open_flags(tmp_path, flag):
+    project = _new_project(tmp_path)
+    before = _project_source_state(project)
+    index_before = project.index_path.read_bytes()
+
+    with pytest.raises(ValueError, match="historical"):
+        Project.open(project.path, historical=True, **{flag: True})
+
+    assert project.index_path.read_bytes() == index_before
+    assert _project_source_state(project) == before
+
+
+@pytest.mark.parametrize(
+    "version, annotation_state",
+    [(1, None), (2, None), (2, "missing"), (2, "invalid"), (2, "orphan")],
+)
+def test_historical_rehydrate_preserves_csv_counts_without_reading_annotations(
+    tmp_path, monkeypatch, version, annotation_state
+):
+    project = _new_project(tmp_path)
+    media_id, annotation = _annotated_archive(project)
+    project.project_descriptor_path.write_bytes(orjson.dumps({"version": version}))
+    if version == 1:
+        (project.metadata_dir / "manifest.jsonl").unlink()
+    if annotation_state == "missing":
+        annotation.unlink()
+    elif annotation_state == "invalid":
+        annotation.write_bytes(b"not-json\n")
+    elif annotation_state == "orphan":
+        (project.annotations_dir / "orphan.jsonl").write_bytes(b"{}\n")
+    project.set_access_mode(ProjectAccessMode.HISTORICAL_READ_ONLY)
+    before = _project_source_state(project)
+    open_file = Path.open
+    rglob = Path.rglob
+
+    def checked_open(path, *args, **kwargs):
+        assert not path.is_relative_to(project.annotations_dir)
+        return open_file(path, *args, **kwargs)
+
+    def checked_rglob(path, *args, **kwargs):
+        assert not path.is_relative_to(project.annotations_dir)
+        return rglob(path, *args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "open", checked_open)
+        patch.setattr(Path, "rglob", checked_rglob)
+        project.rehydrate_project_index(historical=True)
+
+    index = project.get_index()
+    try:
+        assert index.list_classes()[0].name == "car"
+        media = index.get_media(media_id)
+        assert media is not None
+        assert (media.object_count, media.annotation_status, media.annotator_id) == (
+            2,
+            "done",
+            "original",
+        )
+        assert (
+            index._get_connection()
+            .execute(
+                "SELECT count FROM media_class_counts WHERE media_id = ? AND class_id = 1",
+                (media_id,),
+            )
+            .fetchone()[0]
+            == 2
+        )
+        assert index._get_connection().execute("PRAGMA user_version").fetchone()[0] == (
+            INDEX_SCHEMA_VERSION
+        )
+    finally:
+        index.close()
+    assert _project_source_state(project) == before
+    assert not project.was_upgraded
+    assert project.access_mode is ProjectAccessMode.HISTORICAL_READ_ONLY
+
+
+@pytest.mark.parametrize("version", [1, 2])
+def test_historical_index_access_requires_existing_index(tmp_path, version):
+    project = _new_project(tmp_path)
+    project.project_descriptor_path.write_bytes(orjson.dumps({"version": version}))
+    project.index_path.unlink()
+    project.set_access_mode(ProjectAccessMode.HISTORICAL_READ_ONLY)
+    before = _project_source_state(project)
+
+    with pytest.raises(ProjectRecoveryRequired, match="historical.*index"):
+        project.get_index()
+
+    assert not project.index_path.exists()
+    assert _project_source_state(project) == before
+
+
+def test_historical_index_access_migrates_local_legacy_index(tmp_path):
+    project = _new_project(tmp_path)
+    project.project_descriptor_path.write_bytes(b'{"version":1}\n')
+    project.index_path.unlink()
+    with sqlite3.connect(project.index_path) as connection:
+        connection.executescript(index_v1.CREATE_SQL)
+        connection.execute("PRAGMA user_version = 1")
+        connection.execute("INSERT INTO classes(id, name) VALUES (7, 'legacy')")
+    project.set_access_mode(ProjectAccessMode.HISTORICAL_READ_ONLY)
+    before = _project_source_state(project)
+
+    index = project.get_index()
+    try:
+        assert [record.name for record in index.list_classes()] == ["legacy"]
+        assert index._get_connection().execute("PRAGMA user_version").fetchone()[0] == (
+            INDEX_SCHEMA_VERSION
+        )
+    finally:
+        index.close()
+    assert _project_source_state(project) == before
+
+
+def test_historical_index_access_leaves_pending_upgrade_untouched(tmp_path):
+    project = _new_project(tmp_path)
+    project.save_classes([{"id": 1, "name": "archived"}])
+    project.archive_project_index()
+    project.project_descriptor_path.write_bytes(b'{"version":1}\n')
+    (project.metadata_dir / "manifest.jsonl").unlink()
+    pending = project.path / ".visverity-recovery" / "upgrade"
+    pending.mkdir(parents=True)
+    (pending / "marker").write_text("pending upgrade")
+    project.set_access_mode(ProjectAccessMode.HISTORICAL_READ_ONLY)
+    before = _project_source_state(project)
+    project.rehydrate_project_index(historical=True)
+
+    index = project.get_index()
+    try:
+        assert [record.name for record in index.list_classes()] == ["archived"]
+    finally:
+        index.close()
+    assert _project_source_state(project) == before
+
+
+def test_historical_index_access_rejects_unsupported_project_format(tmp_path):
+    project = _new_project(tmp_path)
+    project.project_descriptor_path.write_bytes(b'{"version":999}\n')
+    project.set_access_mode(ProjectAccessMode.HISTORICAL_READ_ONLY)
+    before = _project_source_state(project)
+    index_before = project.index_path.read_bytes()
+
+    with pytest.raises(ValueError, match="Unsupported VisVerity project version"):
+        project.get_index()
+
+    assert _project_source_state(project) == before
+    assert project.index_path.read_bytes() == index_before
+
+
+def test_historical_index_access_rejects_corrupt_index(tmp_path):
+    project = _new_project(tmp_path)
+    project.project_descriptor_path.write_bytes(b'{"version":1}\n')
+    project.index_path.write_bytes(b"not a sqlite database")
+    project.set_access_mode(ProjectAccessMode.HISTORICAL_READ_ONLY)
+    before = _project_source_state(project)
+
+    with pytest.raises(sqlite3.DatabaseError):
+        project.get_index()
+
+    assert project.index_path.read_bytes() == b"not a sqlite database"
+    assert _project_source_state(project) == before
+
+
+@pytest.mark.parametrize(
+    "damage, message",
+    [
+        ("unsupported_project", "Unsupported VisVerity project version"),
+        ("manifest_version", "does not match project descriptor version"),
+        ("missing_manifest", "Missing archive manifest"),
+        ("checksum", "mismatched archive file"),
+    ],
+)
+def test_failed_historical_rehydrate_preserves_index_and_source(
+    tmp_path, damage, message
+):
+    project = _new_project(tmp_path)
+    _annotated_archive(project)
+    if damage == "unsupported_project":
+        project.project_descriptor_path.write_bytes(b'{"version":999}\n')
+    elif damage == "manifest_version":
+        path = project.metadata_dir / "manifest.jsonl"
+        manifest = orjson.loads(path.read_bytes())
+        manifest["project_format_version"] = 1
+        path.write_bytes(orjson.dumps(manifest) + b"\n")
+    elif damage == "missing_manifest":
+        (project.metadata_dir / "manifest.jsonl").unlink()
+    elif damage == "checksum":
+        path = project.metadata_dir / "classes.csv"
+        path.write_bytes(path.read_bytes().replace(b"car", b"bus"))
+    before = _project_source_state(project)
+    database = project.index_path.read_bytes()
+
+    with pytest.raises(ValueError, match=message):
+        project.rehydrate_project_index(historical=True)
+
+    assert project.index_path.read_bytes() == database
+    assert _project_source_state(project) == before
+
+
+def _project_with_pending_archive_rollback(tmp_path, monkeypatch):
+    from visverity.projects.index_archive import recovery_dir
+
+    project = _new_project(tmp_path)
+    project.save_classes([{"id": 1, "name": "previous"}])
+    project.archive_project_index()
+    project.save_classes([{"id": 1, "name": "selected-revision"}])
+    journal = recovery_dir(project.metadata_dir) / "journal.json"
+    unlink = Path.unlink
+
+    def interrupt(path, *args, **kwargs):
+        if path == journal:
+            raise OSError("interrupted after publication")
+        return unlink(path, *args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "unlink", interrupt)
+        with pytest.raises(OSError, match="interrupted after publication"):
+            project.archive_project_index()
+    return project, journal
+
+
+@pytest.mark.parametrize(
+    "mode, detail",
+    [
+        (ProjectAccessMode.HISTORICAL_READ_ONLY, None),
+        (ProjectAccessMode.UPGRADE_REQUIRED, None),
+        (ProjectAccessMode.BLOCKED, "Checkout failed"),
+    ],
+)
+def test_non_editable_index_access_preserves_pending_archive_rollback(
+    tmp_path, monkeypatch, mode, detail
+):
+    project, journal = _project_with_pending_archive_rollback(tmp_path, monkeypatch)
+    project.set_access_mode(mode, reason=detail)
+    before = _project_source_state(project)
+
+    index = project.get_index()
+    try:
+        assert index.list_classes()[0].name == "selected-revision"
+    finally:
+        index.close()
+
+    assert _project_source_state(project) == before
+    assert journal.exists()
+
+
+def test_editable_index_access_applies_pending_archive_rollback(tmp_path, monkeypatch):
+    project, journal = _project_with_pending_archive_rollback(tmp_path, monkeypatch)
+    classes_csv = project.metadata_dir / "classes.csv"
+    assert b"selected-revision" in classes_csv.read_bytes()
+
+    index = project.get_index()
+    try:
+        assert index.list_classes()[0].name == "selected-revision"
+    finally:
+        index.close()
+
+    assert b"previous" in classes_csv.read_bytes()
+    assert not journal.exists()
+
+
+def test_historical_rehydrate_does_not_apply_pending_archive_rollback(
+    tmp_path, monkeypatch
+):
+    project, journal = _project_with_pending_archive_rollback(tmp_path, monkeypatch)
+    before = _project_source_state(project)
+
+    project.rehydrate_project_index(historical=True)
+
+    index = ProjectIndex(project.index_path)
+    try:
+        assert index.list_classes()[0].name == "selected-revision"
+    finally:
+        index.close()
+    assert _project_source_state(project) == before
+    assert journal.exists()
+
+
+def test_cancelled_historical_rehydrate_keeps_existing_index(tmp_path):
+    project = _new_project(tmp_path)
+    _annotated_archive(project)
+    before = _project_source_state(project)
+    database = project.index_path.read_bytes()
+
+    def cancel(_done, _total, message):
+        if message == "Publishing rebuilt project index...":
+            raise RuntimeError("cancelled")
+
+    with pytest.raises(RuntimeError, match="cancelled"):
+        project.rehydrate_project_index(historical=True, progress=cancel)
+
+    assert project.index_path.read_bytes() == database
+    assert _project_source_state(project) == before
+
+
+@pytest.mark.parametrize("directory", ["annotations", "media"])
+def test_historical_rehydrate_does_not_recreate_missing_directories(
+    tmp_path, directory
+):
+    project = _new_project(tmp_path)
+    missing = project.path / directory
+    missing.rmdir()
+    database = project.index_path.read_bytes()
+
+    with pytest.raises(ValueError, match="required VisVerity project directories"):
+        project.rehydrate_project_index(historical=True)
+
+    assert not missing.exists()
+    assert project.index_path.read_bytes() == database
+
+
 def test_recovery_reconciles_jsonl_counts_without_changing_annotations_or_workflow(
     tmp_path, caplog
 ):
@@ -645,7 +1255,7 @@ def test_recovery_reconciles_jsonl_counts_without_changing_annotations_or_workfl
             .fetchone()[0]
             == 1
         )
-        assert index.archive_needs_refresh()
+        assert index.dirty_archive_tables() == {"media", "media_class_counts"}
     finally:
         index.close()
     assert annotation.read_bytes() == before

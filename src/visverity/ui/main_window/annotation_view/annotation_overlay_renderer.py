@@ -435,6 +435,7 @@ class AnnotationOverlayRenderer:
         | None,
         id_font_size: int = 9,
         border_width: float = defaults.BBOX_BORDER_WIDTH,
+        geometry_editable: bool = True,
     ) -> None:
         scene_bounds = self._scene.sceneRect()
 
@@ -475,6 +476,7 @@ class AnnotationOverlayRenderer:
                 int(id_font_size),
                 line_style_state,
                 float(border_width),
+                bool(geometry_editable),
             )
             if self._bbox_overlay_state.get(key) == state:
                 continue
@@ -494,6 +496,7 @@ class AnnotationOverlayRenderer:
                 id_font_size=id_font_size,
                 selected=is_selected,
                 interactive=is_select_mode,
+                editable=geometry_editable,
                 line_style=line_style,
                 border_width=border_width,
                 scene_bounds=scene_bounds,
@@ -544,6 +547,7 @@ class AnnotationOverlayRenderer:
         ]
         | None,
         id_font_size: int = 9,
+        geometry_editable: bool = True,
     ) -> None:
         self._selected_mask_annotation_key = None
         seen_polygon_keys: set[str] = set()
@@ -571,6 +575,7 @@ class AnnotationOverlayRenderer:
                 bool(is_selected),
                 bool(is_select_mode),
                 int(id_font_size),
+                bool(geometry_editable),
             )
             if self._polygon_overlay_state.get(key) == state:
                 continue
@@ -625,6 +630,7 @@ class AnnotationOverlayRenderer:
                     annotation=annotation,
                     annotation_key=key,
                     interactive=is_select_mode,
+                    editable=geometry_editable,
                     on_selected=on_overlay_selected,
                     on_changed=_on_polygon_item_changed,
                     scene_bounds=self._scene.sceneRect(),

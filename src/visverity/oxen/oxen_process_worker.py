@@ -101,6 +101,7 @@ Mutations:
     discard_changes: {"rel_path": str, "letter": str}; return {"item": discard_result}.
     discard_many: {"items": [[rel_path, letter], ...]}; return {"items": [discard_result, ...]}.
     ensure_clean/ensure_no_merge: {"action": str}; raise a domain error if unsafe.
+    complete_checkout: {}; restore absent project directories reported deleted by Oxen.
 
 User configuration:
     oxen_configured, get_current_user, and set_user_config remain synchronous
@@ -242,6 +243,7 @@ class OxenProcessWorker:
             "merge_in_progress": self._merge_in_progress,
             "ensure_clean": self._ensure_clean,
             "ensure_no_merge": self._ensure_no_merge,
+            "complete_checkout": self._complete_checkout,
             "is_detached": self._is_detached,
             "detached_origin": self._origin,
             "is_branch_merged": self._is_branch_merged,
@@ -379,6 +381,7 @@ class OxenProcessWorker:
             "merge_in_progress": set(),
             "ensure_clean": {"action"},
             "ensure_no_merge": {"action"},
+            "complete_checkout": set(),
             "is_detached": set(),
             "detached_origin": set(),
             "is_branch_merged": {"name"},
@@ -705,6 +708,23 @@ class OxenProcessWorker:
         self._ensure_no_merge_action(data["action"])
         return {}
 
+    def _complete_checkout(self, data: dict[str, Any]) -> dict[str, Any]:
+        repo = self._require_repo()
+        root = Path(repo.path)
+        removed = {
+            str(path).replace("\\", "/").rstrip("/")
+            for path in repo.status().unstaged_removed_files()
+        }
+        for name in ("media", "annotations"):
+            directory = root / name
+            if (
+                name in removed
+                and not directory.exists()
+                and not directory.is_symlink()
+            ):
+                repo.restore(str(directory))
+        return {}
+
     def _merge_in_progress(self, data: dict[str, Any]) -> dict[str, Any]:
         return {"value": self._has_merge()}
 
@@ -894,6 +914,7 @@ class OxenProcessWorker:
             return OxenStatusSnapshot(branch_name="No repo set")
         try:
             current = repo.current_branch
+            branch_name = str(current.name) if current is not None else "No commits"
             status = repo.status()
             staged = tuple(
                 (str(path), letter)
@@ -935,8 +956,10 @@ class OxenProcessWorker:
             )
             merge_in_progress = (root / ".oxen" / "MERGE_HEAD").exists()
             return OxenStatusSnapshot(
-                branch_name=str(current.name) if current is not None else "No commits",
+                branch_name=branch_name,
                 commit_id=str(current.commit_id) if current is not None else "",
+                is_detached=current is not None
+                and is_commit_id_branch_name(branch_name),
                 branches=tuple(
                     (str(branch.name), str(branch.commit_id))
                     for branch in repo.branches()

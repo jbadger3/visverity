@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import sqlite3
 from typing import Any, TYPE_CHECKING
 
 from PySide6.QtWidgets import QInputDialog, QMessageBox, QPushButton, QWidget
@@ -8,7 +9,11 @@ from PySide6.QtCore import QObject
 from visverity.annotation.shared.class_colors import normalize_class_color
 from visverity.annotation.shared.class_helpers import class_id_value
 from visverity.state.app_state import AppState
-from visverity.services.undo.undo_commands import AddClassCommand, RemoveClassCommand
+from visverity.services.undo.undo_commands import (
+    AddClassCommand,
+    ClassCommandError,
+    RemoveClassCommand,
+)
 from visverity.ui.main_window.view_controllers.classes_tableview_controller import (
     ClassesTableViewController,
 )
@@ -39,6 +44,7 @@ class ClassController(QObject):
         self._remove_class_button = remove_class_button
 
         self._wire()
+        self.refresh_editability()
 
     def _wire(self) -> None:
         self._wire_class_buttons()
@@ -91,8 +97,16 @@ class ClassController(QObject):
             raise RuntimeError("App services are not bound on ClassController")
         return app_services
 
-    def _push_undo_command_or_raise(self, command: Any) -> None:
-        self._require_services().undo_manager.push_command(command)
+    def _push_class_command(self, command: Any) -> None:
+        undo_manager = self._require_services().undo_manager
+        try:
+            undo_manager.push_command(command)
+        except ClassCommandError as exc:
+            QMessageBox.warning(
+                self._window,
+                "Class Save Failed",
+                f"{exc}\n\nUndo history was cleared because the change failed.",
+            )
 
     def _refresh_annotation_visibility(self) -> None:
         self._require_services().annotation_sync.refresh_annotation_visibility()
@@ -126,13 +140,13 @@ class ClassController(QObject):
             visibility[class_id] = existing_visibility.get(class_id, True)
             colors[class_id] = color_hex
 
-        self._app_state.project.classes = normalized_classes
-        self._app_state.project.class_visibility = visibility
-        self._app_state.project.class_colors = colors
-
         project = self._app_state.project.current_project
         if persist and project is not None:
             project.save_classes(normalized_classes)
+
+        self._app_state.project.classes = normalized_classes
+        self._app_state.project.class_visibility = visibility
+        self._app_state.project.class_colors = colors
 
         self._class_tableview_controller.set_classes(
             normalized_classes,
@@ -147,6 +161,7 @@ class ClassController(QObject):
         classes = self._app_state.project.classes or []
         if project is None or not classes:
             return
+        project.require_editable()
 
         palette_name = self._app_state.viewport.color_palette
         remapped_classes: list[dict[str, Any]] = []
@@ -181,44 +196,52 @@ class ClassController(QObject):
         self._refresh_annotation_visibility()
 
     def on_class_color_changed(self, class_id: int, color_hex: str) -> None:
-        color_map = self._app_state.project.class_colors or {}
-        color_map[class_id] = color_hex
-        self._app_state.project.class_colors = color_map
-
-        classes = self._app_state.project.classes or []
-        for class_def in classes:
-            if class_id_value(class_def) == class_id:
-                class_def["color"] = color_hex
-
-        project = self._app_state.project.current_project
-        if project is not None:
-            for class_def in project.classes:
-                if (
-                    isinstance(class_def, dict)
-                    and class_id_value(class_def) == class_id
-                ):
-                    class_def["id"] = class_id
-                    class_def["color"] = color_hex
-            project.save_classes(project.classes)
-        self._refresh_annotation_visibility()
+        if self._save_class_field(class_id, "color", color_hex):
+            colors = dict(self._app_state.project.class_colors)
+            colors[class_id] = color_hex
+            self._app_state.project.class_colors = colors
+            self._refresh_annotation_visibility()
 
     def on_class_name_changed(self, class_id: int, name: str) -> None:
-        classes = self._app_state.project.classes or []
-        for class_def in classes:
-            if class_id_value(class_def) == class_id:
-                class_def["name"] = name
+        if self._save_class_field(class_id, "name", name):
+            self._refresh_annotation_visibility()
 
+    def _save_class_field(self, class_id: int, field: str, value: str) -> bool:
         project = self._app_state.project.current_project
         if project is not None:
-            for class_def in project.classes:
-                if (
-                    isinstance(class_def, dict)
-                    and class_id_value(class_def) == class_id
-                ):
+            updated_project_classes = [dict(class_def) for class_def in project.classes]
+            for class_def in updated_project_classes:
+                if class_id_value(class_def) == class_id:
                     class_def["id"] = class_id
-                    class_def["name"] = name
-            project.save_classes(project.classes)
-        self._refresh_annotation_visibility()
+                    class_def[field] = value
+            try:
+                project.save_classes(updated_project_classes)
+            except (OSError, sqlite3.Error, ValueError, TypeError) as exc:
+                if field == "name":
+                    for class_def in self._app_state.project.classes:
+                        if class_id_value(class_def) == class_id:
+                            self._class_tableview_controller.update_class_name(
+                                class_id,
+                                str(class_def.get("name") or f"Class {class_id}"),
+                            )
+                            break
+                else:
+                    color = self._app_state.project.class_colors.get(class_id)
+                    if color is not None:
+                        self._class_tableview_controller.update_class_colors(
+                            {class_id: color}
+                        )
+                QMessageBox.warning(self._window, "Class Save Failed", str(exc))
+                return False
+
+        updated_classes = [
+            dict(class_def) for class_def in self._app_state.project.classes
+        ]
+        for class_def in updated_classes:
+            if class_id_value(class_def) == class_id:
+                class_def[field] = value
+        self._app_state.project.classes = updated_classes
+        return True
 
     def add_class(self) -> None:
         project = self._app_state.project.current_project
@@ -227,6 +250,7 @@ class ClassController(QObject):
                 self._window, "Classes", "Open or create a project first."
             )
             return
+        project.require_editable()
 
         name, ok = QInputDialog.getText(self._window, "Add Class", "Class name:")
         if not ok:
@@ -252,7 +276,7 @@ class ClassController(QObject):
             new_class,
             self.set_classes_in_state,
         )
-        self._push_undo_command_or_raise(command)
+        self._push_class_command(command)
 
     def remove_selected_class(self) -> None:
         project = self._app_state.project.current_project
@@ -261,6 +285,7 @@ class ClassController(QObject):
                 self._window, "Classes", "Open or create a project first."
             )
             return
+        project.require_editable()
 
         selected_id = self._class_tableview_controller.selected_class_id()
         if selected_id is None:
@@ -274,14 +299,25 @@ class ClassController(QObject):
             selected_id,
             self.set_classes_in_state,
         )
-        self._push_undo_command_or_raise(command)
+        self._push_class_command(command)
+
+    def refresh_editability(self) -> None:
+        """Synchronize class editing controls with the active project."""
+        project = self._app_state.project.current_project
+        editable = project is None or project.write_block_reason is None
+        if self._add_class_button is not None:
+            self._add_class_button.setEnabled(editable)
+        self._class_tableview_controller.set_classes_editable(editable)
+        self.update_remove_class_button_state()
 
     def update_remove_class_button_state(self) -> None:
         if self._remove_class_button is None:
             return
 
         selected_id = self._class_tableview_controller.selected_class_id()
-        self._remove_class_button.setEnabled(selected_id is not None)
+        project = self._app_state.project.current_project
+        editable = project is None or project.write_block_reason is None
+        self._remove_class_button.setEnabled(selected_id is not None and editable)
 
 
 def _next_class_id(classes: list[dict[str, Any]]) -> int:

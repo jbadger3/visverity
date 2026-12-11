@@ -6,12 +6,13 @@ import orjson
 import pytest
 
 from visverity.oxen.discard_reconciler import (
+    DiscardJob,
     DiscardReconciler,
     classify_repo_path,
     media_rel_path_for_annotation,
 )
 from visverity.oxen.oxen_manager import DiscardResult
-from visverity.projects.project import Project
+from visverity.projects.project import Project, ProjectAccessMode
 
 
 def _project(tmp_path: Path) -> Project:
@@ -35,6 +36,68 @@ def test_classify_and_pair_paths() -> None:
     assert classify_repo_path("annotations/a/b.png.jsonl") == "annotation"
     assert classify_repo_path("metadata/media.csv") == "other"
     assert media_rel_path_for_annotation("annotations/a/b.png.jsonl") == "media/a/b.png"
+
+
+@pytest.mark.parametrize(
+    "mode", [ProjectAccessMode.HISTORICAL_READ_ONLY, ProjectAccessMode.BLOCKED]
+)
+@pytest.mark.parametrize(
+    "items",
+    [
+        [["media/a.png", "U"]],
+        [["media/a.png", "U"], ["annotations/a.png.jsonl", "M"]],
+    ],
+)
+def test_discard_rejects_non_editable_project_before_oxen_request(
+    tmp_path: Path, mode: ProjectAccessMode, items: list[list[str]]
+) -> None:
+    project = _project(tmp_path)
+    _add_media(project, "media/a.png")
+    media = project.media_dir / "a.png"
+    annotation = project.annotations_dir / "a.png.jsonl"
+    media.write_bytes(b"image")
+    annotation.write_bytes(b"annotation")
+
+    class Manager:
+        def request(self, *args, **kwargs):
+            pytest.fail("A non-editable discard must not reach Oxen")
+
+    job = DiscardJob(Manager(), project, items)
+    failures, finished = [], []
+    job.failed.connect(failures.append)
+    job.finished.connect(finished.append)
+    reason = "Checkout state could not be verified"
+    project.set_access_mode(
+        mode, reason=reason if mode is ProjectAccessMode.BLOCKED else None
+    )
+    index_before = project.index_path.read_bytes()
+
+    job.run()
+
+    assert len(failures) == 1
+    assert project.write_block_reason in failures[0]
+    assert finished == []
+    assert media.read_bytes() == b"image"
+    assert annotation.read_bytes() == b"annotation"
+    assert project.index_path.read_bytes() == index_before
+
+
+def test_discard_requests_oxen_for_editable_project(tmp_path: Path) -> None:
+    project = _project(tmp_path)
+    calls = []
+
+    class Manager:
+        def request(self, action, data, **kwargs):
+            calls.append((action, data))
+
+    job = DiscardJob(Manager(), project, [["media/a.png", "U"]])
+    failures = []
+    job.failed.connect(failures.append)
+
+    job.run()
+
+    assert failures == []
+    assert calls == [("discard_many", {"items": [["media/a.png", "U"]]})]
 
 
 @pytest.mark.parametrize("letter", ["A", "U"])

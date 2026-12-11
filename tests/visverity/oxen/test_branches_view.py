@@ -30,9 +30,7 @@ def _dispose_controllers_before_garbage_collection(monkeypatch):
             )
             manager.last_refresh = {"detached_origin": origin}
         if not hasattr(services, "window"):
-            services.window = SimpleNamespace(
-                _set_project_operation_active=controller.set_project_operation_active
-            )
+            services.window = SimpleNamespace()
         if not hasattr(services, "runtime_jobs"):
             services.runtime_jobs = SimpleNamespace(active_jobs=lambda: [])
         if not hasattr(manager, "request"):
@@ -67,7 +65,7 @@ def _dispose_controllers_before_garbage_collection(monkeypatch):
         pytest.param(25000, marks=pytest.mark.large_data),
     ],
 )
-def test_status_list_creates_actions_only_for_selected_rows(row_count: int) -> None:
+def test_status_list_has_no_per_file_actions(row_count: int) -> None:
     from visverity.oxen.oxen_manager import OxenStatusSnapshot
 
     controller, calls, button_class = _status_controller()
@@ -87,17 +85,12 @@ def test_status_list_creates_actions_only_for_selected_rows(row_count: int) -> N
     group = model.index(0, 0, section)
     assert model.rowCount(group) == row_count
     assert len(controller.findChildren(button_class)) < 20
-    assert len(controller._discard_buttons) == (0 if row_count > 500 else row_count)
-
     selected = model.index(0, 0, group)
     flags = tree.selectionModel().SelectionFlag
     tree.selectionModel().select(selected, flags.ClearAndSelect | flags.Rows)
     actions = _buttons_by_tooltip(tree, selected.siblingAtColumn(1), button_class)
-    assert set(actions) == {"Unstage Changes"}
-    actions["Unstage Changes"].click()
-    QApplication.processEvents()
-    assert calls == [("unstage", ["media/item-00000.png"])]
-    assert len(controller._discard_buttons) == (1 if row_count > 500 else row_count)
+    assert actions == {}
+    assert calls == []
 
 
 def _refresh_controller(tmp_path):
@@ -510,6 +503,147 @@ def test_checkout_emits_requests_instead_of_running_repository_work() -> None:
     assert requests == [("feature", False), ("commit", True)]
 
 
+def test_historical_branch_creation_uses_coordinated_checkout(monkeypatch) -> None:
+    from PySide6.QtWidgets import QInputDialog
+    from visverity.projects.project import ProjectAccessMode
+
+    controller, calls, _button_class = _status_controller()
+    controller._app_state = SimpleNamespace(
+        project=SimpleNamespace(
+            current_project=SimpleNamespace(
+                access_mode=ProjectAccessMode.HISTORICAL_READ_ONLY,
+                write_block_reason="Read-only",
+            )
+        )
+    )
+    requests = []
+    controller.createBranchRequested.connect(requests.append)
+    monkeypatch.setattr(QInputDialog, "getText", lambda *_args: ("new-branch", True))
+
+    controller._on_new_branch_clicked()
+
+    assert requests == ["new-branch"]
+    assert calls == []
+
+
+def _checkout_from_history(
+    monkeypatch,
+    *,
+    branch_names=("main",),
+    head_id="a" * 32,
+    selected_id="b" * 32,
+    detached=True,
+    busy=False,
+):
+    from PySide6.QtWidgets import QMenu
+
+    from visverity.oxen.history_graph import GRAPH_ROLE
+    from visverity.oxen.oxen_manager import (
+        CommitRecord,
+        HistoryView,
+        OxenStatusSnapshot,
+    )
+
+    controller = OxenController()
+    controller._last_snapshot = OxenStatusSnapshot(
+        branch_name=head_id if detached else "main",
+        commit_id=head_id,
+        is_detached=detached,
+    )
+    commits = (
+        CommitRecord("b" * 32, ("a" * 32,), "tip", "User", "", None),
+        CommitRecord("a" * 32, (), "base", "User", "", None),
+    )
+    branches = [
+        BranchRecord(name, "b" * 32, not detached and name == "main")
+        for name in branch_names
+    ]
+    controller._apply_history(HistoryView(commits, head_id, detached), branches, None)
+    controller.set_project_operation_active(busy)
+    controller.ui.historyToggleToolButton.setChecked(True)
+    controller.resize(600, 800)
+    controller.show()
+    QApplication.processEvents()
+    requests = []
+    controller.checkoutRequested.connect(
+        lambda target, is_detached: requests.append((target, is_detached))
+    )
+    actions = []
+
+    def select_action(menu, _position):
+        action = menu.actions()[0]
+        actions.append((action.text(), action.isEnabled()))
+        return action if action.isEnabled() else None
+
+    def create_menu(parent):
+        menu = QMenu(parent)
+        # This Qt binding ignores class-level exec stubs on QMenu instances.
+        menu.exec = lambda position: select_action(menu, position)
+        return menu
+
+    monkeypatch.setattr("visverity.oxen.oxen_controller.QMenu", create_menu)
+    tree = controller.ui.historyTreeView
+    model = tree.model()
+    index = next(
+        model.index(row, 0)
+        for row in range(model.rowCount())
+        if model.index(row, 0).data(GRAPH_ROLE).commit_id == selected_id
+    )
+    controller._on_history_context_menu(tree.visualRect(index).center())
+    return controller, requests, actions
+
+
+@pytest.mark.parametrize(
+    "head_id, detached, enabled",
+    [("a" * 32, True, True), ("b" * 32, True, True), ("b" * 32, False, False)],
+)
+def test_history_branch_tip_checks_out_named_branch(
+    monkeypatch, head_id, detached, enabled
+):
+    controller, requests, actions = _checkout_from_history(
+        monkeypatch, head_id=head_id, detached=detached
+    )
+    assert actions == [("Switch to main", enabled)]
+    assert requests == ([("main", False)] if enabled else [])
+
+
+@pytest.mark.parametrize("accepted", [True, False])
+def test_history_shared_tip_requires_branch_choice(monkeypatch, accepted):
+    from PySide6.QtWidgets import QInputDialog
+
+    choices = []
+
+    def choose(_parent, _title, _label, items, current, editable):
+        choices.append((items, editable))
+        return "experiment", accepted
+
+    monkeypatch.setattr(QInputDialog, "getItem", choose)
+    controller, requests, actions = _checkout_from_history(
+        monkeypatch, branch_names=("main", "experiment")
+    )
+    assert actions == [("Choose branch...", True)]
+    assert choices == [(["main", "experiment"], False)]
+    assert requests == ([("experiment", False)] if accepted else [])
+
+
+@pytest.mark.parametrize("already_selected", [True, False])
+def test_history_non_tip_still_uses_commit_checkout(monkeypatch, already_selected):
+    controller, requests, actions = _checkout_from_history(
+        monkeypatch,
+        head_id=("a" if already_selected else "b") * 32,
+        selected_id="a" * 32,
+        detached=already_selected,
+    )
+    assert actions == [("Checkout commit (detached HEAD)", not already_selected)]
+    assert requests == ([] if already_selected else [("a" * 32, True)])
+
+
+def test_history_branch_checkout_is_disabled_during_project_operation(monkeypatch):
+    controller, requests, actions = _checkout_from_history(monkeypatch, busy=True)
+    assert actions == [("Switch to main", False)]
+    assert requests == []
+
+
 def test_abort_merge_refuses_to_mutate_while_background_work_is_active(
     monkeypatch,
 ) -> None:
@@ -548,6 +682,9 @@ def _delete_controller(monkeypatch, *, merged: bool, answer):
     )
     controller = OxenController()
     controller._services = SimpleNamespace(oxen_manager=manager)
+    controller._app_state = SimpleNamespace(
+        project=SimpleNamespace(current_project=None)
+    )
     monkeypatch.setattr(
         QMessageBox, "warning", lambda *args: calls["warnings"].append(args[2])
     )
@@ -598,6 +735,10 @@ def test_merge_banner_follows_the_snapshot_and_abort_asks_first(monkeypatch) -> 
     QApplication.instance() or QApplication([])
     aborted: list[bool] = []
     controller = OxenController()
+    controller._require_app_state = lambda: (
+        controller._app_state
+        or SimpleNamespace(project=SimpleNamespace(current_project=None))
+    )
     controller._services = SimpleNamespace(
         oxen_manager=SimpleNamespace(abort_merge=lambda: aborted.append(True))
     )
@@ -638,6 +779,10 @@ def _status_controller():
     )
     controller = OxenController()
     controller._services = SimpleNamespace(oxen_manager=manager)
+    controller._require_app_state = lambda: (
+        controller._app_state
+        or SimpleNamespace(project=SimpleNamespace(current_project=None))
+    )
     controller._refresh_history = lambda: None  # type: ignore[method-assign]
     return controller, calls, QToolButton
 
@@ -660,9 +805,11 @@ def _buttons_by_tooltip(tree, index, button_class) -> dict:
         "metadata/nested/extra.csv",
         "metadata\\media.csv",
         "./metadata/classes.csv",
+        ".visverity",
+        ".oxenignore",
     ],
 )
-def test_metadata_only_changes_are_hidden_and_manual_actions_are_noops(path) -> None:
+def test_metadata_changes_are_grouped_in_one_row(path) -> None:
     from visverity.oxen.oxen_manager import OxenStatusSnapshot
 
     controller, calls, _button_class = _status_controller()
@@ -673,33 +820,59 @@ def test_metadata_only_changes_are_hidden_and_manual_actions_are_noops(path) -> 
     )
     controller._on_snapshot_changed(snapshot)
 
-    assert controller.ui.statusTreeView.model().rowCount() == 0
+    model = controller.ui.statusTreeView.model()
+    assert model.index(0, 0).data() == "Changes (1)"
+    assert model.index(0, 0, model.index(0, 0)).data() == "Index metadata"
     assert controller._last_snapshot is snapshot
     assert not controller._last_snapshot.is_repo_clean
-    controller._on_stage_clicked(path)
-    controller._on_unstage_clicked(path)
-    controller._on_stage_all_clicked()
-    controller._on_unstage_all_clicked()
-    controller._on_discard_clicked(path, "M")
-    controller._discard_items(object(), [[path, "M"]])
     assert calls == []
+
+
+@pytest.mark.parametrize("edited", [False, True])
+def test_rebuilt_index_shows_metadata_only_after_edits(tmp_path, edited) -> None:
+    from visverity.oxen.oxen_manager import OxenStatusSnapshot
+    from visverity.projects.project import Project
+
+    project = Project.create(tmp_path / "project")
+    (project.path / ".oxen").mkdir()
+    project.rehydrate_project_index()
+    controller, _calls, _button_class = _status_controller()
+    controller._app_state = SimpleNamespace(
+        project=SimpleNamespace(current_project=project)
+    )
+    controller._services.oxen_manager.repository_ready = True
+    controller._services.oxen_manager.active_repo_path = project.path.resolve()
+    if edited:
+        index = project.get_index()
+        index.upsert_class(class_id=1, name="Cat", color=None)
+        index.close()
+
+    controller._on_snapshot_changed(OxenStatusSnapshot())
+    controller.ui.messageLineEdit.setText("Update classes")
+
+    model = controller.ui.statusTreeView.model()
+    if edited:
+        assert model.index(0, 0).data() == "Changes (1)"
+        assert model.index(0, 0, model.index(0, 0)).data() == "Index metadata"
+    else:
+        assert model.rowCount() == 0
+    assert controller.ui.commitPushButton.isEnabled() == edited
 
 
 @pytest.mark.parametrize(
     "path", ["metadata.csv", "metadata-backup/media.csv", "media/metadata/image.png"]
 )
-def test_similarly_named_user_files_remain_visible_and_stageable(path) -> None:
+def test_similarly_named_user_files_remain_visible(path) -> None:
     from visverity.oxen.oxen_manager import OxenStatusSnapshot
 
     controller, calls, _button_class = _status_controller()
     controller._on_snapshot_changed(OxenStatusSnapshot(unstaged=((path, "U"),)))
 
     assert controller.ui.statusTreeView.model().index(0, 0).data() == "Changes (1)"
-    controller._on_stage_all_clicked()
-    assert calls == [("stage", [path])]
+    assert calls == []
 
 
-def test_status_tree_has_staged_and_unstaged_sections_with_stage_buttons() -> None:
+def test_status_tree_combines_changes_and_offers_only_discard_all() -> None:
     from visverity.oxen.oxen_manager import OxenStatusSnapshot
 
     controller, calls, button_class = _status_controller()
@@ -719,79 +892,45 @@ def test_status_tree_has_staged_and_unstaged_sections_with_stage_buttons() -> No
     model = tree.model()
 
     assert [model.index(row, 0).data() for row in range(model.rowCount())] == [
-        "Staged Changes (1)",
-        "Changes (2)",
+        "Changes (4)",
     ]
     assert controller._last_snapshot is snapshot
     assert not snapshot.is_repo_clean
-    staged_header = model.index(0, 1)
-    changes_header = model.index(1, 1)
-    assert set(_buttons_by_tooltip(tree, staged_header, button_class)) == {
-        "Unstage All Changes"
-    }
-    assert set(_buttons_by_tooltip(tree, changes_header, button_class)) == {
-        "Stage All Changes",
+    assert set(_buttons_by_tooltip(tree, model.index(0, 1), button_class)) == {
         "Discard All Changes",
     }
-
-    staged_group = model.index(0, 0, model.index(0, 0))
-    staged_file_buttons = _buttons_by_tooltip(
-        tree, model.index(0, 1, staged_group), button_class
-    )
-    assert set(staged_file_buttons) == {"Unstage Changes"}
-
-    annotations_group = model.index(0, 0, model.index(1, 0))
-    annotation_buttons = _buttons_by_tooltip(
-        tree, model.index(0, 1, annotations_group), button_class
-    )
-    assert set(annotation_buttons) == {"Discard Changes", "Stage Changes"}
-    other_group = model.index(1, 0, model.index(1, 0))
-    other_buttons = _buttons_by_tooltip(
-        tree, model.index(0, 1, other_group), button_class
-    )
-    assert set(other_buttons) == {
-        "Stage Changes"
-    }  # no discard for files outside media and annotations
+    section = model.index(0, 0)
+    assert [model.index(i, 0, section).data() for i in range(4)] == [
+        "Media (1)",
+        "Annotations (1)",
+        "Other (1)",
+        "Index metadata",
+    ]
+    assert calls == []
 
 
-def test_stage_buttons_call_the_manager() -> None:
+def test_status_deduplicates_staged_and_unstaged_paths() -> None:
     from visverity.oxen.oxen_manager import OxenStatusSnapshot
 
     controller, calls, button_class = _status_controller()
     controller._on_snapshot_changed(
         OxenStatusSnapshot(
             staged=(("media/a.png", "M"), ("metadata/classes.csv", "M")),
-            unstaged=(("notes.txt", "U"), ("metadata/media.csv", "M")),
+            unstaged=(("media/a.png", "D"), ("notes.txt", "U")),
         )
     )
     tree = controller.ui.statusTreeView
     model = tree.model()
 
-    _buttons_by_tooltip(tree, model.index(1, 1), button_class)[
-        "Stage All Changes"
-    ].click()
-    _buttons_by_tooltip(tree, model.index(0, 1), button_class)[
-        "Unstage All Changes"
-    ].click()
-    other_group = model.index(0, 0, model.index(1, 0))
-    _buttons_by_tooltip(tree, model.index(0, 1, other_group), button_class)[
-        "Stage Changes"
-    ].click()
-    media_group = model.index(0, 0, model.index(0, 0))
-    _buttons_by_tooltip(tree, model.index(0, 1, media_group), button_class)[
-        "Unstage Changes"
-    ].click()
-    QApplication.processEvents()
-
-    assert calls == [
-        ("stage", ["notes.txt"]),
-        ("unstage", ["media/a.png"]),
-        ("stage", ["notes.txt"]),
-        ("unstage", ["media/a.png"]),
-    ]
+    section = model.index(0, 0)
+    assert section.data() == "Changes (3)"
+    media_group = model.index(0, 0, section)
+    assert media_group.data() == "Media (1)"
+    assert model.index(0, 2, media_group).data() == "D"
+    assert calls == []
 
 
-def test_commit_button_needs_staged_changes_and_a_message() -> None:
+def test_commit_button_needs_changes_and_a_message() -> None:
     from visverity.oxen.oxen_manager import OxenStatusSnapshot
 
     controller, _calls, _button_class = _status_controller()
@@ -808,7 +947,7 @@ def test_commit_button_needs_staged_changes_and_a_message() -> None:
     controller._on_snapshot_changed(
         OxenStatusSnapshot(unstaged=(("media/a.png", "M"),))
     )
-    assert not button.isEnabled()  # nothing staged
+    assert button.isEnabled()
 
     controller._on_snapshot_changed(
         OxenStatusSnapshot(staged=(("media/a.png", "M"),), merge_in_progress=True)
@@ -827,7 +966,9 @@ def test_commit_emits_a_request_without_running_repository_work(tmp_path) -> Non
     controller, calls, button_class = _status_controller()
     (tmp_path / ".oxen").mkdir()
     controller._app_state = SimpleNamespace(
-        project=SimpleNamespace(current_project=SimpleNamespace(path=tmp_path))
+        project=SimpleNamespace(
+            current_project=SimpleNamespace(path=tmp_path, write_block_reason=None)
+        )
     )
     controller._services.oxen_manager.repository_ready = True
     controller._services.oxen_manager.active_repo_path = tmp_path.resolve()
@@ -905,119 +1046,25 @@ def test_refresh_button_exists_in_the_top_row_next_to_the_message_box() -> None:
     assert ui.verticalLayout.indexOf(layout) == 0
 
 
-def _discard_all_controller(monkeypatch, *, unstaged, answer):
-    from types import SimpleNamespace
+def test_discard_all_requests_project_preparation() -> None:
+    from visverity.oxen.oxen_manager import OxenStatusSnapshot
 
-    from PySide6.QtWidgets import QMessageBox
-
-    from visverity.oxen.oxen_manager import DiscardResult, OxenStatusSnapshot
-
-    QApplication.instance() or QApplication([])
-    calls: dict[str, list] = {
-        "discarded": [],
-        "reconciled": [],
-        "questions": [],
-        "infos": [],
-        "changed": [],
-    }
-    manager = SimpleNamespace(
-        discard_many=lambda items: (
-            calls["discarded"].append(list(items)),
-            [DiscardResult(path, letter) for path, letter in items],
-        )[1],
-    )
-
-    class _Reconciler:
-        def __init__(self, project, oxen_manager) -> None:
-            pass
-
-        def reconcile_many(self, results):
-            calls["reconciled"].append([r.rel_path for r in results])
-            return True
-
-    controller = OxenController()
-    controller._services = SimpleNamespace(oxen_manager=manager)
+    controller, _calls, _button_class = _status_controller()
+    project = SimpleNamespace(write_block_reason=None)
     controller._app_state = SimpleNamespace(
-        project=SimpleNamespace(current_project=object())
+        project=SimpleNamespace(current_project=project)
     )
-    controller._last_snapshot = OxenStatusSnapshot(unstaged=tuple(unstaged))
-    controller._refresh_snapshot = lambda: None  # type: ignore[method-assign]
-    controller.changesDiscarded.connect(
-        lambda changed: calls["changed"].append(changed)
-    )
-
-    def discard_items(project, items):
-        calls["discarded"].append([tuple(item) for item in items])
-        calls["reconciled"].append([path for path, letter in items])
-        controller.changesDiscarded.emit(True)
-
-    controller._discard_items = discard_items
-    monkeypatch.setattr(
-        QMessageBox,
-        "question",
-        lambda *args: (calls["questions"].append(args[2]), answer)[1],
-    )
-    monkeypatch.setattr(
-        QMessageBox, "information", lambda *args: calls["infos"].append(args[2])
-    )
-    return controller, calls
-
-
-def test_discard_all_discards_media_and_annotations_only_after_confirming(
-    monkeypatch,
-) -> None:
-    from PySide6.QtWidgets import QMessageBox
-
-    unstaged = [
-        ("media/a.png", "M"),
-        ("annotations/a.png.jsonl", "U"),
-        ("metadata/media.csv", "M"),
-        ("notes.txt", "U"),
-    ]
-    controller, calls = _discard_all_controller(
-        monkeypatch, unstaged=unstaged, answer=QMessageBox.StandardButton.Yes
+    controller._services.oxen_manager.repository_ready = True
+    controller._services.runtime_jobs = SimpleNamespace(active_jobs=lambda: [])
+    controller._last_snapshot = OxenStatusSnapshot(unstaged=(("notes.txt", "U"),))
+    requests = []
+    controller.operationPreparationRequested.connect(
+        lambda project, generation, title: requests.append((project, title))
     )
 
     controller._on_discard_all_clicked()
 
-    assert calls["discarded"] == [
-        [("media/a.png", "M"), ("annotations/a.png.jsonl", "U")]
-    ]
-    assert calls["reconciled"] == [["media/a.png", "annotations/a.png.jsonl"]]
-    assert calls["changed"] == [True]
-    text = calls["questions"][0]
-    assert "1 untracked files are permanently deleted" in text
-    assert "1 other unstaged files are not touched" in text
-
-
-def test_discard_all_does_nothing_when_declined(monkeypatch) -> None:
-    from PySide6.QtWidgets import QMessageBox
-
-    controller, calls = _discard_all_controller(
-        monkeypatch,
-        unstaged=[("media/a.png", "M")],
-        answer=QMessageBox.StandardButton.No,
-    )
-
-    controller._on_discard_all_clicked()
-
-    assert calls["discarded"] == [] and calls["changed"] == []
-
-
-def test_discard_all_with_nothing_to_discard_only_informs(monkeypatch) -> None:
-    from PySide6.QtWidgets import QMessageBox
-
-    controller, calls = _discard_all_controller(
-        monkeypatch,
-        unstaged=[("metadata/media.csv", "M")],
-        answer=QMessageBox.StandardButton.Yes,
-    )
-
-    controller._on_discard_all_clicked()
-
-    assert calls["questions"] == []
-    assert len(calls["infos"]) == 1
-    assert calls["discarded"] == []
+    assert requests == [(project, "Discard Changes")]
 
 
 def test_view_settings_round_trip_sections_and_column_widths() -> None:
@@ -1059,3 +1106,42 @@ def test_view_settings_ignore_invalid_column_widths() -> None:
             100,
             70,
         ]
+
+
+def test_branch_merge_menu_reports_unsupported_without_merging(monkeypatch) -> None:
+    from PySide6.QtWidgets import QMenu, QMessageBox
+
+    QApplication.instance() or QApplication([])
+    controller = OxenController()
+    controller._populate_branches(
+        [BranchRecord("main", "a" * 32, True), BranchRecord("feat", "b" * 32, False)]
+    )
+    merges: list[object] = []
+    messages: list[str] = []
+    monkeypatch.setattr(
+        controller, "_run_manager_action", lambda *args, **kwargs: merges.append(args)
+    )
+    monkeypatch.setattr(
+        QMessageBox,
+        "information",
+        lambda _parent, _title, text, *args: messages.append(text),
+    )
+
+    def create_menu(parent):
+        menu = QMenu(parent)
+        menu.exec = lambda _position: next(
+            action for action in menu.actions() if action.text().startswith("Merge")
+        )
+        return menu
+
+    monkeypatch.setattr("visverity.oxen.oxen_controller.QMenu", create_menu)
+    tree = controller.ui.branchesTreeView
+    controller.resize(600, 800)
+    controller.show()
+    QApplication.processEvents()
+    controller._on_branches_context_menu(
+        tree.visualRect(tree.model().index(1, 0)).center()
+    )
+
+    assert merges == []
+    assert len(messages) == 1 and "isn't supported yet" in messages[0]

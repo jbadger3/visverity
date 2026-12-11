@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from PySide6.QtGui import QUndoCommand, QUndoStack
 
+from visverity.services.undo.undo_commands import ClassCommand, ClassCommandError
+
 
 class UndoManager:
     """Manages undo/redo operations for the application.
@@ -30,14 +32,25 @@ class UndoManager:
             command: The command to execute and push.
         """
         self.undo_stack.push(command)
+        self._check_class_command(command)
 
     def undo(self) -> None:
         """Undo the last command."""
+        command = self.undo_stack.command(self.undo_stack.index() - 1)
         self.undo_stack.undo()
+        self._check_class_command(command)
 
     def redo(self) -> None:
         """Redo the last undone command."""
+        command = self.undo_stack.command(self.undo_stack.index())
         self.undo_stack.redo()
+        self._check_class_command(command)
+
+    def _check_class_command(self, command: QUndoCommand | None) -> None:
+        if isinstance(command, ClassCommand) and command.error is not None:
+            error = command.error
+            self.undo_stack.clear()
+            raise ClassCommandError(str(error)) from error
 
     def can_undo(self) -> bool:
         """Check if undo is available.

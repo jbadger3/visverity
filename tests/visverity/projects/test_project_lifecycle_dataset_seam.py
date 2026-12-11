@@ -137,14 +137,11 @@ def test_project_activation_publishes_media_after_dataset_reads_resume(tmp_path)
     index.upsert_media(rel_path="media/image.png")
     index.close()
     view = WorkspaceDatasetView(provider=EmptyWorkspaceDatasetProvider())
-    state = SimpleNamespace(
-        workspace_dataset_view=view,
-        project=SimpleNamespace(current_project=None),
-        selection=SimpleNamespace(),
-        display_name="Test",
-    )
+    state = AppState()
+    state.workspace_dataset_view = view
+    state.display_name = "Test"
+    state.project.operationActiveChanged.connect(view.set_suspended)
     services = _FakeServices(state)
-    services.window._set_project_operation_active = view.set_suspended
     controller = ProjectController(services)
     published_pages, activation_pages = [], []
     view.mediaPageChanged.connect(published_pages.append)

@@ -59,7 +59,7 @@ def test_coco_import_indexes_class_names_and_preserves_them_after_rehydrate(
             assert index.query_media(DatasetQuery(search_text="person")) == []
         finally:
             index.close()
-    worker = CocoImportWorker(project.path, annotations, images)
+    worker = CocoImportWorker(project, annotations, images)
     failures, completed = [], []
     worker.failed.connect(failures.append)
     worker.finished.connect(completed.append)

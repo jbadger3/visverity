@@ -51,6 +51,7 @@ class AnnotationViewController(QObject):
         super().__init__(annotation_view)
         self._annotation_view = annotation_view
         self._tool_mode = "pan_zoom"
+        self._geometry_editable = True
         self._bbox_border_width = defaults.BBOX_BORDER_WIDTH
         self._polygon_draw_start_guard: Callable[[], bool] | None = None
         self._can_edit_mask_handler: Callable[[], bool] | None = None
@@ -235,6 +236,18 @@ class AnnotationViewController(QObject):
     def tool_mode(self) -> str:
         return self._tool_mode
 
+    @property
+    def geometry_editable(self) -> bool:
+        return self._geometry_editable
+
+    def set_geometry_editable(self, editable: bool) -> None:
+        """Allow or block moving and reshaping selected overlays.
+
+        Selection remains available when blocked so read-only projects can be
+        inspected. Callers re-render overlays to apply the change.
+        """
+        self._geometry_editable = bool(editable)
+
     def set_tool_mode(self, mode: str) -> None:
         previous_mode = self._tool_mode
         if mode in self._mode_handlers:
@@ -363,6 +376,7 @@ class AnnotationViewController(QObject):
             on_bbox_geometry_changed=self.request_bbox_geometry_update,
             id_font_size=id_font_size,
             border_width=self._bbox_border_width,
+            geometry_editable=self._geometry_editable,
         )
 
     def set_segmentation_overlays(
@@ -396,6 +410,7 @@ class AnnotationViewController(QObject):
             on_overlay_selected=self.request_overlay_selection,
             on_polygon_geometry_changed=self.request_polygon_geometry_update,
             id_font_size=id_font_size,
+            geometry_editable=self._geometry_editable,
         )
 
     def set_point_overlays(
