@@ -66,19 +66,6 @@
      <string>&amp;Help</string>
     </property>
    </widget>
-   <widget class="QMenu" name="menuTools">
-    <property name="title">
-     <string>&amp;Tools</string>
-    </property>
-    <widget class="QMenu" name="menuModel_performance">
-     <property name="title">
-      <string>Model performance</string>
-     </property>
-     <addaction name="actionTIDE"/>
-    </widget>
-    <addaction name="menuModel_performance"/>
-    <addaction name="actionImage_Quality_Assessment"/>
-   </widget>
    <widget class="QMenu" name="menuView">
     <property name="title">
      <string>&amp;View</string>
@@ -88,17 +75,9 @@
     <addaction name="actionShowAnnotations"/>
     <addaction name="actionShowSAM"/>
    </widget>
-   <widget class="QMenu" name="menuOxen">
-    <property name="title">
-     <string>&amp;Oxen</string>
-    </property>
-    <addaction name="actionOxenServer"/>
-   </widget>
    <addaction name="menuFile"/>
    <addaction name="menuEdit"/>
    <addaction name="menuView"/>
-   <addaction name="menuOxen"/>
-   <addaction name="menuTools"/>
    <addaction name="menuHelp"/>
   </widget>
   <widget class="QStatusBar" name="statusbar"/>
@@ -789,21 +768,6 @@
    </property>
    <property name="text">
     <string>SAM</string>
-   </property>
-  </action>
-  <action name="actionTIDE">
-   <property name="text">
-    <string>TIDE...</string>
-   </property>
-  </action>
-  <action name="actionImage_Quality_Assessment">
-   <property name="text">
-    <string>Image Quality Assessment</string>
-   </property>
-  </action>
-  <action name="actionOxenServer">
-   <property name="text">
-    <string>Server...</string>
    </property>
   </action>
  </widget>

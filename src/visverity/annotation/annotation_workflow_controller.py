@@ -1140,7 +1140,9 @@ class AnnotationWorkflowController(QObject):
                 prompt_color.setAlpha(min(255, int(marker_alpha * 1.15)))
                 presentation = AnnotationItemPresentation(
                     annotation_key=f"sam_box_prompt:{prompt_index}",
-                    label="SAM -" if prompt_label == "neg" else "SAM +",
+                    label=("SAM -" if prompt_label == "neg" else "SAM +")
+                    if show_class_names
+                    else "",
                     color=prompt_color,
                     interactive=True,
                 )
@@ -1192,9 +1194,13 @@ class AnnotationWorkflowController(QObject):
                 if mask_index < len(preview_scores):
                     preview_score = self._coerce_sam_score(preview_scores[mask_index])
                 preview_label = (
-                    self._sam_label_with_score(preview_score)
-                    if mask_index == 0
-                    else "SAM"
+                    (
+                        self._sam_label_with_score(preview_score)
+                        if mask_index == 0
+                        else "SAM"
+                    )
+                    if show_class_names
+                    else ""
                 )
                 presentation = AnnotationItemPresentation(
                     annotation_key=f"sam_preview:{mask_index}",

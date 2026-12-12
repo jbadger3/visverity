@@ -548,6 +548,12 @@ def test_sam_preview_overlays_crop_losslessly_and_preserve_review_state(
     assert overlays[0][4] == (3.0, 2.0)
     assert overlays[1][1].shape == (1, 1)
     assert overlays[1][4] == (10.0, 0.0)
+
+    state.viewport.show_class_names = False
+    controller.render_annotation_visibility()
+
+    overlays = controller._annotation_view_controller.mask_overlays
+    assert [overlay[5].label for overlay in overlays] == ["", ""]
     assert np.shares_memory(overlays[0][1], masks)
     assert np.shares_memory(overlays[1][1], masks)
     assert overlays[0][5].selected
@@ -663,6 +669,16 @@ def test_render_sam_boxes_keeps_positive_and_negative_prompts(monkeypatch) -> No
     ]
     assert [item.label for item in presentations] == ["SAM +", "SAM -"]
     assert [item.color.name() for item in presentations] == ["#00ff00", "#ff4040"]
+
+    state.viewport.show_class_names = False
+    controller.render_annotation_visibility()
+
+    presentations = [
+        overlay[2]
+        for overlay in controller._annotation_view_controller.bbox_overlays
+        if overlay[2].annotation_key.startswith("sam_box_prompt:")
+    ]
+    assert [item.label for item in presentations] == ["", ""]
 
 
 def test_failed_annotation_patch_retries_complete_snapshot(monkeypatch) -> None:
