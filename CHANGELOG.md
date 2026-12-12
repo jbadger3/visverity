@@ -12,6 +12,8 @@
 
 ### Fixed
 
+- Block further edits and report when annotation files were saved but their
+  index updates failed; reject malformed or missing required annotations.
 - Restore About in the macOS application menu while keeping it in Help on
   other platforms.
 

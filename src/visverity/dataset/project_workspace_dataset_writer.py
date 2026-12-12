@@ -3,7 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from visverity.annotation.types import Annotation
-from visverity.projects.project import Project
+from visverity.projects.project import Project, ProjectAccessMode, SaveResult
 from visverity.dataset.workspace_dataset_protocols import WorkspaceDatasetWriteResult
 
 
@@ -46,9 +46,7 @@ class ProjectWorkspaceDatasetWriter:
         save_result = self._project.save_annotations(
             annotation_path, normalized_annotations
         )
-        if save_result.ok:
-            self._sync_index_counts(media_id, normalized_annotations)
-        return WorkspaceDatasetWriteResult(ok=save_result.ok, error=save_result.error)
+        return self._finish_save(media_id, normalized_annotations, save_result)
 
     def update_annotation(
         self,
@@ -75,6 +73,8 @@ class ProjectWorkspaceDatasetWriter:
             )
 
         annotation_result = self._project.load_annotations_for_image(media_path)
+        if not annotation_result.ok:
+            return WorkspaceDatasetWriteResult(ok=False, error=annotation_result.error)
         annotations = list(annotation_result.annotations)
         target_index = self._resolve_annotation_index(annotations, annotation_key)
         if target_index is None:
@@ -89,9 +89,7 @@ class ProjectWorkspaceDatasetWriter:
         save_result = self._project.save_annotations(
             annotation_result.annotation_path, annotations
         )
-        if save_result.ok:
-            self._sync_index_counts(media_id, annotations)
-        return WorkspaceDatasetWriteResult(ok=save_result.ok, error=save_result.error)
+        return self._finish_save(media_id, annotations, save_result)
 
     def delete_annotations(
         self,
@@ -115,6 +113,8 @@ class ProjectWorkspaceDatasetWriter:
             )
 
         annotation_result = self._project.load_annotations_for_image(media_path)
+        if not annotation_result.ok:
+            return WorkspaceDatasetWriteResult(ok=False, error=annotation_result.error)
         annotations = list(annotation_result.annotations)
 
         indices_to_remove: set[int] = set()
@@ -137,9 +137,24 @@ class ProjectWorkspaceDatasetWriter:
             annotation_result.annotation_path,
             remaining_annotations,
         )
-        if save_result.ok:
-            self._sync_index_counts(media_id, remaining_annotations)
-        return WorkspaceDatasetWriteResult(ok=save_result.ok, error=save_result.error)
+        return self._finish_save(media_id, remaining_annotations, save_result)
+
+    def _finish_save(
+        self, media_id: int, annotations: list[Annotation], result: SaveResult
+    ) -> WorkspaceDatasetWriteResult:
+        if not result.ok:
+            return WorkspaceDatasetWriteResult(ok=False, error=result.error)
+        try:
+            self._sync_index_counts(media_id, annotations)
+        except Exception as exc:
+            message = (
+                f"Annotations were saved to {result.annotation_path}, but the project "
+                f"index {self._project.index_path} could not be updated: {exc}. "
+                "Further edits are blocked; the index requires recovery before reopening."
+            )
+            self._project.set_access_mode(ProjectAccessMode.BLOCKED, reason=message)
+            return WorkspaceDatasetWriteResult(ok=False, error=message)
+        return WorkspaceDatasetWriteResult(ok=True)
 
     def _sync_index_counts(self, media_id: int, annotations: list[Annotation]) -> None:
         class_counts: dict[int, int] = {}

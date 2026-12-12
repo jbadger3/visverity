@@ -3,6 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import orjson
+import pytest
 from visverity.annotation.codecs import annotation_to_json
 from visverity.annotation.types import Annotation, ImageClassAnnotation
 from visverity.dataset.domain import DatasetQuery
@@ -10,7 +11,7 @@ from visverity.dataset.project_workspace_dataset_provider import (
     ProjectWorkspaceDatasetProvider,
 )
 from visverity.dataset.workspace_dataset_protocols import WorkspaceDatasetProvider
-from visverity.projects.project import Project
+from visverity.projects.project import Project, ProjectAccessMode
 from visverity.projects.project_index import MediaRecord
 
 
@@ -67,6 +68,57 @@ def test_project_workspace_dataset_provider_matches_protocol(tmp_path: Path) -> 
     )
 
     assert provider.count_media(query=DatasetQuery()) == 0
+
+
+@pytest.mark.parametrize("failure", ["malformed", "missing"])
+def test_annotation_load_failure_blocks_editing(tmp_path: Path, failure: str) -> None:
+    project = _create_project(tmp_path)
+    media_id = _seed_media(
+        project,
+        rel_path="media/a.png",
+        source_path=project.media_dir / "a.png",
+        width=10,
+        height=10,
+        status="done",
+        annotations=[ImageClassAnnotation(id=1, class_id=1)],
+    )
+    path = project.annotation_path_for_image(project.media_dir / "a.png")
+    if failure == "malformed":
+        path.write_bytes(path.read_bytes() + b"{invalid\n")
+    else:
+        path.unlink()
+    provider = ProjectWorkspaceDatasetProvider(project=project)
+
+    with pytest.raises(ValueError) as error:
+        provider.load_annotations_snapshot(media_id=media_id)
+
+    assert str(path) in str(error.value)
+    assert project.access_mode is ProjectAccessMode.BLOCKED
+
+
+def test_historical_annotation_load_failure_keeps_read_only_mode(
+    tmp_path: Path,
+) -> None:
+    project = _create_project(tmp_path)
+    media_id = _seed_media(
+        project,
+        rel_path="media/a.png",
+        source_path=project.media_dir / "a.png",
+        width=10,
+        height=10,
+        status="done",
+        annotations=[ImageClassAnnotation(id=1, class_id=1)],
+    )
+    path = project.annotation_path_for_image(project.media_dir / "a.png")
+    path.write_text("{invalid\n")
+    project.set_access_mode(ProjectAccessMode.HISTORICAL_READ_ONLY)
+
+    with pytest.raises(ValueError, match="Unable to load annotations"):
+        ProjectWorkspaceDatasetProvider(project=project).load_annotations_snapshot(
+            media_id=media_id
+        )
+
+    assert project.access_mode is ProjectAccessMode.HISTORICAL_READ_ONLY
 
 
 def test_get_media_page_and_count_media_use_project_index(tmp_path: Path) -> None:

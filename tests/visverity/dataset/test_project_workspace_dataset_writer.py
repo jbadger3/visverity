@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import sqlite3
 
 import pytest
 
@@ -49,6 +50,88 @@ def test_writes_keep_class_search_in_sync(tmp_path: Path) -> None:
     )
     assert result.ok
     assert provider.count_media(query=query) == 0
+
+
+@pytest.mark.parametrize("operation", ["replace", "update", "delete"])
+def test_index_failure_after_save_blocks_further_writes(
+    tmp_path: Path, monkeypatch, operation: str
+) -> None:
+    project = Project.create(tmp_path / "project")
+    project.save_classes([{"id": 1, "name": "person", "color": None}])
+    index = project.get_index()
+    try:
+        media_id = index.upsert_media(rel_path="media/a.png")
+    finally:
+        index.close()
+    writer = ProjectWorkspaceDatasetWriter(project=project)
+    original = BBoxAnnotation(id=1, class_id=1, bbox=(0, 0, 1, 1))
+    changed = BBoxAnnotation(id=1, class_id=1, bbox=(1, 1, 2, 2))
+    assert writer.replace_annotations(
+        media_id=media_id, annotations=[original], reason="setup"
+    ).ok
+    annotation_path = project.annotation_path_for_image(project.media_dir / "a.png")
+    before = annotation_path.read_bytes()
+
+    def fail_sync(*args):
+        raise sqlite3.OperationalError("index unavailable")
+
+    monkeypatch.setattr(writer, "_sync_index_counts", fail_sync)
+    if operation == "replace":
+        result = writer.replace_annotations(
+            media_id=media_id, annotations=[changed], reason="test"
+        )
+    elif operation == "update":
+        result = writer.update_annotation(
+            media_id=media_id, annotation_key="id:1", annotation=changed
+        )
+    else:
+        result = writer.delete_annotations(
+            media_id=media_id, annotation_keys=["id:1"], reason="test"
+        )
+
+    assert not result.ok
+    assert str(annotation_path) in result.error
+    assert str(project.index_path) in result.error
+    assert "index unavailable" in result.error
+    assert annotation_path.read_bytes() != before
+    assert project.access_mode is ProjectAccessMode.BLOCKED
+    saved = annotation_path.read_bytes()
+    assert not writer.replace_annotations(
+        media_id=media_id, annotations=[original], reason="retry"
+    ).ok
+    assert annotation_path.read_bytes() == saved
+
+
+@pytest.mark.parametrize("operation", ["update", "delete"])
+def test_partial_annotation_load_does_not_modify_file(
+    tmp_path: Path, operation: str
+) -> None:
+    project = Project.create(tmp_path / "project")
+    index = project.get_index()
+    try:
+        media_id = index.upsert_media(rel_path="media/a.png")
+    finally:
+        index.close()
+    path = project.annotation_path_for_image(project.media_dir / "a.png")
+    assert project.save_annotations(
+        path, [BBoxAnnotation(id=1, class_id=1, bbox=(0, 0, 1, 1))]
+    ).ok
+    original = path.read_bytes() + b"{invalid\n"
+    path.write_bytes(original)
+    writer = ProjectWorkspaceDatasetWriter(project=project)
+    if operation == "update":
+        result = writer.update_annotation(
+            media_id=media_id,
+            annotation_key="id:1",
+            annotation=BBoxAnnotation(id=1, class_id=1, bbox=(1, 1, 2, 2)),
+        )
+    else:
+        result = writer.delete_annotations(
+            media_id=media_id, annotation_keys=["id:1"], reason="test"
+        )
+    assert not result.ok
+    assert str(path) in result.error
+    assert path.read_bytes() == original
 
 
 @pytest.mark.parametrize(

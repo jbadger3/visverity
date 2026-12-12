@@ -9,7 +9,7 @@ from visverity.dataset.domain import (
     DatasetMediaItem,
     DatasetQuery,
 )
-from visverity.projects.project import Project
+from visverity.projects.project import Project, ProjectAccessMode
 from visverity.projects.project_index import MediaRecord
 
 
@@ -115,6 +115,23 @@ class ProjectWorkspaceDatasetProvider:
 
         media_path = self._resolve_media_path(record)
         annotation_result = self._project.load_annotations_for_image(media_path)
+        error = annotation_result.error
+        if (
+            error is None
+            and record.object_count > 0
+            and not annotation_result.annotation_path.exists()
+        ):
+            error = (
+                "Missing annotations required by the project index: "
+                f"{annotation_result.annotation_path}"
+            )
+        if error is not None:
+            if self._project.access_mode is ProjectAccessMode.EDITABLE:
+                self._project.set_access_mode(
+                    ProjectAccessMode.BLOCKED,
+                    reason=f"{error}. Resolve this problem before editing.",
+                )
+            raise ValueError(error)
 
         image_info = record
         if (
