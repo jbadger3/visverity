@@ -52,5 +52,4 @@ jobs:
         with:
           enable-cache: true
       - run: uv sync --locked --extra dev --python ${{ matrix.python }}
-      - run: uv run --no-sync python -c "from oxen.user import config_user; config_user('VisVerity CI', 'ci@example.invalid')"
       - run: uv run --no-sync python -m pytest

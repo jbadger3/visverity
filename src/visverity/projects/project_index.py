@@ -1057,7 +1057,7 @@ class ProjectIndex:
             return
 
         # ensure clean overwrite by truncating
-        with open(export_path, "w") as fh:
+        with open(export_path, "w", encoding="utf-8", newline="") as fh:
             for chunk_index, offset in enumerate(range(0, total_rows, chunk_size)):
                 query = f"SELECT * FROM {table_name} LIMIT {chunk_size} OFFSET {offset}"
                 df_chunk = pl.read_database(query=query, connection=cursor.connection)

@@ -169,6 +169,7 @@ assert Dialog.calls == 1
         HOME=str(tmp_path),
         USERPROFILE=str(tmp_path),
         XDG_CONFIG_HOME=str(tmp_path / ".config"),
+        OXEN_CONFIG_DIR=str(tmp_path / "oxen"),
     )
     result = subprocess.run(
         [sys.executable, "-c", script, str(tmp_path)],
