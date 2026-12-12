@@ -811,7 +811,7 @@ def test_failed_annotation_file_is_saved_when_retry_succeeds(
     assert not view.suspended
 
 
-def test_retry_repairs_index_after_annotation_file_was_written(monkeypatch, tmp_path):
+def test_index_failure_after_annotation_save_requires_close(monkeypatch, tmp_path):
     from visverity.dataset.project_workspace_dataset_provider import (
         ProjectWorkspaceDatasetProvider,
     )
@@ -845,20 +845,24 @@ def test_retry_repairs_index_after_annotation_file_was_written(monkeypatch, tmp_
         provider=ProjectWorkspaceDatasetProvider(project=project), writer=writer
     )
     controller, _services = _build_controller(state, workspace_dataset_view=view)
+    closed = []
+    controller.saveFailureCloseRequested.connect(closed.append)
     monkeypatch.setattr(
         workflow_module.QMessageBox,
         "critical",
-        lambda *_args: workflow_module.QMessageBox.StandardButton.Retry,
+        lambda *_args: workflow_module.QMessageBox.StandardButton.Close,
     )
 
-    assert controller._persist_annotations_replace(reason="Edit")
-    assert len(attempts) == 2
+    assert not controller._persist_annotations_replace(reason="Edit")
+    assert closed == [project]
+    assert project.write_block_reason is not None
+    assert len(attempts) == 1
     assert project.load_annotations_for_image(
         project.media_dir / "a.png"
     ).annotations == [CaptionAnnotation(id=1, caption="new")]
     index = project.get_index()
     try:
-        assert index.get_media(media_id).object_count == 1
+        assert index.get_media(media_id).object_count == 0
     finally:
         index.close()
 

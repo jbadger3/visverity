@@ -388,6 +388,17 @@ class AnnotationWorkflowController(QObject):
         message = error or _WRITE_FAILURE_MESSAGE
         self.saveFailureStarted.emit(project)
         while True:
+            if isinstance(project, Project) and project.write_block_reason is not None:
+                QMessageBox.critical(
+                    self._window,
+                    "Unable to Save Annotations",
+                    f"{message}\n\nClose the project and resolve the reported problem "
+                    "before editing again.",
+                    QMessageBox.StandardButton.Close,
+                    QMessageBox.StandardButton.Close,
+                )
+                self.saveFailureCloseRequested.emit(project)
+                return False
             choice = QMessageBox.critical(
                 self._window,
                 "Unable to Save Annotations",
