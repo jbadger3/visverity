@@ -31,15 +31,15 @@ VisVerity Pro (Coming soon!)
 
 Annotate images manually with bounding boxes, segmentation masks, polygons, and review tools, with undo and redo support.
 
-| Status | Implementation | Annotation type | Task |
-| --- | --- | --- | --- |
-| <input type="checkbox" checked> | Complete | Bounding box | Object detection |
-| <input type="checkbox" checked> | Complete | Segmentation mask | Instance segmentation |
-| <input type="checkbox" checked> | Complete | Polygon | Instance segmentation |
-| <input type="checkbox"> | In progress | Keypoints | Pose estimation |
-| <input type="checkbox"> | In progress | Image class | Image classification |
-| <input type="checkbox"> | In progress | Image caption | Image captioning |
-| <input type="checkbox"> | Planned | Rotated bounding box | Oriented object detection |
+| Status | Annotation type | Task |
+| --- | --- | --- |
+| ✅ Complete | Bounding box | Object detection |
+| ✅ Complete | Segmentation mask | Instance segmentation |
+| ✅ Complete | Polygon | Instance segmentation |
+| 🚧 In progress | Keypoints | Pose estimation |
+| 🚧 In progress | Image class | Image classification |
+| 🚧 In progress | Image caption | Image captioning |
+| 📋 Planned | Rotated bounding box | Oriented object detection |
 
 
 ### SAM2 and SAM3 assisted annotation
