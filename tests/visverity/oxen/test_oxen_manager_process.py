@@ -288,7 +288,15 @@ def test_worker_start_failure_fails_each_request_once(manager_factory, tmp_path)
     assert not manager.busy
 
 
-def test_request_callback_receives_synchronous_start_failure(manager_factory, tmp_path):
+def test_request_callback_receives_synchronous_start_failure(
+    manager_factory, tmp_path, monkeypatch
+):
+    from PySide6.QtCore import QProcess
+
+    def fail_start(process, *args):
+        process.errorOccurred.emit(QProcess.ProcessError.FailedToStart)
+
+    monkeypatch.setattr(QProcess, "start", fail_start)
     manager = manager_factory(command=(str(tmp_path / "missing-python"), ()))
     failures = []
     request_id = manager.request(
