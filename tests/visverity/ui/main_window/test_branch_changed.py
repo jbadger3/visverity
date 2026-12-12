@@ -361,7 +361,7 @@ def test_revision_resolution_buttons_fit_their_labels(qapp, monkeypatch, theme):
         dialog.show()
         qapp.processEvents()
         buttons = dialog.buttons()
-        assert {button.text() for button in buttons} == {
+        assert {button.text().replace("&", "") for button in buttons} == {
             "Save and Commit",
             "Discard Changes",
             "Cancel",
