@@ -6,6 +6,7 @@
 
 ### Changed
 
+- Show a status-bar spinner while SAM inference is running.
 - Name release installers by version and target, such as
   `visverity-0.3.0-ubuntu24.04-amd64.deb`, and open release notes with a Downloads
   section that separates installers from third-party source archives.

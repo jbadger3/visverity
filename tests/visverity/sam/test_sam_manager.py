@@ -680,6 +680,120 @@ def test_process_submission_failure_is_reported(monkeypatch, tmp_path, caplog) -
     manager.shutdown()
 
 
+@pytest.mark.parametrize(
+    "terminal",
+    [
+        "result",
+        "invalid_result",
+        "failure",
+        "cancelled",
+        "image_changed",
+        "clear_prompts",
+        "session_lost",
+        "session_failed",
+        "deselect",
+        "shutdown",
+    ],
+)
+def test_inference_spinner_tracks_request_lifecycle(
+    monkeypatch, tmp_path, qapp, terminal
+) -> None:
+    from PySide6.QtWidgets import QMainWindow, QMessageBox
+
+    window = QMainWindow()
+    window.show()
+    state = AppState()
+    state.selection.selected_image_path = tmp_path / "image.png"
+    state.selection.selected_image_path.write_bytes(b"input")
+    manager = SAMManager(state, window)
+    controller = InferenceProcessSamController(max_box_prompts=1)
+    controller.model = True
+    manager._current_controller = controller
+    monkeypatch.setattr(manager._inference_client, "predict", lambda *args: 42)
+    monkeypatch.setattr(manager._inference_client, "cancel", lambda *args: None)
+    monkeypatch.setattr(QMessageBox, "critical", lambda *args: None)
+    try:
+        manager.add_point_prompt(1, 2, "pos")
+        qapp.processEvents()
+        spinner = manager._inference_spinner
+        assert spinner is not None
+        assert spinner.isVisible()
+        assert spinner._timer.isActive()
+        assert spinner.accessibleName() == "Running SAM inference"
+
+        if terminal == "result":
+            manager._inference_client.resultReady.emit(
+                42, {"masks": np.ones((1, 2, 2), dtype=np.uint8)}
+            )
+        elif terminal == "invalid_result":
+            manager._inference_client.resultReady.emit(42, {})
+        elif terminal in ("failure", "cancelled"):
+            message = "Cancelled" if terminal == "cancelled" else "Inference failed"
+            manager._inference_client.requestFailed.emit(42, message)
+        elif terminal == "image_changed":
+            state.selection.selected_image_path = tmp_path / "other.png"
+        elif terminal == "clear_prompts":
+            manager.clear_prompts()
+        elif terminal == "session_lost":
+            manager._inference_client.sessionLost.emit()
+        elif terminal == "session_failed":
+            manager._inference_client.sessionFailed.emit("Worker failed")
+        elif terminal == "deselect":
+            manager._select_no_model()
+        else:
+            manager.begin_shutdown()
+
+        assert spinner.isHidden()
+        assert not spinner._timer.isActive()
+    finally:
+        manager.shutdown()
+        window.close()
+        window.deleteLater()
+
+
+def test_inference_spinner_ignores_stale_requests_and_loading_status(
+    monkeypatch, tmp_path, qapp
+) -> None:
+    from PySide6.QtWidgets import QMainWindow
+
+    window = QMainWindow()
+    window.show()
+    state = AppState()
+    state.selection.selected_image_path = tmp_path / "image.png"
+    state.selection.selected_image_path.write_bytes(b"input")
+    manager = SAMManager(state, window)
+    controller = InferenceProcessSamController(max_box_prompts=1)
+    controller.model = True
+    manager._current_controller = controller
+    requests = iter((1, 2))
+    monkeypatch.setattr(
+        manager._inference_client, "predict", lambda *args: next(requests)
+    )
+    try:
+        manager.add_point_prompt(1, 2, "pos")
+        qapp.processEvents()
+        spinner = manager._inference_spinner
+        manager.add_point_prompt(3, 4, "pos")
+        assert manager._inference_spinner is spinner
+        manager._inference_client.resultReady.emit(1, {})
+        manager._inference_client.requestFailed.emit(1, "Stale failure")
+        assert spinner.isVisible()
+        assert spinner._timer.isActive()
+
+        manager._show_loading_status(window, "Test model")
+        manager.model_ready.emit("test", "model")
+        assert spinner.isVisible()
+        manager._show_loading_status(window, "Test model")
+        manager._inference_client.resultReady.emit(2, {})
+        assert spinner.isHidden()
+        assert manager._loading_status.isVisible()
+        assert manager._loading_spinner._timer.isActive()
+    finally:
+        manager.shutdown()
+        window.close()
+        window.deleteLater()
+
+
 def test_reset_pending_preview_clears_sam3_text_and_cancels_inference(
     monkeypatch,
     qapp,

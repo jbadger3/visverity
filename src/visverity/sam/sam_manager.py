@@ -117,6 +117,7 @@ class SAMManager(QObject):
         self._loading_status: QWidget | None = None
         self._loading_spinner: BusyIndicator | None = None
         self._loading_label: QLabel | None = None
+        self._inference_spinner: BusyIndicator | None = None
         self.model_ready.connect(self._hide_loading_status)
         self.model_failed.connect(self._hide_loading_status)
         self.model_canceled.connect(self._hide_loading_status)
@@ -433,6 +434,7 @@ class SAMManager(QObject):
         self._shutting_down = True
         self._process_epoch += 1
         self._hide_loading_status()
+        self._hide_inference_status()
         self.cancel_loading()
         self._inference_client.close()
         self._teardown_controller(self._current_controller, reason="shutdown")
@@ -561,6 +563,13 @@ class SAMManager(QObject):
                 FileInput.from_path(selected_image_path),
                 controller.prompt_snapshot(),
             )
+            window = self.parent()
+            if isinstance(window, QMainWindow):
+                if self._inference_spinner is None:
+                    self._inference_spinner = BusyIndicator(window.statusBar())
+                    self._inference_spinner.setAccessibleName("Running SAM inference")
+                    window.statusBar().insertPermanentWidget(0, self._inference_spinner)
+                self._inference_spinner.set_busy(True)
         except Exception as e:
             _logger.exception(
                 "SAM inference failed", extra={"fields": {"operation": error_context}}
@@ -866,8 +875,13 @@ class SAMManager(QObject):
         if self._loading_status is not None:
             self._loading_status.hide()
 
+    def _hide_inference_status(self) -> None:
+        if self._inference_spinner is not None:
+            self._inference_spinner.set_busy(False)
+
     def _invalidate_process_request(self, *_args: Any) -> None:
         request_id, self._process_request_id = self._process_request_id, None
+        self._hide_inference_status()
         if request_id is not None:
             self._inference_client.cancel(request_id)
 
@@ -906,6 +920,7 @@ class SAMManager(QObject):
         self._process_target_model_id = None
         self._process_target_variant_id = None
         self._process_request_id = None
+        self._hide_inference_status()
         self._teardown_controller(self._current_controller, reason="process_failed")
         self._current_controller = None
         self._loaded_model_id = None
@@ -927,6 +942,7 @@ class SAMManager(QObject):
         if self._shutting_down or request_id != self._process_request_id:
             return
         self._process_request_id = None
+        self._hide_inference_status()
         _logger.warning("SAM process inference failed: %s", message)
         window = self.parent()
         if isinstance(window, QMainWindow):
@@ -952,6 +968,7 @@ class SAMManager(QObject):
         if request_id != self._process_request_id:
             return
         self._process_request_id = None
+        self._hide_inference_status()
         masks = result.get("masks")
         if "mask_crop_pixels" in result:
             try:
