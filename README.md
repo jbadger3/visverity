@@ -31,15 +31,15 @@ VisVerity Pro (Coming soon!)
 
 Annotate images manually with bounding boxes, segmentation masks, polygons, and review tools, with undo and redo support.
 
-| Status | Implementation | Annotation type | Task |
-| --- | --- | --- | --- |
-| <input type="checkbox" checked> | Complete | Bounding box | Object detection |
-| <input type="checkbox" checked> | Complete | Segmentation mask | Instance segmentation |
-| <input type="checkbox" checked> | Complete | Polygon | Instance segmentation |
-| <input type="checkbox"> | In progress | Keypoints | Pose estimation |
-| <input type="checkbox"> | In progress | Image class | Image classification |
-| <input type="checkbox"> | In progress | Image caption | Image captioning |
-| <input type="checkbox"> | Planned | Rotated bounding box | Oriented object detection |
+| Status | Annotation type | Task |
+| --- | --- | --- |
+| ✅ Complete | Bounding box | Object detection |
+| ✅ Complete | Segmentation mask | Instance segmentation |
+| ✅ Complete | Polygon | Instance segmentation |
+| 🚧 In progress | Keypoints | Pose estimation |
+| 🚧 In progress | Image class | Image classification |
+| 🚧 In progress | Image caption | Image captioning |
+| 📋 Planned | Rotated bounding box | Oriented object detection |
 
 
 ### SAM2 and SAM3 assisted annotation
@@ -65,14 +65,14 @@ Import and export datasets using common image and annotation formats.
 
 | Status | Format | Import | Export |
 | --- | --- | :---: | :---: |
-| Complete | COCO | Yes | Yes |
-| Complete | Raw images | Yes | - |
-| Planned | YOLO | Planned | Planned |
-| Planned | Pascal VOC | Planned | Planned |
-| Planned | LabelMe | Planned | Planned |
-| Planned | CVAT | Planned | Planned |
-| Planned | TFRecord | Planned | Planned |
-| Planned | Label Studio task records | Planned | Planned |
+| ✅ Complete | COCO | Yes | Yes |
+| ✅ Complete | Raw images | Yes | - |
+| 📋 Planned | YOLO | Planned | Planned |
+| 📋 Planned | Pascal VOC | Planned | Planned |
+| 📋 Planned | LabelMe | Planned | Planned |
+| 📋 Planned | CVAT | Planned | Planned |
+| 📋 Planned | TFRecord | Planned | Planned |
+| 📋 Planned | Label Studio task records | Planned | Planned |
 
 ## Installation
 
