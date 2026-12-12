@@ -131,6 +131,10 @@ def test_partial_annotation_load_does_not_modify_file(
         )
     assert not result.ok
     assert str(path) in result.error
+    assert project.access_mode is ProjectAccessMode.BLOCKED
+    assert not writer.replace_annotations(
+        media_id=media_id, annotations=[], reason="retry"
+    ).ok
     assert path.read_bytes() == original
 
 

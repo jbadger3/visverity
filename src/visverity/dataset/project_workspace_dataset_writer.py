@@ -74,6 +74,10 @@ class ProjectWorkspaceDatasetWriter:
 
         annotation_result = self._project.load_annotations_for_image(media_path)
         if not annotation_result.ok:
+            self._project.set_access_mode(
+                ProjectAccessMode.BLOCKED,
+                reason=f"{annotation_result.error}. Resolve this problem before editing.",
+            )
             return WorkspaceDatasetWriteResult(ok=False, error=annotation_result.error)
         annotations = list(annotation_result.annotations)
         target_index = self._resolve_annotation_index(annotations, annotation_key)
@@ -114,6 +118,10 @@ class ProjectWorkspaceDatasetWriter:
 
         annotation_result = self._project.load_annotations_for_image(media_path)
         if not annotation_result.ok:
+            self._project.set_access_mode(
+                ProjectAccessMode.BLOCKED,
+                reason=f"{annotation_result.error}. Resolve this problem before editing.",
+            )
             return WorkspaceDatasetWriteResult(ok=False, error=annotation_result.error)
         annotations = list(annotation_result.annotations)
 
