@@ -65,14 +65,14 @@ Import and export datasets using common image and annotation formats.
 
 | Status | Format | Import | Export |
 | --- | --- | :---: | :---: |
-| Complete | COCO | Yes | Yes |
-| Complete | Raw images | Yes | - |
-| Planned | YOLO | Planned | Planned |
-| Planned | Pascal VOC | Planned | Planned |
-| Planned | LabelMe | Planned | Planned |
-| Planned | CVAT | Planned | Planned |
-| Planned | TFRecord | Planned | Planned |
-| Planned | Label Studio task records | Planned | Planned |
+| ✅ Complete | COCO | Yes | Yes |
+| ✅ Complete | Raw images | Yes | - |
+| 📋 Planned | YOLO | Planned | Planned |
+| 📋 Planned | Pascal VOC | Planned | Planned |
+| 📋 Planned | LabelMe | Planned | Planned |
+| 📋 Planned | CVAT | Planned | Planned |
+| 📋 Planned | TFRecord | Planned | Planned |
+| 📋 Planned | Label Studio task records | Planned | Planned |
 
 ## Installation
 
