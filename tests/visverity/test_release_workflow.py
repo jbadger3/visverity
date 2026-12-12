@@ -244,10 +244,11 @@ def asset_script() -> str:
 @pytest.mark.parametrize(
     ("runner_os", "runner_arch", "extension", "expected"),
     [
-        ("Linux", "X64", ".deb", "visverity-linux-x64.deb"),
-        ("Windows", "X64", ".zip", "visverity-windows-x64.zip"),
-        ("macOS", "ARM64", ".dmg", "visverity-macos-arm64.dmg"),
-        ("macOS", "X64", ".dmg", "visverity-macos-x64.dmg"),
+        ("Linux", "X64", ".deb", "visverity-0.3.0-ubuntu24.04-amd64.deb"),
+        ("Linux", "ARM64", ".deb", "visverity-0.3.0-ubuntu24.04-arm64.deb"),
+        ("Windows", "X64", ".zip", "visverity-0.3.0-windows-x64.zip"),
+        ("macOS", "ARM64", ".dmg", "visverity-0.3.0-macos-arm64.dmg"),
+        ("macOS", "X64", ".dmg", "visverity-0.3.0-macos-x64.dmg"),
     ],
 )
 def test_release_asset_name(
@@ -261,10 +262,18 @@ def test_release_asset_name(
     dist = tmp_path / "dist"
     dist.mkdir()
     (dist / f"VisVerity-0.2.0{extension}").write_bytes(b"packaged application")
+    os_release = tmp_path / "os-release"
+    os_release.write_text('NAME="Ubuntu"\nID=ubuntu\nVERSION_ID="24.04"\n')
     result = subprocess.run(
         [sys.executable, "-c", asset_script],
         cwd=tmp_path,
-        env={**os.environ, "RUNNER_OS": runner_os, "RUNNER_ARCH": runner_arch},
+        env={
+            **os.environ,
+            "RUNNER_OS": runner_os,
+            "RUNNER_ARCH": runner_arch,
+            "GITHUB_REF_NAME": "v0.3.0",
+            "OS_RELEASE_FILE": str(os_release),
+        },
         capture_output=True,
         text=True,
     )
@@ -285,13 +294,92 @@ def test_release_asset_requires_exactly_one_package(
     result = subprocess.run(
         [sys.executable, "-c", asset_script],
         cwd=tmp_path,
-        env={**os.environ, "RUNNER_OS": "macOS", "RUNNER_ARCH": "ARM64"},
+        env={
+            **os.environ,
+            "RUNNER_OS": "macOS",
+            "RUNNER_ARCH": "ARM64",
+            "GITHUB_REF_NAME": "v0.3.0",
+        },
         capture_output=True,
         text=True,
     )
     assert result.returncode != 0
     assert "Expected one .dmg package" in result.stderr
     assert not (tmp_path / "release").exists()
+
+
+def _write_release_notes(
+    tmp_path: Path, assets: list[str]
+) -> subprocess.CompletedProcess[str]:
+    directory = tmp_path / "release-assets"
+    directory.mkdir()
+    for name in assets:
+        (directory / name).write_bytes(b"asset")
+    return subprocess.run(
+        [
+            sys.executable,
+            str(ROOT / "scripts/write_release_notes.py"),
+            "--directory",
+            str(directory),
+            "--repository",
+            "jbadger3/visverity",
+            "--tag",
+            "v0.3.0",
+            "--output",
+            str(tmp_path / "notes.md"),
+        ],
+        capture_output=True,
+        text=True,
+    )
+
+
+def test_release_notes_group_installers_before_third_party_sources(
+    tmp_path: Path,
+) -> None:
+    result = _write_release_notes(
+        tmp_path,
+        [
+            "pyside-setup-everywhere-src-6.12.0.tar.xz",
+            "qt-everywhere-src-6.12.0.tar.xz",
+            "visverity-0.3.0-macos-arm64.dmg",
+            "visverity-0.3.0-ubuntu24.04-amd64.deb",
+        ],
+    )
+
+    assert result.returncode == 0, result.stderr
+    notes = (tmp_path / "notes.md").read_text(encoding="utf-8")
+    installers, sources = notes.split("### Third-party source code", 1)
+    base = "https://github.com/jbadger3/visverity/releases/download/v0.3.0"
+    assert (
+        "| macOS (Apple Silicon) | [`visverity-0.3.0-macos-arm64.dmg`]"
+        f"({base}/visverity-0.3.0-macos-arm64.dmg) |"
+    ) in installers
+    assert "| Ubuntu 24.04 (x86-64) | [`visverity-0.3.0-ubuntu24.04-amd64.deb`]" in (
+        installers
+    )
+    assert "| Qt | [`qt-everywhere-src-6.12.0.tar.xz`]" in sources
+    assert "| PySide6 / Shiboken6 | [`pyside-setup-everywhere-src-6.12.0" in sources
+    assert ".tar.xz" not in installers
+
+
+@pytest.mark.parametrize(
+    ("asset", "error"),
+    [
+        ("visverity-0.2.0-macos-arm64.dmg", "does not match release tag v0.3.0"),
+        ("visverity-linux-x64.deb", "unrecognised release asset"),
+        ("evidence.cdx.json", "unrecognised release asset"),
+    ],
+)
+def test_release_notes_reject_unexpected_assets(
+    tmp_path: Path, asset: str, error: str
+) -> None:
+    result = _write_release_notes(
+        tmp_path, ["visverity-0.3.0-ubuntu24.04-amd64.deb", asset]
+    )
+
+    assert result.returncode == 1
+    assert error in result.stderr
+    assert not (tmp_path / "notes.md").exists()
 
 
 def test_public_release_waits_for_build_verification() -> None:
@@ -307,9 +395,11 @@ def test_public_release_waits_for_build_verification() -> None:
     )
     assert (
         release_job.index("Prepare verified Qt source archives")
+        < release_job.index("Write release download notes")
         < release_job.index("Upload release assets to draft")
         < release_job.index("Publish release after asset upload")
     )
+    assert "body_path: ${{ runner.temp }}/release-downloads.md" in release_job
     assert "draft: true" in release_job
     assert "Verify Qt release artifact" in build_job
     assert "continue-on-error: ${{ matrix.os == 'windows-latest' }}" in workflow

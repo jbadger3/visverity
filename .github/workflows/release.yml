@@ -127,6 +127,10 @@ jobs:
           from pathlib import Path
           import shutil
 
+          tag = os.environ["GITHUB_REF_NAME"]
+          if not tag.startswith("v"):
+              raise RuntimeError(f"Release tags must start with 'v', got {tag!r}")
+          version = tag[1:]
           target_os = os.environ["RUNNER_OS"].lower()
           arch = os.environ["RUNNER_ARCH"].lower()
           extension = {
@@ -134,12 +138,26 @@ jobs:
               "macos": ".dmg",
               "windows": ".zip",
           }[target_os]
+          if target_os == "linux":
+              # .deb packages depend on the build distro's libpython, so name the
+              # distro release and use Debian architecture names.
+              os_release_path = Path(os.environ.get("OS_RELEASE_FILE", "/etc/os-release"))
+              os_release = dict(
+                  line.split("=", 1)
+                  for line in os_release_path.read_text().splitlines()
+                  if "=" in line
+              )
+              distro = os_release["ID"].strip('"')
+              distro_version = os_release["VERSION_ID"].strip('"')
+              target_os = f"{distro}{distro_version}"
+              arch = {"x64": "amd64", "arm64": "arm64"}[arch]
           packages = list(Path("dist").glob(f"*{extension}"))
           if len(packages) != 1:
               raise RuntimeError(f"Expected one {extension} package, found {packages}")
           output = Path("release")
           output.mkdir(exist_ok=True)
-          shutil.copy2(packages[0], output / f"visverity-{target_os}-{arch}{extension}")
+          name = f"visverity-{version}-{target_os}-{arch}{extension}"
+          shutil.copy2(packages[0], output / name)
       - name: Verify macOS signing and notarization
         if: runner.os == 'macOS'
         shell: bash
@@ -172,7 +190,7 @@ jobs:
             --source-dir "$RUNNER_TEMP/qt-sources" --fetch-sources \
             --wheel-dir "$RUNNER_TEMP/qt-wheels" --fetch-wheels \
             --release-links src/visverity/licensing/qt_release_sources.json \
-            --sbom-output "release-evidence/visverity-$RUNNER_OS-$RUNNER_ARCH.cdx.json"
+            --sbom-output "release-evidence/$(basename "${artifact%.*}").cdx.json"
       - name: Upload candidate package
         if: always() && runner.os != 'Windows'
         uses: actions/upload-artifact@v4
@@ -217,10 +235,18 @@ jobs:
           merge-multiple: true
       - name: Prepare verified Qt source archives
         run: python scripts/prepare_qt_release_sources.py --directory release-assets --fetch
+      - name: Write release download notes
+        run: >-
+          python scripts/write_release_notes.py
+          --directory release-assets
+          --repository "$GITHUB_REPOSITORY"
+          --tag "$GITHUB_REF_NAME"
+          --output "$RUNNER_TEMP/release-downloads.md"
       - name: Upload release assets to draft
         uses: softprops/action-gh-release@v2
         with:
           draft: true
+          body_path: ${{ runner.temp }}/release-downloads.md
           generate_release_notes: true
           files: release-assets/*
           fail_on_unmatched_files: true
