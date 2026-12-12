@@ -8,6 +8,9 @@
 
 ### Fixed
 
+- Restore About in the macOS application menu while keeping it in Help on
+  other platforms.
+
 ## 0.3.0
 
 ### Added
