@@ -200,6 +200,9 @@ def test_close_project_restores_empty_provider_writer_and_clears_selected_media_
     state = _build_isolated_state()
     services = _FakeServices(state)
     controller = ProjectController(services)  # type: ignore[arg-type]
+    controller.projectSaveRequested.connect(
+        lambda request: setattr(request, "approved", True)
+    )
     project = _FakeProject(Path("/tmp/demo.slproj"), name="Demo")
 
     controller.set_active_project(project)  # type: ignore[arg-type]

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from dataclasses import dataclass
 from pathlib import Path
 import sqlite3
 from typing import Any, Callable
@@ -91,9 +92,18 @@ class _CheckoutPreflightJob(SignalWorker):
             self.finished.emit(self._result)
 
 
+@dataclass
+class ProjectSaveRequest:
+    """Synchronous request to finish pending edits for a project."""
+
+    project: Project
+    approved: bool | None = None
+
+
 class ProjectController(QObject):
     activeProjectChanged = Signal(object)  # Project | None
     oxenTrackingChanged = Signal(object)  # Project
+    projectSaveRequested = Signal(object)  # ProjectSaveRequest
     """Coordinates project lifecycle actions for the main window."""
 
     def __init__(self, services: AppServices) -> None:
@@ -105,10 +115,27 @@ class ProjectController(QObject):
     def services(self) -> AppServices:
         return self._services
 
-    def set_active_project(self, project: Project) -> None:
+    def set_active_project(self, project: Project) -> bool:
+        self._ensure_project_idle()
+        if not self._prepare_project_save():
+            return False
         self._ensure_project_idle()
         self._begin_lifecycle()
         self._release_previous_repository(lambda: self._open_selected_project(project))
+        return True
+
+    def _prepare_project_save(self) -> bool:
+        project = self._services.app_state.project.current_project
+        if project is None:
+            return True
+        request = ProjectSaveRequest(project)
+        self.projectSaveRequested.emit(request)
+        if request.approved is None:
+            raise RuntimeError("Project save preparation is not connected.")
+        return (
+            request.approved
+            and self._services.app_state.project.current_project is project
+        )
 
     def _release_previous_repository(self, continuation: Callable[[], None]) -> None:
         manager = self._services.oxen_manager
@@ -222,6 +249,9 @@ class ProjectController(QObject):
                 f"Unable to open project:\n{exc}",
             )
             return
+        if not self._prepare_project_save():
+            return
+        self._ensure_project_idle()
         oxen_path = candidate.path / ".oxen"
         if oxen_path.exists() or oxen_path.is_symlink():
             self._begin_lifecycle()
@@ -314,7 +344,8 @@ class ProjectController(QObject):
                 and not self.require_oxen_user_configured(project)
             ):
                 return
-            self.set_active_project(project)
+            if not self.set_active_project(project):
+                return
             if project.was_upgraded and (project.path / ".oxen").is_dir():
                 QMessageBox.information(
                     window,
@@ -442,6 +473,10 @@ class ProjectController(QObject):
             )
             return
 
+        if not self._prepare_project_save():
+            return
+        self._ensure_project_idle()
+
         try:
             project = Project.create(project_folder)
             if dialog.version_using_oxen and not self.require_oxen_user_configured(
@@ -472,6 +507,9 @@ class ProjectController(QObject):
             return
         if not self.require_oxen_user_configured(project):
             return
+        if not self._prepare_project_save():
+            return
+        self._ensure_project_idle()
         try:
             project.write_oxenignore()
         except OSError as exc:
@@ -559,6 +597,9 @@ class ProjectController(QObject):
             window.statusBar().showMessage("No project is currently open.", 3000)
             return
 
+        if not self._prepare_project_save():
+            return
+        self._ensure_project_idle()
         self._begin_lifecycle()
         self._release_previous_repository(lambda: self._project_closed(project.path))
 

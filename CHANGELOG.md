@@ -14,6 +14,7 @@
 
 ### Fixed
 
+- Finish active brush edits before closing or switching projects.
 - Fix Windows project archive exports and recovery, repository path validation,
   worker startup failures, and settings dialog sizing.
 - Restore About in the macOS application menu while keeping it in Help on

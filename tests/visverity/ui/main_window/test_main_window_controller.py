@@ -104,6 +104,7 @@ class _FakeRuntimeServices:
         self.project_controller = SimpleNamespace(
             activeProjectChanged=_FakeSignal(),
             oxenTrackingChanged=_FakeSignal(),
+            projectSaveRequested=_FakeSignal(),
             create_new_project=lambda: None,
             open_project=lambda: None,
             populate_open_recent_menu=lambda _menu: None,
@@ -1419,6 +1420,48 @@ def test_accepted_close_waits_for_jobs_and_worker(monkeypatch, qtbot) -> None:
     active_jobs.clear()
     qtbot.waitUntil(lambda: not controller.isVisible())
     assert calls == ["save settings", "cancel jobs", "stop worker"]
+    controller.deleteLater()
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+
+
+def test_window_close_flushes_without_export(monkeypatch, qtbot, tmp_path) -> None:
+    state = AppState()
+    project = Project.create(tmp_path / "project")
+    state.project.current_project = project
+    controller = MainWindowController(state)
+    services = _FakeRuntimeServices()
+    controller._services = services
+    controller._annotation_workflow_controller = SimpleNamespace()
+    flushed = []
+
+    def flush() -> None:
+        index = project.get_index()
+        try:
+            index.upsert_class(class_id=1, name="saved edit", color=None)
+        finally:
+            index.close()
+        flushed.append(True)
+
+    monkeypatch.setattr(
+        controller.annotation_view_controller, "flush_brush_session", flush
+    )
+    monkeypatch.setattr(
+        project,
+        "archive_project_index",
+        lambda **kwargs: pytest.fail("Must not export"),
+    )
+    controller._wire_application_shutdown()
+    controller.show()
+    assert not controller.close()
+    qtbot.waitUntil(lambda: not controller.isVisible())
+
+    index = project.get_index()
+    try:
+        assert index.list_classes()[0].name == "saved edit"
+        assert index.archive_needs_refresh()
+    finally:
+        index.close()
+    assert flushed == [True]
     controller.deleteLater()
     QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
 

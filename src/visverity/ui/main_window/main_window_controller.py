@@ -58,6 +58,7 @@ from visverity.ui.main_window.view_controllers.annotation_tableview_controller i
 )
 
 if TYPE_CHECKING:
+    from visverity.projects.project_controller import ProjectSaveRequest
     from visverity.services.app_services import AppServices
 
 _logger = logging.getLogger(__name__)
@@ -549,6 +550,9 @@ class MainWindowController(QMainWindow):
         self._require_services().project_controller.activeProjectChanged.connect(
             self._handle_active_project_changed
         )
+        self._require_services().project_controller.projectSaveRequested.connect(
+            self._prepare_project_save
+        )
         oxen = self.ui.mediaDockWidget.oxen_controller
         oxen.branchChanged.connect(lambda: oxen._start_checkout(None))
         oxen.checkoutRequested.connect(oxen._start_checkout)
@@ -667,6 +671,15 @@ class MainWindowController(QMainWindow):
             )
             return False
         return not self._annotation_save_close_pending
+
+    @Slot(object)
+    def _prepare_project_save(self, request: ProjectSaveRequest) -> None:
+        request.approved = (
+            self._app_state.project.current_project is request.project
+            and self._confirm_close_with_unsaved_changes()
+            and self._app_state.project.current_project is request.project
+            and not self._app_state.project.operation_active
+        )
 
     @Slot(object)
     def _annotation_save_failure_started(self, project: Project | None) -> None:

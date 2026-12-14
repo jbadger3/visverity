@@ -3,13 +3,11 @@
 ## Agreed persistence policy
 
 The [project persistence policy](CHECKPOINT_RECOVERY_DESIGN.md) separates
-ordinary saves, reconstructible Oxen revisions, and user-managed backups. Its
-orderly-close exports remain design requirements, not fully implemented behavior:
+ordinary saves, reconstructible Oxen revisions, and user-managed backups:
 
-- Editable projects flush active edits and export metadata on orderly project
-  close/switch or application exit. Export failures are surfaced with explicit
-  retry/cancel/close-without-export choices; failed annotation saves require
-  their own Retry or Close Project decision.
+- Editable projects finish and save active edits on orderly project
+  close/switch or application exit, without exporting metadata solely for
+  that event. Failed annotation saves require a Retry or Close Project decision.
 - Non-Oxen users manage backups; no automatic annotation snapshots, periodic
   full-project checkpoints, or backup retention service are required.
 - Before Oxen checkout, resolve working changes with Save and commit, Discard,

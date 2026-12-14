@@ -108,9 +108,10 @@ backups until the upgrade succeeds; this does not require automatic whole-projec
 checkpoints. Clearing or rebuilding UI state and undo history at the transition
 is preferable to carrying commands across a changed storage format.
 
-Orderly-close metadata exports and pre-checkout save/commit coordination apply
-only to editable working projects. Never export a locally upgraded historical
-index merely because its read-only view is closing or switching revisions.
+Pre-checkout save/commit coordination applies only to editable working projects.
+Never export a locally upgraded historical index merely because its read-only
+view is closing or switching revisions. Editable projects also do not export
+metadata merely because they are closing or switching.
 Resolve user edits before checkout, including SQLite-only metadata changes;
 do not force a new commit for an already clean project or commit automatically.
 
@@ -139,7 +140,7 @@ simply inspecting its history must not.
 - Restoring or viewing a supported old Oxen revision does not silently rewrite
   its source files.
 - Closing or leaving a historical read-only view does not export its locally
-  migrated index. Editable-project close/export behavior remains distinct.
+  migrated index. Editable-project close also does not export metadata.
 
 ## Current implementation
 

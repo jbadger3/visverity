@@ -20,10 +20,8 @@ lifecycle behavior:
   already clean revision.
 - Read-only views never export CSVs, even when their local index was
   rebuilt/migrated or the view is closing.
-- Still to implement (#51): export metadata after flushing active edits on
-  orderly close/switch/exit of an editable project; surface export failures
-  explicitly and retain a usable live database. Reuse an already validated
-  clean archive where possible.
+- Flush and save active edits on orderly close/switch/exit; do not export CSVs
+  solely for those lifecycle events. CSVs may be stale between exports.
 - No periodic whole-project/JSONL snapshots or automatic backup service.
   Recovery from older CSVs plus current JSONL can lose newer metadata or fail
   on unresolved references; do not promise a universally recoverable checkpoint.

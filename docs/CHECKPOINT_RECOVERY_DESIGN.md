@@ -1,10 +1,8 @@
 # Project persistence, metadata export, and recovery
 
-Status: agreed policy; checkout coordination is implemented, while orderly-close
-export and other lifecycle changes below still require implementation. This
-replaces the earlier complete-checkpoint recovery proposal and the per-operation
-recovery approach in PR #47. The filename is retained so existing links continue
-to resolve.
+Status: agreed policy. This replaces the earlier complete-checkpoint recovery
+proposal and the per-operation recovery approach in PR #47. The filename is
+retained so existing links continue to resolve.
 
 See [Project migrations](PROJECT_MIGRATIONS.md) for historical reading and
 [Project index](PROJECT_INDEX_SPEC.md) for current archive/index mechanisms.
@@ -18,9 +16,9 @@ See [Project migrations](PROJECT_MIGRATIONS.md) for historical reading and
 3. **Back up against data loss:** users manage their backup strategy. VisVerity
    does not provide automatic full-project backups or universal recovery.
 
-CSV exports primarily support index rehydration from an Oxen revision. For
-untracked projects they also provide a local metadata recovery convenience,
-not a continuously synchronized second database or an implicit backup service.
+CSV exports primarily support index rehydration from an Oxen revision. They may
+be stale between exports, including after an orderly close, and are not a
+continuously synchronized second database or an implicit backup service.
 
 ## Normal saves and integrity boundaries
 
@@ -44,30 +42,27 @@ preservation of undo history through uncertain storage outcomes.
 ## Non-Oxen projects
 
 - Save annotations and metadata normally during editing.
-- On orderly project close, project switch, or application exit, flush active
-  brush edits and complete a metadata CSV export before releasing the editable
-  project. A validated clean archive may be reused; no redundant export is
-  necessary when nothing changed.
-- Surface export failures with **Retry**, **Cancel closing/switching**, and
-  **Close without updating the export**. The last choice explicitly accepts a
-  stale archive; keep the usable live database and report that export failed.
-- Treat annotation-save failures separately: do not proceed as though the work
-  was saved. An export-failure choice is not consent to discard unsaved edits.
+- On orderly project close, project switch, or application exit, finish active
+  brush edits and save them before releasing the editable project. Annotation
+  save failures require Retry or an explicit choice to close and discard the
+  unsaved edit.
+- Do not export metadata CSVs merely because a project is closing or switching.
 - Leave backup copies, historical retention, and disaster recovery to the user.
+  A complete project backup must include the SQLite index.
 
 No automatic JSONL copies, rotating project checkpoints, scheduled database
 backups, or periodic dataset-wide CSV exports are required. There is no timer,
 edit-count threshold, or checkpoint-retention policy to configure.
 
-Close-time export does not protect against a crash before closing, disk loss,
-or later deletion/overwriting of annotation files. A metadata CSV archive alone
-is not a whole-project backup.
+A metadata CSV archive alone is not a whole-project backup. If the index is
+lost, recovery from stale CSVs and current JSONL can lose newer index-only
+metadata or fail on unresolved references.
 
 ## Oxen projects
 
-Orderly close also flushes saves and exports metadata for an editable tracked
-project, but must not create an automatic commit. Exported files may remain
-ordinary uncommitted changes.
+Orderly close also finishes saves for an editable tracked project, but does not
+export metadata or create an automatic commit. SQLite-only metadata changes
+remain in the local index until an operation requiring an export.
 
 The Oxen changes view combines staged and unstaged paths. It displays user
 files, including untracked files, and one Index metadata row when archive
@@ -188,8 +183,7 @@ Use existing dirty-table tracking to avoid regenerating unchanged CSV tables.
 Export off the UI thread, but account for writer-lock duration: background work
 alone does not guarantee responsive editing or a cheap export of a large table.
 
-Unexpected termination does not run the orderly-close export path. This policy
-does not promise detection of every missed file/index update or silent
-corruption; a possible unclean session must not trigger an automatic destructive
-reset. Existing targeted migration backups remain a separate safeguard, not an
-automatic project-backup service.
+This policy does not promise detection of every missed file/index update or
+silent corruption; a possible unclean session must not trigger an automatic
+destructive reset. Existing targeted migration backups remain a separate
+safeguard, not an automatic project-backup service.
