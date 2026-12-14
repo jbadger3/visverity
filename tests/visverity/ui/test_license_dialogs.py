@@ -43,6 +43,15 @@ def test_license_catalog_contains_application_qt_and_model_terms() -> None:
     assert "Third-Party Software Licenses" in icu.text
     assert "Segment Anything Model 2" in by_component
     assert "Segment Anything Model 3" in by_component
+    hotcoco_documents = [
+        document for document in documents if document.component.lower() == "hotcoco"
+    ]
+    assert len(hotcoco_documents) == 1
+    hotcoco = by_component["Hotcoco"]
+    assert hotcoco.version == "1.6.1"
+    assert hotcoco.license_label == "MIT and SIL Open Font License 1.1"
+    assert "Copyright (c) 2026 derekallman" in hotcoco.text
+    assert "SIL OPEN FONT LICENSE Version 1.1" in hotcoco.text
     assert "cyclonedx-bom" not in runtime_components
     assert "pyright" not in runtime_components
 

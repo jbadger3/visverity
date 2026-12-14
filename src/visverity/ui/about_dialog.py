@@ -191,13 +191,6 @@ def _license_documents() -> list[_LicenseDocument]:
         ),
         (
             "Libraries and runtimes",
-            "pycocotools",
-            "FreeBSD license",
-            "pycocotools_license.txt",
-            (("COCO API source", "https://github.com/cocodataset/cocoapi"),),
-        ),
-        (
-            "Libraries and runtimes",
             "NumPy notice",
             "BSD and bundled third-party notices",
             "numpy_license.txt",
@@ -239,11 +232,27 @@ def _license_documents() -> list[_LicenseDocument]:
             )
         )
 
+    hotcoco_filename = "hotcoco_license.txt"
+    documents.append(
+        _LicenseDocument(
+            category="Libraries and runtimes",
+            component="Hotcoco",
+            version="1.6.1",
+            license_label="MIT and SIL Open Font License 1.1",
+            filename=hotcoco_filename,
+            text=_read_license_file(_LICENSING_DIR / hotcoco_filename),
+            source_urls=(
+                ("Hotcoco source", "https://github.com/derekallman/hotcoco"),
+            ),
+        )
+    )
+
     for distribution in _runtime_distributions():
         metadata = distribution.metadata
         name = metadata.get("Name")
         version = distribution.version
         if not name or name.lower().replace("_", "-") in {
+            "hotcoco",
             "visverity",
             "pyside6-essentials",
             "shiboken6",

@@ -23,7 +23,7 @@ polars-runtime-32==1.44.2
 polars==1.44.2
 protobuf==7.37.0
 pyarrow==26.0.1
-pycocotools==2.0.11
+hotcoco==1.6.1
 pygments==2.21.0
 pyqtdarktheme==0.1.7
 pyside6-essentials==6.12.0

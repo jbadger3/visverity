@@ -1,6 +1,7 @@
 """Exercise the release workflow's cross-platform asset naming step."""
 
 import hashlib
+from importlib.metadata import distribution
 from io import BytesIO
 import json
 import os
@@ -37,6 +38,34 @@ def test_release_manifest_matches_bundled_notice_files() -> None:
     for relative, expected in manifest["notices"].items():
         notice = root / relative if relative == "LICENSE" else root / "src" / relative
         assert hashlib.sha256(notice.read_bytes()).hexdigest() == expected
+
+
+def test_hotcoco_bundled_notice_matches_runtime_license_files() -> None:
+    hotcoco = distribution("hotcoco")
+    assert hotcoco.version == "1.6.1"
+    files = {str(file): file for file in hotcoco.files or ()}
+    mit_path = next(
+        file
+        for name, file in files.items()
+        if name.endswith(".dist-info/licenses/LICENSE")
+    )
+    font_path = next(
+        file for name, file in files.items() if name.endswith("_fonts/LICENSE-IBMPlexSans.txt")
+    )
+    bundled = (
+        ROOT / "src/visverity/licensing/hotcoco_license.txt"
+    ).read_text(encoding="utf-8")
+
+    def normalized(text: str) -> str:
+        return "\n".join(line.rstrip() for line in text.splitlines())
+
+    normalized_bundled = normalized(bundled)
+    assert normalized(
+        hotcoco.locate_file(mit_path).read_text(encoding="utf-8")
+    ) in normalized_bundled
+    assert normalized(
+        hotcoco.locate_file(font_path).read_text(encoding="utf-8")
+    ) in normalized_bundled
 
 
 @pytest.mark.parametrize(
