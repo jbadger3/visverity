@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Callable
 
 import numpy as np
 import pytest
@@ -44,10 +45,14 @@ from visverity.ui.main_window.view_controllers._shared import IMAGE_PATH_ROLE
 
 class _FakeSignal:
     def __init__(self) -> None:
-        self._callbacks: list[object] = []
+        self._callbacks: list[Callable[..., object]] = []
 
-    def connect(self, callback: object) -> None:
+    def connect(self, callback: Callable[..., object]) -> None:
         self._callbacks.append(callback)
+
+    def emit(self, *args: object) -> None:
+        for callback in self._callbacks:
+            callback(*args)
 
 
 class _FakeImportWizard:
@@ -139,6 +144,9 @@ class _FakeRuntimeServices:
         )
         self.inference_service = SimpleNamespace(
             activityChanged=_FakeSignal(),
+            activityDescriptionChanged=_FakeSignal(),
+            activity_description="",
+            running_inference=False,
             active_work=False,
             begin_shutdown=lambda: None,
             shutdown_pending=False,
@@ -223,6 +231,40 @@ def test_inference_indicator_combines_worker_and_sam_loading(
     finally:
         sam.shutdown()
         service.shutdown()
+
+
+def test_inference_activity_text_shares_status_bar_with_messages(
+    monkeypatch, qtbot
+) -> None:
+    controller = MainWindowController(AppState())
+    qtbot.addWidget(controller)
+    services = _FakeRuntimeServices()
+    monkeypatch.setattr(mw_module, "ImportWizard", _FakeImportWizard)
+    controller.bind_and_wire(services)
+    controller.resize(800, 600)
+    controller.show()
+    qtbot.waitExposed(controller)
+    service = services.inference_service
+    service.active_work = True
+    service.running_inference = True
+    service.activity_description = "Running SAM3 inference..."
+    service.activityChanged.emit(True)
+    controller.statusBar().showMessage("Another message")
+    assert controller._inference_spinner.isVisible()
+    assert controller._inference_activity.isVisible()
+    assert controller._inference_activity.text() == "Running SAM3 inference..."
+    assert controller._status_message.text() == "Another message"
+    assert controller._inference_spinner.toolTip() == "Running SAM3 inference..."
+
+    service.activity_description = "Loading another model..."
+    service.running_inference = False
+    service.activityDescriptionChanged.emit()
+    assert controller._inference_activity.text() == "Loading another model..."
+    service.active_work = False
+    service.activity_description = ""
+    service.activityChanged.emit(False)
+    assert controller._inference_activity.isHidden()
+    assert controller._status_message.text() == "Another message"
 
 
 @pytest.mark.parametrize("active_before_wiring", [False, True])

@@ -787,7 +787,8 @@ class SAMManager(QObject):
                 )
                 self._set_runtime_state(window, None, True)
                 selection = self._inference_client.select_model(
-                    resolved_model, display_name=display_name
+                    resolved_model,
+                    display_name=_model_loading_label(model_spec, variant_spec),
                 )
                 if selection.status == "owned":
                     answer = QMessageBox.question(
@@ -802,7 +803,7 @@ class SAMManager(QObject):
                     if answer == QMessageBox.StandardButton.Yes:
                         selection = self._inference_client.select_model(
                             resolved_model,
-                            display_name=display_name,
+                            display_name=_model_loading_label(model_spec, variant_spec),
                             takeover=True,
                         )
                 if selection.status not in ("ready", "loading"):

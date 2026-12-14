@@ -132,12 +132,17 @@ class MainWindowController(QMainWindow):
         self._inference_spinner = BusyIndicator(status_area)
         self._inference_spinner.setAccessibleName("Inference work in progress")
         self._inference_spinner.setToolTip("Inference work in progress")
+        self._inference_activity = QLabel(status_area)
+        self._inference_activity.setTextFormat(Qt.TextFormat.PlainText)
+        self._inference_activity.setMinimumWidth(0)
+        self._inference_activity.hide()
         self._status_message = QLabel(status_area)
         self._status_message.setTextFormat(Qt.TextFormat.PlainText)
         self._status_message.setSizePolicy(
             QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred
         )
         status_layout.addWidget(self._inference_spinner)
+        status_layout.addWidget(self._inference_activity)
         status_layout.addWidget(self._status_message, 1)
         self.statusBar().insertPermanentWidget(0, status_area, 1)
         self.statusBar().messageChanged.connect(self._status_message.setText)
@@ -584,6 +589,9 @@ class MainWindowController(QMainWindow):
         services.inference_service.activityChanged.connect(
             self._update_inference_activity
         )
+        services.inference_service.activityDescriptionChanged.connect(
+            self._update_inference_activity
+        )
         self._update_inference_activity()
         self.ui.mediaDockWidget.bind_and_wire(
             services=services, app_state=self._app_state
@@ -613,6 +621,15 @@ class MainWindowController(QMainWindow):
         self._inference_spinner.set_busy(
             services.inference_service.active_work or services.sam_manager.is_loading()
         )
+        description = services.inference_service.activity_description
+        if (
+            services.sam_manager.is_loading()
+            and not services.inference_service.running_inference
+        ):
+            description = ""
+        self._inference_activity.setText(description)
+        self._inference_activity.setVisible(bool(description))
+        self._inference_spinner.setToolTip(description or "Inference work in progress")
 
     def _wire_working_tree_monitor(self, services: AppServices) -> None:
         monitor = services.working_tree_monitor
