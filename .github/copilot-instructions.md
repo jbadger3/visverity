@@ -1,6 +1,6 @@
 # Copilot Instructions for VisVerity
 
-VisVerity is a cross-platform desktop computer vision labeling tool (Python >= 3.12, PySide6, ONNX Runtime, pycocotools, polars, orjson).
+VisVerity is a cross-platform desktop computer vision labeling tool (Python >= 3.12, PySide6, ONNX Runtime, Hotcoco, polars, orjson).
 
 ## Layout
 

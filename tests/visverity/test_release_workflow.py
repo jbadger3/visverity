@@ -50,22 +50,26 @@ def test_hotcoco_bundled_notice_matches_runtime_license_files() -> None:
         if name.endswith(".dist-info/licenses/LICENSE")
     )
     font_path = next(
-        file for name, file in files.items() if name.endswith("_fonts/LICENSE-IBMPlexSans.txt")
+        file
+        for name, file in files.items()
+        if name.endswith("_fonts/LICENSE-IBMPlexSans.txt")
     )
-    bundled = (
-        ROOT / "src/visverity/licensing/hotcoco_license.txt"
-    ).read_text(encoding="utf-8")
+    bundled = (ROOT / "src/visverity/licensing/hotcoco_license.txt").read_text(
+        encoding="utf-8"
+    )
 
     def normalized(text: str) -> str:
         return "\n".join(line.rstrip() for line in text.splitlines())
 
     normalized_bundled = normalized(bundled)
-    assert normalized(
-        hotcoco.locate_file(mit_path).read_text(encoding="utf-8")
-    ) in normalized_bundled
-    assert normalized(
-        hotcoco.locate_file(font_path).read_text(encoding="utf-8")
-    ) in normalized_bundled
+    assert (
+        normalized(hotcoco.locate_file(mit_path).read_text(encoding="utf-8"))
+        in normalized_bundled
+    )
+    assert (
+        normalized(hotcoco.locate_file(font_path).read_text(encoding="utf-8"))
+        in normalized_bundled
+    )
 
 
 @pytest.mark.parametrize(

@@ -241,9 +241,7 @@ def _license_documents() -> list[_LicenseDocument]:
             license_label="MIT and SIL Open Font License 1.1",
             filename=hotcoco_filename,
             text=_read_license_file(_LICENSING_DIR / hotcoco_filename),
-            source_urls=(
-                ("Hotcoco source", "https://github.com/derekallman/hotcoco"),
-            ),
+            source_urls=(("Hotcoco source", "https://github.com/derekallman/hotcoco"),),
         )
     )
 
