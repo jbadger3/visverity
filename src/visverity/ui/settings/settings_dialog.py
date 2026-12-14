@@ -4,7 +4,7 @@ from pathlib import Path
 from datetime import datetime
 from typing import cast
 from PySide6.QtCore import QSignalBlocker, Qt, Signal, Slot, QUrl
-from PySide6.QtGui import QColor, QImage, QPixmap, QDesktopServices
+from PySide6.QtGui import QColor, QImage, QPixmap, QDesktopServices, QShowEvent
 from PySide6.QtWidgets import (
     QDialog,
     QStyle,
@@ -32,6 +32,19 @@ from visverity.ui.settings.ui_settings_dialog import Ui_SettingsDialog
 
 class SettingsDialog(QDialog):
     mapClassesToPaletteRequested = Signal()
+
+    def showEvent(self, event: QShowEvent) -> None:
+        scroll = self.ui.displayScrollArea
+        margins = self.ui.displayPageLayout.contentsMargins()
+        self.ui.settingsPages.setMinimumWidth(
+            self.ui.displayContents.minimumSizeHint().width()
+            + scroll.verticalScrollBar().sizeHint().width()
+            + 2 * scroll.frameWidth()
+            + 2 * self.ui.settingsPages.frameWidth()
+            + margins.left()
+            + margins.right()
+        )
+        super().showEvent(event)
 
     def __init__(
         self,

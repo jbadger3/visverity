@@ -1,4 +1,22 @@
+import os
+
 import pytest
+
+
+@pytest.fixture(scope="session", autouse=True)
+def isolated_oxen_config(tmp_path_factory):
+    from oxen.user import config_user
+
+    previous = os.environ.get("OXEN_CONFIG_DIR")
+    os.environ["OXEN_CONFIG_DIR"] = str(tmp_path_factory.mktemp("oxen-config"))
+    try:
+        config_user("VisVerity CI", "ci@example.invalid")
+        yield
+    finally:
+        if previous is None:
+            os.environ.pop("OXEN_CONFIG_DIR", None)
+        else:
+            os.environ["OXEN_CONFIG_DIR"] = previous
 
 
 @pytest.fixture(autouse=True)

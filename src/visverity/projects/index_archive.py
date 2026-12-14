@@ -54,7 +54,7 @@ def sync_directory(path: Path) -> None:
 
 def sync_file(path: Path) -> None:
     """Flush an already-written file to persistent storage."""
-    with path.open("rb") as handle:
+    with path.open("rb+") as handle:
         os.fsync(handle.fileno())
 
 

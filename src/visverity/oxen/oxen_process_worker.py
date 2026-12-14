@@ -466,7 +466,7 @@ class OxenProcessWorker:
         normalized = path.replace("\\", "/")
         parts = Path(normalized).parts
         if (
-            Path(normalized).is_absolute()
+            normalized.startswith("/")
             or PureWindowsPath(normalized).drive
             or not parts
             or ".." in parts

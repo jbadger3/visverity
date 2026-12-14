@@ -450,7 +450,7 @@ def test_ensure_selected_model_ready_warns_when_no_model_selected(monkeypatch) -
 
 @pytest.mark.parametrize("capacity", [1, 7, 20])
 def test_select_model_uses_provider_for_preparation_and_session(
-    monkeypatch, capacity
+    monkeypatch, capacity, tmp_path
 ) -> None:
     manager = SAMManager(app_state)
     callbacks = _capture_runtime_jobs(manager)
@@ -487,10 +487,10 @@ def test_select_model_uses_provider_for_preparation_and_session(
         _prepared_payload(
             variant_spec,
             {
-                "encoder": "/tmp/model.encoder.onnx",
-                "decoder": "/tmp/model.decoder.onnx",
+                "encoder": str(tmp_path / "model.encoder.onnx"),
+                "decoder": str(tmp_path / "model.decoder.onnx"),
             },
-            runtime_path="/tmp/onnx-runtime",
+            runtime_path=str(tmp_path / "onnx-runtime"),
         )
     )
     assert len(load_specs) == 1
@@ -502,16 +502,13 @@ def test_select_model_uses_provider_for_preparation_and_session(
         resolved_model_spec.variant_id,
         resolved_model_spec.architecture_id,
     ) == (model_spec.model_id, variant_spec.variant_id, model_spec.architecture_id)
-    assert (
-        next(
-            artifact.local_path
-            for artifact in resolved_model_spec.resolved_artifacts.artifacts
-            if artifact.artifact_id == "encoder"
-        )
-        == "/tmp/model.encoder.onnx"
-    )
+    assert next(
+        artifact.local_path
+        for artifact in resolved_model_spec.resolved_artifacts.artifacts
+        if artifact.artifact_id == "encoder"
+    ) == str(tmp_path / "model.encoder.onnx")
     assert resolved_model_spec.runtime.backend == "onnx"
-    assert resolved_model_spec.runtime.runtime_path == "/tmp/onnx-runtime"
+    assert resolved_model_spec.runtime.runtime_path == str(tmp_path / "onnx-runtime")
 
 
 @pytest.mark.parametrize(
@@ -943,7 +940,7 @@ def test_add_box_prompt_passes_current_ui_label_to_controller(
     manager.shutdown()
 
 
-def test_select_model_tears_down_previous_controller(monkeypatch) -> None:
+def test_select_model_tears_down_previous_controller(monkeypatch, tmp_path) -> None:
     class _TeardownController:
         def __init__(self) -> None:
             self.model = object()
@@ -987,7 +984,9 @@ def test_select_model_tears_down_previous_controller(monkeypatch) -> None:
         _prepared_payload(
             variant_spec,
             {
-                artifact.artifact_id: f"/tmp/{artifact.filename or artifact.artifact_id}"
+                artifact.artifact_id: str(
+                    tmp_path / (artifact.filename or artifact.artifact_id)
+                )
                 for artifact in variant_spec.artifact_bundle.files
             },
         )
@@ -1236,7 +1235,7 @@ def test_loading_status_reuses_widget_and_stops_on_deselect() -> None:
 @pytest.mark.parametrize("architecture", ["sam2", "sam3"])
 @pytest.mark.parametrize("first_load", [True, False])
 def test_coreml_first_load_notice_follows_preparation(
-    monkeypatch, architecture, first_load
+    monkeypatch, architecture, first_load, tmp_path
 ) -> None:
     from PySide6.QtWidgets import QApplication, QMainWindow
 
@@ -1255,7 +1254,9 @@ def test_coreml_first_load_notice_follows_preparation(
         manager._prepare_model(window, spec, variant)
         assert "CoreML" not in manager._loading_label.text()
         artifact = variant.artifact_bundle.files[0]
-        payload = _prepared_payload(variant, {artifact.artifact_id: "/tmp/model.onnx"})
+        payload = _prepared_payload(
+            variant, {artifact.artifact_id: str(tmp_path / "model.onnx")}
+        )
         payload["coreml_first_load"] = first_load
         callbacks["on_finished"](payload)
         text = manager._loading_label.text()
@@ -1271,7 +1272,9 @@ def test_coreml_first_load_notice_follows_preparation(
 
 
 @pytest.mark.parametrize("busy", [False, True])
-def test_process_loading_status_survives_preparation_handoff(monkeypatch, busy) -> None:
+def test_process_loading_status_survives_preparation_handoff(
+    monkeypatch, busy, tmp_path
+) -> None:
     from PySide6.QtWidgets import QApplication, QMainWindow
 
     application = QApplication.instance() or QApplication([])
@@ -1313,7 +1316,9 @@ def test_process_loading_status_survives_preparation_handoff(monkeypatch, busy) 
             _prepared_payload(
                 variant_spec,
                 {
-                    artifact.artifact_id: f"/tmp/{artifact.filename or artifact.artifact_id}"
+                    artifact.artifact_id: str(
+                        tmp_path / (artifact.filename or artifact.artifact_id)
+                    )
                     for artifact in variant_spec.artifact_bundle.files
                 },
             )
@@ -1401,7 +1406,9 @@ def test_process_switch_rejects_selection_during_preparation(
             _prepared_payload(
                 first_variant,
                 {
-                    artifact.artifact_id: f"/tmp/{artifact.filename or artifact.artifact_id}"
+                    artifact.artifact_id: str(
+                        tmp_path / (artifact.filename or artifact.artifact_id)
+                    )
                     for artifact in first_variant.artifact_bundle.files
                 },
             )

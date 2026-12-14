@@ -172,11 +172,13 @@ def test_interpreter_bootstrap_restores_package_paths_and_protocol(tmp_path):
             str(packages),
             "worker",
         ],
-        input=b'{"id":1}\n',
+        input='{"id":1}\n',
         capture_output=True,
+        text=True,
+        encoding="utf-8",
         timeout=10,
         cwd=tmp_path,
     )
     assert process.returncode == 0
-    assert process.stdout == b'{"type": "ready"}\n{"id":1}\n'
-    assert process.stderr == b"diagnostic\n"
+    assert process.stdout == '{"type": "ready"}\n{"id":1}\n'
+    assert process.stderr == "diagnostic\n"

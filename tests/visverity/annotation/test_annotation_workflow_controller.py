@@ -1109,11 +1109,13 @@ def test_on_request_add_polygon_pushes_replace_command_for_valid_polygon() -> No
     assert new_annotation.segmentation == (((0.0, 0.0), (10.0, 0.0), (10.0, 5.0)),)
 
 
-def test_on_request_update_bbox_geometry_pushes_mergeable_command_with_context_token() -> (
-    None
-):
-    app_state.project.current_project = _typed_project_stub(Path("/tmp/project.slproj"))
-    app_state.selection.selected_image_path = Path("/tmp/image.png")
+def test_on_request_update_bbox_geometry_pushes_mergeable_command_with_context_token(
+    tmp_path: Path,
+) -> None:
+    project_path = tmp_path / "project.slproj"
+    image_path = tmp_path / "image.png"
+    app_state.project.current_project = _typed_project_stub(project_path)
+    app_state.selection.selected_image_path = image_path
     controller, services = _build_controller(app_state)
 
     controller.on_request_update_bbox_geometry(
@@ -1125,14 +1127,16 @@ def test_on_request_update_bbox_geometry_pushes_mergeable_command_with_context_t
     assert len(services.undo_manager.commands) == 1
     command = services.undo_manager.commands[0]
     assert isinstance(command, UpdateAnnotationBBoxCommand)
-    assert command.merge_context == ("/tmp/project.slproj", "/tmp/image.png", "id:3")
+    assert command.merge_context == (str(project_path), str(image_path), "id:3")
 
 
-def test_on_request_update_polygon_geometry_pushes_mergeable_command_with_context_token() -> (
-    None
-):
-    app_state.project.current_project = _typed_project_stub(Path("/tmp/project.slproj"))
-    app_state.selection.selected_image_path = Path("/tmp/image.png")
+def test_on_request_update_polygon_geometry_pushes_mergeable_command_with_context_token(
+    tmp_path: Path,
+) -> None:
+    project_path = tmp_path / "project.slproj"
+    image_path = tmp_path / "image.png"
+    app_state.project.current_project = _typed_project_stub(project_path)
+    app_state.selection.selected_image_path = image_path
     controller, services = _build_controller(app_state)
 
     controller.on_request_update_polygon_geometry(
@@ -1144,7 +1148,7 @@ def test_on_request_update_polygon_geometry_pushes_mergeable_command_with_contex
     assert len(services.undo_manager.commands) == 1
     command = services.undo_manager.commands[0]
     assert isinstance(command, UpdateAnnotationPolygonCommand)
-    assert command.merge_context == ("/tmp/project.slproj", "/tmp/image.png", "id:4")
+    assert command.merge_context == (str(project_path), str(image_path), "id:4")
 
 
 def test_on_request_apply_mask_erase_commits_when_selection_changed() -> None:
