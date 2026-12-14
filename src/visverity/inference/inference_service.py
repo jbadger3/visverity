@@ -118,6 +118,8 @@ class InferenceClient(QObject):
 class InferenceService(QObject):
     """Owns the inference process and registers backends and model catalogs."""
 
+    activityChanged = Signal(bool)
+    activityDescriptionChanged = Signal()
     _sessionFailurePending = Signal(str)
 
     def __init__(self, parent: QObject | None = None) -> None:
@@ -145,10 +147,52 @@ class InferenceService(QObject):
         )
         self._process_manager.outputReceived.connect(self._log_worker_output)
         self._process_manager.sessionStopped.connect(self._flush_worker_output)
+        self._process_manager.activityChanged.connect(self.activityChanged)
+        self._process_manager.activityChanged.connect(self.activityDescriptionChanged)
+        self._process_manager.stateChanged.connect(self.activityDescriptionChanged)
 
     @property
     def process_manager(self) -> InferenceProcessManager:
         return self._process_manager
+
+    @property
+    def active_work(self) -> bool:
+        """Whether the shared inference worker is loading or processing work."""
+        return self._process_manager.active_work
+
+    @property
+    def running_inference(self) -> bool:
+        """Whether inference is running or queued for the loaded model."""
+        manager = self._process_manager
+        return (
+            manager.has_inference_work
+            and manager.loaded_model_spec is not None
+            and manager.state in ("ready", "busy", "switching", "stopping", "failed")
+        )
+
+    @property
+    def activity_description(self) -> str:
+        """Describe the work currently performed by the shared worker."""
+        manager = self._process_manager
+        if not manager.active_work:
+            return ""
+        if self.running_inference and manager.loaded_model_spec is not None:
+            model = manager.loaded_model_spec
+            name = next(
+                (label for spec, label in self._model_labels if spec == model),
+                model.model_id,
+            )
+            return f"Running {name} inference..."
+        if manager.state == "ready":
+            return ""
+        model = self._requested_model
+        if model is None and self._model_labels:
+            model = self._model_labels[0][0]
+        name = next(
+            (label for spec, label in self._model_labels if spec == model),
+            model.model_id if model is not None else "model",
+        )
+        return f"Loading {name}..."
 
     def create_client(self) -> InferenceClient:
         self._check_thread()
@@ -218,6 +262,7 @@ class InferenceService(QObject):
         self._model_labels = [(model_spec, model_name)]
         if loaded is not None and loaded != model_spec and current_name is not None:
             self._model_labels.append((loaded, current_name))
+        self.activityDescriptionChanged.emit()
         ready = manager.state == "ready" and manager.loaded_model_spec == model_spec
         if previous_owner is not None and previous_owner is not owner:
             previous_owner.sessionLost.emit()

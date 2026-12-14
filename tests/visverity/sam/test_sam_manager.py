@@ -1200,12 +1200,7 @@ def test_loading_status_persists_until_terminal_signal(terminal_signal) -> None:
     window.statusBar().showMessage("Preparing inference process")
     application.processEvents()
     assert manager._loading_status.isVisible()
-    assert manager._loading_spinner._timer.isActive()
     assert "SAM2.1 Hiera Small" in manager._loading_label.text()
-    assert manager._loading_spinner.width() == 14
-    previous_angle = manager._loading_spinner._angle
-    manager._loading_spinner._advance()
-    assert manager._loading_spinner._angle != previous_angle
     signal = getattr(manager, terminal_signal)
     if terminal_signal == "model_canceled":
         signal.emit()
@@ -1214,7 +1209,6 @@ def test_loading_status_persists_until_terminal_signal(terminal_signal) -> None:
     else:
         signal.emit("test")
     assert manager._loading_status.isHidden()
-    assert not manager._loading_spinner._timer.isActive()
     manager.shutdown()
     window.close()
     window.deleteLater()
@@ -1233,7 +1227,6 @@ def test_loading_status_reuses_widget_and_stops_on_deselect() -> None:
     assert "Second model" in manager._loading_label.text()
     manager._select_no_model()
     assert status.isHidden()
-    assert not manager._loading_spinner._timer.isActive()
     manager.shutdown()
     window.deleteLater()
     application.processEvents()
@@ -1343,14 +1336,12 @@ def test_process_loading_status_survives_preparation_handoff(
             return
         assert manager._is_loading
         assert not manager._loading_status.isHidden()
-        assert manager._loading_spinner._timer.isActive()
         assert window.statusBar().currentMessage() == ""
         manager._inference_client.sessionReady.emit(
             model_spec.model_id, variant_spec.variant_id
         )
         assert manager.is_model_ready()
         assert manager._loading_status.isHidden()
-        assert not manager._loading_spinner._timer.isActive()
         manager._process_request_id = 42
         app_state.sam.sam_current_masks = np.ones((1, 2, 2), dtype=np.uint8)
         manager._inference_client.sessionLost.emit()

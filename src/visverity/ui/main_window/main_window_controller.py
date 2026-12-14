@@ -20,6 +20,7 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QPlainTextEdit,
     QPushButton,
+    QSizePolicy,
     QTextEdit,
     QToolBar,
     QWidget,
@@ -43,6 +44,7 @@ from visverity.services.undo.undo_commands import (
     DeleteProjectImageCommand,
 )
 from visverity.ui.about_dialog import AboutDialog
+from visverity.ui.busy_indicator import BusyIndicator
 from visverity.ui.main_window.ui_main_window import Ui_MainWindow
 from visverity.ui.main_window.annotation_view.annotation_view_keyfilter import (
     AnnotationViewKeyFilter,
@@ -124,6 +126,26 @@ class MainWindowController(QMainWindow):
         self._app_state = app_state
         self.ui = Ui_MainWindow()
         self.ui.setupUi(self)
+        status_area = QWidget(self.statusBar())
+        status_layout = QHBoxLayout(status_area)
+        status_layout.setContentsMargins(0, 0, 0, 0)
+        self._inference_spinner = BusyIndicator(status_area)
+        self._inference_spinner.setAccessibleName("Inference work in progress")
+        self._inference_spinner.setToolTip("Inference work in progress")
+        self._inference_activity = QLabel(status_area)
+        self._inference_activity.setTextFormat(Qt.TextFormat.PlainText)
+        self._inference_activity.setMinimumWidth(0)
+        self._inference_activity.hide()
+        self._status_message = QLabel(status_area)
+        self._status_message.setTextFormat(Qt.TextFormat.PlainText)
+        self._status_message.setSizePolicy(
+            QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred
+        )
+        status_layout.addWidget(self._inference_spinner)
+        status_layout.addWidget(self._inference_activity)
+        status_layout.addWidget(self._status_message, 1)
+        self.statusBar().insertPermanentWidget(0, status_area, 1)
+        self.statusBar().messageChanged.connect(self._status_message.setText)
         # ensure proper application display name
         self.setWindowTitle(self._app_state.display_name)
         self._wired = False
@@ -563,6 +585,14 @@ class MainWindowController(QMainWindow):
 
         if isinstance(services.sam_manager, SAMManager):
             self.sam_dock_controller.set_model_manager(services.sam_manager)
+            services.sam_manager.loadingChanged.connect(self._update_inference_activity)
+        services.inference_service.activityChanged.connect(
+            self._update_inference_activity
+        )
+        services.inference_service.activityDescriptionChanged.connect(
+            self._update_inference_activity
+        )
+        self._update_inference_activity()
         self.ui.mediaDockWidget.bind_and_wire(
             services=services, app_state=self._app_state
         )
@@ -585,6 +615,21 @@ class MainWindowController(QMainWindow):
         )
         self._wire_connections_with_runtime_dependencies()
         services.settings_controller.wire_display_settings_bindings(self._app_state)
+
+    def _update_inference_activity(self, *_args: object) -> None:
+        services = self._require_services()
+        self._inference_spinner.set_busy(
+            services.inference_service.active_work or services.sam_manager.is_loading()
+        )
+        description = services.inference_service.activity_description
+        if (
+            services.sam_manager.is_loading()
+            and not services.inference_service.running_inference
+        ):
+            description = ""
+        self._inference_activity.setText(description)
+        self._inference_activity.setVisible(bool(description))
+        self._inference_spinner.setToolTip(description or "Inference work in progress")
 
     def _wire_working_tree_monitor(self, services: AppServices) -> None:
         monitor = services.working_tree_monitor
