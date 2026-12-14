@@ -4,7 +4,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import numpy as np
-from pycocotools import mask as coco_mask
+from hotcoco import mask as coco_mask
 from PySide6.QtCore import QObject, QPointF, Qt
 from PySide6.QtGui import QUndoStack
 

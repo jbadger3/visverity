@@ -6,7 +6,7 @@ import weakref
 
 import numpy as np
 import pytest
-from pycocotools import mask as coco_mask
+from hotcoco import mask as coco_mask
 
 from visverity.annotation.shared import transform_utils
 from visverity.annotation.types import (

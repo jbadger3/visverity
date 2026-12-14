@@ -6,7 +6,7 @@ from types import SimpleNamespace
 import numpy as np
 import orjson
 import pytest
-from pycocotools import mask as coco_mask
+from hotcoco import mask as coco_mask
 
 from visverity.annotation.codecs import (
     AnnotationCodecError,

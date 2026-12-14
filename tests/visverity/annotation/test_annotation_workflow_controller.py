@@ -609,7 +609,7 @@ def test_sam_preview_review_skips_empty_and_negative_only_masks(monkeypatch) -> 
 def test_compact_sam_preview_renders_and_commits_in_image_coordinates(
     monkeypatch,
 ) -> None:
-    from pycocotools import mask as coco_mask
+    from hotcoco import mask as coco_mask
 
     state = AppState()
     state.selection.selected_image_path = Path("/project/media/image.png")

@@ -21,7 +21,7 @@ forbidden_qt_imports = [
 "visverity/licensing/qt_pyside_notice.txt" = "ffef41d6536bfbd05f736bb9a3cb732cf5712278b48eb4afbbad41d6b0715c20"
 "visverity/licensing/numpy_license.txt" = "4481778f067f2c7f7b74c74a7d6e872743548cc0f59f2d9b6900e0b45fa87af9"
 "visverity/licensing/colorcet_attribution.txt" = "c560f551164e95047963f3aff8c3b019f7cead485e87daf6b9b4ed138741b36e"
-"visverity/licensing/pycocotools_license.txt" = "464eba6f63089bc3d862289944398f1c2ff50408911078a87e93bb0b7e891c26"
+"visverity/licensing/hotcoco_license.txt" = "f84dce9a6719cfa2e8606f2b8ffd632d173e0597b29a90f3e85f7f795f63c873"
 
 [platforms.linux]
 launcher_path = "usr/bin/visverity"

@@ -7,7 +7,7 @@ from time import perf_counter_ns
 from typing import Any
 
 import numpy as np
-from pycocotools import mask as coco_mask
+from hotcoco import mask as coco_mask
 
 from visverity.app_support import performance_trace as perf
 from visverity.annotation.types import (

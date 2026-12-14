@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from pycocotools import mask as coco_mask
+from hotcoco import mask as coco_mask
 
 from visverity.annotation._codec_utils import (
     AnnotationCodecError,

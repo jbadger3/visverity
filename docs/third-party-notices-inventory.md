@@ -10,8 +10,9 @@ release artifacts before distribution.
 Versions below refer to the previously inspected Linux 0.2.0 candidate, unless
 otherwise stated. They are not a substitute for inspecting the final installer.
 Bundled versions are now pinned in `build-constraints.txt`. The current pins
-differ from the Linux snapshot only for idna 3.22, oxenai 0.70.2, regex
-2026.12.10, and ruff 0.17.7; their PyPI license metadata is unchanged.
+differ from the Linux snapshot for Hotcoco 1.6.1 replacing pycocotools, plus idna
+3.22, oxenai 0.70.2, regex 2026.12.10, and ruff 0.17.7. Verify the updated
+Hotcoco wheel notices in each release artifact.
 Windows and macOS release artifacts have not yet been inventoried.
 
 | Component | Distribution | License evidence | Notice and source status |
@@ -24,7 +25,7 @@ Windows and macOS release artifacts have not yet been inventoried.
 | Colorcet 3.2.1 | Linux candidate; other platforms pending | Package metadata reports CC-BY-4.0. The supplied package also contains a separate Peter Kovesi `sineramp` copyright and permission notice. | [`colorcet_attribution.txt`](../src/visverity/licensing/colorcet_attribution.txt) credits Colorcet and Peter Kovesi and reproduces the `sineramp` notice. The tested Linux installer includes it and the package's full CC BY 4.0 text. Make attribution and license texts accessible in the planned About/license view; verify each platform and release. |
 | ICU 73.2 | Bundled Qt runtime on Linux; macOS pending | Unicode ICU license; upstream license file also contains third-party notices. | The Linux candidate contains `libicudata.so.73`, `libicui18n.so.73`, and `libicuuc.so.73`. The exact upstream 73.2 license file is bundled as [`icu_license.txt`](../src/visverity/licensing/icu_license.txt) and exposed in the license viewer. Confirm whether ICU is bundled on macOS and verify the actual release package. |
 | Polars and polars-runtime-32 1.44.2 | Linux and staged macOS candidates; Windows pending | MIT; the [Polars 1.44.2 upstream license](https://github.com/pola-rs/polars/blob/py-1.44.2/LICENSE) credits Ritchie Vink and NVIDIA for portions. | Both distributions include `licenses/LICENSE`, byte-identical to the upstream file. The Linux and macOS manifest baselines now verify both license trees; confirm them again against the final signed macOS package. |
-| pycocotools 2.0.11 | Linux candidate; other platforms pending | FreeBSD license text supplied and verified by the user; see [`pycocotools_license.txt`](../src/visverity/licensing/pycocotools_license.txt). | License text is listed for packaging. Verify its inclusion in each release and expose it in the planned About/license view. |
+| Hotcoco 1.6.1 | Current dependency; release artifacts pending | MIT; the wheel includes `licenses/LICENSE` and package metadata exposes the MIT license. The wheel also contains IBM Plex fonts under the bundled SIL Open Font License. | [`hotcoco_license.txt`](../src/visverity/licensing/hotcoco_license.txt) reproduces both notices, is bundled by Briefcase, and is exposed in the About dialog. Verify those notices in each release artifact. |
 | cctorch | License text included in the application source | See [`LICENSE_cctorch`](../src/visverity/licensing/LICENSE_cctorch). | Pending: verify the component version and which release artifacts include it. |
 | SAM 2 and SAM 3 terms | Checkpoints are separately supplied or downloaded | See [`sam_2_license.txt`](../src/visverity/licensing/sam_2_license.txt) and [`sam_3_license.txt`](../src/visverity/licensing/sam_3_license.txt). | Existing in-app license texts; keep model terms distinct from bundled library notices. |
 | Other bundled dependencies | See the Linux candidate snapshot below; other platforms pending | Verified. | Verify applicable licenses and collect required attribution and texts for each release. |
@@ -95,7 +96,7 @@ upstream license expressions exactly until their terms have been reviewed.
 | polars | 1.44.2 | MIT; upstream license file credits Ritchie Vink and NVIDIA for portions. |
 | polars-runtime-32 | 1.44.2 | MIT; its packaged license file matches the Polars upstream 1.44.2 license. |
 | pyarrow | 26.0.1 | Apache-2.0 |
-| pycocotools | 2.0.11 | FreeBSD |
+| Hotcoco | 1.6.1 | MIT |
 | Pygments | 2.21.0 | BSD-2-Clause |
 | pyqtdarktheme | 0.1.7 | MIT |
 | PySide6 Essentials | 6.12.0 | LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only |

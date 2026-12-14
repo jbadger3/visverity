@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any, Callable, TYPE_CHECKING
 
 import numpy as np
-from pycocotools import mask as coco_mask
+from hotcoco import mask as coco_mask
 from PySide6.QtCore import QObject, Signal
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import QInputDialog, QMessageBox
