@@ -747,11 +747,15 @@ class MainWindowController(QMainWindow):
                                 return True
                             if not state["exported"]:
                                 export = getattr(
-                                    services.project_controller,
+                                    getattr(services, "project_controller", None),
                                     "export_metadata_before_release",
                                     None,
                                 )
-                                project = self_window._app_state.project.current_project
+                                project = (
+                                    self_window._app_state.project.current_project
+                                    if export is not None
+                                    else None
+                                )
                                 if export is not None and project is not None:
                                     state["exporting"] = True
 

@@ -9,6 +9,8 @@ import pytest
 
 from visverity.oxen.oxen_process_worker import OxenProcessWorker
 
+pytestmark = pytest.mark.usefixtures("oxen_test_user")
+
 
 def test_worker_correlates_responses_and_closes_on_eof(tmp_path):
     (tmp_path / ".oxen").mkdir()
@@ -63,7 +65,7 @@ def test_complete_checkout_restores_only_missing_project_directories(tmp_path):
 
 
 @pytest.fixture(scope="module")
-def shared_worker_session():
+def shared_worker_session(oxen_test_user):
     from tempfile import TemporaryFile
 
     with (

@@ -8,6 +8,8 @@ from PySide6.QtWidgets import QApplication
 from visverity.oxen.oxen_manager import OxenManager
 from visverity.oxen.oxen_controller import OxenController
 
+pytestmark = pytest.mark.usefixtures("oxen_test_user")
+
 
 def _submit_checkout(window, *args, **kwargs):
     services = window._require_services()
