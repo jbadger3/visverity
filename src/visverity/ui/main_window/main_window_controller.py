@@ -58,6 +58,7 @@ from visverity.ui.main_window.view_controllers.annotation_tableview_controller i
 )
 
 if TYPE_CHECKING:
+    from visverity.projects.project_controller import ProjectSaveRequest
     from visverity.services.app_services import AppServices
 
 _logger = logging.getLogger(__name__)
@@ -549,6 +550,9 @@ class MainWindowController(QMainWindow):
         self._require_services().project_controller.activeProjectChanged.connect(
             self._handle_active_project_changed
         )
+        self._require_services().project_controller.projectSaveRequested.connect(
+            self._prepare_project_save
+        )
         oxen = self.ui.mediaDockWidget.oxen_controller
         oxen.branchChanged.connect(lambda: oxen._start_checkout(None))
         oxen.checkoutRequested.connect(oxen._start_checkout)
@@ -669,6 +673,15 @@ class MainWindowController(QMainWindow):
         return not self._annotation_save_close_pending
 
     @Slot(object)
+    def _prepare_project_save(self, request: ProjectSaveRequest) -> None:
+        request.approved = (
+            self._app_state.project.current_project is request.project
+            and self._confirm_close_with_unsaved_changes()
+            and self._app_state.project.current_project is request.project
+            and not self._app_state.project.operation_active
+        )
+
+    @Slot(object)
     def _annotation_save_failure_started(self, project: Project | None) -> None:
         if project is None or self._app_state.project.current_project is not project:
             return
@@ -716,14 +729,7 @@ class MainWindowController(QMainWindow):
     def _wire_application_shutdown(self) -> None:
         app = QApplication.instance()
         services = self._require_services()
-        state = {
-            "saved": False,
-            "closing": False,
-            "ready": False,
-            "checking": False,
-            "exported": False,
-            "exporting": False,
-        }
+        state = {"saved": False, "closing": False, "ready": False, "checking": False}
 
         def finish_close():
             state["ready"] = True
@@ -774,48 +780,18 @@ class MainWindowController(QMainWindow):
                     and event.type() == QEvent.Type.Quit
                     and not state["ready"]
                 ):
-                    if (
-                        not state["closing"]
-                        and not state["checking"]
-                        and not state["exporting"]
-                    ):
+                    if not state["closing"] and not state["checking"]:
                         QTimer.singleShot(0, self_window.close)
                     return True
                 if watched is self_window and event.type() == QEvent.Type.Close:
                     if not state["ready"]:
                         event.ignore()
-                        if state["closing"] or state["checking"] or state["exporting"]:
+                        if state["closing"] or state["checking"]:
                             return True
                         state["checking"] = True
                         try:
                             if not self_window._confirm_close_with_unsaved_changes():
                                 return True
-                            if not state["exported"]:
-                                export = getattr(
-                                    getattr(services, "project_controller", None),
-                                    "export_metadata_before_release",
-                                    None,
-                                )
-                                project = (
-                                    self_window._app_state.project.current_project
-                                    if export is not None
-                                    else None
-                                )
-                                if export is not None and project is not None:
-                                    state["exporting"] = True
-
-                                    def exported() -> None:
-                                        state["exported"] = True
-                                        state["exporting"] = False
-                                        QTimer.singleShot(0, self_window.close)
-
-                                    def canceled() -> None:
-                                        state["exporting"] = False
-
-                                    export(
-                                        project, on_done=exported, on_cancel=canceled
-                                    )
-                                    return True
                             _save_ui_settings()
                         except Exception as exc:
                             QMessageBox.critical(

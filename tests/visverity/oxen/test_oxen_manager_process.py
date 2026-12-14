@@ -725,6 +725,9 @@ def test_project_lifecycle_publishes_only_after_worker_acknowledgement(
         undo_manager=SimpleNamespace(clear=lambda: None),
     )
     controller = ProjectController(services)
+    controller.projectSaveRequested.connect(
+        lambda request: setattr(request, "approved", True)
+    )
     controller.set_active_project(project)
     assert state.project.current_project is None
     assert locks == [True]

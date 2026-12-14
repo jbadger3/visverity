@@ -4,10 +4,6 @@
 
 ### Added
 
-- Export project metadata when closing, switching, or exiting an editable
-  project, with Retry, Cancel, or Close Without Updating Export on failure.
-  No Oxen commit is created automatically.
-
 ### Changed
 
 - Show a shared status-bar indicator while inference models are preparing,
@@ -18,6 +14,7 @@
 
 ### Fixed
 
+- Finish active brush edits before closing or switching projects.
 - Fix Windows project archive exports and recovery, repository path validation,
   worker startup failures, and settings dialog sizing.
 - Restore About in the macOS application menu while keeping it in Help on

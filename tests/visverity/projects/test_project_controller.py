@@ -332,6 +332,9 @@ def test_close_active_project_clears_state_and_controllers() -> None:
     controller = ProjectController(services)
     app_state.project.current_project = SimpleNamespace(path=Path("/tmp/demo.slproj"))
     app_state.project.is_dirty = True
+    controller.projectSaveRequested.connect(
+        lambda request: setattr(request, "approved", True)
+    )
 
     controller.close_active_project()
 
@@ -518,6 +521,9 @@ def test_detached_open_failure_keeps_current_project_and_index(
     controller = ProjectController(services)
     current = _FakeProject(tmp_path / "current")
     state.project.current_project = current
+    controller.projectSaveRequested.connect(
+        lambda request: setattr(request, "approved", True)
+    )
     project = Project.create(tmp_path / "historical")
     (project.path / ".oxen").mkdir()
     project.save_classes([{"id": 1, "name": "Committed"}])
@@ -884,7 +890,12 @@ def test_open_project_recovery_runs_through_runtime_queue(
     project = Project.create(tmp_path / "demo")
     project.index_path.unlink()
     activated = []
-    controller.set_active_project = activated.append
+
+    def activate(project):
+        activated.append(project)
+        return True
+
+    controller.set_active_project = activate
 
     controller.open_project_path(project.path)
     assert controller._lifecycle_active
@@ -1013,7 +1024,12 @@ def test_project_upgrade_uses_worker_and_requests_a_followup_oxen_commit(
         (project.path / ".oxen").mkdir()
         monkeypatch.setattr(module, "OxenManager", _ImmediateCheckoutProbe)
     activated, submissions, notices = [], [], []
-    controller.set_active_project = activated.append
+
+    def activate(project):
+        activated.append(project)
+        return True
+
+    controller.set_active_project = activate
     monkeypatch.setattr(
         module.QMessageBox,
         "question",
@@ -1159,6 +1175,13 @@ def test_enable_oxen_commits_existing_project_without_resetting_workspace(
     project.oxenignore_path.write_text("media/private/\n*.sqlite\n")
     app_state.project.current_project = project
     controller = ProjectController(services)
+
+    def save_pending_edits(request):
+        assert not app_state.project.operation_active
+        project.save_classes([{"id": 1, "name": "pending", "color": None}])
+        request.approved = True
+
+    controller.projectSaveRequested.connect(save_pending_edits)
     controller.require_oxen_user_configured = lambda _project=None: True
     enabled: list[object] = []
     controller.oxenTrackingChanged.connect(enabled.append)
@@ -1183,6 +1206,7 @@ def test_enable_oxen_commits_existing_project_without_resetting_workspace(
     assert len(worker_options) == 1
     assert worker_options[0]["category"] == "project_index_archive"
     assert worker_options[0]["title"] == "Enable Oxen Tracking"
+    assert "pending" in (project.metadata_dir / "classes.csv").read_text()
     assert services.oxen_manager.init_calls == [project.path]
     assert services.oxen_manager.add_calls == [
         project.project_descriptor_path,
@@ -1207,6 +1231,9 @@ def test_enable_oxen_archive_failure_does_not_initialize_repository(
     project = Project.create(tmp_path / "untracked")
     app_state.project.current_project = project
     controller = ProjectController(services)
+    controller.projectSaveRequested.connect(
+        lambda request: setattr(request, "approved", True)
+    )
     controller.require_oxen_user_configured = lambda _project=None: True
     warnings: list[str] = []
     monkeypatch.setattr(
@@ -1286,6 +1313,9 @@ def test_enable_oxen_failure_keeps_project_open(tmp_path: Path, monkeypatch) -> 
     project = Project.create(tmp_path / "untracked")
     app_state.project.current_project = project
     controller = ProjectController(services)
+    controller.projectSaveRequested.connect(
+        lambda request: setattr(request, "approved", True)
+    )
     controller.require_oxen_user_configured = lambda _project=None: True
     warnings: list[str] = []
     monkeypatch.setattr(
@@ -1315,6 +1345,9 @@ def test_enable_oxen_staging_failure_keeps_initialized_repository_open(
     project = Project.create(tmp_path / "untracked")
     app_state.project.current_project = project
     controller = ProjectController(services)
+    controller.projectSaveRequested.connect(
+        lambda request: setattr(request, "approved", True)
+    )
     controller.require_oxen_user_configured = lambda _project=None: True
     monkeypatch.setattr(module.QMessageBox, "warning", lambda *_args: None)
 
@@ -1433,103 +1466,279 @@ def test_require_oxen_user_configured_returns_false_when_dialog_rejected(
     assert ProjectController(services).require_oxen_user_configured() is False
 
 
-def _export_project(*, dirty: bool, mode: Any = None) -> Any:
-    from visverity.projects.project import ProjectAccessMode
-
-    index = SimpleNamespace(archive_needs_refresh=lambda: dirty, close=lambda: None)
-    return SimpleNamespace(
-        path=Path("/tmp/demo"),
-        access_mode=mode or ProjectAccessMode.EDITABLE,
-        get_index=lambda: index,
-    )
-
-
-def test_close_exports_dirty_editable_project_before_release(monkeypatch) -> None:
-    from visverity.projects import project_controller as module
+@pytest.mark.parametrize("action", ["close", "switch"])
+def test_release_saves_before_lock_without_export(
+    tmp_path, monkeypatch, action
+) -> None:
+    from visverity.projects.project import Project
 
     services, _window, state, *_rest = _build_services()
-    project = _export_project(dirty=True)
+    project = Project.create(tmp_path / "old")
     state.project.current_project = project
-    exported: list[Any] = []
+    controller = ProjectController(services)
+    calls = []
 
-    def run(**kwargs: Any) -> str:
-        exported.append(kwargs["worker"])
-        kwargs["on_finished"]({})
-        return "job"
+    def prepare(request) -> None:
+        assert not state.project.operation_active
+        assert state.project.current_project is project
+        index = project.get_index()
+        try:
+            index.upsert_class(class_id=1, name="saved edit", color=None)
+        finally:
+            index.close()
+        calls.append("saved")
+        request.approved = True
 
-    monkeypatch.setattr(module, "run_tracked_worker_with_progress", run)
-    ProjectController(services).close_active_project()
+    controller.projectSaveRequested.connect(prepare)
+    monkeypatch.setattr(
+        project,
+        "archive_project_index",
+        lambda **kwargs: pytest.fail("Must not export"),
+    )
+    services.oxen_manager.repository_ready = True
+    original_close = services.oxen_manager.close
 
-    assert len(exported) == 1
-    assert state.project.current_project is None
+    def close_repository(**callbacks):
+        assert calls == ["saved"]
+        original_close(**callbacks)
+
+    services.oxen_manager.close = close_repository
+    if action == "close":
+        controller.close_active_project()
+        assert state.project.current_project is None
+    else:
+        replacement = _FakeProject(tmp_path / "new")
+        assert controller.set_active_project(replacement)
+        assert state.project.current_project is replacement
+
+    index = project.get_index()
+    try:
+        assert index.list_classes()[0].name == "saved edit"
+        assert index.archive_needs_refresh()
+    finally:
+        index.close()
 
 
-@pytest.mark.parametrize("kind", ["clean", "read_only"])
-def test_close_skips_export_when_unneeded(monkeypatch, kind: str) -> None:
-    from visverity.projects import project_controller as module
-    from visverity.projects.project import ProjectAccessMode
+@pytest.mark.parametrize("action", ["close", "switch"])
+def test_release_is_canceled_when_save_preparation_fails(tmp_path, action) -> None:
+    from visverity.projects.project import Project
 
     services, _window, state, *_rest = _build_services()
-    state.project.current_project = (
-        _export_project(dirty=False)
-        if kind == "clean"
-        else _export_project(dirty=True, mode=ProjectAccessMode.HISTORICAL_READ_ONLY)
+    project = Project.create(tmp_path / "old")
+    state.project.current_project = project
+    controller = ProjectController(services)
+    controller.projectSaveRequested.connect(
+        lambda request: setattr(request, "approved", False)
+    )
+    services.oxen_manager.repository_ready = True
+
+    if action == "close":
+        controller.close_active_project()
+    else:
+        assert not controller.set_active_project(_FakeProject(tmp_path / "new"))
+
+    assert state.project.current_project is project
+    assert not state.project.operation_active
+    assert services.oxen_manager.close_calls == []
+
+
+def test_release_requires_connected_save_preparation(tmp_path) -> None:
+    services, _window, state, *_rest = _build_services()
+    state.project.current_project = _FakeProject(tmp_path / "old")
+
+    with pytest.raises(RuntimeError, match="preparation is not connected"):
+        ProjectController(services).close_active_project()
+
+
+@pytest.mark.parametrize("action", ["close", "switch"])
+def test_release_flushes_active_brush_before_suspending_project(
+    tmp_path, qtbot, action
+) -> None:
+    import numpy as np
+
+    from visverity.projects.project import Project
+    from visverity.ui.main_window.main_window_controller import MainWindowController
+
+    services, _window, state, *_rest = _build_services()
+    project = Project.create(tmp_path / "old")
+    state.project.current_project = project
+    window = MainWindowController(state)
+    qtbot.addWidget(window)
+    window._annotation_workflow_controller = SimpleNamespace()
+    controller = ProjectController(services)
+    controller.projectSaveRequested.connect(window._prepare_project_save)
+    brush = window.annotation_view_controller._mode_handlers["brush"]
+    brush._session_key = "id:1"
+    brush._session_before_mask = np.zeros((2, 2), dtype=np.uint8)
+    brush._session_mask = np.ones((2, 2), dtype=np.uint8)
+    brush._session_dirty = True
+    saved = []
+
+    def save_brush(key, before, after):
+        assert not state.project.operation_active
+        assert state.project.current_project is project
+        saved.append((key, before.copy(), after.copy()))
+        return key
+
+    window.annotation_view_controller.set_mask_edit_handlers(
+        on_request_apply_mask_brush=save_brush
+    )
+    if action == "close":
+        controller.close_active_project()
+        assert state.project.current_project is None
+    else:
+        replacement = _FakeProject(tmp_path / "new")
+        assert controller.set_active_project(replacement)
+        assert state.project.current_project is replacement
+
+    assert len(saved) == 1
+    assert saved[0][0] == "id:1"
+    assert np.array_equal(saved[0][1], np.zeros((2, 2)))
+    assert np.array_equal(saved[0][2], np.ones((2, 2)))
+
+
+@pytest.mark.parametrize("action", ["close", "switch"])
+def test_release_stops_when_brush_flush_fails(tmp_path, monkeypatch, qtbot, action):
+    from visverity.projects.project import Project
+    from visverity.ui.main_window import main_window_controller as module
+
+    services, _window, state, *_rest = _build_services()
+    project = Project.create(tmp_path / "old")
+    state.project.current_project = project
+    window = module.MainWindowController(state)
+    qtbot.addWidget(window)
+    window._annotation_workflow_controller = SimpleNamespace()
+    controller = ProjectController(services)
+    controller.projectSaveRequested.connect(window._prepare_project_save)
+    errors = []
+
+    def fail_flush():
+        raise OSError("disk full")
+
+    monkeypatch.setattr(
+        window.annotation_view_controller, "flush_brush_session", fail_flush
     )
     monkeypatch.setattr(
-        module,
-        "run_tracked_worker_with_progress",
-        lambda **_kw: pytest.fail("Must not export"),
+        module.QMessageBox, "critical", lambda *args: errors.append(args[2])
     )
-    ProjectController(services).close_active_project()
+    if action == "close":
+        controller.close_active_project()
+    else:
+        assert not controller.set_active_project(_FakeProject(tmp_path / "new"))
 
-    assert state.project.current_project is None
+    assert state.project.current_project is project
+    assert not state.project.operation_active
+    assert "disk full" in errors[0]
 
 
-@pytest.mark.parametrize("choice", ["Cancel", "Close Without Updating Export"])
-def test_close_export_failure_choices(monkeypatch, choice: str) -> None:
-    from visverity.projects import project_controller as module
+def test_enabling_tracking_stops_when_saving_active_edits_fails(tmp_path) -> None:
+    from visverity.projects.project import Project
 
     services, _window, state, *_rest = _build_services()
-    project = _export_project(dirty=True)
+    project = Project.create(tmp_path / "old")
     state.project.current_project = project
-
-    def run(**kwargs: Any) -> str:
-        kwargs["on_failed"]("disk full")
-        return "job"
-
-    class _Box:
-        buttons: dict[str, object] = {}
-
-        class Icon:
-            Warning = 0
-
-        class ButtonRole:
-            AcceptRole = RejectRole = DestructiveRole = 0
-
-        def __init__(self, *_a: Any) -> None:
-            self.buttons = {}
-
-        def setIcon(self, *_a: Any) -> None: ...
-        def setWindowTitle(self, *_a: Any) -> None: ...
-        def setText(self, *_a: Any) -> None: ...
-
-        def addButton(self, text: str, _role: Any) -> object:
-            button = object()
-            self.buttons[text] = button
-            return button
-
-        def exec(self) -> None: ...
-
-        def clickedButton(self) -> object:
-            return self.buttons[choice]
-
-    monkeypatch.setattr(module, "run_tracked_worker_with_progress", run)
-    monkeypatch.setattr(module, "QMessageBox", _Box)
     controller = ProjectController(services)
-    controller.close_active_project()
+    controller.require_oxen_user_configured = lambda _project=None: True
+    controller.projectSaveRequested.connect(
+        lambda request: setattr(request, "approved", False)
+    )
 
-    if choice == "Cancel":
-        assert state.project.current_project is project
-        assert not state.project.operation_active
-    else:
-        assert state.project.current_project is None
+    controller.start_oxen_tracking()
+
+    assert state.project.current_project is project
+    assert services.oxen_manager.init_calls == []
+    assert not state.project.operation_active
+
+
+def test_switch_waits_for_explicit_close_after_brush_save_failure(tmp_path, qtbot):
+    import numpy as np
+
+    from visverity.projects.project import Project
+    from visverity.ui.main_window.main_window_controller import MainWindowController
+
+    services, _window, state, *_rest = _build_services()
+    project = Project.create(tmp_path / "old")
+    state.project.current_project = project
+    window = MainWindowController(state)
+    qtbot.addWidget(window)
+    window._services = services
+    window._annotation_workflow_controller = SimpleNamespace()
+    controller = ProjectController(services)
+    services.project_controller = controller
+    controller.projectSaveRequested.connect(window._prepare_project_save)
+    brush = window.annotation_view_controller._mode_handlers["brush"]
+    brush._session_key = "id:1"
+    brush._session_before_mask = np.zeros((2, 2), dtype=np.uint8)
+    brush._session_mask = np.ones((2, 2), dtype=np.uint8)
+    brush._session_dirty = True
+
+    def failed_save(key, before, after):
+        window._annotation_save_failure_started(project)
+        window._annotation_save_close_requested(project)
+        return None
+
+    window.annotation_view_controller.set_mask_edit_handlers(
+        on_request_apply_mask_brush=failed_save
+    )
+    assert not controller.set_active_project(_FakeProject(tmp_path / "new"))
+    assert state.project.current_project is project
+    qtbot.waitUntil(lambda: state.project.current_project is None)
+
+
+@pytest.mark.parametrize("tracked", [False, True])
+def test_new_project_is_not_created_when_active_edits_cannot_be_saved(
+    tmp_path, monkeypatch, tracked
+) -> None:
+    from PySide6.QtWidgets import QDialog
+
+    from visverity.projects import project_controller as module
+    from visverity.projects.project import Project
+
+    services, _window, state, *_rest = _build_services()
+    project = Project.create(tmp_path / "old")
+    state.project.current_project = project
+    services.settings_controller = SimpleNamespace(
+        get_version_new_datasets_using_oxen=lambda: tracked
+    )
+
+    class Dialog:
+        def __init__(self, _parent, *, version_using_oxen):
+            self.version_using_oxen = version_using_oxen
+            self.project_name = "new"
+            self.project_location = tmp_path
+
+        def exec(self):
+            return QDialog.DialogCode.Accepted
+
+    monkeypatch.setattr(module, "NewProjectDialog", Dialog)
+    controller = ProjectController(services)
+    controller.require_oxen_user_configured = lambda _project=None: True
+    controller.projectSaveRequested.connect(
+        lambda request: setattr(request, "approved", False)
+    )
+
+    controller.create_new_project()
+
+    assert state.project.current_project is project
+    assert not (tmp_path / "new").exists()
+    assert services.oxen_manager.close_calls == []
+
+
+def test_open_does_not_prepare_candidate_if_active_save_fails(tmp_path) -> None:
+    from visverity.projects.project import Project
+
+    services, _window, state, *_rest = _build_services()
+    current = Project.create(tmp_path / "old")
+    candidate = Project.create(tmp_path / "new")
+    state.project.current_project = current
+    controller = ProjectController(services)
+    controller.projectSaveRequested.connect(
+        lambda request: setattr(request, "approved", False)
+    )
+    (candidate.path / ".oxen").mkdir()
+
+    controller.open_project_path(candidate.path)
+
+    assert state.project.current_project is current
+    assert not state.project.operation_active
+    assert services.oxen_manager.open_calls == []
