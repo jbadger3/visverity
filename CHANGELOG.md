@@ -4,6 +4,10 @@
 
 ### Added
 
+- Export project metadata when closing, switching, or exiting an editable
+  project, with Retry, Cancel, or Close Without Updating Export on failure.
+  No Oxen commit is created automatically.
+
 ### Changed
 
 - Name release installers by version and target, such as

@@ -108,7 +108,94 @@ class ProjectController(QObject):
     def set_active_project(self, project: Project) -> None:
         self._ensure_project_idle()
         self._begin_lifecycle()
-        self._release_previous_repository(lambda: self._open_selected_project(project))
+        self._export_then_release(
+            lambda: self._open_selected_project(project),
+            on_cancel=self._end_lifecycle,
+        )
+
+    def _export_then_release(
+        self, continuation: Callable[[], None], *, on_cancel: Callable[[], None]
+    ) -> None:
+        self.export_metadata_before_release(
+            self._services.app_state.project.current_project,
+            on_done=lambda: self._release_previous_repository(continuation),
+            on_cancel=on_cancel,
+        )
+
+    def export_metadata_before_release(
+        self,
+        project: Project | None,
+        *,
+        on_done: Callable[[], None],
+        on_cancel: Callable[[], None],
+    ) -> None:
+        """Export index metadata for an editable project before it is released.
+
+        Skips read-only, blocked, and already-exported projects. On failure the
+        user may retry, cancel, or explicitly continue with a stale export. No
+        Oxen commit is created.
+
+        Args:
+            project: The project about to be closed or replaced, if any.
+            on_done: Called when the project may be released.
+            on_cancel: Called when the user cancels closing.
+        """
+        if (
+            project is None
+            or getattr(project, "access_mode", None) is not ProjectAccessMode.EDITABLE
+            or not self._archive_needs_refresh(project)
+        ):
+            on_done()
+            return
+
+        def failed(message: str) -> None:
+            box = QMessageBox(self._services.window)
+            box.setIcon(QMessageBox.Icon.Warning)
+            box.setWindowTitle("Project Metadata Export Failed")
+            box.setText(
+                f"The project metadata could not be exported:\n{message}\n\n"
+                "The project database remains usable, but the exported metadata "
+                "is out of date."
+            )
+            retry = box.addButton("Retry", QMessageBox.ButtonRole.AcceptRole)
+            box.addButton("Cancel", QMessageBox.ButtonRole.RejectRole)
+            skip = box.addButton(
+                "Close Without Updating Export", QMessageBox.ButtonRole.DestructiveRole
+            )
+            box.exec()
+            clicked = box.clickedButton()
+            if clicked is retry:
+                run()
+            elif clicked is skip:
+                on_done()
+            else:
+                on_cancel()
+
+        def run() -> None:
+            run_tracked_worker_with_progress(
+                window=self._services.window,
+                runtime_jobs=self._services.runtime_jobs,
+                worker=ProjectIndexArchiveWorker(project),
+                category="project_index_archive",
+                on_finished=lambda _payload: on_done(),
+                on_failed=failed,
+                title="Closing Project",
+                preparing_message="Exporting project metadata...",
+                canceling_message="Canceling project metadata export...",
+            )
+
+        run()
+
+    @staticmethod
+    def _archive_needs_refresh(project: Project) -> bool:
+        try:
+            index = project.get_index()
+            try:
+                return index.archive_needs_refresh()
+            finally:
+                index.close()
+        except Exception:
+            return True
 
     def _release_previous_repository(self, continuation: Callable[[], None]) -> None:
         manager = self._services.oxen_manager
@@ -560,7 +647,10 @@ class ProjectController(QObject):
             return
 
         self._begin_lifecycle()
-        self._release_previous_repository(lambda: self._project_closed(project.path))
+        self._export_then_release(
+            lambda: self._project_closed(project.path),
+            on_cancel=self._end_lifecycle,
+        )
 
     def _project_closed(self, closed_project_path: Path) -> None:
         services = self._services

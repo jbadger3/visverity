@@ -1431,3 +1431,105 @@ def test_require_oxen_user_configured_returns_false_when_dialog_rejected(
     monkeypatch.setattr(project_controller_module, "OxenUserConfigInputDialog", _Dialog)
 
     assert ProjectController(services).require_oxen_user_configured() is False
+
+
+def _export_project(*, dirty: bool, mode: Any = None) -> Any:
+    from visverity.projects.project import ProjectAccessMode
+
+    index = SimpleNamespace(archive_needs_refresh=lambda: dirty, close=lambda: None)
+    return SimpleNamespace(
+        path=Path("/tmp/demo"),
+        access_mode=mode or ProjectAccessMode.EDITABLE,
+        get_index=lambda: index,
+    )
+
+
+def test_close_exports_dirty_editable_project_before_release(monkeypatch) -> None:
+    from visverity.projects import project_controller as module
+
+    services, _window, state, *_rest = _build_services()
+    project = _export_project(dirty=True)
+    state.project.current_project = project
+    exported: list[Any] = []
+
+    def run(**kwargs: Any) -> str:
+        exported.append(kwargs["worker"])
+        kwargs["on_finished"]({})
+        return "job"
+
+    monkeypatch.setattr(module, "run_tracked_worker_with_progress", run)
+    ProjectController(services).close_active_project()
+
+    assert len(exported) == 1
+    assert state.project.current_project is None
+
+
+@pytest.mark.parametrize("kind", ["clean", "read_only"])
+def test_close_skips_export_when_unneeded(monkeypatch, kind: str) -> None:
+    from visverity.projects import project_controller as module
+    from visverity.projects.project import ProjectAccessMode
+
+    services, _window, state, *_rest = _build_services()
+    state.project.current_project = (
+        _export_project(dirty=False)
+        if kind == "clean"
+        else _export_project(dirty=True, mode=ProjectAccessMode.HISTORICAL_READ_ONLY)
+    )
+    monkeypatch.setattr(
+        module,
+        "run_tracked_worker_with_progress",
+        lambda **_kw: pytest.fail("Must not export"),
+    )
+    ProjectController(services).close_active_project()
+
+    assert state.project.current_project is None
+
+
+@pytest.mark.parametrize("choice", ["Cancel", "Close Without Updating Export"])
+def test_close_export_failure_choices(monkeypatch, choice: str) -> None:
+    from visverity.projects import project_controller as module
+
+    services, _window, state, *_rest = _build_services()
+    project = _export_project(dirty=True)
+    state.project.current_project = project
+
+    def run(**kwargs: Any) -> str:
+        kwargs["on_failed"]("disk full")
+        return "job"
+
+    class _Box:
+        buttons: dict[str, object] = {}
+
+        class Icon:
+            Warning = 0
+
+        class ButtonRole:
+            AcceptRole = RejectRole = DestructiveRole = 0
+
+        def __init__(self, *_a: Any) -> None:
+            self.buttons = {}
+
+        def setIcon(self, *_a: Any) -> None: ...
+        def setWindowTitle(self, *_a: Any) -> None: ...
+        def setText(self, *_a: Any) -> None: ...
+
+        def addButton(self, text: str, _role: Any) -> object:
+            button = object()
+            self.buttons[text] = button
+            return button
+
+        def exec(self) -> None: ...
+
+        def clickedButton(self) -> object:
+            return self.buttons[choice]
+
+    monkeypatch.setattr(module, "run_tracked_worker_with_progress", run)
+    monkeypatch.setattr(module, "QMessageBox", _Box)
+    controller = ProjectController(services)
+    controller.close_active_project()
+
+    if choice == "Cancel":
+        assert state.project.current_project is project
+        assert not state.project.operation_active
+    else:
+        assert state.project.current_project is None
