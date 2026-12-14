@@ -13,6 +13,7 @@ from PySide6.QtCore import QEventLoop, QTimer
 from PySide6.QtWidgets import QApplication
 
 from visverity.inference.inference_process_manager import InferenceProcessManager
+from visverity.inference.inference_service import InferenceService
 from visverity.inference.protocol import (
     FileInput,
     InferRequest,
@@ -148,6 +149,134 @@ def test_can_select_model_reflects_worker_transition_state(
     assert manager.can_select_model() is expected
     manager._shutting_down = True
     assert manager.can_select_model() is False
+
+
+@pytest.mark.parametrize("queue_second", [False, True])
+def test_service_activity_tracks_loading_and_discarded_inference(
+    session, media, tmp_path, queue_second
+) -> None:
+    app = QApplication.instance() or QApplication([])
+    release_load = tmp_path / "release-load"
+    release_inference = tmp_path / "release-inference"
+    script = echo_script(
+        f"while not os.path.exists({str(release_inference)!r}): __import__('time').sleep(0.005)",
+        f"while not os.path.exists({str(release_load)!r}): __import__('time').sleep(0.005)",
+    )
+    service = InferenceService()
+    manager = service.process_manager
+    manager._worker_commands["onnx"] = (sys.executable, ("-u", "-c", script))
+    client = service.create_client()
+    activity = []
+    service.activityChanged.connect(activity.append)
+    try:
+        assert (
+            client.select_model(
+                ResolvedModelSpec(*session), display_name="Example model"
+            ).status
+            == "loading"
+        )
+        assert service.active_work
+        assert service.activity_description == "Loading Example model..."
+        wait_until(lambda: manager.state == "loading")
+        release_load.touch()
+        wait_until(lambda: manager.state == "ready")
+        assert activity == [True, False]
+        assert service.activity_description == ""
+
+        first = client.predict(media, {})
+        assert service.active_work
+        assert service.activity_description == "Running Example model inference..."
+        client.cancel(first)
+        assert service.active_work
+        assert service.activity_description == "Running Example model inference..."
+        if queue_second:
+            client.predict(media, {})
+            assert service.activity_description == "Running Example model inference..."
+        release_inference.touch()
+        wait_until(lambda: not service.active_work)
+        assert activity == [True, False, True, False]
+        assert service.activity_description == ""
+    finally:
+        client.close()
+        service.shutdown()
+        app.processEvents()
+
+
+def test_activity_description_tracks_model_switch_during_inference(
+    session, media, tmp_path
+) -> None:
+    app = QApplication.instance() or QApplication([])
+    release_load = tmp_path / "release-load"
+    release_inference = tmp_path / "release-inference"
+    release_load.touch()
+    script = echo_script(
+        f"while not os.path.exists({str(release_inference)!r}): __import__('time').sleep(0.005)",
+        f"while not os.path.exists({str(release_load)!r}): __import__('time').sleep(0.005)",
+    )
+    service = InferenceService()
+    manager = service.process_manager
+    manager._worker_commands["onnx"] = (sys.executable, ("-u", "-c", script))
+    client = service.create_client()
+    descriptions = []
+    service.activityDescriptionChanged.connect(
+        lambda: descriptions.append(service.activity_description)
+    )
+    try:
+        client.select_model(ResolvedModelSpec(*session), display_name="First model")
+        wait_until(lambda: manager.state == "ready")
+        release_load.unlink()
+        client.predict(media, {})
+        target = ResolvedModelSpec(*alternate_model(session, "replacement"))
+        client.select_model(target, display_name="Second model")
+        assert service.activity_description == "Running First model inference..."
+        release_inference.touch()
+        wait_until(lambda: manager.state == "loading")
+        assert service.activity_description == "Loading Second model..."
+        release_load.touch()
+        wait_until(lambda: manager.state == "ready")
+        assert service.activity_description == ""
+        assert "Running First model inference..." in descriptions
+        assert "Loading Second model..." in descriptions
+    finally:
+        client.close()
+        service.shutdown()
+        app.processEvents()
+
+
+def test_service_activity_clears_after_worker_failure(session) -> None:
+    app = QApplication.instance() or QApplication([])
+    service = InferenceService()
+    manager = service.process_manager
+    manager._worker_commands["onnx"] = ("/nonexistent/visverity-worker", ())
+    activity = []
+    service.activityChanged.connect(activity.append)
+    try:
+        service.create_client().select_model(ResolvedModelSpec(*session))
+        wait_until(lambda: manager.state == "failed" and not service.active_work)
+        assert activity == [True, False]
+        assert service.activity_description == ""
+    finally:
+        service.shutdown()
+        app.processEvents()
+
+
+def test_activity_remains_visible_until_cancelled_load_stops(
+    manager_factory, session, tmp_path
+) -> None:
+    release = tmp_path / "release-load"
+    script = echo_script(
+        load_action=f"while not os.path.exists({str(release)!r}): __import__('time').sleep(0.005)"
+    )
+    manager = manager_factory(script)
+    activity = []
+    manager.activityChanged.connect(activity.append)
+    select_model(manager, session)
+    wait_until(lambda: manager.state == "loading")
+    manager.stop()
+    assert manager.active_work
+    wait_until(lambda: not manager.worker_running)
+    assert not manager.active_work
+    assert activity == [True, False]
 
 
 def test_registered_module_preserves_launch_and_session_environment(
@@ -467,6 +596,8 @@ def test_switch_force_stops_worker_when_inference_exceeds_deadline(
     script = echo_script("__import__('threading').Event().wait()")
     manager = manager_factory(script, switch_timeout_ms=100)
     ready = []
+    activity = []
+    manager.activityChanged.connect(activity.append)
     manager.sessionReady.connect(
         lambda model_id, variant_id: ready.append((model_id, variant_id))
     )
@@ -480,6 +611,7 @@ def test_switch_force_stops_worker_when_inference_exceeds_deadline(
     wait_until(lambda: ready == [(session[0], session[1]), ("replacement", session[1])])
     assert manager.process_id != old_process_id
     assert manager._inference_token is not None
+    assert activity == [True, False, True, False]
 
 
 def test_switch_reloads_model_when_only_adapter_changes(
