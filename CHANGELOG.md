@@ -10,6 +10,8 @@
 
 ### Changed
 
+- Show a shared status-bar indicator while inference models are preparing,
+  loading, or running, with model-specific activity text.
 - Name release installers by version and target, such as
   `visverity-0.3.0-ubuntu24.04-amd64.deb`, and open release notes with a Downloads
   section that separates installers from third-party source archives.
