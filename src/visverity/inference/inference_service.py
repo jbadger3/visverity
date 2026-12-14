@@ -118,6 +118,7 @@ class InferenceClient(QObject):
 class InferenceService(QObject):
     """Owns the inference process and registers backends and model catalogs."""
 
+    activityChanged = Signal(bool)
     _sessionFailurePending = Signal(str)
 
     def __init__(self, parent: QObject | None = None) -> None:
@@ -145,10 +146,16 @@ class InferenceService(QObject):
         )
         self._process_manager.outputReceived.connect(self._log_worker_output)
         self._process_manager.sessionStopped.connect(self._flush_worker_output)
+        self._process_manager.activityChanged.connect(self.activityChanged)
 
     @property
     def process_manager(self) -> InferenceProcessManager:
         return self._process_manager
+
+    @property
+    def active_work(self) -> bool:
+        """Whether the shared inference worker is loading or processing work."""
+        return self._process_manager.active_work
 
     def create_client(self) -> InferenceClient:
         self._check_thread()

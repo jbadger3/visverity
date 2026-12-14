@@ -27,6 +27,7 @@ from visverity.projects.project import Project, ProjectAccessMode
 from visverity.services.undo.undo_manager import UndoManager
 from visverity.state.app_state import AppState, app_state
 from visverity.sam.sam_manager import SAMManager
+from visverity.inference.inference_service import InferenceService
 import visverity.ui.main_window.main_window_controller as mw_module
 from visverity.ui.main_window.main_window_controller import MainWindowController
 from visverity.ui.main_window.annotation_view.annotation_item_presentation import (
@@ -130,12 +131,15 @@ class _FakeRuntimeServices:
         )
         self.ui_state = SimpleNamespace(image_update_generation=0)
         self.sam_manager = SimpleNamespace(
+            is_loading=lambda: False,
             clear_prompts=lambda: None,
             reset_pending_preview=lambda: False,
             begin_shutdown=lambda: None,
             shutdown=lambda: None,
         )
         self.inference_service = SimpleNamespace(
+            activityChanged=_FakeSignal(),
+            active_work=False,
             begin_shutdown=lambda: None,
             shutdown_pending=False,
             shutdown=lambda: None,
@@ -182,6 +186,43 @@ def _new_controller() -> MainWindowController:
         provider=EmptyWorkspaceDatasetProvider()
     )
     return MainWindowController(app_state)
+
+
+def test_inference_indicator_combines_worker_and_sam_loading(
+    monkeypatch, qtbot
+) -> None:
+    state = AppState()
+    controller = MainWindowController(state)
+    qtbot.addWidget(controller)
+    services = _FakeRuntimeServices()
+    service = InferenceService()
+    sam = SAMManager(state, controller, inference_service=service)
+    services.inference_service = service
+    services.sam_manager = sam
+    monkeypatch.setattr(mw_module, "ImportWizard", _FakeImportWizard)
+    controller.bind_and_wire(services)
+    controller.resize(800, 600)
+    controller.show()
+    qtbot.waitExposed(controller)
+    spinner = controller._inference_spinner
+    try:
+        assert spinner.isHidden()
+        sam._set_loading(True)
+        assert spinner.isVisible()
+        assert spinner._timer.isActive()
+        service.process_manager._set_state("loading")
+        sam._select_no_model(stop_process=False)
+        assert spinner.isVisible()
+        controller.statusBar().showMessage("Working")
+        assert spinner.isVisible()
+        assert controller._status_message.text() == "Working"
+        assert spinner.mapTo(controller.statusBar(), spinner.rect().topLeft()).x() < 30
+        service.process_manager._set_state("ready")
+        assert spinner.isHidden()
+        assert not spinner._timer.isActive()
+    finally:
+        sam.shutdown()
+        service.shutdown()
 
 
 @pytest.mark.parametrize("active_before_wiring", [False, True])

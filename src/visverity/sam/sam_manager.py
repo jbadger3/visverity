@@ -45,7 +45,6 @@ from visverity.inference.protocol import FileInput, WorkerRuntimeSpec
 from visverity.services.runtime_jobs import RuntimeJobsService
 from visverity.services.settings import settings_defaults as defaults
 from visverity.ui.dialogs import LicenseAgreementDialog
-from visverity.ui.busy_indicator import BusyIndicator
 
 
 # Constants
@@ -79,6 +78,7 @@ class SAMManager(QObject):
     model_loading = Signal(str, str)  # model_id, variant_id
     model_failed = Signal(str)  # error message
     model_canceled = Signal()
+    loadingChanged = Signal(bool)
     modelsChanged = Signal()
 
     def __init__(
@@ -115,7 +115,6 @@ class SAMManager(QObject):
         self._shutting_down = False
         self._resetting_prompts = False
         self._loading_status: QWidget | None = None
-        self._loading_spinner: BusyIndicator | None = None
         self._loading_label: QLabel | None = None
         self.model_ready.connect(self._hide_loading_status)
         self.model_failed.connect(self._hide_loading_status)
@@ -196,6 +195,11 @@ class SAMManager(QObject):
     def is_loading(self) -> bool:
         """Check if a model is currently loading."""
         return self._is_loading
+
+    def _set_loading(self, loading: bool) -> None:
+        if self._is_loading != loading:
+            self._is_loading = loading
+            self.loadingChanged.emit(loading)
 
     @property
     def model_specs(self) -> tuple[ModelCatalogEntry, ...]:
@@ -424,7 +428,7 @@ class SAMManager(QObject):
             self._process_target_model_id = None
             self._process_target_variant_id = None
             self._inference_client.release()
-            self._is_loading = False
+            self._set_loading(False)
             self.model_canceled.emit()
 
     def begin_shutdown(self) -> None:
@@ -440,7 +444,7 @@ class SAMManager(QObject):
         self._loaded_model_id = None
         self._process_loading = None
         self._process_request_id = None
-        self._is_loading = False
+        self._set_loading(False)
 
     @Slot()
     def shutdown(self) -> None:
@@ -596,7 +600,7 @@ class SAMManager(QObject):
         self._current_controller = None
         self._loaded_model_id = None
         self._loaded_variant_id = None
-        self._is_loading = False
+        self._set_loading(False)
         self._app_state.sam.sam_model_id = SAM_MODEL_NO_SELECTION
         self._app_state.sam.sam_variant_id = ""
         self._process_target_variant_id = None
@@ -703,16 +707,13 @@ class SAMManager(QObject):
             layout = QHBoxLayout(self._loading_status)
             layout.setContentsMargins(2, 0, 2, 0)
             layout.setSpacing(6)
-            self._loading_spinner = BusyIndicator(self._loading_status)
-            self._loading_spinner.setAccessibleName("Loading SAM model")
             self._loading_label = QLabel(self._loading_status)
             self._loading_label.setMinimumWidth(0)
             self._loading_label.setSizePolicy(
                 QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred
             )
-            layout.addWidget(self._loading_spinner)
             layout.addWidget(self._loading_label, 1)
-            window.statusBar().insertPermanentWidget(0, self._loading_status, 1)
+            window.statusBar().addPermanentWidget(self._loading_status, 1)
         if self._loading_label is not None:
             self._loading_label.setText(f"Loading SAM model: {model_name}")
             self._loading_label.setWordWrap(coreml_first_load)
@@ -723,8 +724,6 @@ class SAMManager(QObject):
                 )
             self._loading_label.setToolTip(self._loading_label.text())
         self._loading_status.show()
-        if self._loading_spinner is not None:
-            self._loading_spinner.set_busy(True)
 
     def _prepare_model(
         self,
@@ -738,7 +737,7 @@ class SAMManager(QObject):
         epoch = self._process_epoch
         self._process_target_model_id = model_spec.model_id
         self._process_target_variant_id = variant_spec.variant_id
-        self._is_loading = True
+        self._set_loading(True)
         self._app_state.sam.sam_model_id = model_spec.model_id
         self._app_state.sam.sam_variant_id = variant_spec.variant_id
         display_name = variant_spec.display_name or model_spec.display_name
@@ -753,7 +752,7 @@ class SAMManager(QObject):
                 return
             self._load_job_id = None
             if payload.get("canceled"):
-                self._is_loading = False
+                self._set_loading(False)
                 self._process_target_model_id = None
                 self._process_target_variant_id = None
                 self._inference_client.release()
@@ -837,7 +836,7 @@ class SAMManager(QObject):
                 },
             )
             self._load_job_id = None
-            self._is_loading = False
+            self._set_loading(False)
             self._process_loading = None
             self._process_target_model_id = None
             self._process_target_variant_id = None
@@ -861,8 +860,6 @@ class SAMManager(QObject):
         return True
 
     def _hide_loading_status(self, *_args: Any) -> None:
-        if self._loading_spinner is not None:
-            self._loading_spinner.set_busy(False)
         if self._loading_status is not None:
             self._loading_status.hide()
 
@@ -886,7 +883,7 @@ class SAMManager(QObject):
         self._current_controller = controller
         self._loaded_model_id = model_spec.model_id
         self._loaded_variant_id = variant_spec.variant_id
-        self._is_loading = False
+        self._set_loading(False)
         self._set_runtime_state(window, controller, False)
         display_name = variant_spec.display_name or model_spec.display_name
         window.statusBar().showMessage(
@@ -910,7 +907,7 @@ class SAMManager(QObject):
         self._current_controller = None
         self._loaded_model_id = None
         self._loaded_variant_id = None
-        self._is_loading = False
+        self._set_loading(False)
         self._hide_loading_status()
         window = self.parent()
         if isinstance(window, QMainWindow):

@@ -55,6 +55,7 @@ class InferenceProcessManager(QObject):
     resultReady = Signal(int, object)
     requestFailed = Signal(int, str)
     stateChanged = Signal(str)
+    activityChanged = Signal(bool)
     outputReceived = Signal(str)
 
     def __init__(
@@ -89,6 +90,7 @@ class InferenceProcessManager(QObject):
         self._buffer = bytearray()
         self._stderr = ""
         self._state = "idle"
+        self._active_work = False
         self._faulted = False
         self._shutting_down = False
         self._deadline = QTimer(self)
@@ -123,6 +125,10 @@ class InferenceProcessManager(QObject):
         )
 
     @property
+    def active_work(self) -> bool:
+        return self._active_work
+
+    @property
     def can_take_over(self) -> bool:
         return (
             not self._shutting_down
@@ -155,6 +161,21 @@ class InferenceProcessManager(QObject):
         if self._state != state:
             self._state = state
             self.stateChanged.emit(state)
+        self._update_activity()
+
+    def _update_activity(self) -> None:
+        active = (
+            self._state in ("starting", "loading", "busy", "switching", "unloading")
+            or self.has_inference_work
+            or isinstance(self._active, LoadModelRequest)
+            or (
+                self._state in ("idle", "stopping")
+                and self._desired_model_spec is not None
+            )
+        )
+        if active != self._active_work:
+            self._active_work = active
+            self.activityChanged.emit(active)
 
     def _new_request_id(self) -> int:
         self._next_request_id += 1
@@ -348,6 +369,7 @@ class InferenceProcessManager(QObject):
                 worker_pid=self.process_id,
             )
             self.requestFailed.emit(request_id, "Cancelled before execution")
+            self._update_activity()
         elif (
             isinstance(self._active, InferRequest)
             and self._active.id == request_id
@@ -453,6 +475,7 @@ class InferenceProcessManager(QObject):
                 stage="send",
             )
             self.requestFailed.emit(pending.id, str(exc))
+            self._update_activity()
 
     def _send_inference_request(self, request: InferRequest) -> None:
         if self._process is None or self._session_directory is None:
