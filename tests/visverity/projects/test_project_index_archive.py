@@ -208,9 +208,12 @@ def test_archive_and_rehydrate_respect_small_chunk_size(tmp_path: Path) -> None:
     source = _index(tmp_path / "chunked.sqlite")
     export_dir = tmp_path / "metadata"
     try:
-        for index_offset in range(5):
-            source.upsert_media(rel_path=f"media/item-{index_offset}.png")
+        paths = [f"media/画像-café-{index_offset}.png" for index_offset in range(5)]
+        for path in paths:
+            source.upsert_media(rel_path=path)
         source.archive(export_dir=export_dir, chunk_size=2)
+        csv = (export_dir / "media.csv").read_text(encoding="utf-8")
+        assert all(path in csv for path in paths)
     finally:
         source.close()
 
@@ -218,13 +221,27 @@ def test_archive_and_rehydrate_respect_small_chunk_size(tmp_path: Path) -> None:
     target.rehydrate(export_dir)
     try:
         assert target.total_media() == 5
-        for index_offset in range(5):
-            assert (
-                target.find_media_by_rel_path(f"media/item-{index_offset}.png")
-                is not None
-            )
+        for path in paths:
+            assert target.find_media_by_rel_path(path) is not None
     finally:
         target.close()
+
+
+def test_sync_file_uses_a_writable_handle(tmp_path: Path, monkeypatch) -> None:
+    path = tmp_path / "data"
+    path.write_bytes(b"data")
+    synced = []
+
+    def fsync(fd: int) -> None:
+        import os
+
+        assert os.write(fd, b"") == 0
+        synced.append(True)
+
+    monkeypatch.setattr(archives.os, "fsync", fsync)
+    archives.sync_file(path)
+    assert synced == [True]
+    assert path.read_bytes() == b"data"
 
 
 def test_archive_overwrites_stale_rows_when_table_becomes_empty(tmp_path: Path) -> None:

@@ -21,7 +21,9 @@ def _ensure_app() -> None:
         QApplication([])
 
 
-def test_remove_image_path_removes_selected_row_and_keeps_neighbor_selected() -> None:
+def test_remove_image_path_removes_selected_row_and_keeps_neighbor_selected(
+    tmp_path: Path,
+) -> None:
     _ensure_app()
 
     class _FakeIndex:
@@ -42,7 +44,7 @@ def test_remove_image_path_removes_selected_row_and_keeps_neighbor_selected() ->
 
     class _FakeProject:
         def __init__(self) -> None:
-            self.path = Path("/tmp")
+            self.path = tmp_path
             self._index = _FakeIndex()
 
         def get_index(self) -> _FakeIndex:
@@ -56,15 +58,15 @@ def test_remove_image_path_removes_selected_row_and_keeps_neighbor_selected() ->
     controller.set_project(project)
     controller.setCurrentIndex(controller.model().index(1, 0))
 
-    selection_changed = controller.remove_image_path("/tmp/image-b.png")
+    selection_changed = controller.remove_image_path(str(tmp_path / "image-b.png"))
 
     assert selection_changed is True
     assert controller.model().rowCount() == 2
     current_path = controller.model().data(controller.currentIndex(), IMAGE_PATH_ROLE)
-    assert current_path == "/tmp/image-c.png"
+    assert Path(current_path) == tmp_path / "image-c.png"
 
 
-def test_restore_image_path_inserts_row_in_media_id_order() -> None:
+def test_restore_image_path_inserts_row_in_media_id_order(tmp_path: Path) -> None:
     _ensure_app()
 
     class _FakeIndex:
@@ -89,7 +91,7 @@ def test_restore_image_path_inserts_row_in_media_id_order() -> None:
 
     class _FakeProject:
         def __init__(self) -> None:
-            self.path = Path("/tmp")
+            self.path = tmp_path
             self._index = _FakeIndex()
 
         def get_index(self) -> _FakeIndex:
@@ -102,7 +104,7 @@ def test_restore_image_path_inserts_row_in_media_id_order() -> None:
     controller = MediaListViewController(workspace_dataset_view=data_view)
     controller.set_project(project)
 
-    inserted = controller.restore_image_path("/tmp/image-b.png")
+    inserted = controller.restore_image_path(str(tmp_path / "image-b.png"))
 
     assert inserted is False
     assert controller.model().rowCount() == 3
@@ -110,4 +112,8 @@ def test_restore_image_path_inserts_row_in_media_id_order() -> None:
         controller.model().data(controller.model().index(row, 0), IMAGE_PATH_ROLE)
         for row in range(controller.model().rowCount())
     ]
-    assert paths == ["/tmp/image-a.png", "/tmp/image-b.png", "/tmp/image-c.png"]
+    assert [Path(path) for path in paths] == [
+        tmp_path / "image-a.png",
+        tmp_path / "image-b.png",
+        tmp_path / "image-c.png",
+    ]

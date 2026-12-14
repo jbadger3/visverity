@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 import qdarktheme
 from PySide6.QtCore import QCoreApplication, QEvent, QSettings, Qt, SIGNAL
@@ -141,7 +143,7 @@ def test_diagnostics_actions_cancel_and_tracked_export(
     )
     try:
         dialog.ui.openLogsButton.click()
-        assert opened == [str(runtime.config.log_dir)]
+        assert [Path(path) for path in opened] == [runtime.config.log_dir]
         dialog.ui.exportDiagnosticsButton.click()
         assert not hasattr(jobs, "submitted")
         monkeypatch.setattr(
@@ -658,16 +660,22 @@ def test_external_palette_changes_sync_without_duplicate_saves(preferences) -> N
 
 
 @pytest.mark.parametrize("theme", ["light", "dark"])
+@pytest.mark.parametrize("large_font", [False, True])
 def test_themed_previews_render_every_stripe_without_padding(
-    preferences, theme
+    preferences, theme, large_font
 ) -> None:
     state, dialog, saved = preferences
     app = QApplication.instance()
     previous_stylesheet = app.styleSheet()
     previous_palette = app.palette()
+    previous_font = app.font()
     try:
         app.setStyleSheet(qdarktheme.load_stylesheet(theme))
         app.setPalette(qdarktheme.load_palette(theme))
+        if large_font:
+            font = app.font()
+            font.setPointSize(16)
+            app.setFont(font)
         dialog.resize(dialog.minimumSize())
         dialog.show()
         app.processEvents()
@@ -682,5 +690,6 @@ def test_themed_previews_render_every_stripe_without_padding(
                     assert image.pixelColor(x, height).name().upper() == color_hex
     finally:
         dialog.close()
+        app.setFont(previous_font)
         app.setStyleSheet(previous_stylesheet)
         app.setPalette(previous_palette)

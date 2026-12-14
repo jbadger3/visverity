@@ -283,10 +283,31 @@ def test_worker_start_failure_fails_each_request_once(manager_factory, tmp_path)
     manager.requestFailed.connect(lambda *args: failures.append(args))
     manager.workerStopped.connect(lambda: stopped.append(True))
     ids = [manager.submit_request("close"), manager.submit_request("close")]
+    assert not stopped
     _wait_until(lambda: bool(stopped))
     assert [item[0] for item in failures] == ids
     assert all(item[2]["code"] == "worker_startup_failed" for item in failures)
     assert not manager.busy
+
+
+def test_request_callback_receives_synchronous_start_failure(
+    manager_factory, tmp_path, monkeypatch
+):
+    from PySide6.QtCore import QProcess
+
+    def fail_start(process, *args):
+        process.errorOccurred.emit(QProcess.ProcessError.FailedToStart)
+
+    monkeypatch.setattr(QProcess, "start", fail_start)
+    manager = manager_factory(command=(str(tmp_path / "missing-python"), ()))
+    failures = []
+    request_id = manager.request(
+        "close", on_finished=lambda result: None, on_failed=failures.append
+    )
+    assert request_id is not None
+    assert not failures
+    _wait_until(lambda: bool(failures))
+    assert len(failures) == 1
 
 
 def test_crash_retains_active_path_and_never_replays_mutations(

@@ -154,7 +154,7 @@ class OxenManager(QObject):
         process.errorOccurred.connect(self._worker_error)
         process.finished.connect(self._worker_finished)
         self._startup_timer.start()
-        process.start(executable, list(arguments))
+        QTimer.singleShot(0, lambda: process.start(executable, list(arguments)))
 
     def submit_request(self, action: str, data: dict | None = None) -> int:
         """Queue one JSON request; completion is always delivered asynchronously.

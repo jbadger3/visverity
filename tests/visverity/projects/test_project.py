@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from contextlib import closing
+import os
 from pathlib import Path
 import sqlite3
 
@@ -72,6 +74,9 @@ def test_annotation_save_replaces_existing_file_and_preserves_mode(tmp_path):
     path = project.annotations_dir / "a.jsonl"
     path.write_text("original")
     path.chmod(0o640)
+    original_mode = path.stat().st_mode & 0o777
+    if os.name != "nt":
+        assert original_mode == 0o640
     annotation = CaptionAnnotation(id=1, caption="saved")
 
     result = project.save_annotations(path, [annotation])
@@ -80,7 +85,7 @@ def test_annotation_save_replaces_existing_file_and_preserves_mode(tmp_path):
     assert project.load_annotations_for_image(project.media_dir / "a").annotations == [
         annotation
     ]
-    assert path.stat().st_mode & 0o777 == 0o640
+    assert path.stat().st_mode & 0o777 == original_mode
     assert sorted(project.annotations_dir.iterdir()) == [path]
 
 
@@ -697,7 +702,7 @@ def test_interrupted_upgrade_is_gated_and_resumes_with_temporary_copies(
     copies = project.path / ".visverity-recovery" / "upgrade"
     assert (copies / "ready.json").is_file()
     assert orjson.loads((copies / "marker").read_bytes()) == {"version": 1}
-    with sqlite3.connect(copies / "index.sqlite") as saved:
+    with closing(sqlite3.connect(copies / "index.sqlite")) as saved:
         assert saved.execute("SELECT name FROM classes").fetchone()[0] == "live"
     with pytest.raises(ProjectUpgradeRequired):
         Project.open(project.path)
@@ -1288,7 +1293,7 @@ def test_deleted_media_without_jsonl_restores_with_zero_counts(tmp_path):
     project = _new_project(tmp_path)
     media_id, annotation = _annotated_archive(project)
     annotation.unlink()
-    with sqlite3.connect(project.index_path) as connection:
+    with closing(sqlite3.connect(project.index_path)) as connection, connection:
         connection.execute("UPDATE media SET is_deleted = 1 WHERE id = ?", (media_id,))
     project.archive_project_index()
     project.index_path.unlink()

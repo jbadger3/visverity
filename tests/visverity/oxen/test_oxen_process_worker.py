@@ -1,5 +1,6 @@
 from io import StringIO
 import json
+from pathlib import Path
 from queue import Empty, Queue
 import subprocess
 import sys
@@ -677,7 +678,7 @@ def test_invalid_discard_batch_is_rejected_before_execution(items):
         ("discard_changes", {"rel_path": "image.txt", "letter": "M"}),
         ("discard_many", {"items": [["image.txt", "M"]]}),
         ("modified_paths", {}),
-        ("remove", {"path": "/repo/image.txt", "staged": False}),
+        ("remove", {"path": str(Path.cwd() / "image.txt"), "staged": False}),
     ],
 )
 def test_discard_and_remove_require_repository(action, data):
@@ -748,7 +749,21 @@ def test_staging_requires_repository(action):
 
 
 @pytest.mark.parametrize(
-    "path", ["../outside", "/absolute", "C:\\outside", ".oxen/config", ".", "", 1]
+    "path",
+    [
+        "../outside",
+        "nested\\..\\outside",
+        "/absolute",
+        "\\rooted",
+        "C:\\outside",
+        "C:relative",
+        "\\\\server\\share\\file",
+        ".oxen/config",
+        ".OXEN\\config",
+        ".",
+        "",
+        1,
+    ],
 )
 def test_staging_rejects_unsafe_paths_before_execution(path):
     output = StringIO()
