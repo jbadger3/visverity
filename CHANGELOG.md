@@ -6,6 +6,8 @@
 
 ### Changed
 
+- Replace pycocotools with the Rust-based Hotcoco package for COCO mask
+  operations and release packaging.
 - Show a shared status-bar indicator while inference models are preparing,
   loading, or running, with model-specific activity text.
 - Name release installers by version and target, such as
