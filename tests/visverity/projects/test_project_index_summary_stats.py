@@ -3,6 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from visverity.projects.project_index import ProjectIndex
+from visverity.projects.schema import SUMMARY_TRIGGER_NAMES
 
 
 def _index(db_path: Path) -> ProjectIndex:
@@ -34,12 +35,10 @@ def test_triggers_track_insert_status_change_and_soft_delete(tmp_path: Path) -> 
     try:
         media_a = index.upsert_media(rel_path="media/a.png")
         media_b = index.upsert_media(rel_path="media/b.png")
-        index.set_annotation_state(
-            media_a, status="done", has_annotations=True, object_count=3
-        )
-        index.set_annotation_state(
-            media_b, status="in_progress", has_annotations=True, object_count=1
-        )
+        index.replace_media_class_counts(media_a, {("caption", -1): 3})
+        index.replace_media_class_counts(media_b, {("caption", -1): 1})
+        index.set_annotation_state(media_a, status="done")
+        index.set_annotation_state(media_b, status="in_progress")
 
         stats = index.summary_stats()
         assert (
@@ -74,9 +73,8 @@ def test_triggers_track_hard_delete(tmp_path: Path) -> None:
     index = _index(tmp_path / "index.sqlite")
     try:
         media_id = index.upsert_media(rel_path="media/a.png")
-        index.set_annotation_state(
-            media_id, status="review", has_annotations=True, object_count=2
-        )
+        index.replace_media_class_counts(media_id, {("caption", -1): 2})
+        index.set_annotation_state(media_id, status="review")
         index._get_connection().execute("DELETE FROM media WHERE id = ?", (media_id,))
 
         stats = index.summary_stats()
@@ -94,12 +92,11 @@ def test_initialize_backfills_existing_index_without_triggers(tmp_path: Path) ->
     index = _index(db_path)
     try:
         media_id = index.upsert_media(rel_path="media/a.png")
-        index.set_annotation_state(
-            media_id, status="done", has_annotations=True, object_count=2
-        )
+        index.replace_media_class_counts(media_id, {("caption", -1): 2})
+        index.set_annotation_state(media_id, status="done")
         conn = index._get_connection()
-        for trigger in ("insert", "delete", "update"):
-            conn.execute(f"DROP TRIGGER trg_summary_after_media_{trigger}")
+        for trigger in SUMMARY_TRIGGER_NAMES:
+            conn.execute(f"DROP TRIGGER {trigger}")
         conn.execute(
             "UPDATE dataset_summary_stats SET total_media = 0, total_annotations = 0, done_count = 0"
         )
@@ -122,9 +119,8 @@ def test_rehydrate_rebuilds_summary_from_media(tmp_path: Path) -> None:
     source = _index(tmp_path / "source.sqlite")
     try:
         media_id = source.upsert_media(rel_path="media/a.png")
-        source.set_annotation_state(
-            media_id, status="done", has_annotations=True, object_count=2
-        )
+        source.replace_media_class_counts(media_id, {("caption", -1): 2})
+        source.set_annotation_state(media_id, status="done")
         export_dir = tmp_path / "metadata"
         source.archive(export_dir=export_dir)
     finally:

@@ -157,6 +157,31 @@ def test_class_table_defaults_follow_palette_without_recoloring_rows(
     assert item.data(class_controller_module.CLASS_COLOR_ROLE) == original
 
 
+def test_archived_classes_are_hidden_and_not_assignable() -> None:
+    _ensure_app()
+    controller = ClassesTableViewController()
+    controller.set_classes(
+        [
+            {"id": 1, "name": "Active"},
+            {"id": 2, "name": "Archived", "is_archived": True},
+        ],
+        {},
+        {},
+    )
+
+    assert controller.model().rowCount() == 1
+    assert not controller.select_class_id(2)
+    controller.set_show_archived(True)
+    assert controller.model().rowCount() == 2
+    assert controller.select_class_id(2)
+    assert controller.selected_class_id() == 2
+    assert controller.selected_assignable_class_id() is None
+    assert controller.class_table_model.item(1, 2).text() == "Archived (archived)"
+    assert not controller.class_table_model.item(1, 2).isEditable()
+    controller.set_show_archived(False)
+    assert controller.model().rowCount() == 1
+
+
 def test_class_color_updates_preserve_rows_selection_and_visibility() -> None:
     _ensure_app()
     controller = ClassesTableViewController()

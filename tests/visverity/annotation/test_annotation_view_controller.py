@@ -14,11 +14,33 @@ from visverity.annotation.shared.annotation_view_controller import (
 from visverity.annotation.shared.transform_utils import mask_array_to_coco_rle
 from visverity.annotation.tool_handlers import BBoxModeHandler, BrushModeHandler
 from visverity.services.undo.undo_commands import UpdateAnnotationMaskCommand
+from visverity.state.project_state import ProjectState
+from visverity.ui.main_window.annotation_view.annotation_view_keyfilter import (
+    AnnotationViewKeyFilter,
+)
 
 
 class _DummyAnnotationView(QObject):
     def __init__(self) -> None:
         super().__init__()
+
+
+def test_archived_classes_are_not_available_through_number_shortcuts(qapp) -> None:
+    selected = []
+    classes = SimpleNamespace(
+        select_class_id=lambda class_id: selected.append(class_id) or True
+    )
+    workflow = SimpleNamespace(get_classes_list_controller=lambda: classes)
+    state = ProjectState(
+        classes=[{"id": 1, "name": "Active"}, {"id": 2, "is_archived": True}]
+    )
+    key_filter = AnnotationViewKeyFilter(workflow, state)
+
+    assert key_filter._select_if_exists("1")
+    assert not key_filter._select_if_exists("2")
+    state.classes = [{"id": 1, "name": "Active"}, {"id": 2, "is_archived": False}]
+    assert key_filter._select_if_exists("2")
+    assert selected == [1, 2]
 
 
 def test_flush_brush_session_uses_brush_handler(monkeypatch) -> None:
@@ -114,6 +136,8 @@ def _brush_stroke_context():
                 mask_array_to_coco_rle(before),
                 mask_array_to_coco_rle(after),
                 apply,
+                media_id=1,
+                image_path=None,
             )
         )
         return key

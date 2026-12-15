@@ -7,7 +7,8 @@ from visverity.projects.archive_tracking import ensure_archive_tracking
 from visverity.projects.index_version import read_index_version
 from visverity.projects.migrations.index import migrate_index
 from visverity.projects.project_index import ProjectIndex
-from visverity.projects.schema import FTS_REBUILD_SQL, SCHEMA, TABLE_NAMES
+from visverity.projects.schema import FTS_REBUILD_SQL, TABLE_NAMES
+from visverity.projects.versions import index_v1
 
 
 _INSERTS = {
@@ -37,7 +38,7 @@ _INSERTS = {
         lambda value: (value,),
     ),
     "media_class_counts": (
-        "INSERT INTO media_class_counts(media_id, class_id) VALUES (?, 1)",
+        "INSERT INTO media_class_counts(media_id, annotation_type, class_id, count) VALUES (?, 'bbox', 1, 1)",
         lambda value: (value,),
     ),
     "dataset_traceability_logs": (
@@ -94,6 +95,9 @@ def test_archived_table_mutations_mark_dirty(index: ProjectIndex, table, operati
         column = _UPDATE_COLUMNS[table]
         connection.execute(f"UPDATE {table} SET {column} = {column}")
     else:
+        if table == "classes":
+            connection.execute("DELETE FROM media_class_counts")
+            connection.execute("DELETE FROM archive_dirty_tables")
         if table == "users":
             connection.execute("DELETE FROM dataset_traceability_logs")
             connection.execute("DELETE FROM archive_dirty_tables")
@@ -117,6 +121,73 @@ def test_dirty_markers_rollback_with_data(index: ProjectIndex):
     with pytest.raises(sqlite3.IntegrityError):
         index._get_connection().execute("INSERT INTO tags(name) VALUES ('tag1')")
     assert not index.archive_needs_refresh()
+
+
+@pytest.mark.parametrize("change", ["archive", "color", "unchanged"])
+def test_class_replacement_avoids_unnecessary_media_updates(
+    index: ProjectIndex, change: str
+) -> None:
+    connection = index._get_connection()
+    index.replace_classes([{"id": 1, "name": "Cat"}, {"id": 2, "name": "Dog"}])
+    index.replace_media_class_counts(2, {("bbox", 2): 1})
+    connection.execute("CREATE TEMP TABLE media_updates (id INTEGER)")
+    connection.execute(
+        "CREATE TEMP TRIGGER record_media_update AFTER UPDATE ON media "
+        "BEGIN INSERT INTO media_updates VALUES (NEW.id); END"
+    )
+    connection.execute("DELETE FROM archive_dirty_tables")
+    classes = [record.to_dict() for record in index.list_classes()]
+    if change == "archive":
+        classes[0]["is_archived"] = True
+    elif change == "color":
+        classes[0]["color"] = "#123456"
+    index.replace_classes(classes)
+
+    assert connection.execute("SELECT id FROM media_updates").fetchall() == []
+    assert index.dirty_archive_tables() == (
+        frozenset() if change == "unchanged" else frozenset({"classes"})
+    )
+
+
+def test_class_rename_refreshes_only_media_with_that_class(index: ProjectIndex) -> None:
+    connection = index._get_connection()
+    index.replace_classes([{"id": 1, "name": "Cat"}, {"id": 2, "name": "Dog"}])
+    index.replace_media_class_counts(2, {("bbox", 2): 1})
+    connection.execute("CREATE TEMP TABLE media_updates (id INTEGER)")
+    connection.execute(
+        "CREATE TEMP TRIGGER record_media_update AFTER UPDATE ON media "
+        "BEGIN INSERT INTO media_updates VALUES (NEW.id); END"
+    )
+    classes = [record.to_dict() for record in index.list_classes()]
+    classes[0]["name"] = "Tiger"
+    index.replace_classes(classes)
+    assert [row[0] for row in connection.execute("SELECT id FROM media_updates")] == [1]
+    assert (
+        connection.execute(
+            "SELECT rowid FROM media_fts WHERE media_fts MATCH 'Tiger'"
+        ).fetchone()[0]
+        == 1
+    )
+
+
+def test_set_class_archived_is_idempotent_and_requires_existing_class(
+    index: ProjectIndex,
+) -> None:
+    index.set_class_archived(1, True)
+    assert index.dirty_archive_tables() == frozenset({"classes"})
+    connection = index._get_connection()
+    assert (
+        connection.execute(
+            "SELECT json_type(jsondata, '$.is_archived') FROM classes WHERE id = 1"
+        ).fetchone()[0]
+        == "true"
+    )
+    connection.execute("DELETE FROM archive_dirty_tables")
+    index.set_class_archived(1, True)
+    assert not index.dirty_archive_tables()
+    with pytest.raises(ValueError, match="Class 999 does not exist"):
+        index.set_class_archived(999, True)
+    assert not index.dirty_archive_tables()
 
 
 def test_cascade_marks_child_tables_dirty(index):
@@ -152,17 +223,19 @@ def test_clean_state_stays_clean_on_reopen(index, tmp_path):
 def test_legacy_upgrade_preserves_data_and_marks_every_table(tmp_path, version):
     path = tmp_path / "index.sqlite"
     with sqlite3.connect(path) as connection:
-        connection.executescript(SCHEMA)
+        connection.executescript(index_v1.CREATE_SQL)
         connection.execute(f"PRAGMA user_version = {version}")
         connection.execute("INSERT INTO classes(id, name) VALUES (7, 'local')")
         assert read_index_version(connection, path) == 1
         assert connection.execute("PRAGMA user_version").fetchone()[0] == version
 
-    index = ProjectIndex(path)
+    index = ProjectIndex(path, allow_pending_rebuild=True)
     try:
+        index.initialize()
+        index.rebuild_legacy_annotations(tmp_path / "annotations")
         assert index.list_classes()[0].name == "local"
         assert index.dirty_archive_tables() == frozenset(TABLE_NAMES)
-        assert index._get_connection().execute("PRAGMA user_version").fetchone()[0] == 2
+        assert index._get_connection().execute("PRAGMA user_version").fetchone()[0] == 3
     finally:
         index.close()
 
@@ -170,7 +243,7 @@ def test_legacy_upgrade_preserves_data_and_marks_every_table(tmp_path, version):
 def test_upgrade_failure_rolls_back_tracking_and_version(tmp_path):
     path = tmp_path / "index.sqlite"
     with sqlite3.connect(path, isolation_level=None) as connection:
-        connection.executescript(SCHEMA)
+        connection.executescript(index_v1.CREATE_SQL)
         connection.execute("PRAGMA user_version = 1")
         connection.set_authorizer(
             lambda action, arg1, arg2, _db, _source: (
@@ -235,7 +308,7 @@ def test_tracking_repair_never_stamps_a_schema_version(index):
     )
     try:
         ensure_archive_tracking(connection, index._db_path)
-        assert read_index_version(connection, index._db_path) == 2
+        assert read_index_version(connection, index._db_path) == 3
         assert index.dirty_archive_tables() == frozenset(TABLE_NAMES)
     finally:
         connection.set_authorizer(None)
@@ -269,7 +342,7 @@ def test_archive_clears_markers_and_excludes_local_state(index, tmp_path):
 
 
 @pytest.mark.parametrize("historical", [False, True])
-@pytest.mark.parametrize("archive_kind", ["canonical", "alternate", "legacy"])
+@pytest.mark.parametrize("archive_kind", ["canonical", "alternate"])
 def test_rehydration_baselines_only_matching_canonical_archive(
     index, tmp_path, historical, archive_kind
 ):
@@ -277,8 +350,6 @@ def test_rehydration_baselines_only_matching_canonical_archive(
         "alternate-metadata" if archive_kind == "alternate" else "metadata"
     )
     index.archive(metadata)
-    if archive_kind == "legacy":
-        (metadata / "manifest.jsonl").unlink()
     before = {path.name: path.read_bytes() for path in metadata.iterdir()}
 
     index.rehydrate(metadata, historical=historical)

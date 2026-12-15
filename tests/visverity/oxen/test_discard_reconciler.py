@@ -150,9 +150,9 @@ def test_discarding_uncommitted_annotation_resets_counts_and_status(
     media_id = _add_media(project, "media/a.png")
     index = project.get_index()
     try:
-        index.set_annotation_state(
-            media_id, status="in_progress", has_annotations=True, object_count=2
-        )
+        index.upsert_class(class_id=0, name="object", color=None)
+        index.set_annotation_state(media_id, status="in_progress")
+        index.replace_media_class_counts(media_id, {("bbox", 0): 2})
     finally:
         index.close()
 
@@ -166,7 +166,7 @@ def test_discarding_uncommitted_annotation_resets_counts_and_status(
         record = index.find_media_by_rel_path("media/a.png")
         assert record is not None
         assert record.annotation_status == "unstarted"
-        assert record.object_count == 0
+        assert record.annotation_count == 0
     finally:
         index.close()
 
@@ -180,12 +180,12 @@ def test_discarding_uncommitted_annotation_resets_counts_and_status(
                 "class_id": 0,
                 "bbox": [10.0, 20.0, 30.0, 40.0],
             },
-            [(0, 1)],
+            [("bbox", 0, 1)],
             id="bounding-box",
         ),
         pytest.param(
             {"annotation_type": "caption", "caption": "A test image"},
-            [],
+            [("caption", -1, 1)],
             id="caption-without-class",
         ),
     ],
@@ -193,26 +193,23 @@ def test_discarding_uncommitted_annotation_resets_counts_and_status(
 def test_discarding_modified_annotation_restores_counts_and_committed_status(
     tmp_path: Path,
     annotation_payload: dict[str, object],
-    expected_class_counts: list[tuple[int, int]],
+    expected_class_counts: list[tuple[str, int, int]],
 ) -> None:
     project = _project(tmp_path)
     media_id = _add_media(project, "media/a.png")
     index = project.get_index()
     try:
         index.upsert_class(class_id=0, name="object", color=None)
-        index.set_annotation_state(
-            media_id, status="review", has_annotations=True, object_count=1
-        )
+        index.set_annotation_state(media_id, status="review")
+        index.replace_media_class_counts(media_id, {("bbox", 0): 1})
     finally:
         index.close()
     project.archive_project_index()
 
     index = project.get_index()
     try:
-        index.set_annotation_state(
-            media_id, status="done", has_annotations=True, object_count=5
-        )
-        index.replace_media_class_counts(media_id, {0: 5}, object_count=5)
+        index.set_annotation_state(media_id, status="done")
+        index.replace_media_class_counts(media_id, {("bbox", 0): 5})
     finally:
         index.close()
     annotation_path = project.annotations_dir / "a.png.jsonl"
@@ -234,12 +231,12 @@ def test_discarding_modified_annotation_restores_counts_and_committed_status(
         record = index.find_media_by_rel_path("media/a.png")
         assert record is not None
         assert record.annotation_status == "review"
-        assert record.object_count == 1
+        assert record.annotation_count == 1
         assert record.has_annotations is True
         class_counts = (
             index._get_connection()
             .execute(
-                "SELECT class_id, count FROM media_class_counts WHERE media_id = ?",
+                "SELECT annotation_type, class_id, count FROM media_class_counts WHERE media_id = ?",
                 (media_id,),
             )
             .fetchall()
@@ -257,11 +254,11 @@ def test_reconcile_many_handles_a_batch_and_reads_the_committed_csv_once(
         _add_media(project, f"media/{name}.png")
     index = project.get_index()
     try:
+        index.upsert_class(class_id=0, name="object", color=None)
         for name in ("a", "b"):
             record = index.find_media_by_rel_path(f"media/{name}.png")
-            index.set_annotation_state(
-                record.id, status="in_progress", has_annotations=True, object_count=3
-            )
+            index.set_annotation_state(record.id, status="in_progress")
+            index.replace_media_class_counts(record.id, {("bbox", 0): 3})
     finally:
         index.close()
     uncommitted = project.annotations_dir / "c.png.jsonl"

@@ -103,8 +103,6 @@ class RawImportWorker(ImportWorkerBase):
                         index.set_annotation_state(
                             media_id,
                             status="unstarted",
-                            has_annotations=False,
-                            object_count=0,
                         )
                         imported_count += 1
 

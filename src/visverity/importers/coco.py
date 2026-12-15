@@ -10,6 +10,7 @@ import orjson
 from PySide6.QtCore import Slot
 
 from visverity.annotation.codecs import annotation_to_json
+from visverity.annotation.types import annotation_count_key
 from visverity.importers.base import (
     IMAGE_EXTENSIONS,
     ImportWorkerBase,
@@ -102,25 +103,11 @@ class CocoImportWorker(ImportWorkerBase):
             missing_count = 0
             canceled = False
 
-            annotation_counts_by_image: dict[int, int] = defaultdict(int)
-            class_counts_by_image: dict[int, Counter[int]] = defaultdict(Counter)
-            for annotation in annotations:
-                if isinstance(annotation, dict):
-                    image_id = annotation.get("image_id")
-                    if isinstance(image_id, int):
-                        annotation_counts_by_image[image_id] += 1
-                        class_id = annotation.get("category_id")
-                        if isinstance(class_id, int) and not isinstance(class_id, bool):
-                            class_counts_by_image[image_id][class_id] += 1
-
-            index = project.get_index()
             # Nest copies under the selected images root's own name so imports
             # from different batches don't collide and stay easy to trace.
             import_root = project.media_dir / self._images_root.name
             resolved_import_root = import_root.resolve()
-            import_root.mkdir(parents=True, exist_ok=True)
 
-            annotation_file_by_image_id: dict[int, Path] = {}
             jobs = []
             destinations = set()
             image_ids = set()
@@ -152,9 +139,32 @@ class CocoImportWorker(ImportWorkerBase):
                 image_ids.add(image_id)
                 jobs.append((image, source, destination))
 
+            annotations_by_image_id: dict[int, list[dict[str, Any]]] = defaultdict(list)
+            class_counts_by_image: dict[int, Counter[tuple[str, int]]] = defaultdict(
+                Counter
+            )
+            for annotation in annotations:
+                if not isinstance(annotation, dict):
+                    continue
+                image_id = annotation.get("image_id")
+                if isinstance(image_id, bool):
+                    continue
+                if isinstance(image_id, float):
+                    image_id = int(image_id)
+                if not isinstance(image_id, int) or image_id not in image_ids:
+                    continue
+                typed_annotation = annotation_from_coco({**annotation, "id": 1})
+                class_counts_by_image[image_id][
+                    annotation_count_key(typed_annotation)
+                ] += 1
+                annotations_by_image_id[image_id].append(annotation)
+
             normalized_classes = [
                 class_def for class_def in categories if isinstance(class_def, dict)
             ]
+            import_root.mkdir(parents=True, exist_ok=True)
+            index = project.get_index()
+            annotation_file_by_image_id: dict[int, Path] = {}
             try:
                 with index.transaction():
                     index.replace_classes(normalized_classes)
@@ -190,8 +200,10 @@ class CocoImportWorker(ImportWorkerBase):
                         indexed_image_path = str(destination)
                         copied_count += 1
 
-                        object_count = annotation_counts_by_image.get(image_id, 0)
-                        status = "done" if object_count > 0 else "unstarted"
+                        annotation_count = len(
+                            annotations_by_image_id.get(image_id, [])
+                        )
+                        status = "done" if annotation_count > 0 else "unstarted"
 
                         media_id = index.upsert_media(
                             rel_path=rel_path,
@@ -201,36 +213,15 @@ class CocoImportWorker(ImportWorkerBase):
                         index.replace_media_class_counts(
                             media_id,
                             class_counts_by_image.get(image_id, {}),
-                            object_count=object_count,
                         )
                         index.set_annotation_state(
                             media_id,
                             status=status,
-                            has_annotations=object_count > 0,
-                            object_count=object_count,
                         )
                         annotation_file_by_image_id[image_id] = (
                             project.annotation_path_for_image(Path(indexed_image_path))
                         )
                         imported_count += 1
-
-                annotations_by_image_id: dict[int, list[dict[str, Any]]] = defaultdict(
-                    list
-                )
-
-                for annotation in annotations:
-                    if not isinstance(annotation, dict):
-                        continue
-                    image_id = annotation.get("image_id")
-                    if isinstance(image_id, bool):
-                        continue
-                    if isinstance(image_id, float):
-                        image_id = int(image_id)
-                    if not isinstance(image_id, int):
-                        continue
-                    if image_id not in annotation_file_by_image_id:
-                        continue
-                    annotations_by_image_id[image_id].append(annotation)
 
                 project.annotations_dir.mkdir(exist_ok=True)
                 write_total = len(annotation_file_by_image_id)

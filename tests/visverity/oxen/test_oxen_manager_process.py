@@ -1133,7 +1133,7 @@ def test_real_commit_includes_all_current_annotations_and_metadata(
         path.write_text(annotation)
     index = project.get_index()
     for media_id in media_ids:
-        index.replace_media_class_counts(media_id, {1: 1}, object_count=1)
+        index.replace_media_class_counts(media_id, {("bbox", 1): 1})
     index.close()
     extra = project.path / "notes.txt"
     extra.write_text("included")
@@ -1170,7 +1170,7 @@ def test_real_commit_includes_all_current_annotations_and_metadata(
     index = project.get_index()
     try:
         assert [
-            index.find_media_by_rel_path(f"media/{image.name}").object_count
+            index.find_media_by_rel_path(f"media/{image.name}").annotation_count
             for image in images
         ] == [1, 1]
     finally:

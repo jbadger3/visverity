@@ -131,13 +131,23 @@ class MacroCommand(VisverityCommand):
 class AnnotationCommand(VisverityCommand):
     """Base class for annotation-related undo commands."""
 
-    def __init__(self, description: str = "Modify Annotation"):
+    def __init__(
+        self,
+        description: str = "Modify Annotation",
+        *,
+        media_id: int | None,
+        image_path: Path | None,
+    ):
         """Initialize annotation command.
 
         Args:
             description: Human-readable description.
+            media_id: ID of the image the command applies to.
+            image_path: Image path used to identify it to the user.
         """
         super().__init__(description)
+        self.media_id = media_id
+        self.image_path = image_path
 
     def redo(self) -> None:
         """Execute the annotation change."""
@@ -163,8 +173,15 @@ class UpdateAnnotationBBoxCommand(AnnotationCommand):
             bool,
         ],
         merge_context: object | None = None,
+        *,
+        media_id: int | None,
+        image_path: Path | None,
     ):
-        super().__init__(f"Adjust Annotation '{annotation_key}'")
+        super().__init__(
+            f"Adjust Annotation '{annotation_key}'",
+            media_id=media_id,
+            image_path=image_path,
+        )
         self.annotation_key = annotation_key
         self.old_bbox = old_bbox
         self.new_bbox = new_bbox
@@ -176,6 +193,8 @@ class UpdateAnnotationBBoxCommand(AnnotationCommand):
 
     def mergeWith(self, other: QUndoCommand) -> bool:
         if not isinstance(other, UpdateAnnotationBBoxCommand):
+            return False
+        if self.media_id is None or self.media_id != other.media_id:
             return False
         if self.merge_context != other.merge_context:
             return False
@@ -200,8 +219,15 @@ class UpdateAnnotationMaskCommand(AnnotationCommand):
         old_segmentation: RLEMask,
         new_segmentation: RLEMask,
         on_apply: Callable[[str, RLEMask], bool],
+        *,
+        media_id: int | None,
+        image_path: Path | None,
     ):
-        super().__init__(f"Edit Mask '{annotation_key}'")
+        super().__init__(
+            f"Edit Mask '{annotation_key}'",
+            media_id=media_id,
+            image_path=image_path,
+        )
         self.annotation_key = annotation_key
         self.old_segmentation = old_segmentation
         self.new_segmentation = new_segmentation
@@ -226,8 +252,15 @@ class UpdateAnnotationPolygonCommand(AnnotationCommand):
         new_polygons: list[list[tuple[float, float]]],
         on_apply: Callable[[str, list[list[tuple[float, float]]]], bool],
         merge_context: object | None = None,
+        *,
+        media_id: int | None,
+        image_path: Path | None,
     ):
-        super().__init__(f"Edit Polygon '{annotation_key}'")
+        super().__init__(
+            f"Edit Polygon '{annotation_key}'",
+            media_id=media_id,
+            image_path=image_path,
+        )
         self.annotation_key = annotation_key
         self.old_polygons = copy.deepcopy(old_polygons)
         self.new_polygons = copy.deepcopy(new_polygons)
@@ -239,6 +272,8 @@ class UpdateAnnotationPolygonCommand(AnnotationCommand):
 
     def mergeWith(self, other: QUndoCommand) -> bool:
         if not isinstance(other, UpdateAnnotationPolygonCommand):
+            return False
+        if self.media_id is None or self.media_id != other.media_id:
             return False
         if self.merge_context != other.merge_context:
             return False
@@ -276,14 +311,10 @@ class ClassCommand(VisverityCommand):
         super().__init__(description)
         self.error: Exception | None = None
 
-    def _apply_classes(
-        self,
-        on_apply: Callable[[list[dict[str, Any]]], None],
-        classes: list[dict[str, Any]],
-    ) -> None:
+    def _apply(self, on_apply: Callable[[], None]) -> None:
         self.error = None
         try:
-            on_apply(classes)
+            on_apply()
         except (OSError, sqlite3.Error, ValueError, TypeError) as exc:
             # Report after Qt returns; exceptions escaping its virtual callback
             # can be diverted into an unrelated signal handler.
@@ -325,52 +356,55 @@ class AddClassCommand(ClassCommand):
         """Add the class."""
         new_classes = [dict(c) for c in self.old_classes]
         new_classes.append(dict(self.class_def))
-        self._apply_classes(self.on_apply, new_classes)
+        self._apply(lambda: self.on_apply(new_classes))
 
     def undo(self) -> None:
         """Remove the class."""
-        self._apply_classes(self.on_apply, self.old_classes)
+        self._apply(lambda: self.on_apply(self.old_classes))
 
 
-class RemoveClassCommand(ClassCommand):
-    """Command for removing a class."""
+class SetClassArchivedCommand(ClassCommand):
+    """Command for archiving or restoring a class."""
 
     def __init__(
         self,
         app_state: AppState,
         class_id: int,
-        on_apply: Callable[[list[dict[str, Any]]], None],
+        archived: bool,
+        on_apply: Callable[[int, bool], None],
     ):
-        """Initialize remove class command.
+        """Initialize the archive command.
 
         Args:
             app_state: The application state.
-            class_id: The ID of the class to remove.
-            on_apply: Callback to apply class changes (typically _set_classes_in_state).
+            class_id: The ID of the class to update.
+            archived: Whether to archive or restore the class.
+            on_apply: Callback to update the selected class's archive state.
         """
         # Find class name for better description
-        class_name = "Unknown"
+        selected_class: dict[str, Any] | None = None
         for cls_def in app_state.project.classes or []:
             if isinstance(cls_def, dict) and cls_def.get("id") == class_id:
-                class_name = cls_def.get("name", "Unknown")
+                selected_class = cls_def
                 break
+        if selected_class is None:
+            raise ValueError(f"Class {class_id} does not exist")
 
-        super().__init__(f"Remove Class '{class_name}'")
+        action = "Archive" if archived else "Restore"
+        class_name = selected_class.get("name", "Unknown")
+        super().__init__(f"{action} Class '{class_name}'")
         self.class_id = class_id
+        self.archived = archived
         self.on_apply = on_apply
-        # Store the state before this command
-        self.old_classes = [dict(c) for c in (app_state.project.classes or [])]
+        self.old_archived = bool(selected_class.get("is_archived", False))
 
     def redo(self) -> None:
-        """Remove the class."""
-        new_classes = [
-            dict(c) for c in self.old_classes if c.get("id") != self.class_id
-        ]
-        self._apply_classes(self.on_apply, new_classes)
+        """Apply the archive state."""
+        self._apply(lambda: self.on_apply(self.class_id, self.archived))
 
     def undo(self) -> None:
-        """Restore the class."""
-        self._apply_classes(self.on_apply, self.old_classes)
+        """Restore the previous archive state."""
+        self._apply(lambda: self.on_apply(self.class_id, self.old_archived))
 
 
 class ReplaceImageAnnotationsCommand(AnnotationCommand):
@@ -383,28 +417,37 @@ class ReplaceImageAnnotationsCommand(AnnotationCommand):
         old_selected_keys: list[str],
         new_selected_keys: list[str],
         on_apply: Callable[
-            [list[Annotation], list[str]],
+            [list[Annotation], list[str], tuple[Annotation, ...]],
             bool,
         ],
         description: str = "Update Annotations",
+        *,
+        media_id: int | None,
+        image_path: Path | None,
     ):
-        super().__init__(description)
+        super().__init__(description, media_id=media_id, image_path=image_path)
         self.old_annotations = copy.deepcopy(old_annotations)
         self.new_annotations = copy.deepcopy(new_annotations)
         self.old_selected_keys = list(old_selected_keys)
         self.new_selected_keys = list(new_selected_keys)
         self.on_apply = on_apply
+        self._applied_successfully = False
 
     def redo(self) -> None:
-        self.on_apply(
+        restored = (
+            self.new_annotations if self._applied_successfully else self.old_annotations
+        )
+        self._applied_successfully = self.on_apply(
             copy.deepcopy(self.new_annotations),
             list(self.new_selected_keys),
+            tuple(copy.deepcopy(restored)),
         )
 
     def undo(self) -> None:
         self.on_apply(
             copy.deepcopy(self.old_annotations),
             list(self.old_selected_keys),
+            tuple(copy.deepcopy(self.old_annotations)),
         )
 
 
@@ -421,8 +464,11 @@ class DeleteImageAnnotationsCommand(AnnotationCommand):
             bool,
         ],
         description: str = "Delete Annotation",
+        *,
+        media_id: int | None,
+        image_path: Path | None,
     ):
-        super().__init__(description)
+        super().__init__(description, media_id=media_id, image_path=image_path)
         self.removed_entries = [
             (int(index), copy.deepcopy(annotation))
             for index, annotation in sorted(removed_entries, key=lambda item: item[0])
@@ -518,8 +564,6 @@ class DeleteProjectImageCommand(VisverityCommand):
                     index.set_annotation_state(
                         restored_media_id,
                         status=annotation_state.annotation_status,
-                        has_annotations=annotation_state.object_count > 0,
-                        object_count=annotation_state.object_count,
                     )
             finally:
                 index.close()

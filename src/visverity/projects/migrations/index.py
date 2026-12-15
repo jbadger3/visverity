@@ -12,9 +12,11 @@ from visverity.projects.index_version import (
     validate_index,
 )
 from visverity.projects.migrations.index_v1_to_v2 import migrate_index_v1_to_v2
+from visverity.projects.migrations.index_v2_to_v3 import migrate_index_v2_to_v3
 
 INDEX_MIGRATIONS: dict[int, Callable[[sqlite3.Connection], None]] = {
     1: migrate_index_v1_to_v2,
+    2: migrate_index_v2_to_v3,
 }
 
 

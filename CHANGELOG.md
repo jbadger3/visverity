@@ -6,8 +6,11 @@
 
 ### Changed
 
+- Archive and restore classes without rewriting annotations or losing counts.
 - Replace pycocotools with the Rust-based Hotcoco package for COCO mask
   operations and release packaging.
+- Track annotation counts by representation and shared class, including
+  classless captions.
 - Show a shared status-bar indicator while inference models are preparing,
   loading, or running, with model-specific activity text.
 - Name release installers by version and target, such as
@@ -16,6 +19,13 @@
 
 ### Fixed
 
+- Skip COCO annotations for images that cannot be imported.
+- Treat missing annotation files as empty during project recovery and upgrades.
+- Preserve later class edits when undoing archive changes, and avoid unnecessary
+  search refreshes when class names have not changed.
+- Prevent annotation undo or redo from applying to the wrong selected image.
+- Recover legacy annotations that reference deleted classes using clearly
+  named placeholders, preserving their IDs and notifying the user.
 - Finish active brush edits before closing or switching projects.
 - Fix Windows project archive exports and recovery, repository path validation,
   worker startup failures, and settings dialog sizing.

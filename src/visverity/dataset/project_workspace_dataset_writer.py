@@ -1,8 +1,9 @@
 from __future__ import annotations
 
+from collections import Counter
 from pathlib import Path
 
-from visverity.annotation.types import Annotation
+from visverity.annotation.types import Annotation, annotation_count_key
 from visverity.projects.project import Project
 from visverity.dataset.workspace_dataset_protocols import WorkspaceDatasetWriteResult
 
@@ -142,18 +143,11 @@ class ProjectWorkspaceDatasetWriter:
         return WorkspaceDatasetWriteResult(ok=save_result.ok, error=save_result.error)
 
     def _sync_index_counts(self, media_id: int, annotations: list[Annotation]) -> None:
-        class_counts: dict[int, int] = {}
-        for annotation in annotations:
-            class_id = getattr(annotation, "class_id", None)
-            if class_id is None:
-                continue
-            class_counts[class_id] = class_counts.get(class_id, 0) + 1
+        class_counts = Counter(map(annotation_count_key, annotations))
 
         index = self._project.get_index()
         try:
-            index.replace_media_class_counts(
-                int(media_id), class_counts, object_count=len(annotations)
-            )
+            index.replace_media_class_counts(int(media_id), class_counts)
         finally:
             index.close()
 

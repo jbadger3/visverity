@@ -15,6 +15,7 @@ class SortKey(str, Enum):
     ID = "id"
     FILENAME = "filename"
     STATUS = "status"
+    ANNOTATION_COUNT = "annotation_count"
     OBJECT_COUNT = "object_count"
     UPDATED_AT = "updated_at"
     RELEVANCE = "relevance"
@@ -38,6 +39,7 @@ class DatasetQuery:
     statuses: tuple[str, ...] = ()
     class_names: tuple[str, ...] = ()
     tags: tuple[str, ...] = ()
+    min_annotation_count: int | None = None
     min_object_count: int | None = None
     media_ids: tuple[int, ...] | None = None
     sort_key: SortKey | None = None
@@ -49,6 +51,8 @@ class DatasetQuery:
         object.__setattr__(self, "statuses", _clean_strings(self.statuses))
         object.__setattr__(self, "class_names", _clean_strings(self.class_names))
         object.__setattr__(self, "tags", _clean_strings(self.tags))
+        if self.min_annotation_count is not None and self.min_object_count is not None:
+            raise ValueError("Specify only one annotation count filter")
         if self.media_ids is not None:
             # Preserve incoming order while removing duplicates.
             object.__setattr__(

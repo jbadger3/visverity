@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import csv
 from pathlib import Path
 import sqlite3
 
@@ -7,8 +8,13 @@ import orjson
 import pytest
 
 from visverity.projects.project_index import ProjectIndex
+from visverity.projects.format_versions import (
+    INDEX_SCHEMA_VERSION,
+    PROJECT_FORMAT_VERSION,
+)
 from visverity.projects.schema import TABLE_NAMES
 from visverity.projects import index_archive as archives
+from visverity.projects.versions import index_v1
 
 
 def _index(db_path: Path) -> ProjectIndex:
@@ -18,12 +24,17 @@ def _index(db_path: Path) -> ProjectIndex:
 
 
 def _legacy_archive(path: Path) -> None:
-    source = _index(path.parent / "legacy-source.sqlite")
-    try:
-        source.archive(path)
-    finally:
-        source.close()
-    (path / "manifest.jsonl").unlink()
+    path.mkdir()
+    with sqlite3.connect(":memory:") as connection:
+        connection.executescript(index_v1.CREATE_SQL)
+        for table in index_v1.TABLE_NAMES:
+            rows = connection.execute(f'SELECT * FROM "{table}"')
+            with (path / f"{table}.csv").open(
+                "w", newline="", encoding="utf-8"
+            ) as handle:
+                writer = csv.writer(handle, delimiter="|")
+                writer.writerow([column[0] for column in rows.description])
+                writer.writerows(rows)
 
 
 def _interrupt_publication(monkeypatch, after: int) -> None:
@@ -48,21 +59,11 @@ def _populate(index: ProjectIndex) -> None:
     media_a = index.upsert_media(rel_path="media/a.png", width=640, height=480)
     media_b = index.upsert_media(rel_path="media/b.png", width=320, height=240)
     run_id = index.create_annotation_run(name="run-1")
-    index.set_annotation_state(
-        media_a, status="done", has_annotations=True, object_count=2, run_id=run_id
-    )
-    index.set_annotation_state(
-        media_b,
-        status="in_progress",
-        has_annotations=True,
-        object_count=1,
-        run_id=run_id,
-    )
+    index.set_annotation_state(media_a, status="done", run_id=run_id)
+    index.set_annotation_state(media_b, status="in_progress", run_id=run_id)
+    index.replace_media_class_counts(media_a, {("bbox", 1): 2})
+    index.replace_media_class_counts(media_b, {("bbox", 2): 1})
     conn = index._get_connection()
-    conn.execute(
-        "INSERT INTO media_class_counts(media_id, class_id, count) VALUES (?, ?, ?)",
-        (media_a, 1, 2),
-    )
     conn.execute(
         "INSERT INTO dataset_splits(media_id, split, created_at) VALUES (?, 'train', datetime('now'))",
         (media_a,),
@@ -117,12 +118,12 @@ def test_archive_then_rehydrate_round_trips_all_tables(tmp_path: Path) -> None:
         assert (
             media_a is not None
             and media_a.annotation_status == "done"
-            and media_a.object_count == 2
+            and media_a.annotation_count == 2
         )
         assert (
             media_b is not None
             and media_b.annotation_status == "in_progress"
-            and media_b.object_count == 1
+            and media_b.annotation_count == 1
         )
 
         classes = {record.id: record.name for record in target.list_classes()}
@@ -331,7 +332,7 @@ def test_rehydrate_defers_indexes_and_triggers_then_restores_them(
         )
         assert (
             connection.execute(
-                "SELECT has_annotations FROM media WHERE id = 1"
+                "SELECT EXISTS(SELECT 1 FROM media_class_counts WHERE media_id = 1)"
             ).fetchone()[0]
             == 1
         )
@@ -349,9 +350,9 @@ def test_rehydrate_defers_indexes_and_triggers_then_restores_them(
                 "SELECT rowid FROM media_fts WHERE media_fts MATCH 'newtag'"
             )
         ] == [2]
-        connection.execute(
-            "UPDATE media SET object_count = 5, is_deleted = 1 WHERE id = 1"
-        )
+        index_counts = {("bbox", 1): 5}
+        target.replace_media_class_counts(1, index_counts)
+        connection.execute("UPDATE media SET is_deleted = 1 WHERE id = 1")
         assert tuple(
             connection.execute(
                 "SELECT total_media, total_active_media, total_annotations FROM dataset_summary_stats"
@@ -410,13 +411,22 @@ def test_rehydrate_streams_legacy_columns_and_header_only_tables(
         "2|media/b.png|0|1|obsolete|None\n"
     )
     (metadata / "classes.csv").write_text("id|name|color|sort_order|jsondata\n")
+    annotations = tmp_path / "annotations"
+    annotations.mkdir()
+    (annotations / "a.png.jsonl").write_bytes(
+        b'{"id":1,"annotation_type":"caption","caption":"first"}\n'
+        b'{"id":2,"annotation_type":"caption","caption":"second"}\n'
+    )
     target = ProjectIndex(tmp_path / "target.sqlite")
-    target.rehydrate(metadata)
+    target.rehydrate(metadata, annotations_dir=annotations)
     try:
         rows = (
             target._get_connection()
             .execute(
-                "SELECT id, object_count, has_annotations, width FROM media ORDER BY id"
+                "SELECT m.id, COALESCE(SUM(c.count), 0), "
+                "EXISTS(SELECT 1 FROM media_class_counts WHERE media_id = m.id), m.width "
+                "FROM media m LEFT JOIN media_class_counts c ON c.media_id = m.id "
+                "GROUP BY m.id ORDER BY m.id"
             )
             .fetchall()
         )
@@ -503,8 +513,8 @@ def test_incremental_export_reuses_clean_files_and_exports_deletions(
         index.archive(metadata)
         assert (metadata / "tags.csv").read_text().splitlines() == ["id|name|color"]
         manifest = archives.validate_archive(metadata, allow_legacy=False)
-        assert manifest["project_format_version"] == 2
-        assert manifest["index_schema_version"] == 2
+        assert manifest["project_format_version"] == PROJECT_FORMAT_VERSION
+        assert manifest["index_schema_version"] == INDEX_SCHEMA_VERSION
         assert set(manifest["files"]) == {f"{table}.csv" for table in TABLE_NAMES}
     finally:
         index.close()

@@ -18,6 +18,7 @@ PROJECT_FORMATS = {
     2: ComponentVersions(
         index_schema=2, annotations=1, compatible_index_schemas=(1, 2)
     ),
+    3: ComponentVersions(index_schema=3, annotations=1, compatible_index_schemas=(3,)),
 }
-PROJECT_FORMAT_VERSION = 2
+PROJECT_FORMAT_VERSION = 3
 INDEX_SCHEMA_VERSION = PROJECT_FORMATS[PROJECT_FORMAT_VERSION].index_schema

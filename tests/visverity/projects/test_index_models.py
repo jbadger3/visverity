@@ -39,7 +39,7 @@ def test_media_record_round_trips_all_fields_through_json() -> None:
         annotation_status="done",
         current_run_id=3,
         annotator_id="annotator-1",
-        object_count=4,
+        annotation_count=4,
         is_deleted=True,
         deleted_at="2026-09-18T10:00:00+00:00",
         deleted_in_run_id=3,
@@ -62,7 +62,7 @@ def test_media_record_to_dict_merges_unknown_fields() -> None:
     assert payload["checksum"] == "sha256"
     assert payload["custom"] == {"camera": "A"}
     assert payload["id"] == 1
-    assert payload["object_count"] == 0
+    assert payload["annotation_count"] == 0
     assert payload["has_annotations"] is False
 
 
@@ -83,7 +83,7 @@ def test_media_record_from_row_converts_sqlite_values(
     assert record.id == 7
     assert record.annotation_status == "review"
     assert record.current_run_id == 2
-    assert record.object_count == 5
+    assert record.annotation_count == 5
     assert record.is_deleted is True
     assert record.deleted_commit_hash == "commit"
 

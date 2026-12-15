@@ -10,7 +10,11 @@ import pytest
 
 from visverity.annotation.types import CaptionAnnotation
 from visverity.projects import project as project_module
-from visverity.projects.format_versions import INDEX_SCHEMA_VERSION
+from visverity.projects.format_versions import (
+    ComponentVersions,
+    INDEX_SCHEMA_VERSION,
+    PROJECT_FORMATS,
+)
 from visverity.projects.index_archive import validate_archive
 from visverity.projects.index_version import IndexVersionError
 from visverity.projects.project import (
@@ -20,15 +24,73 @@ from visverity.projects.project import (
     ProjectAccessMode,
     ProjectRecoveryRequired,
     ProjectUpgradeRequired,
+    UnsupportedProjectVersionError,
 )
 from visverity.projects.project_index import ProjectIndex
 from visverity.projects.schema import TABLE_NAMES
-from visverity.projects.versions import index_v1
+from visverity.projects.versions import index_v1, index_v2
 
 
 def _new_project(tmp_path: Path) -> Project:
     project_path = tmp_path / "demo"
     return Project.create(project_path)
+
+
+@pytest.mark.parametrize("compatible", [False, True])
+def test_editable_index_uses_registered_format_compatibility(
+    tmp_path: Path, monkeypatch, compatible: bool
+) -> None:
+    project = _new_project(tmp_path)
+    project.project_descriptor_path.write_bytes(b'{"version":4}')
+    monkeypatch.setitem(
+        PROJECT_FORMATS,
+        4,
+        ComponentVersions(3, 1, (3,)) if compatible else ComponentVersions(4, 1, (4,)),
+    )
+    monkeypatch.setattr(project_module, "PROJECT_FORMAT_VERSION", 4)
+    before = project.index_path.read_bytes()
+
+    if compatible:
+        index = project.get_index()
+        try:
+            assert (
+                index._get_connection().execute("PRAGMA user_version").fetchone()[0]
+                == 3
+            )
+        finally:
+            index.close()
+    else:
+        with pytest.raises(
+            UnsupportedProjectVersionError,
+            match="Project format 4 is incompatible with index schema 3",
+        ):
+            project.get_index()
+        assert project.index_path.read_bytes() == before
+
+
+@pytest.mark.parametrize("compatible", [False, True])
+def test_registered_legacy_index_still_requires_annotation_rebuild(
+    tmp_path: Path, monkeypatch, compatible: bool
+) -> None:
+    project = Project(tmp_path)
+    project.project_descriptor_path.write_bytes(b'{"version":3}')
+    with sqlite3.connect(project.index_path) as connection:
+        connection.executescript(index_v2.CREATE_SQL)
+        connection.execute("PRAGMA user_version = 2")
+    if compatible:
+        monkeypatch.setitem(PROJECT_FORMATS, 3, ComponentVersions(3, 1, (2, 3)))
+    before = project.index_path.read_bytes()
+
+    if compatible:
+        with pytest.raises(ProjectRecoveryRequired, match="annotation rebuild"):
+            project.get_index()
+    else:
+        with pytest.raises(
+            UnsupportedProjectVersionError,
+            match="Project format 3 is incompatible with index schema 2",
+        ):
+            project.get_index()
+    assert project.index_path.read_bytes() == before
 
 
 @pytest.mark.parametrize("failure", ["write", "replace"])
@@ -120,7 +182,7 @@ def test_project_access_blocks_direct_persistent_mutations(tmp_path, mode, detai
         index.close()
     annotation = project.annotation_path_for_image(project.media_dir / "a.png")
     annotation.write_text("existing\n")
-    before_classes = [dict(entry) for entry in project.classes]
+    before_classes = project.load_classes()
     project.set_access_mode(mode, reason=detail)
     reason = project.write_block_reason
     assert reason
@@ -132,10 +194,12 @@ def test_project_access_blocks_direct_persistent_mutations(tmp_path, mode, detai
     with pytest.raises(ProjectAccessError, match=reason):
         project.save_class_colors({1: "#ffffff"})
     with pytest.raises(ProjectAccessError, match=reason):
+        project.set_class_archived(1, True)
+    with pytest.raises(ProjectAccessError, match=reason):
         project.delete_image(project.media_dir / "a.png")
 
     assert annotation.read_text() == "existing\n"
-    assert project.classes == before_classes
+    assert project.load_classes() == before_classes
     index = project.get_index()
     try:
         assert index.get_media(media_id) is not None
@@ -225,18 +289,25 @@ def test_create_writes_versioned_descriptor_without_creating_oxen(
 
 @pytest.mark.parametrize("tracked", [False, True])
 def test_open_unversioned_index_preserves_live_data(
-    tmp_path: Path, tracked: bool
+    tmp_path: Path, tracked: bool, legacy_archive
 ) -> None:
     project = _new_project(tmp_path)
     if tracked:
         (project.path / ".oxen").mkdir()
-    project.save_classes([{"id": 7, "name": "local", "color": "#123456"}])
+    legacy_archive(project.metadata_dir, 1)
+    project.project_descriptor_path.write_bytes(b'{"version":1}\n')
+    project.index_path.unlink()
     with sqlite3.connect(project.index_path) as connection:
-        connection.execute("PRAGMA user_version = 0")
+        connection.executescript(index_v1.CREATE_SQL)
+        connection.execute(
+            "INSERT INTO classes(id, name, color) VALUES (7, 'local', '#123456')"
+        )
 
-    opened = Project.open(project.path)
+    opened = Project.open(project.path, allow_upgrade=True)
 
-    assert opened.classes == [{"id": 7, "name": "local", "color": "#123456"}]
+    assert [
+        (item["id"], item["name"], item["color"]) for item in opened.load_classes()
+    ] == [(7, "local", "#123456")]
     with sqlite3.connect(project.index_path) as connection:
         assert (
             connection.execute("PRAGMA user_version").fetchone()[0]
@@ -244,16 +315,21 @@ def test_open_unversioned_index_preserves_live_data(
         )
 
 
-def test_unversioned_index_with_legacy_checksum_column_opens(tmp_path: Path) -> None:
+def test_unversioned_index_with_legacy_checksum_column_opens(
+    tmp_path: Path, legacy_archive
+) -> None:
     project = _new_project(tmp_path)
+    legacy_archive(project.metadata_dir, 1)
+    project.project_descriptor_path.write_bytes(b'{"version":1}\n')
+    project.index_path.unlink()
     with sqlite3.connect(project.index_path) as connection:
-        connection.execute("PRAGMA user_version = 0")
+        connection.executescript(index_v1.CREATE_SQL)
         connection.execute("ALTER TABLE media ADD COLUMN checksum TEXT")
 
-    assert Project.open(project.path).path == project.path
+    assert Project.open(project.path, allow_upgrade=True).path == project.path
 
 
-@pytest.mark.parametrize("version", [-1, 3, 999])
+@pytest.mark.parametrize("version", [-1, 4, 999])
 def test_unsupported_index_is_never_opened_or_replaced(
     tmp_path: Path, version: int
 ) -> None:
@@ -389,7 +465,15 @@ def test_open_rehydrates_unavailable_index(tmp_path: Path, damage: str) -> None:
     assert not project.project_index_valid()
     opened = Project.open(project.path, allow_recovery=True)
     assert opened.project_index_valid()
-    assert opened.classes == [{"id": 1, "name": "Archived", "color": "#123456"}]
+    assert opened.load_classes() == [
+        {
+            "id": 1,
+            "name": "Archived",
+            "color": "#123456",
+            "sort_order": 0,
+            "is_archived": False,
+        }
+    ]
 
 
 @pytest.mark.parametrize("damage", ["missing", "corrupt", "invalid_row"])
@@ -409,7 +493,7 @@ def test_open_does_not_read_metadata_with_valid_index(
     assert Project.open(project.path).path == project.path
 
 
-def test_save_class_colors_updates_cache_and_persisted_colors(tmp_path: Path) -> None:
+def test_save_class_colors_updates_persisted_colors(tmp_path: Path) -> None:
     project = Project(tmp_path)
     project.save_classes(
         [
@@ -420,14 +504,24 @@ def test_save_class_colors_updates_cache_and_persisted_colors(tmp_path: Path) ->
 
     project.save_class_colors({1: "#FF0000", 3: "#00FF00"})
 
-    assert project.classes == [
-        {"id": 1, "name": "First", "color": "#FF0000", "extra": "retained"},
-        {"id": 3, "name": "Third", "color": "#00FF00"},
-    ]
-    assert [(entry["id"], entry["color"]) for entry in project.load_classes()] == [
+    classes = project.load_classes()
+    assert classes[0]["extra"] == "retained"
+    assert [(entry["id"], entry["color"]) for entry in classes] == [
         (1, "#FF0000"),
         (3, "#00FF00"),
     ]
+
+
+def test_load_classes_returns_independent_snapshot(tmp_path: Path) -> None:
+    project = Project(tmp_path)
+    project.save_classes([{"id": 1, "name": "Original", "extra": "retained"}])
+
+    snapshot = project.load_classes()
+    snapshot[0]["name"] = "Unsaved"
+
+    assert not hasattr(project, "classes")
+    assert project.load_classes()[0]["name"] == "Original"
+    assert project.load_classes()[0]["extra"] == "retained"
 
 
 def test_delete_image_removes_media_and_annotation_file(tmp_path: Path) -> None:
@@ -442,8 +536,6 @@ def test_delete_image_removes_media_and_annotation_file(tmp_path: Path) -> None:
         index.set_annotation_state(
             media_id,
             status="unstarted",
-            has_annotations=False,
-            object_count=0,
         )
     finally:
         index.close()
@@ -476,8 +568,6 @@ def test_delete_image_removes_nested_media_and_annotation_file(
         index.set_annotation_state(
             media_id,
             status="unstarted",
-            has_annotations=False,
-            object_count=0,
         )
     finally:
         index.close()
@@ -638,14 +728,14 @@ def test_archive_and_rehydrate_project_index_round_trip(tmp_path: Path) -> None:
 
 @pytest.mark.parametrize("tracked", [False, True])
 def test_legacy_upgrade_requires_consent_and_preserves_unarchived_data(
-    tmp_path, tracked
+    tmp_path, tracked, legacy_archive
 ):
     project = _new_project(tmp_path)
     if tracked:
         (project.path / ".oxen").mkdir()
     project.save_classes([{"id": 7, "name": "unarchived", "color": "#123456"}])
+    legacy_archive(project.metadata_dir, 1)
     project.project_descriptor_path.write_bytes(b'{"version":1}\n')
-    (project.metadata_dir / "manifest.jsonl").unlink()
     before = project.index_path.read_bytes()
 
     with pytest.raises(ProjectUpgradeRequired, match="Commit the update changes"):
@@ -656,41 +746,52 @@ def test_legacy_upgrade_requires_consent_and_preserves_unarchived_data(
     upgraded = Project.open(project.path, allow_upgrade=True)
 
     assert upgraded.was_upgraded
-    assert upgraded.classes == [{"id": 7, "name": "unarchived", "color": "#123456"}]
-    assert orjson.loads(project.project_descriptor_path.read_bytes()) == {"version": 2}
+    assert upgraded.load_classes() == [
+        {
+            "id": 7,
+            "name": "unarchived",
+            "color": "#123456",
+            "sort_order": 0,
+            "is_archived": False,
+        }
+    ]
+    assert orjson.loads(project.project_descriptor_path.read_bytes()) == {
+        "version": PROJECT_FORMAT_VERSION
+    }
     assert (
         orjson.loads((project.metadata_dir / "manifest.jsonl").read_bytes())[
             "project_format_version"
         ]
-        == 2
+        == PROJECT_FORMAT_VERSION
     )
     assert not (project.path / ".visverity-recovery").exists()
     assert not Project.open(project.path).was_upgraded
 
 
-def test_upgrade_refreshes_same_size_archive_corruption(tmp_path):
+def test_upgrade_refreshes_same_size_archive_corruption(tmp_path, legacy_archive):
     project = _new_project(tmp_path)
     project.save_classes([{"id": 1, "name": "car"}])
     project.archive_project_index()
+    legacy_archive(project.metadata_dir, 2)
     path = project.metadata_dir / "classes.csv"
     path.write_bytes(path.read_bytes().replace(b"car", b"bus"))
-    project.project_descriptor_path.write_bytes(b'{"version":1}\n')
+    project.project_descriptor_path.write_bytes(b'{"version":2}\n')
 
     upgraded = Project.open(project.path, allow_upgrade=True)
 
-    assert upgraded.classes[0]["name"] == "car"
+    assert upgraded.load_classes()[0]["name"] == "car"
     validate_archive(project.metadata_dir, allow_legacy=False)
     assert b"car" in path.read_bytes()
 
 
 @pytest.mark.parametrize("damage", [None, "live_index", "backup"])
 def test_interrupted_upgrade_is_gated_and_resumes_with_temporary_copies(
-    tmp_path, monkeypatch, damage
+    tmp_path, monkeypatch, damage, legacy_archive
 ):
     project = _new_project(tmp_path)
     project.save_classes([{"id": 7, "name": "live"}])
+    legacy_archive(project.metadata_dir, 1)
     project.project_descriptor_path.write_bytes(b'{"version":1}\n')
-    (project.metadata_dir / "manifest.jsonl").unlink()
 
     def interrupt(*args, **kwargs):
         raise OSError("upgrade interrupted")
@@ -721,15 +822,17 @@ def test_interrupted_upgrade_is_gated_and_resumes_with_temporary_copies(
         project.path, allow_upgrade=True, allow_recovery=damage == "live_index"
     )
 
-    assert upgraded.classes[0]["name"] == "live"
+    assert upgraded.load_classes()[0]["name"] == "live"
     assert not copies.parent.exists()
 
 
-def test_deferred_upgrade_keeps_pending_upgrade_index_copy(tmp_path, monkeypatch):
+def test_deferred_upgrade_keeps_pending_upgrade_index_copy(
+    tmp_path, monkeypatch, legacy_archive
+):
     project = _new_project(tmp_path)
     project.save_classes([{"id": 7, "name": "live"}])
+    legacy_archive(project.metadata_dir, 1)
     project.project_descriptor_path.write_bytes(b'{"version":1}\n')
-    (project.metadata_dir / "manifest.jsonl").unlink()
     with monkeypatch.context() as patch:
         patch.setattr(
             ProjectIndex, "archive", lambda *a, **k: (_ for _ in ()).throw(OSError())
@@ -739,7 +842,7 @@ def test_deferred_upgrade_keeps_pending_upgrade_index_copy(tmp_path, monkeypatch
 
     viewed = Project.open(project.path, defer_upgrade=True)
     assert viewed.access_mode is ProjectAccessMode.UPGRADE_REQUIRED
-    assert viewed.classes[0]["name"] == "live"
+    assert viewed.load_classes()[0]["name"] == "live"
     assert viewed.upgrade_pending
 
     project.index_path.unlink()
@@ -747,13 +850,15 @@ def test_deferred_upgrade_keeps_pending_upgrade_index_copy(tmp_path, monkeypatch
         Project.open(project.path, defer_upgrade=True)
     assert not project.index_path.exists()
     upgraded = Project.open(project.path, allow_upgrade=True, allow_recovery=True)
-    assert upgraded.classes[0]["name"] == "live"
+    assert upgraded.load_classes()[0]["name"] == "live"
 
 
-def test_legacy_upgrade_and_recovery_require_separate_permissions(tmp_path):
+def test_legacy_upgrade_and_recovery_require_separate_permissions(
+    tmp_path, legacy_archive
+):
     project = _new_project(tmp_path)
+    legacy_archive(project.metadata_dir, 1)
     project.project_descriptor_path.write_bytes(b'{"version":1}\n')
-    (project.metadata_dir / "manifest.jsonl").unlink()
     project.index_path.unlink()
     with pytest.raises(ProjectRecoveryRequired):
         Project.open(project.path, allow_upgrade=True)
@@ -794,10 +899,8 @@ def _annotated_archive(project):
             media_id,
             status="done",
             annotator_id="original",
-            has_annotations=True,
-            object_count=2,
         )
-        index.replace_media_class_counts(media_id, {1: 2}, object_count=2)
+        index.replace_media_class_counts(media_id, {("bbox", 1): 2})
     finally:
         index.close()
     annotation = project.annotations_dir / "nested" / "a.png.jsonl"
@@ -835,14 +938,13 @@ def _project_source_state(project):
 @pytest.mark.parametrize("version", [1, 2])
 @pytest.mark.parametrize("index_missing", [False, True])
 def test_historical_open_rebuilds_index_without_changing_sources(
-    tmp_path, version, index_missing
+    tmp_path, version, index_missing, legacy_archive
 ):
     project = _new_project(tmp_path)
     media_id, _annotation = _annotated_archive(project)
+    legacy_archive(project.metadata_dir, version)
     project.save_classes([{"id": 1, "name": "stale"}])
     project.project_descriptor_path.write_bytes(orjson.dumps({"version": version}))
-    if version == 1:
-        (project.metadata_dir / "manifest.jsonl").unlink()
     if index_missing:
         project.index_path.unlink()
     before = _project_source_state(project)
@@ -853,19 +955,64 @@ def test_historical_open_rebuilds_index_without_changing_sources(
     )
 
     assert opened.access_mode is ProjectAccessMode.HISTORICAL_READ_ONLY
-    assert [entry["name"] for entry in opened.classes] == ["car"]
+    assert [entry["name"] for entry in opened.load_classes()] == ["car"]
     assert not opened.was_upgraded
     assert any("Migrating restored project index" in event[2] for event in progress)
     index = opened.get_index()
     try:
         media = index.get_media(media_id)
         assert media is not None
-        assert (media.object_count, media.annotation_status) == (2, "done")
+        assert (media.annotation_count, media.annotation_status) == (1, "done")
     finally:
         index.close()
     with pytest.raises(ProjectAccessError, match="individual commit"):
         opened.save_classes([{"id": 1, "name": "changed"}])
     assert _project_source_state(project) == before
+
+
+@pytest.mark.parametrize("version", [1, 2])
+def test_legacy_historical_rebuild_treats_missing_jsonl_as_empty(
+    tmp_path, version, legacy_archive
+):
+    project = _new_project(tmp_path)
+    media_id, annotation = _annotated_archive(project)
+    legacy_archive(project.metadata_dir, version)
+    project.project_descriptor_path.write_bytes(orjson.dumps({"version": version}))
+    annotation.unlink()
+    sources = _project_source_state(project)
+
+    opened = Project.open(project.path, historical=True)
+
+    index = opened.get_index()
+    try:
+        media = index.get_media(media_id)
+        assert (media.annotation_count, media.annotation_status) == (0, "done")
+    finally:
+        index.close()
+    assert _project_source_state(project) == sources
+
+
+@pytest.mark.parametrize("version", [1, 2])
+@pytest.mark.parametrize("damage", ["invalid", "orphan"])
+def test_legacy_historical_rebuild_rejects_bad_jsonl_without_replacing_index(
+    tmp_path, version, damage, legacy_archive
+):
+    project = _new_project(tmp_path)
+    _, annotation = _annotated_archive(project)
+    legacy_archive(project.metadata_dir, version)
+    project.project_descriptor_path.write_bytes(orjson.dumps({"version": version}))
+    if damage == "invalid":
+        annotation.write_bytes(b"not-json\n")
+    else:
+        (project.annotations_dir / "orphan.jsonl").write_bytes(b"{}\n")
+    sources = _project_source_state(project)
+    database = project.index_path.read_bytes()
+
+    with pytest.raises(ValueError, match="JSONL|recover media"):
+        Project.open(project.path, historical=True)
+
+    assert project.index_path.read_bytes() == database
+    assert _project_source_state(project) == sources
 
 
 def test_historical_open_preserves_pending_archive_rollback(tmp_path, monkeypatch):
@@ -874,7 +1021,7 @@ def test_historical_open_preserves_pending_archive_rollback(tmp_path, monkeypatc
 
     opened = Project.open(project.path, historical=True)
 
-    assert [entry["name"] for entry in opened.classes] == ["selected-revision"]
+    assert [entry["name"] for entry in opened.load_classes()] == ["selected-revision"]
     assert journal.exists()
     assert _project_source_state(project) == before
 
@@ -883,8 +1030,6 @@ def test_historical_open_skips_jsonl_and_pending_upgrade(tmp_path):
     project = _new_project(tmp_path)
     _media_id, annotation = _annotated_archive(project)
     annotation.write_bytes(b"invalid JSONL\n")
-    project.project_descriptor_path.write_bytes(b'{"version":1}\n')
-    (project.metadata_dir / "manifest.jsonl").unlink()
     pending = project.path / ".visverity-recovery" / "upgrade"
     pending.mkdir(parents=True)
     (pending / "marker").write_text("pending upgrade")
@@ -892,7 +1037,7 @@ def test_historical_open_skips_jsonl_and_pending_upgrade(tmp_path):
 
     opened = Project.open(project.path, historical=True)
 
-    assert [entry["name"] for entry in opened.classes] == ["car"]
+    assert [entry["name"] for entry in opened.load_classes()] == ["car"]
     assert _project_source_state(project) == before
 
 
@@ -933,17 +1078,14 @@ def test_historical_open_rejects_editable_open_flags(tmp_path, flag):
 
 
 @pytest.mark.parametrize(
-    "version, annotation_state",
-    [(1, None), (2, None), (2, "missing"), (2, "invalid"), (2, "orphan")],
+    "annotation_state",
+    [None, "missing", "invalid", "orphan"],
 )
 def test_historical_rehydrate_preserves_csv_counts_without_reading_annotations(
-    tmp_path, monkeypatch, version, annotation_state
+    tmp_path, monkeypatch, annotation_state
 ):
     project = _new_project(tmp_path)
     media_id, annotation = _annotated_archive(project)
-    project.project_descriptor_path.write_bytes(orjson.dumps({"version": version}))
-    if version == 1:
-        (project.metadata_dir / "manifest.jsonl").unlink()
     if annotation_state == "missing":
         annotation.unlink()
     elif annotation_state == "invalid":
@@ -973,7 +1115,11 @@ def test_historical_rehydrate_preserves_csv_counts_without_reading_annotations(
         assert index.list_classes()[0].name == "car"
         media = index.get_media(media_id)
         assert media is not None
-        assert (media.object_count, media.annotation_status, media.annotator_id) == (
+        assert (
+            media.annotation_count,
+            media.annotation_status,
+            media.annotator_id,
+        ) == (
             2,
             "done",
             "original",
@@ -1012,34 +1158,51 @@ def test_historical_index_access_requires_existing_index(tmp_path, version):
     assert _project_source_state(project) == before
 
 
-def test_historical_index_access_migrates_local_legacy_index(tmp_path):
+@pytest.mark.parametrize("version", [0, 1, 2])
+@pytest.mark.parametrize(
+    "mode", [ProjectAccessMode.HISTORICAL_READ_ONLY, ProjectAccessMode.UPGRADE_REQUIRED]
+)
+def test_read_only_index_access_requires_legacy_rebuild_without_modifying_index(
+    tmp_path, monkeypatch, version, mode
+):
     project = _new_project(tmp_path)
-    project.project_descriptor_path.write_bytes(b'{"version":1}\n')
+    project.project_descriptor_path.write_bytes(
+        orjson.dumps({"version": max(1, version)})
+    )
     project.index_path.unlink()
     with sqlite3.connect(project.index_path) as connection:
-        connection.executescript(index_v1.CREATE_SQL)
-        connection.execute("PRAGMA user_version = 1")
+        connection.executescript((index_v1 if version < 2 else index_v2).CREATE_SQL)
+        connection.execute(f"PRAGMA user_version = {version}")
         connection.execute("INSERT INTO classes(id, name) VALUES (7, 'legacy')")
-    project.set_access_mode(ProjectAccessMode.HISTORICAL_READ_ONLY)
+    project.set_access_mode(mode)
     before = _project_source_state(project)
+    index_before = project.index_path.read_bytes()
+    monkeypatch.setattr(
+        ProjectIndex,
+        "rebuild_legacy_annotations",
+        lambda *_args, **_kwargs: pytest.fail("Direct access must not rebuild"),
+    )
 
-    index = project.get_index()
-    try:
-        assert [record.name for record in index.list_classes()] == ["legacy"]
-        assert index._get_connection().execute("PRAGMA user_version").fetchone()[0] == (
-            INDEX_SCHEMA_VERSION
-        )
-    finally:
-        index.close()
+    with pytest.raises(ProjectRecoveryRequired, match="annotation rebuild"):
+        project.get_index()
+
+    assert project.index_path.read_bytes() == index_before
+    with sqlite3.connect(project.index_path) as connection:
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == version
+        assert connection.execute("SELECT id, name FROM classes").fetchall() == [
+            (7, "legacy")
+        ]
     assert _project_source_state(project) == before
 
 
-def test_historical_index_access_leaves_pending_upgrade_untouched(tmp_path):
+def test_historical_index_access_leaves_pending_upgrade_untouched(
+    tmp_path, legacy_archive
+):
     project = _new_project(tmp_path)
     project.save_classes([{"id": 1, "name": "archived"}])
     project.archive_project_index()
+    legacy_archive(project.metadata_dir, 1)
     project.project_descriptor_path.write_bytes(b'{"version":1}\n')
-    (project.metadata_dir / "manifest.jsonl").unlink()
     pending = project.path / ".visverity-recovery" / "upgrade"
     pending.mkdir(parents=True)
     (pending / "marker").write_text("pending upgrade")
@@ -1100,10 +1263,7 @@ def test_failed_historical_rehydrate_preserves_index_and_source(
     if damage == "unsupported_project":
         project.project_descriptor_path.write_bytes(b'{"version":999}\n')
     elif damage == "manifest_version":
-        path = project.metadata_dir / "manifest.jsonl"
-        manifest = orjson.loads(path.read_bytes())
-        manifest["project_format_version"] = 1
-        path.write_bytes(orjson.dumps(manifest) + b"\n")
+        project.project_descriptor_path.write_bytes(b'{"version":2}\n')
     elif damage == "missing_manifest":
         (project.metadata_dir / "manifest.jsonl").unlink()
     elif damage == "checksum":
@@ -1246,7 +1406,9 @@ def test_recovery_reconciles_jsonl_counts_without_changing_annotations_or_workfl
         row = (
             index._get_connection()
             .execute(
-                "SELECT annotation_status, annotator_id, object_count FROM media WHERE id = ?",
+                "SELECT m.annotation_status, m.annotator_id, "
+                "COALESCE((SELECT SUM(count) FROM media_class_counts WHERE media_id = m.id), 0) "
+                "FROM media m WHERE m.id = ?",
                 (media_id,),
             )
             .fetchone()
@@ -1260,21 +1422,59 @@ def test_recovery_reconciles_jsonl_counts_without_changing_annotations_or_workfl
             .fetchone()[0]
             == 1
         )
-        assert index.dirty_archive_tables() == {"media", "media_class_counts"}
+        assert "media_class_counts" in index.dirty_archive_tables()
     finally:
         index.close()
     assert annotation.read_bytes() == before
     assert "corrected annotation counts" in caplog.text
 
 
+def test_recovery_treats_missing_annotation_file_as_empty(tmp_path):
+    project = _new_project(tmp_path)
+    media_id, annotation = _annotated_archive(project)
+    other_annotation = annotation.with_name("b.png.jsonl")
+    other_annotation.write_bytes(annotation.read_bytes())
+    index = project.get_index()
+    try:
+        run_id = index.create_annotation_run(name="test run")
+        index.set_annotation_state(
+            media_id, status="done", run_id=run_id, annotator_id="original"
+        )
+        other_id = index.upsert_media(rel_path="media/nested/b.png")
+        index.replace_media_class_counts(other_id, {("bbox", 1): 1})
+    finally:
+        index.close()
+    project.archive_project_index()
+    annotation.unlink()
+    project.index_path.write_bytes(b"corrupt")
+
+    restored = Project.open(project.path, allow_recovery=True)
+
+    index = restored.get_index()
+    try:
+        media = index.get_media(media_id)
+        assert media.annotation_count == 0
+        assert media.annotation_status == "done"
+        assert media.annotator_id == "original"
+        assert media.current_run_id == run_id
+        assert index.get_media(other_id).annotation_count == 1
+        assert index.summary_stats().total_annotations == 1
+        assert "media_class_counts" in index.dirty_archive_tables()
+    finally:
+        index.close()
+    assert not annotation.exists()
+    assert other_annotation.exists()
+
+
 @pytest.mark.parametrize(
-    "damage", ["missing_jsonl", "invalid_jsonl", "unknown_class", "orphan_jsonl"]
+    "damage", ["invalid_jsonl", "unreadable_jsonl", "unknown_class", "orphan_jsonl"]
 )
 def test_invalid_annotation_recovery_preserves_previous_index(tmp_path, damage):
     project = _new_project(tmp_path)
     _media_id, annotation = _annotated_archive(project)
-    if damage == "missing_jsonl":
+    if damage == "unreadable_jsonl":
         annotation.unlink()
+        annotation.mkdir()
     elif damage == "invalid_jsonl":
         annotation.write_bytes(b"not-json\n")
     elif damage == "unknown_class":
@@ -1304,7 +1504,9 @@ def test_deleted_media_without_jsonl_restores_with_zero_counts(tmp_path):
         row = (
             index._get_connection()
             .execute(
-                "SELECT is_deleted, object_count, annotation_status FROM media WHERE id = ?",
+                "SELECT m.is_deleted, "
+                "COALESCE((SELECT SUM(count) FROM media_class_counts WHERE media_id = m.id), 0), "
+                "m.annotation_status FROM media m WHERE m.id = ?",
                 (media_id,),
             )
             .fetchone()

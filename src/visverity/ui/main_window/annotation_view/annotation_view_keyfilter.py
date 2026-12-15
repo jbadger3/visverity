@@ -65,7 +65,7 @@ class AnnotationViewKeyFilter(QObject):
     def on_classes_changed(self, classes: list[dict[str, Any]]) -> None:
         ids_by_text: dict[str, int] = {}
         for class_def in classes or []:
-            if not isinstance(class_def, dict):
+            if not isinstance(class_def, dict) or class_def.get("is_archived", False):
                 continue
             raw_id = class_def.get("id")
             if isinstance(raw_id, int) and raw_id >= 0:

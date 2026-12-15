@@ -45,8 +45,7 @@ SCHEMA = """
         width INTEGER, height INTEGER, extra_metadata JSONB, jsondata JSONB,
         annotation_status TEXT NOT NULL DEFAULT 'unstarted' CHECK(annotation_status IN ('unstarted', 'in_progress', 'done', 'skipped', 'review')),
         current_run_id INTEGER REFERENCES annotation_runs(id) ON DELETE SET NULL,
-        annotator_id TEXT NOT NULL DEFAULT 'local_user', object_count INTEGER NOT NULL DEFAULT 0,
-        has_annotations INTEGER GENERATED ALWAYS AS (object_count > 0) STORED,
+        annotator_id TEXT NOT NULL DEFAULT 'local_user',
         is_deleted INTEGER NOT NULL DEFAULT 0 CHECK(is_deleted IN (0, 1)), deleted_at TEXT,
         deleted_in_run_id INTEGER REFERENCES annotation_runs(id) ON DELETE SET NULL,
         deleted_commit_hash TEXT, deletion_reason TEXT, updated_at TEXT NOT NULL DEFAULT ''
@@ -62,14 +61,18 @@ SCHEMA = """
     );
     CREATE TABLE IF NOT EXISTS classes (
         id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE, color TEXT, sort_order INTEGER NOT NULL DEFAULT 0,
-        jsondata JSONB
+        jsondata JSONB,
+        is_archived INTEGER NOT NULL DEFAULT 0 CHECK(is_archived IN (0, 1))
     );
 
     CREATE TABLE IF NOT EXISTS media_class_counts (
         media_id INTEGER NOT NULL REFERENCES media(id) ON DELETE CASCADE,
-        class_id INTEGER NOT NULL REFERENCES classes(id) ON DELETE CASCADE,
-        count INTEGER NOT NULL DEFAULT 0,
-        PRIMARY KEY(media_id, class_id)
+        annotation_type TEXT NOT NULL CHECK(annotation_type IN ('bbox', 'mask', 'polygon', 'keypoints', 'caption', 'image_class')),
+        class_id INTEGER NOT NULL,
+        class_reference_id INTEGER GENERATED ALWAYS AS (CASE WHEN annotation_type = 'caption' THEN NULL ELSE class_id END) VIRTUAL REFERENCES classes(id) ON DELETE RESTRICT,
+        count INTEGER NOT NULL CHECK(count > 0),
+        CHECK(annotation_type != 'caption' OR class_id = -1),
+        PRIMARY KEY(media_id, annotation_type, class_id)
     );
     CREATE TABLE IF NOT EXISTS dataset_traceability_logs (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -148,7 +151,7 @@ SCHEMA = """
             (
                 SELECT COALESCE(GROUP_CONCAT(c.name, ' '), '')
                 FROM media_class_counts cc
-                JOIN classes c ON c.id = cc.class_id
+                JOIN classes c ON c.id = cc.class_reference_id
                 WHERE cc.media_id = NEW.id AND cc.count > 0
             )
         );
@@ -170,7 +173,7 @@ SCHEMA = """
             NEW.rel_path,
             replace(NEW.rel_path, rtrim(NEW.rel_path, replace(NEW.rel_path, '/', '')), ''),
             (SELECT COALESCE(GROUP_CONCAT(t.name, ' '), '') FROM media_tags mt JOIN tags t ON mt.tag_id = t.id WHERE mt.media_id = NEW.id),
-            (SELECT COALESCE(GROUP_CONCAT(c.name, ' '), '') FROM media_class_counts cc JOIN classes c ON c.id = cc.class_id WHERE cc.media_id = NEW.id AND cc.count > 0)
+            (SELECT COALESCE(GROUP_CONCAT(c.name, ' '), '') FROM media_class_counts cc JOIN classes c ON c.id = cc.class_reference_id WHERE cc.media_id = NEW.id AND cc.count > 0)
         WHERE NEW.is_deleted = 0;
     END;
 
@@ -238,7 +241,7 @@ SCHEMA = """
     FOR EACH ROW
     BEGIN
         UPDATE media SET updated_at = updated_at
-        WHERE is_deleted = 0 AND id IN (SELECT media_id FROM media_class_counts WHERE class_id = NEW.id);
+        WHERE is_deleted = 0 AND id IN (SELECT media_id FROM media_class_counts WHERE class_reference_id = NEW.id);
     END;
 
     -- ============================================================================
@@ -249,9 +252,8 @@ SCHEMA = """
     CREATE INDEX IF NOT EXISTS idx_traceability_user ON dataset_traceability_logs(user_id);
     CREATE UNIQUE INDEX IF NOT EXISTS idx_active_run ON annotation_runs(status) WHERE status = 'active';
     CREATE INDEX IF NOT EXISTS idx_media_status ON media(annotation_status, current_run_id);
-    CREATE INDEX IF NOT EXISTS idx_media_has_annotations ON media(has_annotations);
     CREATE INDEX IF NOT EXISTS idx_media_active_grid ON media(is_deleted, annotation_status);
-    CREATE INDEX IF NOT EXISTS idx_class_counts_lookup ON media_class_counts(class_id, count);
+    CREATE INDEX IF NOT EXISTS idx_class_counts_lookup ON media_class_counts(class_reference_id, annotation_type, media_id);
     CREATE INDEX IF NOT EXISTS idx_splits_split ON dataset_splits(split);
 """
 
@@ -260,7 +262,7 @@ FTS_REBUILD_SQL = """
     SELECT m.id, m.id, m.rel_path,
         replace(m.rel_path, rtrim(m.rel_path, replace(m.rel_path, '/', '')), ''),
         (SELECT COALESCE(GROUP_CONCAT(t.name, ' '), '') FROM media_tags mt JOIN tags t ON mt.tag_id = t.id WHERE mt.media_id = m.id),
-        (SELECT COALESCE(GROUP_CONCAT(c.name, ' '), '') FROM media_class_counts cc JOIN classes c ON c.id = cc.class_id WHERE cc.media_id = m.id AND cc.count > 0)
+        (SELECT COALESCE(GROUP_CONCAT(c.name, ' '), '') FROM media_class_counts cc JOIN classes c ON c.id = cc.class_reference_id WHERE cc.media_id = m.id AND cc.count > 0)
     FROM media m
     WHERE m.is_deleted = 0
 """
@@ -275,8 +277,11 @@ _STATUS_COUNT_COLUMNS = {
 
 SUMMARY_TRIGGER_NAMES = (
     "trg_summary_after_media_insert",
-    "trg_summary_after_media_delete",
+    "trg_summary_before_media_delete",
     "trg_summary_after_media_update",
+    "trg_summary_after_count_insert",
+    "trg_summary_after_count_update",
+    "trg_summary_after_count_delete",
 )
 
 
@@ -288,7 +293,11 @@ def _summary_trigger_sql() -> str:
         terms = {
             "total_media": "1",
             "total_active_media": active,
-            "total_annotations": f"CASE WHEN {row}.is_deleted = 0 THEN {row}.object_count ELSE 0 END",
+            "total_annotations": (
+                f"CASE WHEN {row}.is_deleted = 0 THEN "
+                f"COALESCE((SELECT SUM(count) FROM media_class_counts WHERE media_id = {row}.id), 0) "
+                "ELSE 0 END"
+            ),
         }
         for status, column in _STATUS_COUNT_COLUMNS.items():
             terms[column] = (
@@ -313,10 +322,17 @@ def _summary_trigger_sql() -> str:
         lines.append("last_updated_at = datetime('now')")
         return ",\n            ".join(lines)
 
-    def trigger(name: str, event: str, add: str | None, subtract: str | None) -> str:
+    def trigger(
+        name: str,
+        event: str,
+        add: str | None,
+        subtract: str | None,
+        *,
+        when: str = "AFTER",
+    ) -> str:
         return f"""
     CREATE TRIGGER IF NOT EXISTS {name}
-    AFTER {event} ON media
+    {when} {event} ON media
     FOR EACH ROW
     BEGIN
         UPDATE dataset_summary_stats SET
@@ -325,16 +341,44 @@ def _summary_trigger_sql() -> str:
     END;
 """
 
-    insert_name, delete_name, update_name = SUMMARY_TRIGGER_NAMES
+    insert_name, delete_name, update_name, *_ = SUMMARY_TRIGGER_NAMES
     return (
         trigger(insert_name, "INSERT", "NEW", None)
-        + trigger(delete_name, "DELETE", None, "OLD")
+        + trigger(delete_name, "DELETE", None, "OLD", when="BEFORE")
         + trigger(
             update_name,
-            "UPDATE OF is_deleted, annotation_status, object_count",
+            "UPDATE OF is_deleted, annotation_status",
             "NEW",
             "OLD",
         )
+        + """
+    CREATE TRIGGER IF NOT EXISTS trg_summary_after_count_insert
+    AFTER INSERT ON media_class_counts
+    BEGIN
+        UPDATE dataset_summary_stats
+        SET total_annotations = total_annotations + NEW.count,
+            last_updated_at = datetime('now')
+        WHERE id = 1 AND EXISTS (SELECT 1 FROM media WHERE id = NEW.media_id AND is_deleted = 0);
+    END;
+    CREATE TRIGGER IF NOT EXISTS trg_summary_after_count_delete
+    AFTER DELETE ON media_class_counts
+    BEGIN
+        UPDATE dataset_summary_stats
+        SET total_annotations = total_annotations - OLD.count,
+            last_updated_at = datetime('now')
+        WHERE id = 1 AND EXISTS (SELECT 1 FROM media WHERE id = OLD.media_id AND is_deleted = 0);
+    END;
+    CREATE TRIGGER IF NOT EXISTS trg_summary_after_count_update
+    AFTER UPDATE ON media_class_counts
+    BEGIN
+        UPDATE dataset_summary_stats
+        SET total_annotations = total_annotations
+            - CASE WHEN EXISTS (SELECT 1 FROM media WHERE id = OLD.media_id AND is_deleted = 0) THEN OLD.count ELSE 0 END
+            + CASE WHEN EXISTS (SELECT 1 FROM media WHERE id = NEW.media_id AND is_deleted = 0) THEN NEW.count ELSE 0 END,
+            last_updated_at = datetime('now')
+        WHERE id = 1;
+    END;
+"""
     )
 
 

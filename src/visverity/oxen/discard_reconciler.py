@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+from collections import Counter
 import polars as pl
 from typing import Sequence
 
 from PySide6.QtGui import QImageReader
 
-from visverity.annotation.shared.transform_utils import annotation_class_id
+from visverity.annotation.types import annotation_count_key
 from visverity.oxen.oxen_types import DiscardResult
 from visverity.services.runtime_jobs import BaseWorker, SignalWorker
 from visverity.projects.project import Project, ProjectAccessError
@@ -117,11 +118,7 @@ class DiscardReconciler:
             self._project.path / media_rel_path
         )
         annotations = load.annotations
-        class_counts: dict[int, int] = {}
-        for annotation in annotations:
-            class_id = annotation_class_id(annotation)
-            if class_id is not None:
-                class_counts[class_id] = class_counts.get(class_id, 0) + 1
+        class_counts = Counter(map(annotation_count_key, annotations))
 
         committed = self._committed_media_state(media_rel_path)
         if committed is not None:
@@ -131,14 +128,10 @@ class DiscardReconciler:
         else:
             status, run_id = "unstarted", None
 
-        index.replace_media_class_counts(
-            media_id, class_counts, object_count=len(annotations)
-        )
+        index.replace_media_class_counts(media_id, class_counts)
         index.set_annotation_state(
             media_id,
             status=status,
-            has_annotations=bool(annotations),
-            object_count=len(annotations),
             run_id=run_id,
         )
 

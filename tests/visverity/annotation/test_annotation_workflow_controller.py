@@ -20,6 +20,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import numpy as np
+import pytest
 
 from visverity.annotation.image_loader import ImageLoadResult
 from visverity.annotation import annotation_workflow_controller as workflow_module
@@ -255,6 +256,8 @@ class _FakeSAMManager:
 
 @dataclass
 class _FakeWorkspaceDatasetView:
+    selected_media_id: int | None = None
+    annotations_snapshot: Any = None
     media_load_result_by_path: dict[Path | None, Any] = field(default_factory=dict)
     resolved_media_by_path: dict[Path, Any] = field(default_factory=dict)
     snapshot_by_media_id: dict[int, Any] = field(default_factory=dict)
@@ -995,6 +998,218 @@ def test_change_class_pushes_replace_command_on_valid_selection(monkeypatch) -> 
     assert command.new_selected_keys == ["id:1"]
     assert command.old_annotations[0].class_id == 1
     assert command.new_annotations[0].class_id == 2
+
+
+@pytest.mark.parametrize("operation", ["delete", "change_class"])
+@pytest.mark.parametrize("writer_mode", ["normal", "custom", "retry", "other_media"])
+def test_undo_restores_existing_archived_annotation(
+    monkeypatch, tmp_path: Path, operation: str, writer_mode: str
+) -> None:
+    from visverity.dataset.project_workspace_dataset_provider import (
+        ProjectWorkspaceDatasetProvider,
+    )
+    from visverity.dataset.project_workspace_dataset_writer import (
+        ProjectWorkspaceDatasetWriter,
+    )
+    from visverity.dataset.workspace_dataset_view import WorkspaceDatasetView
+    from visverity.dataset.workspace_dataset_protocols import (
+        WorkspaceDatasetWriteResult,
+    )
+
+    class LegacyWriter(ProjectWorkspaceDatasetWriter):
+        fail_next = False
+
+        def replace_annotations(self, *, media_id, annotations, reason):
+            if self.fail_next:
+                self.fail_next = False
+                return WorkspaceDatasetWriteResult(ok=False, error="temporary failure")
+            return super().replace_annotations(
+                media_id=media_id, annotations=annotations, reason=reason
+            )
+
+    project = Project.create(tmp_path / "project")
+    project.save_classes([{"id": 1, "name": "Old"}, {"id": 2, "name": "New"}])
+    index = project.get_index()
+    media_id = index.upsert_media(rel_path="media/a.png")
+    info = index.get_media(media_id)
+    other_id = index.upsert_media(rel_path="media/b.png")
+    other_info = index.get_media(other_id)
+    index.close()
+    writer = (
+        ProjectWorkspaceDatasetWriter(project=project)
+        if writer_mode == "normal"
+        else LegacyWriter(project=project)
+    )
+    original = BBoxAnnotation(id=1, class_id=1, bbox=(0, 0, 3, 3))
+    assert writer.replace_annotations(
+        media_id=media_id, annotations=[original], reason="setup"
+    ).ok
+    classes = project.load_classes()
+    classes[0]["is_archived"] = True
+    project.save_classes(classes)
+
+    state = AppState()
+    state.project.current_project = project
+    state.project.classes = project.load_classes()
+    state.project.selected_image_info = info
+    state.project.selected_image_annotations = [original]
+    state.selection.selected_image_path = project.media_dir / "a.png"
+    state.selection.selected_annotation_keys = ["id:1"]
+    view = WorkspaceDatasetView(
+        provider=ProjectWorkspaceDatasetProvider(project=project), writer=writer
+    )
+    controller, services = _build_controller(
+        state, selected_keys=["id:1"], workspace_dataset_view=view
+    )
+    if writer_mode not in ("retry", "other_media"):
+        monkeypatch.setattr(
+            controller,
+            "_resolve_annotation_save_failure",
+            lambda *_args: pytest.fail("Undo unexpectedly failed to save"),
+        )
+    choices = []
+    monkeypatch.setattr(
+        workflow_module.QInputDialog,
+        "getItem",
+        lambda _parent, _title, _label, options, *_args: (
+            choices.extend(options) or "2: New",
+            True,
+        ),
+    )
+    if operation == "delete":
+        controller.delete_selected_annotations()
+    else:
+        controller.change_selected_annotation_class()
+        assert choices == ["2: New"]
+    command = services.undo_manager.commands[-1]
+    assert command.media_id == media_id
+    assert command.image_path == project.media_dir / "a.png"
+    command.redo()
+    after_redo = project.load_annotations_for_image(
+        project.media_dir / "a.png"
+    ).annotations
+    assert after_redo == (
+        []
+        if operation == "delete"
+        else [BBoxAnnotation(id=1, class_id=2, bbox=(0, 0, 3, 3))]
+    )
+    if writer_mode == "other_media":
+        state.project.selected_image_info = other_info
+        state.selection.selected_image_path = project.media_dir / "b.png"
+        state.project.selected_image_annotations = []
+        failures = []
+        monkeypatch.setattr(
+            controller,
+            "_resolve_annotation_save_failure",
+            lambda *_args: failures.append(_args[3]) or False,
+        )
+        command.undo()
+        assert failures and "archived class" in failures[0]
+        assert not project.annotation_path_for_image(
+            project.media_dir / "b.png"
+        ).exists()
+        assert (
+            project.load_annotations_for_image(project.media_dir / "a.png").annotations
+            == after_redo
+        )
+        return
+    if writer_mode == "retry":
+        assert isinstance(writer, LegacyWriter)
+        writer.fail_next = True
+
+        def retry(_window, _title, _text, *_args):
+            unrelated = writer.replace_annotations(
+                media_id=media_id, annotations=[original], reason="unrelated write"
+            )
+            assert not unrelated.ok and "archived class" in unrelated.error
+            return workflow_module.QMessageBox.StandardButton.Retry
+
+        monkeypatch.setattr(workflow_module.QMessageBox, "critical", retry)
+    command.undo()
+    assert project.load_annotations_for_image(
+        project.media_dir / "a.png"
+    ).annotations == [original]
+    command.redo()
+    command.undo()
+    assert project.load_annotations_for_image(
+        project.media_dir / "a.png"
+    ).annotations == [original]
+
+
+def test_annotation_command_uses_provider_snapshot_without_image_info() -> None:
+    from visverity.dataset.domain import DatasetAnnotationsSnapshot
+
+    state = AppState()
+    image_path = Path("/project/media/a.png")
+    state.selection.selected_image_path = image_path
+    view = _FakeWorkspaceDatasetView(
+        selected_media_id=7,
+        annotations_snapshot=DatasetAnnotationsSnapshot(
+            media_id=7, media_path=image_path
+        ),
+    )
+    controller, services = _build_controller(state, workspace_dataset_view=view)
+    controller.replace_annotations([])
+    assert services.undo_manager.commands[-1].media_id == 7
+    state.selection.selected_image_path = Path("/project/media/other.png")
+    assert state.selected_annotation_media_id() is None
+
+
+def test_redo_restores_assignment_archived_after_class_change(monkeypatch, tmp_path):
+    from visverity.dataset.project_workspace_dataset_provider import (
+        ProjectWorkspaceDatasetProvider,
+    )
+    from visverity.dataset.project_workspace_dataset_writer import (
+        ProjectWorkspaceDatasetWriter,
+    )
+    from visverity.dataset.workspace_dataset_view import WorkspaceDatasetView
+
+    project = Project.create(tmp_path / "project")
+    project.save_classes([{"id": 1, "name": "Old"}, {"id": 2, "name": "New"}])
+    index = project.get_index()
+    media_id = index.upsert_media(rel_path="media/a.png")
+    info = index.get_media(media_id)
+    index.close()
+    writer = ProjectWorkspaceDatasetWriter(project=project)
+    original = BBoxAnnotation(id=1, class_id=1, bbox=(0, 0, 3, 3))
+    assert writer.replace_annotations(
+        media_id=media_id, annotations=[original], reason="setup"
+    ).ok
+    state = AppState()
+    state.project.current_project = project
+    state.project.classes = project.load_classes()
+    state.project.selected_image_info = info
+    state.project.selected_image_annotations = [original]
+    state.selection.selected_image_path = project.media_dir / "a.png"
+    state.selection.selected_annotation_keys = ["id:1"]
+    view = WorkspaceDatasetView(
+        provider=ProjectWorkspaceDatasetProvider(project=project), writer=writer
+    )
+    controller, services = _build_controller(
+        state, selected_keys=["id:1"], workspace_dataset_view=view
+    )
+    monkeypatch.setattr(
+        controller,
+        "_resolve_annotation_save_failure",
+        lambda *_args: pytest.fail("Redo unexpectedly failed to save"),
+    )
+    monkeypatch.setattr(
+        workflow_module.QInputDialog,
+        "getItem",
+        lambda *_args: ("2: New", True),
+    )
+    controller.change_selected_annotation_class()
+    command = services.undo_manager.commands[-1]
+    command.redo()
+    classes = project.load_classes()
+    classes[1]["is_archived"] = True
+    project.save_classes(classes)
+    state.project.classes = project.load_classes()
+    command.undo()
+    command.redo()
+    assert project.load_annotations_for_image(
+        project.media_dir / "a.png"
+    ).annotations == [BBoxAnnotation(id=1, class_id=2, bbox=(0, 0, 3, 3))]
 
 
 def test_change_class_uses_table_selection_when_state_key_missing(monkeypatch) -> None:

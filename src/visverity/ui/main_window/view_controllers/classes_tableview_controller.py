@@ -1,8 +1,15 @@
 from __future__ import annotations
 
 from typing import Any
-from PySide6.QtCore import QPersistentModelIndex
-from PySide6.QtCore import QItemSelectionModel, QModelIndex, Qt, Signal
+from PySide6.QtCore import (
+    QItemSelectionModel,
+    QModelIndex,
+    QObject,
+    QPersistentModelIndex,
+    QSortFilterProxyModel,
+    Qt,
+    Signal,
+)
 from PySide6.QtGui import QColor, QPainter, QStandardItem, QStandardItemModel
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -19,11 +26,55 @@ from visverity.annotation.shared.class_colors import (
 )
 from visverity.annotation.shared.class_helpers import class_id_value, class_label
 from visverity.services.settings import settings_defaults as defaults
-from visverity.ui.main_window.view_controllers._shared import (
-    CLASS_COLOR_ROLE,
-    CLASS_ID_ROLE,
-    _ClassSortProxyModel,
-)
+
+
+CLASS_ID_ROLE = Qt.ItemDataRole.UserRole + 2
+CLASS_COLOR_ROLE = Qt.ItemDataRole.UserRole + 3
+CLASS_ARCHIVED_ROLE = Qt.ItemDataRole.UserRole + 5
+
+
+class _ClassSortProxyModel(QSortFilterProxyModel):
+    def __init__(self, parent: QObject | None = None) -> None:
+        super().__init__(parent)
+        self.show_archived = False
+
+    def set_show_archived(self, show: bool) -> None:
+        if show == self.show_archived:
+            return
+        self.beginFilterChange()
+        self.show_archived = show
+        self.endFilterChange(QSortFilterProxyModel.Direction.Rows)
+
+    def filterAcceptsRow(
+        self,
+        source_row: int,
+        source_parent: QModelIndex | QPersistentModelIndex,
+    ) -> bool:
+        model = self.sourceModel()
+        if model is None:
+            return False
+        index = model.index(source_row, 0, source_parent)
+        return self.show_archived or not bool(index.data(CLASS_ARCHIVED_ROLE))
+
+    def lessThan(
+        self,
+        left: QModelIndex | QPersistentModelIndex,
+        right: QModelIndex | QPersistentModelIndex,
+    ) -> bool:
+        if left.column() == 1:
+            left_value = left.data(Qt.ItemDataRole.DisplayRole)
+            right_value = right.data(Qt.ItemDataRole.DisplayRole)
+            try:
+                return int(left_value) < int(right_value)
+            except (TypeError, ValueError):
+                return str(left_value or "") < str(right_value or "")
+
+        if left.column() == 2:
+            left_value = str(left.data(Qt.ItemDataRole.DisplayRole) or "").casefold()
+            right_value = str(right.data(Qt.ItemDataRole.DisplayRole) or "").casefold()
+            return left_value < right_value
+
+        return left.row() < right.row()
 
 
 class ClassesTableModel(QStandardItemModel):
@@ -113,9 +164,13 @@ class ClassesTableViewController(QTableView):
             for row in range(self.class_table_model.rowCount()):
                 item = self.class_table_model.item(row, 2)
                 if item is not None:
-                    item.setEditable(editable)
+                    item.setEditable(editable and not item.data(CLASS_ARCHIVED_ROLE))
         finally:
             self._suppress_changes = False
+
+    def set_show_archived(self, show: bool) -> None:
+        """Show or hide archived classes in the table."""
+        self._proxy_model.set_show_archived(show)
 
     def set_classes(
         self,
@@ -130,6 +185,7 @@ class ClassesTableViewController(QTableView):
             class_id = class_id_value(class_def)
             if class_id is None:
                 continue
+            archived = bool(class_def.get("is_archived", False))
 
             visible_item = QStandardItem()
             visible_item.setEditable(False)
@@ -142,8 +198,9 @@ class ClassesTableViewController(QTableView):
             id_item = QStandardItem(str(class_id))
             id_item.setEditable(False)
 
-            name_item = QStandardItem(class_label(class_def, class_id))
-            name_item.setEditable(self._classes_editable)
+            name = class_label(class_def, class_id)
+            name_item = QStandardItem(f"{name} (archived)" if archived else name)
+            name_item.setEditable(self._classes_editable and not archived)
 
             color_hex = colors_by_id.get(
                 class_id,
@@ -157,6 +214,7 @@ class ClassesTableViewController(QTableView):
 
             for item in (visible_item, id_item, name_item, color_item):
                 item.setData(class_id, CLASS_ID_ROLE)
+                item.setData(archived, CLASS_ARCHIVED_ROLE)
 
             self.class_table_model.appendRow(
                 [visible_item, id_item, name_item, color_item]
@@ -220,6 +278,8 @@ class ClassesTableViewController(QTableView):
         source_index = self._proxy_model.mapToSource(index)
         if not source_index.isValid():
             return
+        if source_index.data(CLASS_ARCHIVED_ROLE):
+            return
 
         class_id = self._class_id_for_row(source_index.row())
         if class_id is None:
@@ -273,6 +333,16 @@ class ClassesTableViewController(QTableView):
             return None
 
         return self._class_id_for_row(source_index.row())
+
+    def selected_assignable_class_id(self) -> int | None:
+        """Return the selected class only if it can receive new annotations."""
+        selection_model = self.selectionModel()
+        if selection_model is None:
+            return None
+        rows = selection_model.selectedRows()
+        if not rows or rows[0].data(CLASS_ARCHIVED_ROLE):
+            return None
+        return self.selected_class_id()
 
     def select_class_id(self, class_id: int) -> bool:
         source_row = -1

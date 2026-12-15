@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from contextlib import closing, contextmanager
 from datetime import UTC, datetime
 import hashlib
@@ -15,7 +16,7 @@ from typing import TYPE_CHECKING, Any, Callable, Iterator, Sequence
 
 import orjson
 from visverity.annotation.codecs import annotation_from_json
-from visverity.annotation.types import Annotation
+from visverity.annotation.types import Annotation, AnnotationType, annotation_count_key
 import polars as pl
 
 from visverity.projects.schema import (
@@ -66,9 +67,10 @@ _logger = logging.getLogger(__name__)
 if TYPE_CHECKING:
     from visverity.dataset.domain import DatasetQuery
 
+_ANNOTATION_COUNT_EXPR = "(SELECT COALESCE(SUM(cc.count), 0) FROM media_class_counts cc WHERE cc.media_id = m.id)"
 _MEDIA_COLUMNS = (
     "m.id, m.rel_path, m.width, m.height, m.media_type, m.annotation_status, m.current_run_id, m.annotator_id, "
-    "m.object_count, m.is_deleted, m.deleted_at, m.deleted_in_run_id, m.deleted_commit_hash, m.deletion_reason, m.updated_at"
+    f"{_ANNOTATION_COUNT_EXPR}, m.is_deleted, m.deleted_at, m.deleted_in_run_id, m.deleted_commit_hash, m.deletion_reason, m.updated_at"
 )
 _FILENAME_EXPR = (
     "replace(m.rel_path, rtrim(m.rel_path, replace(m.rel_path, '/', '')), '')"
@@ -77,15 +79,18 @@ _SORT_EXPRESSIONS = {
     "id": "m.id",
     "filename": f"LOWER({_FILENAME_EXPR})",
     "status": "m.annotation_status",
-    "object_count": "m.object_count",
+    "annotation_count": _ANNOTATION_COUNT_EXPR,
+    "object_count": _ANNOTATION_COUNT_EXPR,
     "updated_at": "m.updated_at",
 }
 _SEARCH_TOKEN = re.compile(r"\w+")
 _TRIGRAM_MIN_LENGTH = 3
+_ANNOTATION_COUNTS_SCHEMA_VERSION = 3
 
 # columns computed by SQLite (GENERATED ALWAYS) that must be excluded from rehydration inserts
 _GENERATED_COLUMNS: dict[str, frozenset[str]] = {
-    "media": frozenset({"has_annotations"})
+    "media": frozenset({"has_annotations"}),
+    "media_class_counts": frozenset({"class_reference_id"}),
 }
 
 
@@ -93,13 +98,20 @@ def _utc_now_iso() -> str:
     return datetime.now(UTC).isoformat(timespec="seconds")
 
 
+class IndexAnnotationRebuildRequired(ValueError):
+    """The index requires explicit legacy annotation reconstruction."""
+
+
 class ProjectIndex:
     """Stores the local, rebuildable SQLite index for a project."""
 
-    def __init__(self, db_path: Path | str) -> None:
+    def __init__(
+        self, db_path: Path | str, *, allow_pending_rebuild: bool = False
+    ) -> None:
         self._db_path = Path(db_path)
         self._conn: sqlite3.Connection | None = None
         self._transaction_depth = 0
+        self._allow_pending_rebuild = allow_pending_rebuild
 
     def initialize(self) -> None:
         self._db_path.parent.mkdir(parents=True, exist_ok=True)
@@ -298,7 +310,7 @@ class ProjectIndex:
         row = (
             self._get_connection()
             .execute(
-                "SELECT id, rel_path, width, height, media_type, annotation_status, current_run_id, annotator_id, object_count, is_deleted, deleted_at, deleted_in_run_id, deleted_commit_hash, deletion_reason, updated_at FROM media WHERE id = ? AND is_deleted = 0",
+                f"SELECT {_MEDIA_COLUMNS} FROM media m WHERE m.id = ? AND m.is_deleted = 0",
                 (media_id,),
             )
             .fetchone()
@@ -309,7 +321,7 @@ class ProjectIndex:
         row = (
             self._get_connection()
             .execute(
-                "SELECT id, rel_path, width, height, media_type, annotation_status, current_run_id, annotator_id, object_count, is_deleted, deleted_at, deleted_in_run_id, deleted_commit_hash, deletion_reason, updated_at FROM media WHERE rel_path = ? AND is_deleted = 0",
+                f"SELECT {_MEDIA_COLUMNS} FROM media m WHERE m.rel_path = ? AND m.is_deleted = 0",
                 (rel_path,),
             )
             .fetchone()
@@ -326,7 +338,7 @@ class ProjectIndex:
         row = (
             self._get_connection()
             .execute(
-                "SELECT id, rel_path, width, height, media_type, annotation_status, current_run_id, annotator_id, object_count, is_deleted, deleted_at, deleted_in_run_id, deleted_commit_hash, deletion_reason, updated_at FROM media WHERE id = ? AND is_deleted = 0",
+                f"SELECT {_MEDIA_COLUMNS} FROM media m WHERE m.id = ? AND m.is_deleted = 0",
                 (media_id,),
             )
             .fetchone()
@@ -347,7 +359,7 @@ class ProjectIndex:
         rows = (
             self._get_connection()
             .execute(
-                f"SELECT id, rel_path, width, height, media_type, annotation_status, current_run_id, annotator_id, object_count, is_deleted, deleted_at, deleted_in_run_id, deleted_commit_hash, deletion_reason, updated_at FROM media WHERE id IN ({placeholders}) AND is_deleted = 0 AND annotator_id = 'local_user'",
+                f"SELECT {_MEDIA_COLUMNS} FROM media m WHERE m.id IN ({placeholders}) AND m.is_deleted = 0 AND m.annotator_id = 'local_user'",
                 [int(value) for value in media_ids],
             )
             .fetchall()
@@ -380,7 +392,7 @@ class ProjectIndex:
         row = (
             self._get_connection()
             .execute(
-                "SELECT id, rel_path, width, height, media_type, annotation_status, current_run_id, annotator_id, object_count, is_deleted, deleted_at, deleted_in_run_id, deleted_commit_hash, deletion_reason, updated_at FROM media WHERE rel_path = ?",
+                f"SELECT {_MEDIA_COLUMNS} FROM media m WHERE m.rel_path = ?",
                 (rel_path,),
             )
             .fetchone()
@@ -436,12 +448,17 @@ class ProjectIndex:
                 f"m.annotation_status IN ({','.join('?' for _ in query.statuses)})"
             )
             params.extend(query.statuses)
-        if query.min_object_count is not None:
-            clauses.append("m.object_count >= ?")
-            params.append(int(query.min_object_count))
+        minimum_count = (
+            query.min_annotation_count
+            if query.min_annotation_count is not None
+            else query.min_object_count
+        )
+        if minimum_count is not None:
+            clauses.append(f"{_ANNOTATION_COUNT_EXPR} >= ?")
+            params.append(int(minimum_count))
         if query.class_names:
             clauses.append(
-                "EXISTS (SELECT 1 FROM media_class_counts cc JOIN classes c ON c.id = cc.class_id "
+                "EXISTS (SELECT 1 FROM media_class_counts cc JOIN classes c ON c.id = cc.class_reference_id "
                 f"WHERE cc.media_id = m.id AND cc.count > 0 AND c.name IN ({','.join('?' for _ in query.class_names)}))"
             )
             params.extend(query.class_names)
@@ -497,8 +514,6 @@ class ProjectIndex:
         media_id: int,
         *,
         status: str,
-        has_annotations: bool,
-        object_count: int,
         run_id: int | None = None,
         annotator_id: str = "local_user",
         updated_at: str | None = None,
@@ -508,28 +523,15 @@ class ProjectIndex:
         timestamp = updated_at or _utc_now_iso()
         conn = self._get_connection()
         conn.execute(
-            "UPDATE media SET annotation_status = ?, current_run_id = ?, annotator_id = ?, object_count = ?, updated_at = ? WHERE id = ? AND is_deleted = 0",
-            (status, run_id, annotator_id, object_count, timestamp, media_id),
-        )
-
-    def mark_started(self, media_id: int) -> None:
-        self.set_annotation_state(
-            media_id, status="in_progress", has_annotations=True, object_count=1
+            "UPDATE media SET annotation_status = ?, current_run_id = ?, annotator_id = ?, updated_at = ? WHERE id = ? AND is_deleted = 0",
+            (status, run_id, annotator_id, timestamp, media_id),
         )
 
     def mark_done(self, media_id: int) -> None:
-        existing = self.get_annotation_state(media_id)
-        count = existing.object_count if existing else 0
-        self.set_annotation_state(
-            media_id, status="done", has_annotations=count > 0, object_count=count
-        )
+        self.set_annotation_state(media_id, status="done")
 
     def mark_review(self, media_id: int) -> None:
-        existing = self.get_annotation_state(media_id)
-        count = existing.object_count if existing else 0
-        self.set_annotation_state(
-            media_id, status="review", has_annotations=count > 0, object_count=count
-        )
+        self.set_annotation_state(media_id, status="review")
 
     def counts_by_status(self) -> dict[str, int]:
         rows = (
@@ -581,7 +583,9 @@ class ProjectIndex:
                 skipped_count, last_updated_at
             )
             SELECT 1, COUNT(*), COALESCE(SUM(is_deleted = 0), 0),
-                COALESCE(SUM(CASE WHEN is_deleted = 0 THEN object_count END), 0),
+                (SELECT COALESCE(SUM(cc.count), 0) FROM media_class_counts cc
+                 JOIN media active_media ON active_media.id = cc.media_id
+                 WHERE active_media.is_deleted = 0),
                 {status_sums}, ?
             FROM media WHERE true
             ON CONFLICT(id) DO UPDATE SET
@@ -754,6 +758,7 @@ class ProjectIndex:
         if not root.exists():
             return 0
         hydrated = 0
+        classes = {record.id: record for record in self.list_classes()}
         with self.transaction():
             for path in sorted(root.rglob("*.jsonl")):
                 relative = path.relative_to(root).with_suffix("")
@@ -768,20 +773,12 @@ class ProjectIndex:
                     for line in handle:
                         if line.strip():
                             annotations.append(annotation_from_json(orjson.loads(line)))
-                counts: dict[int, int] = {}
-                for annotation in annotations:
-                    class_id = getattr(annotation, "class_id", None)
-                    if class_id is not None:
-                        counts[class_id] = counts.get(class_id, 0) + 1
-                conn = self._get_connection()
-                conn.execute(
-                    "DELETE FROM media_class_counts WHERE media_id = ?", (media.id,)
+                self.validate_annotation_references(
+                    annotations, media=rel_path, allow_archived=True, classes=classes
                 )
-                for class_id, count in counts.items():
-                    conn.execute(
-                        "INSERT OR REPLACE INTO media_class_counts(media_id, class_id, count) VALUES (?, ?, ?)",
-                        (media.id, class_id, count),
-                    )
+                self.replace_media_class_counts(
+                    media.id, Counter(map(annotation_count_key, annotations))
+                )
                 existing = self.get_annotation_state(
                     media.id, annotator_id=default_annotator_id
                 )
@@ -796,8 +793,6 @@ class ProjectIndex:
                 self.set_annotation_state(
                     media.id,
                     status=status,
-                    has_annotations=bool(annotations),
-                    object_count=len(annotations),
                     annotator_id=default_annotator_id,
                     updated_at=timestamp,
                 )
@@ -812,16 +807,21 @@ class ProjectIndex:
     ) -> int:
         """Validate recovery JSONL and repair only derived annotation counts.
 
-        Missing files for unannotated or deleted media are allowed. Unknown
-        media/class references and unreadable required annotation data abort
-        recovery without publishing a partial replacement.
+        Missing files count as empty. Legacy rebuilds recover missing classes
+        as placeholders; other unknown references and unreadable or invalid
+        annotation files abort recovery.
         """
         connection = self._get_connection()
+        pending_rebuild = self.has_pending_annotation_rebuild()
         media_rows = connection.execute(
-            "SELECT id, rel_path, is_deleted, object_count FROM media ORDER BY id"
+            "SELECT id, rel_path FROM media ORDER BY id"
         ).fetchall()
         known_paths: set[Path] = set()
-        classes = {record.id for record in self.list_classes()}
+        classes = {record.id: record for record in self.list_classes()}
+        class_names = {record.name for record in classes.values()}
+        next_sort_order = (
+            max((record.sort_order for record in classes.values()), default=-1) + 1
+        )
         corrections = 0
         with self.transaction():
             for position, media in enumerate(media_rows):
@@ -840,49 +840,74 @@ class ProjectIndex:
                 if not path.resolve().is_relative_to(annotations_dir.resolve()):
                     raise ValueError(f"Annotation path escapes its project: {path}")
                 known_paths.add(path.resolve())
-                counts: dict[int, int] = {}
+                counts: Counter[tuple[str, int]] = Counter()
+                annotations: list[Annotation] = []
                 count = 0
                 stored_counts = {
-                    row[0]: row[1]
+                    (row[0], row[1]): row[2]
                     for row in connection.execute(
-                        "SELECT class_id, count FROM media_class_counts WHERE media_id = ?",
+                        "SELECT annotation_type, class_id, count FROM media_class_counts WHERE media_id = ?",
                         (media["id"],),
                     )
                 }
-                if not path.exists():
-                    if not media["is_deleted"] and (
-                        media["object_count"] or any(stored_counts.values())
-                    ):
-                        raise ValueError(
-                            f"Missing required annotation JSONL for media {media['id']}: {path}"
-                        )
-                else:
+                if path.exists():
                     try:
                         with path.open("rb") as handle:
                             for line in handle:
                                 if not line.strip():
                                     continue
                                 annotation = annotation_from_json(orjson.loads(line))
-                                class_id = getattr(annotation, "class_id", None)
-                                if class_id is not None:
-                                    if class_id not in classes:
-                                        raise ValueError(
-                                            f"Annotation {annotation.id} references missing class {class_id}"
-                                        )
-                                    counts[class_id] = counts.get(class_id, 0) + 1
+                                annotations.append(annotation)
+                                counts[annotation_count_key(annotation)] += 1
                                 count += 1
+                        if pending_rebuild:
+                            missing_ids = sorted(
+                                {
+                                    class_id
+                                    for (annotation_type, class_id) in counts
+                                    if annotation_type != AnnotationType.CAPTION
+                                    and class_id not in classes
+                                }
+                            )
+                            for class_id in missing_ids:
+                                base_name = f"Missing class (ID {class_id})"
+                                name = base_name
+                                suffix = 2
+                                while name in class_names:
+                                    name = f"{base_name} [{suffix}]"
+                                    suffix += 1
+                                metadata = {"missing_class_placeholder": name}
+                                connection.execute(
+                                    "INSERT INTO classes(id, name, color, sort_order, jsondata) "
+                                    "VALUES (?, ?, NULL, ?, ?)",
+                                    (
+                                        class_id,
+                                        name,
+                                        next_sort_order,
+                                        orjson.dumps(metadata).decode("utf-8"),
+                                    ),
+                                )
+                                classes[class_id] = ClassRecord(
+                                    class_id,
+                                    name,
+                                    None,
+                                    next_sort_order,
+                                    metadata=metadata,
+                                )
+                                class_names.add(name)
+                                next_sort_order += 1
+                        self.validate_annotation_references(
+                            annotations,
+                            media=str(media["id"]),
+                            allow_archived=True,
+                            classes=classes,
+                        )
                     except (OSError, ValueError, TypeError) as exc:
                         raise ValueError(
                             f"Cannot recover media {media['id']} from {path}: {exc}"
                         ) from exc
-                if count != media["object_count"] or counts != stored_counts:
-                    connection.execute(
-                        "UPDATE media SET object_count = ? WHERE id = ?",
-                        (count, media["id"]),
-                    )
-                    self.replace_media_class_counts(
-                        media["id"], counts, object_count=count
-                    )
+                if counts != stored_counts:
+                    self.replace_media_class_counts(media["id"], counts)
                     corrections += 1
                 if progress is not None:
                     progress(
@@ -896,6 +921,9 @@ class ProjectIndex:
                     raise ValueError(
                         f"Annotation JSONL has no matching archived media: {path}"
                     )
+            if pending_rebuild:
+                connection.execute("DROP TABLE legacy_media_counts")
+                connection.execute("DROP TABLE legacy_class_counts")
         if corrections:
             _logger.warning(
                 "Project recovery corrected annotation counts for %d media items from JSONL",
@@ -903,11 +931,74 @@ class ProjectIndex:
             )
         return corrections
 
+    def has_pending_annotation_rebuild(self) -> bool:
+        """Return whether legacy annotation counts still need JSONL reconciliation."""
+        return (
+            self._get_connection()
+            .execute(
+                "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'legacy_media_counts'"
+            )
+            .fetchone()
+            is not None
+        )
+
+    def rebuild_legacy_annotations(
+        self,
+        annotations_dir: Path,
+        *,
+        progress: Callable[[int, int, str], None] | None = None,
+    ) -> None:
+        """Rebuild legacy counts and search entries without discarding metadata."""
+        if not self.has_pending_annotation_rebuild():
+            return
+        connection = self._get_connection()
+        connection.execute("INSERT INTO media_fts(media_fts) VALUES ('delete-all')")
+        connection.execute(FTS_REBUILD_SQL)
+        self.reconcile_archive_annotations(annotations_dir, progress=progress)
+
+    def validate_annotation_references(
+        self,
+        annotations: Sequence[Annotation],
+        *,
+        media: str,
+        allow_archived: bool = False,
+        existing: Sequence[Annotation] = (),
+        classes: dict[int, ClassRecord] | None = None,
+    ) -> None:
+        """Validate class references and reject newly assigned archived classes."""
+        if classes is None:
+            classes = {record.id: record for record in self.list_classes()}
+        existing_assignments = {
+            (
+                annotation.id,
+                annotation.annotation_type,
+                getattr(annotation, "class_id", None),
+            )
+            for annotation in existing
+        }
+        for annotation in annotations:
+            _annotation_type, class_id = annotation_count_key(annotation)
+            if annotation.annotation_type == AnnotationType.CAPTION:
+                continue
+            record = classes.get(class_id)
+            prefix = f"Media {media}, annotation {annotation.id}, class {class_id}"
+            if record is None:
+                raise ValueError(f"{prefix}: class does not exist")
+            if (
+                record.is_archived
+                and not allow_archived
+                and (annotation.id, annotation.annotation_type, class_id)
+                not in existing_assignments
+            ):
+                raise ValueError(f"{prefix}: cannot assign an archived class")
+
     def list_classes(self) -> list[ClassRecord]:
+        """Return shared class definitions."""
         rows = (
             self._get_connection()
             .execute(
-                "SELECT id, name, color, sort_order FROM classes ORDER BY sort_order, id"
+                "SELECT id, name, color, sort_order, is_archived, jsondata "
+                "FROM classes ORDER BY sort_order, id",
             )
             .fetchall()
         )
@@ -916,6 +1007,7 @@ class ProjectIndex:
         ]
 
     def replace_classes(self, classes: Sequence[dict[str, Any]]) -> None:
+        """Replace shared class definitions."""
         conn = self._get_connection()
         # Upsert instead of DELETE-all: deleting classes cascades away media_class_counts.
         with self.transaction():
@@ -924,25 +1016,81 @@ class ProjectIndex:
                 class_id = int(class_def["id"])
                 name = str(class_def.get("name") or f"Class {class_id}")
                 color = class_def.get("color")
-                kept_ids.append(class_id)
-                conn.execute(
-                    "INSERT INTO classes(id, name, color, sort_order, jsondata) VALUES (?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET name=excluded.name, color=excluded.color, sort_order=excluded.sort_order, jsondata=excluded.jsondata",
-                    (
-                        class_id,
-                        name,
-                        color,
-                        sort_order,
-                        orjson.dumps(
-                            dict(
-                                class_def, name=name, color=color, sort_order=sort_order
-                            )
-                        ).decode("utf-8"),
-                    ),
+                existing = conn.execute(
+                    "SELECT is_archived, jsondata, name FROM classes WHERE id = ?",
+                    (class_id,),
+                ).fetchone()
+                archived = bool(
+                    class_def.get("is_archived", existing[0] if existing else False)
                 )
+                payload = orjson.loads(existing[1]) if existing and existing[1] else {}
+                payload.update(class_def)
+                payload.update(
+                    name=name,
+                    color=color,
+                    sort_order=sort_order,
+                    is_archived=archived,
+                )
+                kept_ids.append(class_id)
+                jsondata = orjson.dumps(payload).decode("utf-8")
+                if existing is None:
+                    conn.execute(
+                        "INSERT INTO classes(id, name, color, sort_order, jsondata, is_archived) "
+                        "VALUES (?, ?, ?, ?, ?, ?)",
+                        (class_id, name, color, sort_order, jsondata, int(archived)),
+                    )
+                else:
+                    if existing[2] != name:
+                        conn.execute(
+                            "UPDATE classes SET name = ? WHERE id = ?",
+                            (name, class_id),
+                        )
+                    conn.execute(
+                        "UPDATE classes SET color = ?, sort_order = ?, jsondata = ?, "
+                        "is_archived = ? WHERE id = ? AND "
+                        "(color IS NOT ? OR sort_order IS NOT ? OR jsondata IS NOT ? "
+                        "OR is_archived IS NOT ?)",
+                        (
+                            color,
+                            sort_order,
+                            jsondata,
+                            int(archived),
+                            class_id,
+                            color,
+                            sort_order,
+                            jsondata,
+                            int(archived),
+                        ),
+                    )
             placeholders = ",".join("?" for _ in kept_ids)
             conn.execute(
-                f"DELETE FROM classes WHERE id NOT IN ({placeholders})", kept_ids
+                f"DELETE FROM classes WHERE is_archived = 0 AND id NOT IN ({placeholders})",
+                kept_ids,
             )
+
+    def set_class_archived(self, class_id: int, archived: bool) -> None:
+        """Set one class's archive state without changing other class fields."""
+        conn = self._get_connection()
+        with self.transaction():
+            result = conn.execute(
+                "UPDATE classes SET is_archived = ?, "
+                "jsondata = json_set(COALESCE(jsondata, '{}'), '$.is_archived', json(?)) "
+                "WHERE id = ? AND is_archived != ?",
+                (
+                    int(archived),
+                    "true" if archived else "false",
+                    class_id,
+                    int(archived),
+                ),
+            )
+            if (
+                result.rowcount == 0
+                and conn.execute(
+                    "SELECT 1 FROM classes WHERE id = ?", (class_id,)
+                ).fetchone()
+                is None
+            ):
+                raise ValueError(f"Class {class_id} does not exist")
 
     def update_class_colors(self, colors: dict[int, str]) -> None:
         conn = self._get_connection()
@@ -953,29 +1101,27 @@ class ProjectIndex:
             )
 
     def replace_media_class_counts(
-        self, media_id: int, class_counts: dict[int, int], *, object_count: int
+        self,
+        media_id: int,
+        class_counts: dict[tuple[str, int], int],
     ) -> None:
-        """Replace per-class annotation counts and the object total for one media item."""
+        """Replace representation and class counts for one media item."""
         conn = self._get_connection()
         with self.transaction():
             conn.execute(
                 "DELETE FROM media_class_counts WHERE media_id = ?", (media_id,)
             )
-            for class_id, count in class_counts.items():
-                # SELECT from classes so annotations referencing unknown class ids are skipped, not FK errors.
+            for (annotation_type, class_id), class_count in class_counts.items():
                 conn.execute(
-                    "INSERT INTO media_class_counts(media_id, class_id, count) SELECT ?, id, ? FROM classes WHERE id = ?",
-                    (media_id, int(count), int(class_id)),
+                    "INSERT INTO media_class_counts(media_id, annotation_type, class_id, count) VALUES (?, ?, ?, ?)",
+                    (media_id, annotation_type, int(class_id), int(class_count)),
                 )
-            conn.execute(
-                "UPDATE media SET object_count = ? WHERE id = ? AND is_deleted = 0",
-                (int(object_count), media_id),
-            )
 
     def upsert_class(self, *, class_id: int, name: str, color: str | None) -> None:
         conn = self._get_connection()
         row = conn.execute(
-            "SELECT sort_order, jsondata FROM classes WHERE id = ?", (class_id,)
+            "SELECT sort_order, jsondata FROM classes WHERE id = ?",
+            (class_id,),
         ).fetchone()
         sort_order = int(row[0]) if row else self._next_class_sort_order(conn)
         existing = orjson.loads(row[1]) if row and row[1] else {}
@@ -1016,7 +1162,19 @@ class ProjectIndex:
                         f"{self._db_path.resolve().as_uri()}?mode=ro", uri=True
                     )
                 ) as existing:
-                    read_index_version(existing, self._db_path)
+                    version = read_index_version(existing, self._db_path)
+                    if not self._allow_pending_rebuild:
+                        pending_rebuild = existing.execute(
+                            "SELECT 1 FROM sqlite_master WHERE type = 'table' "
+                            "AND name IN ('legacy_media_counts', 'legacy_class_counts') LIMIT 1"
+                        ).fetchone()
+                        if (
+                            version < _ANNOTATION_COUNTS_SCHEMA_VERSION
+                            or pending_rebuild
+                        ):
+                            raise IndexAnnotationRebuildRequired(
+                                "The project index needs an annotation rebuild before it can be used."
+                            )
             connection = sqlite3.connect(str(self._db_path), isolation_level=None)
             connection.row_factory = sqlite3.Row
             try:
@@ -1024,6 +1182,15 @@ class ProjectIndex:
                 if existing_database:
                     migrate_index(connection, self._db_path)
                     ensure_archive_tracking(connection, self._db_path)
+                    if (
+                        not self._allow_pending_rebuild
+                        and connection.execute(
+                            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'legacy_media_counts'"
+                        ).fetchone()
+                    ):
+                        raise IndexAnnotationRebuildRequired(
+                            "The project index needs an annotation rebuild before it can be used."
+                        )
             except Exception:
                 connection.close()
                 raise
@@ -1048,10 +1215,15 @@ class ProjectIndex:
 
         cursor.execute(f"SELECT COUNT(*) FROM {table_name}")
         total_rows = cursor.fetchone()[0]
-
+        columns = [
+            f'"{row[1]}"'
+            for row in cursor.execute(f'PRAGMA table_xinfo("{table_name}")')
+            if row[6] == 0
+        ]
+        selection = ", ".join(columns)
         if total_rows == 0:
             pl.read_database(
-                query=f"SELECT * FROM {table_name} LIMIT 0",
+                query=f"SELECT {selection} FROM {table_name} LIMIT 0",
                 connection=cursor.connection,
             ).write_csv(export_path, separator="|")
             return
@@ -1059,7 +1231,7 @@ class ProjectIndex:
         # ensure clean overwrite by truncating
         with open(export_path, "w", encoding="utf-8", newline="") as fh:
             for chunk_index, offset in enumerate(range(0, total_rows, chunk_size)):
-                query = f"SELECT * FROM {table_name} LIMIT {chunk_size} OFFSET {offset}"
+                query = f"SELECT {selection} FROM {table_name} LIMIT {chunk_size} OFFSET {offset}"
                 df_chunk = pl.read_database(query=query, connection=cursor.connection)
                 df_chunk.write_csv(fh, separator="|", include_header=chunk_index == 0)
                 if on_chunk is not None:
@@ -1283,18 +1455,18 @@ class ProjectIndex:
     ) -> None:
         """Build and validate a replacement index before publishing it.
 
-        Historical mode trusts archived counts and does not recover source
-        archives or scan JSONL. Both modes import the saved CSV schema and
+        Historical mode does not recover or modify the source archive. It scans
+        JSONL only when rebuilding counts from a legacy schema. Both modes
         migrate the replacement SQLite index locally before publication.
 
         Args:
             metadata_dir: Directory containing the exported CSV tables.
             progress: Optional progress callback; exceptions cancel the rebuild.
-            annotations_dir: Optional JSONL directory for reconciliation in
-                normal mode. Not read in historical mode.
+            annotations_dir: JSONL directory for normal reconciliation or
+                historical legacy-count reconstruction.
             require_manifest: Reject legacy archives without a manifest.
-            historical: Preserve the source archive, skip pending archive
-                rollback, and rebuild from CSVs without JSONL reconciliation.
+            historical: Preserve the source archive and skip pending archive
+                rollback; current-schema counts need no JSONL reconciliation.
             project_format_version: Expected saved project version, if known.
                 Any present manifest must match. Formats 2 and newer require a
                 manifest; format 1 permits legacy archives unless
@@ -1337,7 +1509,13 @@ class ProjectIndex:
                 metadata_dir,
                 manifest=manifest,
                 progress=progress,
-                annotations_dir=None if historical else annotations_dir,
+                annotations_dir=(
+                    annotations_dir
+                    if not historical
+                    or manifest is None
+                    or manifest["index_schema_version"] < INDEX_SCHEMA_VERSION
+                    else None
+                ),
             )
 
     def _restore_archive(
@@ -1372,7 +1550,7 @@ class ProjectIndex:
         recovery_root.mkdir(exist_ok=True)
         with TemporaryDirectory(prefix="rebuild-", dir=recovery_root) as directory:
             temporary_path = Path(directory) / "index.sqlite"
-            replacement = type(self)(temporary_path)
+            replacement = type(self)(temporary_path, allow_pending_rebuild=True)
             replacement._rehydrate(
                 metadata_dir,
                 progress=progress,
@@ -1391,6 +1569,13 @@ class ProjectIndex:
                     # archive; subsequent reconciliation must track real repairs.
                     replacement._get_connection().execute(
                         "DELETE FROM archive_dirty_tables"
+                    )
+                if (
+                    replacement.has_pending_annotation_rebuild()
+                    and annotations_dir is None
+                ):
+                    raise ValueError(
+                        "Rebuilding legacy annotation counts requires the annotation JSONL directory."
                     )
                 if annotations_dir is not None:
                     replacement.reconcile_archive_annotations(
