@@ -2,9 +2,19 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 from PySide6.QtGui import QUndoCommand, QUndoStack
 
-from visverity.services.undo.undo_commands import ClassCommand, ClassCommandError
+from visverity.services.undo.undo_commands import (
+    AnnotationCommand,
+    ClassCommand,
+    ClassCommandError,
+)
+
+
+class AnnotationImageMismatchError(ValueError):
+    """An annotation command targets a different or unavailable image."""
 
 
 class UndoManager:
@@ -34,17 +44,65 @@ class UndoManager:
         self.undo_stack.push(command)
         self._check_class_command(command)
 
-    def undo(self) -> None:
-        """Undo the last command."""
+    def undo(
+        self,
+        *,
+        selected_media_id: int | None = None,
+        selected_image_path: Path | None = None,
+    ) -> None:
+        """Undo the last command.
+
+        Args:
+            selected_media_id: ID of the currently selected image, if any.
+            selected_image_path: Path of the currently selected image, if any.
+
+        Raises:
+            AnnotationImageMismatchError: The command targets a different image.
+        """
         command = self.undo_stack.command(self.undo_stack.index() - 1)
+        self._check_annotation_image(command, selected_media_id, selected_image_path)
         self.undo_stack.undo()
         self._check_class_command(command)
 
-    def redo(self) -> None:
-        """Redo the last undone command."""
+    def redo(
+        self,
+        *,
+        selected_media_id: int | None = None,
+        selected_image_path: Path | None = None,
+    ) -> None:
+        """Redo the last undone command.
+
+        Args:
+            selected_media_id: ID of the currently selected image, if any.
+            selected_image_path: Path of the currently selected image, if any.
+
+        Raises:
+            AnnotationImageMismatchError: The command targets a different image.
+        """
         command = self.undo_stack.command(self.undo_stack.index())
+        self._check_annotation_image(command, selected_media_id, selected_image_path)
         self.undo_stack.redo()
         self._check_class_command(command)
+
+    def _check_annotation_image(
+        self,
+        command: QUndoCommand | None,
+        selected_media_id: int | None,
+        selected_image_path: Path | None,
+    ) -> None:
+        if not isinstance(command, AnnotationCommand):
+            return
+        if command.media_id is None or command.image_path is None:
+            raise AnnotationImageMismatchError(
+                "The original image for this annotation change is unavailable."
+            )
+        if (
+            command.media_id != selected_media_id
+            or command.image_path != selected_image_path
+        ):
+            raise AnnotationImageMismatchError(
+                f"Select image '{command.image_path}' before undoing or redoing this annotation change."
+            )
 
     def _check_class_command(self, command: QUndoCommand | None) -> None:
         if isinstance(command, ClassCommand) and command.error is not None:

@@ -1,6 +1,73 @@
+from collections import Counter
+import csv
 import os
+from pathlib import Path
+import sqlite3
 
+import orjson
 import pytest
+
+
+@pytest.fixture
+def legacy_archive():
+    """Convert a current test archive to a genuine format-1 or format-2 archive."""
+    from visverity.projects.index_archive import file_record
+    from visverity.projects.versions import index_v1
+
+    def convert(metadata: Path, version: int) -> None:
+        assert version in (1, 2)
+        tables = {}
+        for table in index_v1.TABLE_NAMES:
+            with (metadata / f"{table}.csv").open(
+                newline="", encoding="utf-8"
+            ) as handle:
+                tables[table] = list(csv.DictReader(handle, delimiter="|"))
+
+        totals: Counter[str] = Counter()
+        class_counts: Counter[tuple[str, str]] = Counter()
+        for row in tables["media_class_counts"]:
+            totals[row["media_id"]] += int(row["count"])
+            if row["annotation_type"] != "caption":
+                class_counts[(row["media_id"], row["class_id"])] += int(row["count"])
+        for row in tables["media"]:
+            row["object_count"] = str(totals[row["id"]])
+            row["has_annotations"] = str(int(totals[row["id"]] > 0))
+        tables["media_class_counts"] = [
+            {"media_id": media_id, "class_id": class_id, "count": str(count)}
+            for (media_id, class_id), count in class_counts.items()
+        ]
+        files = {}
+        with sqlite3.connect(":memory:") as connection:
+            connection.executescript(index_v1.CREATE_SQL)
+            for table, rows in tables.items():
+                columns = [
+                    row[1]
+                    for row in connection.execute(f'PRAGMA table_xinfo("{table}")')
+                ]
+                path = metadata / f"{table}.csv"
+                with path.open("w", newline="", encoding="utf-8") as handle:
+                    writer = csv.DictWriter(
+                        handle, fieldnames=columns, delimiter="|", extrasaction="ignore"
+                    )
+                    writer.writeheader()
+                    writer.writerows(rows)
+                files[path.name] = file_record(path)
+        manifest = metadata / "manifest.jsonl"
+        if version == 1:
+            manifest.unlink(missing_ok=True)
+        else:
+            manifest.write_bytes(
+                orjson.dumps(
+                    {
+                        "project_format_version": 2,
+                        "index_schema_version": 2,
+                        "files": files,
+                    }
+                )
+                + b"\n"
+            )
+
+    return convert
 
 
 @pytest.fixture(scope="session", autouse=True)

@@ -1,10 +1,15 @@
 from __future__ import annotations
 
+from collections import Counter
 from pathlib import Path
 
 import orjson
 from visverity.annotation.codecs import annotation_to_json
-from visverity.annotation.types import Annotation, ImageClassAnnotation
+from visverity.annotation.types import (
+    Annotation,
+    ImageClassAnnotation,
+    annotation_count_key,
+)
 from visverity.dataset.domain import DatasetQuery
 from visverity.dataset.project_workspace_dataset_provider import (
     ProjectWorkspaceDatasetProvider,
@@ -41,12 +46,17 @@ def _seed_media(
             width=width,
             height=height,
         )
-        index.set_annotation_state(
-            media_id,
-            status=status,
-            has_annotations=bool(annotations),
-            object_count=len(annotations),
+        for annotation in annotations:
+            if isinstance(annotation, ImageClassAnnotation):
+                index.upsert_class(
+                    class_id=annotation.class_id,
+                    name=f"Class {annotation.class_id}",
+                    color=None,
+                )
+        index.replace_media_class_counts(
+            media_id, Counter(map(annotation_count_key, annotations))
         )
+        index.set_annotation_state(media_id, status=status)
     finally:
         index.close()
 

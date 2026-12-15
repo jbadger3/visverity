@@ -43,6 +43,7 @@ from visverity.services.undo.undo_commands import (
     ClassCommandError,
     DeleteProjectImageCommand,
 )
+from visverity.services.undo.undo_manager import AnnotationImageMismatchError
 from visverity.ui.about_dialog import AboutDialog
 from visverity.ui.busy_indicator import BusyIndicator
 from visverity.ui.main_window.ui_main_window import Ui_MainWindow
@@ -319,8 +320,15 @@ class MainWindowController(QMainWindow):
 
     def _run_undo_redo(self, *, redo: bool) -> None:
         manager = self._require_services().undo_manager
+        media_id = self._app_state.selected_annotation_media_id()
+        image_path = self._app_state.selection.selected_image_path
         try:
-            manager.redo() if redo else manager.undo()
+            if redo:
+                manager.redo(selected_media_id=media_id, selected_image_path=image_path)
+            else:
+                manager.undo(selected_media_id=media_id, selected_image_path=image_path)
+        except AnnotationImageMismatchError as exc:
+            QMessageBox.information(self, "Select Image", str(exc))
         except ClassCommandError as exc:
             QMessageBox.warning(
                 self,
@@ -910,7 +918,7 @@ class MainWindowController(QMainWindow):
     def _handle_active_project_changed(self, project: Project | None) -> None:
         if project is not None:
             self.classes_dock_controller.set_classes_in_state(
-                project.classes, persist=False
+                project.load_classes(), persist=False
             )
             self.annotations_tableview_controller.clear()
         else:
@@ -1196,9 +1204,8 @@ class MainWindowController(QMainWindow):
             return
         selection = self._app_state.selection
         previous_image_path = selection.selected_image_path
-        project.load_classes()
         self.classes_dock_controller.set_classes_in_state(
-            project.classes, persist=False
+            project.load_classes(), persist=False
         )
         self.ui.mediaDockWidget.media_view_widget_controller.set_project(project)
         # The path setter emits only on change, so an unchanged selection would keep the old branch's annotations.
@@ -1338,10 +1345,9 @@ class MainWindowController(QMainWindow):
 
         imported_classes = payload.get("classes", [])
         if isinstance(imported_classes, list):
-            project.save_classes(
+            self.classes_dock_controller.set_classes_in_state(
                 [item for item in imported_classes if isinstance(item, dict)]
             )
-            self.classes_dock_controller.set_classes_in_state(project.classes)
 
         counts = payload.get("counts", {})
         total_media = int(payload.get("total_media", 0))

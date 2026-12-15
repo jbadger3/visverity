@@ -23,7 +23,7 @@ def _submit_checkout(controller, *args, **kwargs):
 def _controller(tmp_path: Path, selected: Path | None, after_reload: Path | None):
     calls: list = []
     selection = SimpleNamespace(selected_image_path=selected)
-    project = SimpleNamespace(load_classes=lambda: None, classes=[])
+    project = SimpleNamespace(load_classes=lambda: [])
     media_view = SimpleNamespace(
         set_project=lambda _project: (
             calls.append("set_project"),
@@ -50,6 +50,20 @@ def _controller(tmp_path: Path, selected: Path | None, after_reload: Path | None
         ),
     )
     return fake, selection, calls
+
+
+def test_branch_change_reloads_classes_from_new_index(tmp_path: Path) -> None:
+    fake, _selection, _calls = _controller(tmp_path, None, None)
+    current_classes = [{"id": 3, "name": "New revision", "color": None}]
+    fake._app_state.project.current_project.load_classes = lambda: current_classes
+    updates = []
+    fake.classes_dock_controller.set_classes_in_state = lambda classes, *, persist: (
+        updates.append((classes, persist))
+    )
+
+    MainWindowController._reload_after_branch_change(fake)
+
+    assert updates == [(current_classes, False)]
 
 
 def test_branch_change_reloads_selected_image_when_selection_is_unchanged(
@@ -573,18 +587,24 @@ def test_checkout_handler_sequences_requests_and_preserves_recovery_state(
 ):
     operation = SignalWorker(cancelable=False)
     requests, rebuilt, finished, failed, exports = [], [], [], [], []
-    messages, output = [], []
+    messages, output, warnings = [], [], []
+    monkeypatch.setattr(
+        oxen_module.QMessageBox,
+        "warning",
+        lambda _parent, title, text: warnings.append((title, text)),
+    )
     operation.progress.connect(lambda value, total, message: messages.append(message))
     operation.output.connect(lambda channel, text: output.append(text))
     monkeypatch.setattr(oxen_module, "perf_counter", lambda: 12.0)
     project = SimpleNamespace(
         path=tmp_path,
         access_mode=ProjectAccessMode.EDITABLE,
+        recovered_class_notice="Review recovered classes.",
         set_access_mode=lambda *args, **kwargs: None,
         metadata_dir=tmp_path / "metadata",
         annotations_dir=tmp_path / "annotations",
         media_dir=tmp_path / "media",
-        validate_project_descriptor=lambda: 2,
+        validate_project_descriptor=lambda: 3,
         upgrade_pending=False,
         rehydrate_project_index=lambda **kwargs: rebuilt.append(
             (tmp_path / "project_index.sqlite", tmp_path / "metadata")
@@ -644,6 +664,7 @@ def test_checkout_handler_sequences_requests_and_preserves_recovery_state(
     else:
         assert requests == [("read_oxen_snapshot", {})]
     if failure:
+        assert warnings == []
         assert finished == []
         assert failed[0][1] == f"{failure} failed"
         assert failed[0][0]["requires_recovery"] == (
@@ -653,6 +674,7 @@ def test_checkout_handler_sequences_requests_and_preserves_recovery_state(
         assert not project.annotations_dir.exists()
         assert not project.media_dir.exists()
     else:
+        assert warnings == [("Recovered Classes", "Review recovered classes.")]
         assert failed == []
         assert finished == [1]
         assert (
@@ -703,8 +725,9 @@ def test_checkout_handler_rebuild_retry_does_not_repeat_repository_mutation(
         SimpleNamespace(
             path=tmp_path,
             access_mode=ProjectAccessMode.BLOCKED,
+            recovered_class_notice=None,
             set_access_mode=lambda *args, **kwargs: None,
-            validate_project_descriptor=lambda: 2,
+            validate_project_descriptor=lambda: 3,
             upgrade_pending=False,
         ),
         None,
@@ -721,10 +744,11 @@ def test_rebuild_retry_uses_actual_checkout_state(tmp_path, actual_detached):
     project = SimpleNamespace(
         path=tmp_path,
         access_mode=ProjectAccessMode.BLOCKED,
+        recovered_class_notice=None,
         upgrade_pending=False,
         annotations_dir=tmp_path / "annotations",
         media_dir=tmp_path / "media",
-        validate_project_descriptor=lambda: 2,
+        validate_project_descriptor=lambda: 3,
         rehydrate_project_index=lambda **kwargs: calls.append(kwargs["historical"]),
         set_access_mode=lambda mode, **kwargs: setattr(project, "access_mode", mode),
     )
@@ -911,7 +935,9 @@ def test_checkout_rejects_future_project_before_rebuilding_index(
 
 
 @pytest.mark.parametrize("consent", [False, True])
-def test_old_checkout_offers_upgrade_or_read_only_view(tmp_path, monkeypatch, consent):
+def test_old_checkout_offers_upgrade_or_read_only_view(
+    tmp_path, monkeypatch, consent, legacy_archive
+):
     from visverity.projects.project import Project
 
     project = Project.create(tmp_path / "demo")
@@ -925,8 +951,8 @@ def test_old_checkout_offers_upgrade_or_read_only_view(tmp_path, monkeypatch, co
 
     def request(action, data, **callbacks):
         if action == "checkout_branch":
+            legacy_archive(project.metadata_dir, 1)
             project.project_descriptor_path.write_bytes(b'{"version":1}\n')
-            (project.metadata_dir / "manifest.jsonl").unlink()
         callbacks["on_finished"](
             {"snapshot": OxenStatusSnapshot()}
             if action == "read_oxen_snapshot"
@@ -975,7 +1001,7 @@ def test_old_checkout_offers_upgrade_or_read_only_view(tmp_path, monkeypatch, co
     if consent:
         assert completed == [True]
         assert failures == []
-        assert project.validate_project_descriptor() == 2
+        assert project.validate_project_descriptor() == 3
         assert not project.upgrade_pending
         assert "Commit" in notices[0]
     else:

@@ -9,8 +9,8 @@ from visverity.dataset.project_workspace_dataset_provider import (
     ProjectWorkspaceDatasetProvider,
 )
 from visverity.dataset.workspace_dataset_view import WorkspaceDatasetView
-from visverity.ui.main_window.view_controllers._shared import IMAGE_PATH_ROLE
 from visverity.ui.main_window.view_controllers.media_listview_controller import (
+    IMAGE_PATH_ROLE,
     MediaListViewController,
 )
 

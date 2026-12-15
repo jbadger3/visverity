@@ -4,7 +4,15 @@ import logging
 from dataclasses import dataclass
 from typing import Any, Iterable
 
-from PySide6.QtCore import QItemSelectionModel, QModelIndex, Qt, Signal, QItemSelection
+from PySide6.QtCore import (
+    QItemSelection,
+    QItemSelectionModel,
+    QModelIndex,
+    QPersistentModelIndex,
+    QSortFilterProxyModel,
+    Qt,
+    Signal,
+)
 from PySide6.QtGui import QStandardItem, QStandardItemModel
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -13,12 +21,31 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from visverity.ui.main_window.view_controllers._shared import (
-    ANNOTATION_KEY_ROLE,
-    _AnnotationSortProxyModel,
-)
-
 _logger = logging.getLogger(__name__)
+
+ANNOTATION_KEY_ROLE = Qt.ItemDataRole.UserRole + 4
+
+
+class _AnnotationSortProxyModel(QSortFilterProxyModel):
+    def lessThan(
+        self,
+        left: QModelIndex | QPersistentModelIndex,
+        right: QModelIndex | QPersistentModelIndex,
+    ) -> bool:
+        if left.column() == 1:
+            left_value = left.data(Qt.ItemDataRole.DisplayRole)
+            right_value = right.data(Qt.ItemDataRole.DisplayRole)
+            try:
+                return int(left_value) < int(right_value)
+            except (TypeError, ValueError):
+                return str(left_value or "") < str(right_value or "")
+
+        if left.column() in (2, 3):
+            left_value = str(left.data(Qt.ItemDataRole.DisplayRole) or "").casefold()
+            right_value = str(right.data(Qt.ItemDataRole.DisplayRole) or "").casefold()
+            return left_value < right_value
+
+        return left.row() < right.row()
 
 
 @dataclass(frozen=True, slots=True)

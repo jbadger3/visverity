@@ -3,11 +3,12 @@
 `project_index.sqlite` is a local, rebuildable index over the project's media and annotations. Its tables are archived as CSV files into `metadata/` and can be rebuilt with `ProjectIndex.rehydrate`. When Oxen tracking is enabled, `metadata/` is versioned with the dataset; otherwise, the archive remains local. Annotation content lives in JSONL files under `annotations/`; the index holds queryable summaries.
 
 SQLite also holds authoritative project metadata, including class definitions
-and workflow state; The media JSONL annotation files alone cannot reconstruct that information. CSVs
-primarily make an Oxen revision's index reconstructible. Outside tracking they
-are a local metadata recovery convenience, not a whole-project backup.
+and workflow state, which JSONL alone cannot reconstruct. CSVs primarily make
+an Oxen revision's index reconstructible. Outside tracking they are a local
+metadata recovery convenience, not a whole-project backup.
 
-Schema: [src/visverity/projects/schema.py](src/visverity/projects/schema.py). Access layer: [src/visverity/projects/project_index.py](src/visverity/projects/project_index.py).
+Schema: [schema.py](../src/visverity/projects/schema.py). Access layer:
+[project_index.py](../src/visverity/projects/project_index.py).
 
 ## Agreed lifecycle policy
 
@@ -28,12 +29,35 @@ lifecycle behavior:
 
 The schema and archive mechanisms below describe the current implementation.
 
+## Classes and annotation counts
+
+Classes are shared across annotation representations. `media_class_counts`
+records counts by media, annotation type, and class ID; classless captions use
+type `caption` and class ID `-1`. Per-media totals and annotation presence are
+derived from these rows. Counts represent annotation records, not distinct
+physical objects.
+
+Tasks may use overlapping representations, so task-specific totals cannot be
+added together to calculate the overall annotation total.
+
+Archiving a class preserves its ID, metadata, annotations, and counts without
+rewriting JSONL. Archived classes are hidden from new assignments but can be
+shown and restored in the Classes dock. Archive and restore are undoable;
+archived names remain reserved. `ProjectState` retains all classes, including
+archived ones, and `Project.load_classes()` reads a fresh SQLite snapshot.
+
+Older indexes require a JSONL scan to derive representation counts. See
+[Project migrations](PROJECT_MIGRATIONS.md) for historical reconstruction,
+missing-class handling, and upgrade behavior.
+
 ## Versioning
 
-Project format 2 uses index schema 2 and annotation JSONL format 1. SQLite
+Project format 3 uses index schema 3 and annotation JSONL format 1. SQLite
 `PRAGMA user_version` identifies the index schema; validated legacy indexes
 upgrade transactionally. Unsupported versions or structures are rejected
-before writes. Older projects require upgrade consent before editing.
+before writes. Existing editable indexes must also be compatible with the
+project format according to the registered component mapping. Older projects
+require upgrade consent before editing.
 
 Frozen definitions and ordered migrations live in `projects/versions/` and
 `projects/migrations/`; see [Project migrations](PROJECT_MIGRATIONS.md).
@@ -69,22 +93,23 @@ erDiagram
     media ||--o| media_fts : "media_id (active media search)"
 ```
 
-`dataset_summary_stats` is a standalone single-row table maintained by triggers on `media`.
+`dataset_summary_stats` is a standalone single-row table maintained by triggers
+on `media` and `media_class_counts`.
 
 ## Tables
 
 | Table | Purpose | Key columns | Relations |
 |---|---|---|---|
-| `media` | One row per media item; the center of the index. Holds path, type, dimensions, annotation status and object count. Deletes are soft (`is_deleted`). | `id`, `rel_path` (unique), `media_type` (image/video), `width`, `height`, `annotation_status`, `object_count`, `has_annotations` (generated), `annotator_id`, `extra_metadata`, `jsondata` | `current_run_id` and `deleted_in_run_id` reference `annotation_runs` (SET NULL) |
-| `classes` | Annotation class definitions (id, name, color, order). | `id`, `name` (unique), `color`, `sort_order` | Referenced by `media_class_counts` |
-| `media_class_counts` | Per-media count of annotations for each class, for filtering by class. | `(media_id, class_id)`, `count` | `media` and `classes` (CASCADE) |
+| `media` | One row per media item, including path, dimensions and workflow status. Deletes are soft (`is_deleted`). Annotation totals are calculated from count rows. | `id`, `rel_path` (unique), `media_type` (image/video), `width`, `height`, `annotation_status`, `annotator_id`, `extra_metadata`, `jsondata` | `current_run_id` and `deleted_in_run_id` reference `annotation_runs` (SET NULL) |
+| `classes` | Shared annotation class definitions (id, name, color, order, archived state). | `id`, `name` (unique), `color`, `sort_order`, `is_archived` | Referenced by `media_class_counts` |
+| `media_class_counts` | Counts annotation records by representation and shared class. Captions use class ID `-1`. | `(media_id, annotation_type, class_id)`, `count` | `media` (CASCADE) and classes for non-caption rows (RESTRICT) |
 | `tags` | Free-form tag vocabulary. | `id`, `name` (unique), `color` | Referenced by `media_tags` |
 | `media_tags` | Many-to-many link between media and tags. | `(media_id, tag_id)` | `media` and `tags` (CASCADE) |
 | `annotation_runs` | Named annotation sessions, optionally tied to an Oxen commit. At most one run is `active` (unique index). | `id`, `name`, `status` (active/completed), `oxen_commit_hash` | Referenced by `media` |
 | `users` | Project users (annotators). | `id`, `user_id` (unique handle), `name`, `email` (optional), `is_active` | Referenced by `dataset_traceability_logs.user_id` (RESTRICT) |
 | `dataset_traceability_logs` | Append-only audit log. Each entry stores the user, optional previous and current Oxen commit hashes, a summary payload, and a SHA-256 `entry_hash` chained to the previous entry. | `id`, `user_id`, `oxen_commit_hash`, `prev_oxen_commit_hash`, `timestamp`, `summary`, `previous_entry_hash`, `entry_hash` (unique) | `users` |
 | `dataset_splits` | Train/val/test split membership for media. The schema allows one row per split for each media item. | `(media_id, split)` | `media` (CASCADE) |
-| `dataset_summary_stats` | Single row of dataset totals and per-status counts, read in constant time. Derived from `media` by triggers, so it is always current and is not archived. | `id` (always 1), `total_media`, `total_active_media`, `total_annotations`, `*_count` per status | None (derived from `media`) |
+| `dataset_summary_stats` | Single row of dataset totals and per-status counts, read in constant time. Maintained by triggers and not archived. | `id` (always 1), `total_media`, `total_active_media`, `total_annotations`, `*_count` per status | Derived from `media` and `media_class_counts` |
 | `media_fts` | Contentless FTS5 trigram search table over path, filename, tags and classes. Only active media have search rows; it is kept in sync by triggers and is not archived. | `media_id`, `rel_path`, `filename`, `tags_concat`, `classes_concat` | `media` via triggers |
 | `archive_dirty_tables` | Local-only archive freshness markers; not archived. | `table_name` (primary key) | Maintained by triggers on archived tables |
 
@@ -94,11 +119,14 @@ erDiagram
 - `annotation_status`: `unstarted`, `in_progress`, `done`, `skipped`, `review`
 - `annotation_runs.status`: `active`, `completed`
 - `dataset_splits.split`: `train`, `val`, `test`
+- `media_class_counts.annotation_type`: `bbox`, `mask`, `polygon`, `keypoints`,
+  `caption`, `image_class`
 
 ## Triggers
 
 - Insert, update and hard delete on `media` keep `media_fts` current. Soft-deleted media are removed from search.
-- Insert, update (of `is_deleted`, `annotation_status`, `object_count`) and delete on `media` adjust `dataset_summary_stats` by the difference, so each media write costs one single-row update.
+- Media insert, status/deletion updates and hard deletion adjust the summary.
+  Count-row insert, update and delete adjust its total annotations.
 - Insert or delete on `media_tags` touches `media.updated_at`, which fires the update trigger and refreshes `tags_concat`.
 - Insert, update or delete on `media_class_counts`, and updates to a class name, refresh `classes_concat` through media update triggers.
 
@@ -110,12 +138,14 @@ erDiagram
 
 - Archives contain all `TABLE_NAMES` as pipe-separated CSVs, including header-only empty tables. `manifest.jsonl` is one newline-terminated JSON object containing project/index versions and each CSV's byte size and SHA-256 digest.
 - Export blocks SQLite writers through publication. Stable paths are replaced with a rollback journal under ignored `.visverity-recovery/`. Interrupted publication restores the previous archive, never resumes it; missing rollback data stops recovery. Without a previous complete archive, retain the live index and require a fresh export.
-- Restore requires every CSV and a manifest for format 2. Recognized legacy archives need no manifest. Project recovery requires consent, reconciles counts from JSONL, and validates foreign keys, SQLite and search integrity before replacing the index. Missing required JSONL, unmatched media files, or unknown class references stop recovery; unannotated or deleted media may lack JSONL. Media are matched by JSONL path because embedded image IDs may belong to a source dataset. Workflow metadata and JSONL are preserved.
+- Restore requires every CSV and a manifest for formats 2 and later. Recognized format-1 archives need no manifest. Project recovery requires consent, reconciles counts from JSONL, and validates foreign keys, SQLite and search integrity before replacing the index. Missing per-image JSONL counts as empty; invalid or unreadable JSONL, unmatched annotation files, or unknown class references stop current-schema recovery. Media are matched by JSONL path because embedded image IDs may belong to a source dataset. Workflow metadata and JSONL are preserved.
 - Historical reconstruction uses `Project.rehydrate_project_index(historical=True)`
   / `ProjectIndex.rehydrate(..., historical=True)`. It validates checked-out CSVs
   without applying pending archive rollback or rewriting tracked files.
-  It preserves archived counts without reading or enumerating JSONL, even when
-  an annotations directory is supplied; this is not an annotation integrity audit.
+  Current-schema archives retain their representation counts without scanning
+  JSONL. Older archives require a JSONL scan to rebuild representation counts;
+  missing per-image JSONL counts as empty, while invalid or unreadable
+  annotations stop reconstruction.
   The manifest's project version must match the descriptor; only format 1 permits
   manifest-free archives. The saved index schema migrates locally before
   validated replacement. Detached project opening uses this through

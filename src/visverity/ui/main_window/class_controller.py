@@ -3,7 +3,7 @@ from __future__ import annotations
 import sqlite3
 from typing import Any, TYPE_CHECKING
 
-from PySide6.QtWidgets import QInputDialog, QMessageBox, QPushButton, QWidget
+from PySide6.QtWidgets import QCheckBox, QInputDialog, QMessageBox, QPushButton, QWidget
 from PySide6.QtCore import QObject
 
 from visverity.annotation.shared.class_colors import normalize_class_color
@@ -12,7 +12,7 @@ from visverity.state.app_state import AppState
 from visverity.services.undo.undo_commands import (
     AddClassCommand,
     ClassCommandError,
-    RemoveClassCommand,
+    SetClassArchivedCommand,
 )
 from visverity.ui.main_window.view_controllers.classes_tableview_controller import (
     ClassesTableViewController,
@@ -73,6 +73,14 @@ class ClassController(QObject):
         if remove_class_button is None:
             raise RuntimeError("removeClassButton not found in main window UI")
         self._remove_class_button = remove_class_button
+        show_archived = self._window.findChild(QCheckBox, "showArchivedClassesCheckBox")
+        if show_archived is None:
+            raise RuntimeError(
+                "showArchivedClassesCheckBox not found in main window UI"
+            )
+        show_archived.toggled.connect(
+            self._class_tableview_controller.set_show_archived
+        )
 
         def _on_class_selection_changed(_selected: Any, _deselected: Any) -> None:
             self.update_remove_class_button_state()
@@ -114,12 +122,7 @@ class ClassController(QObject):
     def set_classes_in_state(
         self, classes: list[dict[str, Any]], *, persist: bool = True
     ) -> None:
-        existing_visibility = self._app_state.project.class_visibility or {}
-        existing_colors = self._app_state.project.class_colors or {}
-
         normalized_classes: list[dict[str, Any]] = []
-        visibility: dict[int, bool] = {}
-        colors: dict[int, str] = {}
         for class_def in classes:
             if not isinstance(class_def, dict):
                 continue
@@ -130,26 +133,45 @@ class ClassController(QObject):
 
             normalized = dict(class_def)
             normalized["id"] = class_id
-            color_hex = normalize_class_color(
-                normalized.get("color", existing_colors.get(class_id)),
-                class_id,
-                self._app_state.viewport.color_palette,
-            )
-            normalized["color"] = color_hex
+            if normalized.get("color") is not None and not isinstance(
+                normalized["color"], str
+            ):
+                normalized["color"] = normalize_class_color(
+                    normalized["color"],
+                    class_id,
+                    self._app_state.viewport.color_palette,
+                )
             normalized_classes.append(normalized)
-            visibility[class_id] = existing_visibility.get(class_id, True)
-            colors[class_id] = color_hex
 
         project = self._app_state.project.current_project
         if persist and project is not None:
-            project.save_classes(normalized_classes)
+            normalized_classes = project.save_classes(normalized_classes)
 
-        self._app_state.project.classes = normalized_classes
+        self._sync_class_state(normalized_classes, preserve_colors=persist)
+
+    def _sync_class_state(
+        self, classes: list[dict[str, Any]], *, preserve_colors: bool
+    ) -> None:
+        existing_visibility = self._app_state.project.class_visibility or {}
+        existing_colors = self._app_state.project.class_colors or {}
+        visibility: dict[int, bool] = {}
+        colors: dict[int, str] = {}
+        for class_def in classes:
+            class_id = class_def["id"]
+            stored_color = class_def.get("color", existing_colors.get(class_id))
+            if stored_color is None and preserve_colors:
+                stored_color = existing_colors.get(class_id)
+            visibility[class_id] = existing_visibility.get(class_id, True)
+            colors[class_id] = normalize_class_color(
+                stored_color, class_id, self._app_state.viewport.color_palette
+            )
+
+        self._app_state.project.classes = classes
         self._app_state.project.class_visibility = visibility
         self._app_state.project.class_colors = colors
 
         self._class_tableview_controller.set_classes(
-            normalized_classes,
+            classes,
             visibility,
             colors,
         )
@@ -189,6 +211,13 @@ class ClassController(QObject):
         self._class_tableview_controller.update_class_colors(colors)
         self._require_services().annotation_sync.request_overlay_refresh()
 
+    def _set_class_archived(self, class_id: int, archived: bool) -> None:
+        project = self._app_state.project.current_project
+        if project is None:
+            raise ValueError("No project is open")
+        classes = project.set_class_archived(class_id, archived)
+        self._sync_class_state(classes, preserve_colors=True)
+
     def on_class_visibility_changed(self, class_id: int, visible: bool) -> None:
         visibility = self._app_state.project.class_visibility or {}
         visibility[class_id] = visible
@@ -208,14 +237,16 @@ class ClassController(QObject):
 
     def _save_class_field(self, class_id: int, field: str, value: str) -> bool:
         project = self._app_state.project.current_project
+        updated_classes = [
+            dict(class_def) for class_def in self._app_state.project.classes
+        ]
+        for class_def in updated_classes:
+            if class_id_value(class_def) == class_id:
+                class_def["id"] = class_id
+                class_def[field] = value
         if project is not None:
-            updated_project_classes = [dict(class_def) for class_def in project.classes]
-            for class_def in updated_project_classes:
-                if class_id_value(class_def) == class_id:
-                    class_def["id"] = class_id
-                    class_def[field] = value
             try:
-                project.save_classes(updated_project_classes)
+                updated_classes = project.save_classes(updated_classes)
             except (OSError, sqlite3.Error, ValueError, TypeError) as exc:
                 if field == "name":
                     for class_def in self._app_state.project.classes:
@@ -234,12 +265,6 @@ class ClassController(QObject):
                 QMessageBox.warning(self._window, "Class Save Failed", str(exc))
                 return False
 
-        updated_classes = [
-            dict(class_def) for class_def in self._app_state.project.classes
-        ]
-        for class_def in updated_classes:
-            if class_id_value(class_def) == class_id:
-                class_def[field] = value
         self._app_state.project.classes = updated_classes
         return True
 
@@ -270,6 +295,14 @@ class ClassController(QObject):
                 None, new_id, self._app_state.viewport.color_palette
             ),
         }
+        if any(class_def.get("name") == new_class["name"] for class_def in classes):
+            QMessageBox.warning(
+                self._window,
+                "Class Name Already Used",
+                "A class with this name already exists. If it is archived, "
+                "restore it instead of creating a new class.",
+            )
+            return
 
         command = AddClassCommand(
             self._app_state,
@@ -294,10 +327,37 @@ class ClassController(QObject):
             )
             return
 
-        command = RemoveClassCommand(
+        selected_class = next(
+            (
+                class_def
+                for class_def in self._app_state.project.classes
+                if class_id_value(class_def) == selected_id
+            ),
+            None,
+        )
+        if selected_class is None:
+            QMessageBox.warning(
+                self._window, "Classes", "Selected class was not found."
+            )
+            return
+        archived = bool(selected_class.get("is_archived", False))
+        if not archived:
+            choice = QMessageBox.question(
+                self._window,
+                "Archive Class",
+                "Archive this class? Existing annotations will be preserved, but "
+                "the class cannot be used for new annotations until restored.",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+                QMessageBox.StandardButton.Cancel,
+            )
+            if choice != QMessageBox.StandardButton.Yes:
+                return
+
+        command = SetClassArchivedCommand(
             self._app_state,
             selected_id,
-            self.set_classes_in_state,
+            not archived,
+            self._set_class_archived,
         )
         self._push_class_command(command)
 
@@ -315,6 +375,22 @@ class ClassController(QObject):
             return
 
         selected_id = self._class_tableview_controller.selected_class_id()
+        selected_class = next(
+            (
+                class_def
+                for class_def in self._app_state.project.classes
+                if class_id_value(class_def) == selected_id
+            ),
+            None,
+        )
+        archived = bool(selected_class and selected_class.get("is_archived", False))
+        self._remove_class_button.setText("Restore" if archived else "-")
+        self._remove_class_button.setAccessibleName(
+            "Restore class" if archived else "Archive class"
+        )
+        self._remove_class_button.setToolTip(
+            "Restore the selected class" if archived else "Archive the selected class"
+        )
         project = self._app_state.project.current_project
         editable = project is None or project.write_block_reason is None
         self._remove_class_button.setEnabled(selected_id is not None and editable)

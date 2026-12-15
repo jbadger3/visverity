@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from contextlib import closing
+from collections.abc import Iterator
+from contextlib import closing, contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from enum import Enum
 import logging
@@ -18,8 +20,12 @@ from typing import Any, Callable
 from visverity.annotation.codecs import annotation_from_json, annotation_to_json
 from visverity.annotation.types import Annotation
 from visverity.projects.format_versions import PROJECT_FORMATS, PROJECT_FORMAT_VERSION
-from visverity.projects.project_index import ProjectIndex
+from visverity.projects.index_models import ClassRecord
 from visverity.projects.index_version import read_index_version
+from visverity.projects.project_index import (
+    IndexAnnotationRebuildRequired,
+    ProjectIndex,
+)
 from visverity.projects.migrations.project import (
     check_project_migration_path,
     run_project_migrations,
@@ -105,12 +111,21 @@ class Project:
 
     Attributes:
         path: Path to the VisVerity project folder.
-        classes: List of annotation class definitions.
     """
 
     path: Path
-    classes: list[dict[str, Any]] = field(default_factory=list)
     was_upgraded: bool = field(default=False, init=False)
+    recovered_missing_classes: list[tuple[int, str]] = field(
+        default_factory=list, init=False
+    )
+    _undo_annotation_assignments: ContextVar[
+        tuple[Path, tuple[Annotation, ...]] | None
+    ] = field(
+        default_factory=lambda: ContextVar("undo_annotation_assignments", default=None),
+        init=False,
+        repr=False,
+        compare=False,
+    )
     _access: tuple[ProjectAccessMode, str | None] = field(
         default=(ProjectAccessMode.EDITABLE, None),
         init=False,
@@ -323,13 +338,13 @@ class Project:
     def get_index(self) -> ProjectIndex:
         """Return an initialized project index instance.
 
-        Non-editable access leaves pending archive recovery untouched. The
-        local SQLite index may still be initialized or migrated. Historical and
-        upgrade-required access require an existing index; callers must first
-        rebuild or verify it for the checked-out revision.
+        Non-editable access leaves pending archive recovery untouched. Historical
+        and upgrade-required access require an existing index. Legacy annotation
+        rebuilds must be performed explicitly before accessing the index.
 
         Raises:
-            ProjectRecoveryRequired: If a read-only viewing index is missing.
+            ProjectRecoveryRequired: If a viewing index is missing or an
+                annotation rebuild is needed.
             ProjectUpgradeRequired: If editable access requires an upgrade.
         """
         viewing = self.access_mode in (
@@ -344,6 +359,21 @@ class Project:
                 raise ProjectUpgradeRequired(
                     f"Update project before editing: {self.path}"
                 )
+            if not viewing and self.index_path.is_file():
+                with closing(
+                    sqlite3.connect(
+                        f"{self.index_path.resolve().as_uri()}?mode=ro", uri=True
+                    )
+                ) as existing:
+                    index_version = read_index_version(existing, self.index_path)
+                    if (
+                        index_version
+                        not in PROJECT_FORMATS[version].compatible_index_schemas
+                    ):
+                        raise UnsupportedProjectVersionError(
+                            f"Project format {version} is incompatible with index "
+                            f"schema {index_version}: {self.index_path}"
+                        )
             if self.access_mode is ProjectAccessMode.EDITABLE:
                 recover_archive(self.metadata_dir)
         if viewing and not self.index_path.is_file():
@@ -351,33 +381,65 @@ class Project:
                 f"Missing read-only project index; rebuild it from the project metadata: {self.index_path}"
             )
         index = ProjectIndex(self.index_path)
-        index.initialize()
+        try:
+            index.initialize()
+        except IndexAnnotationRebuildRequired as exc:
+            raise ProjectRecoveryRequired(
+                f"{exc} Open the project using the project-loading workflow to "
+                "prepare the index."
+            ) from exc
         return index
 
     def load_classes(self) -> list[dict[str, Any]]:
-        """Load classes from the project index and cache them on this instance."""
+        """Load shared class definitions from the project index."""
         index = self.get_index()
         try:
             records = index.list_classes()
         finally:
             index.close()
 
-        self.classes = [
-            {"id": record.id, "name": record.name, "color": record.color}
-            for record in records
-        ]
-        return self.classes
+        self._set_recovered_missing_classes(records)
+        return [record.to_dict() for record in records]
 
-    def save_classes(self, classes: list[dict[str, Any]]) -> None:
-        """Persist the full class set to the project index."""
+    def _set_recovered_missing_classes(self, records: list[ClassRecord]) -> None:
+        self.recovered_missing_classes = [
+            (record.id, record.name)
+            for record in records
+            if record.metadata.get("missing_class_placeholder") == record.name
+        ]
+
+    @property
+    def recovered_class_notice(self) -> str | None:
+        """Describe unresolved placeholders recovered from legacy annotations."""
+        if not self.recovered_missing_classes:
+            return None
+        names = "\n".join(
+            f"- {name} (ID {class_id})"
+            for class_id, name in self.recovered_missing_classes
+        )
+        destination = (
+            "These placeholders are saved in the project metadata."
+            if self.access_mode is ProjectAccessMode.EDITABLE
+            else "The read-only reconstruction did not change tracked project files."
+        )
+        return (
+            "Some annotations referenced classes that no longer exist. "
+            "VisVerity created placeholders to preserve those annotations:\n\n"
+            f"{names}\n\nThe original class names are unavailable. "
+            f"{destination} Rename the placeholders when editing the project."
+        )
+
+    def save_classes(self, classes: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """Persist classes and return their canonical representation."""
         self.require_editable()
         index = self.get_index()
         try:
             index.replace_classes(classes)
+            records = index.list_classes()
+            self._set_recovered_missing_classes(records)
+            return [record.to_dict() for record in records]
         finally:
             index.close()
-
-        self.classes = [dict(class_def) for class_def in classes]
 
     def save_class_colors(self, colors: dict[int, str]) -> None:
         self.require_editable()
@@ -387,10 +449,17 @@ class Project:
         finally:
             index.close()
 
-        for class_def in self.classes:
-            color = colors.get(int(class_def["id"]))
-            if color is not None:
-                class_def["color"] = color
+    def set_class_archived(self, class_id: int, archived: bool) -> list[dict[str, Any]]:
+        """Persist one class's archive state and return canonical classes."""
+        self.require_editable()
+        index = self.get_index()
+        try:
+            index.set_class_archived(class_id, archived)
+            records = index.list_classes()
+            self._set_recovered_missing_classes(records)
+            return [record.to_dict() for record in records]
+        finally:
+            index.close()
 
     def annotation_path_for_image(self, image_path: Path | str) -> Path:
         """Return the annotation JSONL path for a given image path, mirroring subdirectory structure under annotations_dir.
@@ -488,6 +557,19 @@ class Project:
             annotation_path=annotation_path, annotations=annotations
         )
 
+    @contextmanager
+    def _allow_undo_annotation_assignments(
+        self, annotation_path: Path, annotations: tuple[Annotation, ...]
+    ) -> Iterator[None]:
+        """Allow specific historical assignments only while writing this file."""
+        token = self._undo_annotation_assignments.set(
+            (annotation_path.resolve(), annotations)
+        )
+        try:
+            yield
+        finally:
+            self._undo_annotation_assignments.reset(token)
+
     def save_annotations(
         self, annotation_path: Path, annotations: list[Annotation]
     ) -> SaveResult:
@@ -495,6 +577,46 @@ class Project:
         reason = self.write_block_reason
         if reason is not None:
             return SaveResult(annotation_path=annotation_path, error=reason)
+        try:
+            index = self.get_index()
+            try:
+                classes = {record.id: record for record in index.list_classes()}
+                archived_ids = {
+                    class_id
+                    for class_id, record in classes.items()
+                    if record.is_archived
+                }
+                existing: list[Annotation] = []
+                if (
+                    archived_ids
+                    and any(
+                        getattr(annotation, "class_id", None) in archived_ids
+                        for annotation in annotations
+                    )
+                    and annotation_path.exists()
+                ):
+                    with annotation_path.open("rb") as handle:
+                        existing = [
+                            annotation_from_json(orjson.loads(line))
+                            for line in handle
+                            if line.strip()
+                        ]
+                undo_assignments = self._undo_annotation_assignments.get()
+                if (
+                    undo_assignments is not None
+                    and annotation_path.resolve() == undo_assignments[0]
+                ):
+                    existing.extend(undo_assignments[1])
+                index.validate_annotation_references(
+                    annotations,
+                    media=str(annotation_path),
+                    existing=existing,
+                    classes=classes,
+                )
+            finally:
+                index.close()
+        except (OSError, sqlite3.Error, TypeError, ValueError) as exc:
+            return SaveResult(annotation_path=annotation_path, error=str(exc))
         temporary: Path | None = None
         try:
             target = annotation_path.resolve()
@@ -593,7 +715,7 @@ class Project:
                 that do not need an upgrade open normally.
 
         Returns:
-            Project instance with loaded classes.
+            Project instance ready for class data to be loaded.
 
         Raises:
             ValueError: If the project descriptor or required directories are
@@ -630,6 +752,15 @@ class Project:
                         f"The project index is unavailable: {path}. Update the "
                         "project to restore it before viewing."
                     )
+                else:
+                    index = ProjectIndex(project.index_path, allow_pending_rebuild=True)
+                    try:
+                        index.initialize()
+                        index.rebuild_legacy_annotations(
+                            project.annotations_dir, progress=progress
+                        )
+                    finally:
+                        index.close()
                 project.load_classes()
                 return project
             if not allow_upgrade:
@@ -822,15 +953,19 @@ class Project:
                 ready,
                 target=PROJECT_FORMAT_VERSION,
             )
-            index = ProjectIndex(self.index_path)
+            index = ProjectIndex(self.index_path, allow_pending_rebuild=True)
             try:
                 index.initialize()
+                index.rebuild_legacy_annotations(
+                    self.annotations_dir, progress=progress
+                )
                 index.archive(
                     self.metadata_dir,
                     progress=progress,
                     project_format_version=PROJECT_FORMAT_VERSION,
                     verify_checksums=True,
                 )
+                self._set_recovered_missing_classes(index.list_classes())
             finally:
                 index.close()
             validate_archive(self.metadata_dir, allow_legacy=False)
@@ -888,9 +1023,10 @@ class Project:
     ) -> None:
         """Rehydrate the local index from saved CSV metadata.
 
-        Historical mode preserves source files and archived counts without
-        applying pending archive rollback, scanning JSONL, or repairing project
-        directories. Index schemas migrate locally to the current runtime.
+        Historical mode preserves source files without applying pending archive
+        rollback or repairing project directories. Legacy archives require a
+        JSONL scan to rebuild representation counts; current archives do not.
+        Index schemas migrate locally to the current runtime.
 
         Callers must protect unexported metadata and close existing index readers
         before replacement. Normal rehydration requires an editable project;
@@ -901,8 +1037,8 @@ class Project:
                 project's metadata directory.
             progress: Optional progress callback; exceptions cancel the rebuild
                 before publication and retain the existing index.
-            historical: Rebuild from the checked-out CSVs without source recovery
-                or annotation reconciliation.
+            historical: Rebuild from checked-out sources without source recovery
+                or modifying tracked files.
 
         Raises:
             ProjectAccessError: If normal rehydration is requested for a
@@ -931,6 +1067,7 @@ class Project:
                 historical=historical,
                 project_format_version=version if historical else None,
             )
+            self._set_recovered_missing_classes(index.list_classes())
         finally:
             index.close()
         if not historical:

@@ -1137,6 +1137,9 @@ class OxenController(QWidget):
                     if defer_upgrade
                     else ProjectAccessMode.EDITABLE
                 )
+                notice = project.recovered_class_notice
+                if notice:
+                    QMessageBox.warning(self, "Recovered Classes", notice)
                 if result.get("upgraded"):
                     QMessageBox.information(
                         self,

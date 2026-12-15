@@ -11,10 +11,6 @@ from PySide6.QtWidgets import QListView, QWidget
 
 from visverity.dataset.domain import DatasetQuery
 from visverity.projects.project import Project
-from visverity.ui.main_window.view_controllers._shared import (
-    IMAGE_LIST_PAGE_SIZE,
-    IMAGE_PATH_ROLE,
-)
 
 if TYPE_CHECKING:
     from visverity.projects.project_index import MediaRecord
@@ -22,6 +18,8 @@ if TYPE_CHECKING:
 _logger = logging.getLogger(__name__)
 
 
+IMAGE_LIST_PAGE_SIZE = 200
+IMAGE_PATH_ROLE = Qt.ItemDataRole.UserRole + 1
 MEDIA_ID_ROLE = Qt.ItemDataRole.UserRole + 110
 
 

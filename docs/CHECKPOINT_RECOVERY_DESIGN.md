@@ -139,10 +139,11 @@ unchanged. Discard the rebuildable local view when leaving. Preparing an older
 revision for editing requires the consent/branch workflow in
 [Project migrations](PROJECT_MIGRATIONS.md).
 
-Historical reconstruction trusts the committed CSV counts and metadata. It must
-not enumerate or parse the full JSONL tree to audit consistency with those CSVs.
-Validate individual annotation files when loaded; reserve whole-project
-annotation reconciliation for explicit repair/recovery, not history browsing.
+Historical reconstruction preserves committed metadata. Current-schema
+archives supply representation counts without a JSONL scan. Older archives
+need a read-only JSONL scan to derive those counts. Missing per-image JSONL
+counts as empty; invalid or unreadable annotation files fail reconstruction
+without changing tracked files.
 
 ## Errors and available recovery
 
@@ -158,8 +159,10 @@ Recovery depends on the available sources:
 - If SQLite is unavailable, attempt confirmed index restoration from available
   CSV metadata and current JSONL. Newer class definitions, workflow status,
   tags, deletion state, or other unexported metadata may be lost.
-- Unknown class references, missing required JSONL, and other unresolved
+- Unknown class references, invalid or unreadable JSONL, and other unresolved
   inconsistencies must be reported, not silently mapped, emptied, or discarded.
+- Missing per-image JSONL is treated as empty, including when archived counts
+  are nonzero. Workflow status and run metadata are preserved.
 - Oxen history or a user-managed backup may provide matching prior project
   files. Restoration can lose recent work and requires explicit consent.
 

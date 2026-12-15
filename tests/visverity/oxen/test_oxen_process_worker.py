@@ -351,7 +351,7 @@ def test_native_snapshot_identifies_commit_checkouts_after_reopen(
 
 
 def test_native_historical_rehydrate_round_trip_leaves_tracked_files_clean(
-    worker_session, tmp_path
+    worker_session, tmp_path, legacy_archive
 ):
     from visverity.projects.project import Project
     from visverity.projects.project_index import ProjectIndex
@@ -360,8 +360,8 @@ def test_native_historical_rehydrate_round_trip_leaves_tracked_files_clean(
     project.save_classes([{"id": 7, "name": "historical"}])
     (project.media_dir / "sample.png").write_bytes(b"sample")
     project.archive_project_index()
+    legacy_archive(project.metadata_dir, 1)
     project.project_descriptor_path.write_bytes(b'{"version":1}\n')
-    (project.metadata_dir / "manifest.jsonl").unlink()
     project.oxenignore_path.write_bytes(
         b"project_index.sqlite\nproject_index.sqlite-*\n"
     )

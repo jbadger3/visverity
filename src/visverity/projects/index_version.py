@@ -5,7 +5,7 @@ from pathlib import Path
 import sqlite3
 from typing import NamedTuple
 
-from visverity.projects.versions import index_v1, index_v2
+from visverity.projects.versions import index_v1, index_v2, index_v3
 
 
 class IndexVersionError(ValueError):
@@ -33,6 +33,12 @@ INDEX_SCHEMAS = {
         index_v2.TABLE_NAMES,
         index_v2.archive_columns,
         index_v2.validate,
+    ),
+    3: IndexSchema(
+        index_v3.CREATE_SQL,
+        index_v3.TABLE_NAMES,
+        index_v3.archive_columns,
+        index_v3.validate,
     ),
 }
 

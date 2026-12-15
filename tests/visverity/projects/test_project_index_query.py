@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from pathlib import Path
 from shutil import copyfile
+import sqlite3
 
 import pytest
 
@@ -31,10 +32,10 @@ def _add_media(
     index: ProjectIndex, rel_path: str, *, status: str = "unstarted", objects: int = 0
 ) -> int:
     media_id = index.upsert_media(rel_path=rel_path, width=10, height=10)
-    if status != "unstarted" or objects:
-        index.set_annotation_state(
-            media_id, status=status, has_annotations=objects > 0, object_count=objects
-        )
+    if objects:
+        index.replace_media_class_counts(media_id, {("caption", -1): objects})
+    if status != "unstarted":
+        index.set_annotation_state(media_id, status=status)
     return media_id
 
 
@@ -54,7 +55,7 @@ def _class(index: ProjectIndex, media_id: int, name: str, count: int = 1) -> Non
         "SELECT id FROM classes WHERE name = ?", (name,)
     ).fetchone()[0]
     conn.execute(
-        "INSERT INTO media_class_counts(media_id, class_id, count) VALUES (?, ?, ?)",
+        "INSERT INTO media_class_counts(media_id, annotation_type, class_id, count) VALUES (?, 'bbox', ?, ?)",
         (media_id, class_id, count),
     )
 
@@ -70,6 +71,12 @@ def test_empty_query_returns_all_active_media_in_id_order(index: ProjectIndex) -
 
     assert _ids(index, DatasetQuery()) == [a]
     assert index.count_media(DatasetQuery()) == 1
+
+
+def test_shared_classes_preserve_metadata(index: ProjectIndex) -> None:
+    index.replace_classes([{"id": 1, "name": "person", "custom": "kept"}])
+    index.replace_classes([{"id": 1, "name": "person", "color": "#fff"}])
+    assert index.list_classes()[0].to_dict()["custom"] == "kept"
 
 
 def test_replace_classes_commits_once(index: ProjectIndex) -> None:
@@ -125,7 +132,7 @@ def test_update_class_colors_only_changes_class_rows(index: ProjectIndex) -> Non
         ]
     )
     media_id = _add_media(index, "media/a.png")
-    index.replace_media_class_counts(media_id, {1: 1, 2: 1}, object_count=2)
+    index.replace_media_class_counts(media_id, {("bbox", 1): 1, ("bbox", 2): 1})
     connection = index._get_connection()
     before = connection.total_changes
     statements = []
@@ -217,13 +224,13 @@ def test_search_matches_class_names_and_tracks_count_changes(
     b = _add_media(index, "media/b.png")
     index.replace_classes([{"id": 1, "name": "person"}, {"id": 2, "name": "bicycle"}])
 
-    index.replace_media_class_counts(a, {1: 2, 2: 1}, object_count=3)
-    index.replace_media_class_counts(b, {2: 1}, object_count=1)
+    index.replace_media_class_counts(a, {("bbox", 1): 2, ("bbox", 2): 1})
+    index.replace_media_class_counts(b, {("bbox", 2): 1})
 
     assert _ids(index, DatasetQuery(search_text="person")) == [a]
     assert sorted(_ids(index, DatasetQuery(search_text="bicycle"))) == [a, b]
 
-    index.replace_media_class_counts(a, {2: 1}, object_count=1)
+    index.replace_media_class_counts(a, {("bbox", 2): 1})
     assert _ids(index, DatasetQuery(search_text="person")) == []
     assert index.get_media(a).object_count == 1
 
@@ -233,7 +240,7 @@ def test_class_rename_and_class_save_refresh_search_without_losing_counts(
 ) -> None:
     a = _add_media(index, "media/a.png")
     index.replace_classes([{"id": 1, "name": "person"}])
-    index.replace_media_class_counts(a, {1: 1}, object_count=1)
+    index.replace_media_class_counts(a, {("bbox", 1): 1})
 
     index.replace_classes([{"id": 1, "name": "pedestrian"}, {"id": 2, "name": "dog"}])
 
@@ -242,14 +249,14 @@ def test_class_rename_and_class_save_refresh_search_without_losing_counts(
     assert _ids(index, DatasetQuery(class_names=("pedestrian",))) == [a]
 
 
-def test_unknown_class_ids_are_skipped_when_replacing_counts(
+def test_unknown_class_ids_are_rejected_when_replacing_counts(
     index: ProjectIndex,
 ) -> None:
     a = _add_media(index, "media/a.png")
 
-    index.replace_media_class_counts(a, {99: 2}, object_count=2)
-
-    assert index.get_media(a).object_count == 2
+    with pytest.raises(sqlite3.IntegrityError):
+        index.replace_media_class_counts(a, {("bbox", 99): 2})
+    assert index.get_media(a).annotation_count == 0
 
 
 def test_search_excludes_soft_deleted_media(index: ProjectIndex) -> None:

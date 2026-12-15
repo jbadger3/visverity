@@ -61,17 +61,23 @@ implementations or writers for every old version.
 ### Current storage-only reconstruction
 
 `Project.rehydrate_project_index(historical=True)` reads supported project
-formats 1 and 2 without upgrading the project. It calls
+formats 1, 2, and 3 without upgrading the project. It calls
 `ProjectIndex.rehydrate(..., historical=True)` to validate the checked-out CSV
 archive, import its saved index schema, and migrate the replacement SQLite index
-locally. It preserves archived counts and workflow metadata, checks database
-integrity, and publishes the replacement only after validation.
+locally. It preserves workflow metadata, checks database integrity, and
+publishes the replacement only after validation.
 
-Historical mode does not read or enumerate JSONL, even if an annotations
-directory is supplied. The committed CSVs are the metadata for that revision;
-reconstruction is not an audit or repair of inconsistencies with annotations.
-Validate individual annotation files when loaded. Optional JSONL reconciliation
-remains available in normal recovery mode, not historical navigation.
+Current-schema archives preserve their representation counts without scanning
+JSONL. Older archives store only combined counts, so reconstruction reads
+annotation JSONL to derive counts by representation. A missing per-image JSONL
+counts as empty; invalid or unreadable files stop the rebuild. The scan does
+not modify tracked files or reset workflow metadata.
+If an annotation refers to a deleted class, the rebuild creates a uniquely
+named placeholder with the original ID. The original name cannot be recovered.
+Historical placeholders are local to the rebuilt index; editable upgrades
+export them with the updated metadata. The user is notified to review and
+rename them. Failed reconciliation rolls placeholder creation back.
+Current-schema recovery still rejects unknown class references.
 
 The source archive is read-only: do not recover a pending export journal, rewrite
 the descriptor or ignore file, or export migrated CSVs. A pending rollback may
@@ -90,6 +96,13 @@ failed reconstruction leaves the existing index intact. Callers must protect une
 metadata and close existing index readers before replacement. `Project.get_index()`
 alone does not verify that the index corresponds to the selected revision. Normal
 editable opening and its upgrade/recovery consent behavior remain unchanged.
+
+Direct `Project.get_index()` access rejects legacy indexes and interrupted
+annotation rebuilds without migrating the SQLite file. Use the project-opening
+or checkout workflow to prepare it in a progress worker. Deferred upgrades
+reconcile an available local index rather than replacing it with archived
+metadata; historical checkout reconstruction uses the selected revision's
+archive after callers protect any unexported metadata.
 
 ### Preparing an older project for editing
 
@@ -146,8 +159,8 @@ simply inspecting its history must not.
 
 Project format and index schema have separate ordered migration registries.
 `format_versions.py` maps each supported project format to its component
-versions; it does not execute migrations. Current versions remain project 2,
-index 2, and annotation JSONL 1.
+versions; it does not execute migrations. Current versions are project 3,
+index 3, and annotation JSONL 1.
 
 ### Code layout
 

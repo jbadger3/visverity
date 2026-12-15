@@ -43,5 +43,20 @@ class AppState(QObject):
             writer=EmptyWorkspaceDatasetWriter(),
         )
 
+    def selected_annotation_media_id(self) -> int | None:
+        """Return the selected annotation media ID, including provider snapshots."""
+        selected_image = self.project.selected_image_info
+        if selected_image is not None:
+            return selected_image.id
+        snapshot = self.workspace_dataset_view.annotations_snapshot
+        if (
+            snapshot is not None
+            and self.selection.selected_image_path is not None
+            and snapshot.media_path == self.selection.selected_image_path
+            and snapshot.media_id == self.workspace_dataset_view.selected_media_id
+        ):
+            return snapshot.media_id
+        return None
+
 
 app_state = AppState()

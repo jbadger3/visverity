@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import sqlite3
 from typing import Any
 
@@ -19,7 +19,7 @@ class MediaRecord:
     annotation_status: str = "unstarted"
     current_run_id: int | None = None
     annotator_id: str = "local_user"
-    object_count: int = 0
+    annotation_count: int = 0
     is_deleted: bool = False
     deleted_at: str | None = None
     deleted_in_run_id: int | None = None
@@ -33,7 +33,12 @@ class MediaRecord:
 
     @property
     def has_annotations(self) -> bool:
-        return self.object_count > 0
+        return self.annotation_count > 0
+
+    @property
+    def object_count(self) -> int:
+        """Return the annotation count using the legacy attribute name."""
+        return self.annotation_count
 
     def to_dict(self, existing: dict[str, Any] | None = None) -> dict[str, Any]:
         payload = dict(existing or {})
@@ -47,8 +52,8 @@ class MediaRecord:
                 "annotation_status": self.annotation_status,
                 "current_run_id": self.current_run_id,
                 "annotator_id": self.annotator_id,
-                "object_count": self.object_count,
-                "has_annotations": self.object_count > 0,
+                "annotation_count": self.annotation_count,
+                "has_annotations": self.annotation_count > 0,
                 "is_deleted": self.is_deleted,
                 "deleted_at": self.deleted_at,
                 "deleted_in_run_id": self.deleted_in_run_id,
@@ -62,7 +67,9 @@ class MediaRecord:
     @classmethod
     def from_dict(cls, media_id: int | None, payload: dict[str, Any]) -> MediaRecord:
         resolved_id = media_id if media_id is not None else int(payload["id"])
-        object_count = int(payload.get("object_count", 0))
+        annotation_count = int(
+            payload.get("annotation_count", payload.get("object_count", 0))
+        )
         return cls(
             id=resolved_id,
             rel_path=payload.get("rel_path"),
@@ -76,7 +83,7 @@ class MediaRecord:
             if payload.get("current_run_id") is not None
             else None,
             annotator_id=str(payload.get("annotator_id", "local_user")),
-            object_count=object_count,
+            annotation_count=annotation_count,
             is_deleted=bool(payload.get("is_deleted", False)),
             deleted_at=str(payload["deleted_at"])
             if payload.get("deleted_at") is not None
@@ -173,15 +180,19 @@ class ClassRecord:
     name: str
     color: str | None
     sort_order: int
+    is_archived: bool = False
+    metadata: dict[str, Any] = field(default_factory=dict)
 
     def to_dict(self, existing: dict[str, Any] | None = None) -> dict[str, Any]:
-        payload = dict(existing or {})
+        payload = dict(self.metadata)
+        payload.update(existing or {})
         payload.update(
             {
                 "id": self.id,
                 "name": self.name,
                 "color": self.color,
                 "sort_order": self.sort_order,
+                "is_archived": self.is_archived,
             }
         )
         return payload
@@ -194,13 +205,36 @@ class ClassRecord:
             str(payload.get("name", f"Class {resolved_id}")),
             str(payload["color"]) if payload.get("color") is not None else None,
             int(payload.get("sort_order", 0)),
+            bool(payload.get("is_archived", False)),
+            {
+                key: value
+                for key, value in payload.items()
+                if key
+                not in {
+                    "id",
+                    "name",
+                    "color",
+                    "sort_order",
+                    "is_archived",
+                }
+            },
         )
 
     @classmethod
     def from_row(cls, row: sqlite3.Row | None) -> ClassRecord | None:
         if row is None:
             return None
-        return cls(int(row[0]), str(row[1]), row[2], int(row[3]))
+        if len(row) == 4:
+            return cls(int(row[0]), str(row[1]), row[2], int(row[3]))
+        payload = orjson.loads(row[5]) if row[5] else {}
+        payload.update(
+            id=int(row[0]),
+            name=str(row[1]),
+            color=row[2],
+            sort_order=int(row[3]),
+            is_archived=bool(row[4]),
+        )
+        return cls.from_dict(None, payload)
 
 
 @dataclass(slots=True)

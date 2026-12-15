@@ -237,3 +237,24 @@ class ImageClassAnnotation(Annotation):
 
     class_id: int
     annotation_type: ClassVar[AnnotationType] = AnnotationType.IMAGE_CLASS
+
+
+def annotation_count_key(annotation: Annotation) -> tuple[str, int]:
+    """Return the representation and class ID used to count an annotation.
+
+    Captions are classless and use the reserved class ID -1.
+    """
+    if isinstance(annotation, CaptionAnnotation):
+        return annotation.annotation_type.value, -1
+    if isinstance(
+        annotation,
+        (
+            BBoxAnnotation,
+            MaskAnnotation,
+            PolygonAnnotation,
+            KeypointsAnnotation,
+            ImageClassAnnotation,
+        ),
+    ):
+        return annotation.annotation_type.value, annotation.class_id
+    raise TypeError(f"Unsupported annotation type: {type(annotation).__name__}")

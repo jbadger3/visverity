@@ -1,15 +1,17 @@
 from __future__ import annotations
 
 from pathlib import Path
+from time import perf_counter, process_time
 from types import SimpleNamespace
 from typing import Callable
 
 import numpy as np
 import pytest
-from PySide6.QtCore import QCoreApplication, QEvent, QPointF, Qt, SIGNAL
+from PySide6.QtCore import QCoreApplication, QEvent, QPointF, Qt, QTimer, SIGNAL
 from PySide6.QtGui import QAction, QColor, QPixmap, QStandardItem, QUndoCommand
 from PySide6.QtWidgets import (
     QApplication,
+    QCheckBox,
     QDialog,
     QDockWidget,
     QLineEdit,
@@ -17,6 +19,7 @@ from PySide6.QtWidgets import (
     QPushButton,
 )
 from shiboken6 import isValid
+from pytestqt.exceptions import TimeoutError as QtTimeoutError
 
 from visverity.annotation.shared.class_colors import palette_colors
 from visverity.annotation.types import BBoxAnnotation, MaskAnnotation, RLEMask
@@ -40,7 +43,9 @@ from visverity.ui.main_window.view_controllers import (
 from visverity.ui.main_window.view_controllers.classes_tableview_controller import (
     ClassesTableViewController,
 )
-from visverity.ui.main_window.view_controllers._shared import IMAGE_PATH_ROLE
+from visverity.ui.main_window.view_controllers.media_listview_controller import (
+    IMAGE_PATH_ROLE,
+)
 
 
 class _FakeSignal:
@@ -158,8 +163,8 @@ class _FakeRuntimeServices:
         self.hide_all_annotations = _hide_all_annotations
         self.undo_manager = SimpleNamespace(
             push_command=lambda *_args, **_kwargs: None,
-            undo=lambda: None,
-            redo=lambda: None,
+            undo=lambda **_kwargs: None,
+            redo=lambda **_kwargs: None,
             undo_stack=SimpleNamespace(
                 canUndoChanged=_FakeSignal(),
                 canRedoChanged=_FakeSignal(),
@@ -588,6 +593,7 @@ def test_settings_map_classes_button_updates_and_saves_current_project(
     def save_classes(classes):
         project.classes = [dict(entry) for entry in classes]
         saved.append(project.classes)
+        return [dict(entry) for entry in project.classes]
 
     def save_class_colors(colors):
         save_classes(
@@ -640,8 +646,7 @@ def test_project_activation_populates_classes_without_saving(
             {"id": 2, "name": "Default"},
         ]
     )
-    project.load_classes()
-    saved_classes = [dict(entry) for entry in project.classes]
+    saved_classes = project.load_classes()
 
     def fail_save(classes):
         raise AssertionError("Project activation must not save classes")
@@ -657,17 +662,57 @@ def test_project_activation_populates_classes_without_saving(
 
     controller._handle_active_project_changed(project)
 
-    assert project.classes == saved_classes
+    assert project.load_classes() == saved_classes
     assert state.project.class_colors == {
         1: "#ABCDEF",
         2: palette_colors("glasbey-cool")[1],
     }
     assert state.project.class_visibility == {1: False, 2: True}
     assert [entry["name"] for entry in state.project.classes] == ["Custom", "Default"]
+    assert state.project.classes[1]["color"] is None
 
     controller._handle_active_project_changed(None)
     assert state.project.classes == []
-    assert project.classes == saved_classes
+    assert project.load_classes() == saved_classes
+    controller.deleteLater()
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+
+
+def test_class_edits_preserve_unset_colors_and_metadata(monkeypatch, tmp_path) -> None:
+    _ensure_qapplication()
+    project = Project.create(tmp_path / "project")
+    project.save_classes(
+        [
+            {"id": 1, "name": "First", "color": "#abcdef", "extra": "retained"},
+            {"id": 2, "name": "Second"},
+        ]
+    )
+    state = AppState()
+    state.project.current_project = project
+    controller = MainWindowController(state)
+    monkeypatch.setattr(mw_module, "ImportWizard", _FakeImportWizard)
+    controller.bind_and_wire(_FakeRuntimeServices())
+    controller._handle_active_project_changed(project)
+    table = controller.classes_dock_controller.findChild(ClassesTableViewController)
+    assert table is not None
+    displayed_color = state.project.class_colors[2]
+    state.viewport.color_palette = "glasbey-cool"
+    table.class_table_model.item(0, 2).setText("Renamed")
+    controller.classes_dock_controller.set_classes_in_state(
+        [*state.project.classes, {"id": 3, "name": "Third", "color": [17, 34, 51]}]
+    )
+
+    classes = project.load_classes()
+    assert [(entry["name"], entry["color"]) for entry in classes] == [
+        ("Renamed", "#abcdef"),
+        ("Second", None),
+        ("Third", "#112233"),
+    ]
+    assert classes[0]["extra"] == "retained"
+    assert state.project.classes == classes
+    assert state.project.classes[1]["color"] is None
+    assert state.project.class_colors[2] == displayed_color
+    assert not hasattr(project, "classes")
     controller.deleteLater()
     QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
 
@@ -692,6 +737,63 @@ def test_undo_stack_disconnects_from_destroyed_window() -> None:
     assert stack.receivers(redo_signal) == 0
     services.undo_manager.push_command(QUndoCommand())
     services.undo_manager.undo()
+
+
+def test_undo_redo_notifies_when_another_image_is_selected(monkeypatch) -> None:
+    from visverity.projects.index_models import MediaRecord
+    from visverity.services.undo.undo_commands import ReplaceImageAnnotationsCommand
+
+    _ensure_qapplication()
+    state = AppState()
+    controller = MainWindowController(state)
+    services = _FakeRuntimeServices()
+    services.undo_manager = UndoManager()
+    controller._services = services
+    calls = []
+    image_path = Path("/project/media/a.png")
+    command = ReplaceImageAnnotationsCommand(
+        [],
+        [],
+        [],
+        [],
+        lambda *args: calls.append(args) or True,
+        media_id=1,
+        image_path=image_path,
+    )
+    services.undo_manager.push_command(command)
+    messages = []
+    monkeypatch.setattr(
+        mw_module.QMessageBox,
+        "information",
+        lambda _parent, _title, message: messages.append(message),
+    )
+    state.project.selected_image_info = MediaRecord(
+        id=2, rel_path="media/b.png", width=None, height=None, media_type="image"
+    )
+    state.selection.selected_image_path = Path("/project/media/b.png")
+    controller._undo()
+    assert services.undo_manager.index() == 1
+    assert len(calls) == 1 and str(image_path) in messages[-1]
+
+    state.project.selected_image_info = MediaRecord(
+        id=1, rel_path="media/a.png", width=None, height=None, media_type="image"
+    )
+    state.selection.selected_image_path = image_path
+    controller._undo()
+    assert services.undo_manager.index() == 0 and len(calls) == 2
+    state.project.selected_image_info = None
+    state.selection.selected_image_path = None
+    controller._redo()
+    assert services.undo_manager.index() == 0
+    assert len(calls) == 2 and str(image_path) in messages[-1]
+    state.project.selected_image_info = MediaRecord(
+        id=1, rel_path="media/a.png", width=None, height=None, media_type="image"
+    )
+    state.selection.selected_image_path = image_path
+    controller._redo()
+    assert services.undo_manager.index() == 1 and len(calls) == 3
+    controller.deleteLater()
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
 
 
 @pytest.mark.parametrize(
@@ -947,6 +1049,79 @@ def test_read_only_space_shortcut_does_not_commit_sam(
     QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
 
 
+def test_archive_and_restore_class_preserves_annotations_and_undo(
+    monkeypatch, tmp_path: Path
+) -> None:
+    from visverity.dataset.project_workspace_dataset_writer import (
+        ProjectWorkspaceDatasetWriter,
+    )
+
+    _ensure_qapplication()
+    state = AppState()
+    project = Project.create(tmp_path / "project")
+    project.save_classes([{"id": 1, "name": "Person", "color": "#123456"}])
+    index = project.get_index()
+    media_id = index.upsert_media(rel_path="media/image.png")
+    index.close()
+    annotation = BBoxAnnotation(id=1, class_id=1, bbox=(0, 0, 3, 3))
+    writer = ProjectWorkspaceDatasetWriter(project=project)
+    assert writer.replace_annotations(
+        media_id=media_id, annotations=[annotation], reason="setup"
+    ).ok
+    annotation_path = project.annotation_path_for_image(project.media_dir / "image.png")
+    before = annotation_path.read_bytes()
+    state.project.current_project = project
+    controller = MainWindowController(state)
+    services = _FakeRuntimeServices()
+    services.undo_manager = UndoManager()
+    monkeypatch.setattr(mw_module, "ImportWizard", _FakeImportWizard)
+    monkeypatch.setattr(
+        mw_module.QMessageBox,
+        "question",
+        lambda *_args: mw_module.QMessageBox.StandardButton.Yes,
+    )
+    controller.bind_and_wire(services)
+    controller._handle_active_project_changed(project)
+    dock = controller.classes_dock_controller
+    table = dock.findChild(ClassesTableViewController)
+    archive = dock.findChild(QPushButton, "removeClassButton")
+    show_archived = dock.findChild(QCheckBox, "showArchivedClassesCheckBox")
+    assert table is not None and archive is not None and show_archived is not None
+    assert table.select_class_id(1)
+    archive.click()
+
+    assert project.load_classes()[0]["is_archived"] is True
+    assert state.project.classes[0]["is_archived"] is True
+    assert annotation_path.read_bytes() == before
+    assert table.model().rowCount() == 0
+    index = project.get_index()
+    assert index.get_media(media_id).annotation_count == 1
+    index.close()
+    assert not writer.replace_annotations(
+        media_id=media_id,
+        annotations=[annotation, BBoxAnnotation(id=2, class_id=1, bbox=(1, 1, 2, 2))],
+        reason="new assignment",
+    ).ok
+
+    show_archived.setChecked(True)
+    assert table.select_class_id(1)
+    assert dock.selected_class_id() is None
+    assert archive.text() == "Restore"
+    archive.click()
+    assert project.load_classes()[0]["is_archived"] is False
+    services.undo_manager.undo()
+    assert project.load_classes()[0]["is_archived"] is True
+    services.undo_manager.undo()
+    assert project.load_classes()[0]["is_archived"] is False
+    services.undo_manager.redo()
+    assert project.load_classes()[0]["is_archived"] is True
+    services.undo_manager.redo()
+    assert project.load_classes()[0]["is_archived"] is False
+    assert annotation_path.read_bytes() == before
+    controller.deleteLater()
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+
+
 @pytest.mark.parametrize(
     "mode", [ProjectAccessMode.HISTORICAL_READ_ONLY, ProjectAccessMode.BLOCKED]
 )
@@ -1045,7 +1220,7 @@ def test_failed_class_edit_restores_real_table(
     )
     assert table.selected_class_id() == 1
     assert state.project.classes == original
-    assert project.classes == original
+    assert project.load_classes() == original
     index = project.get_index()
     try:
         assert [(entry.name, entry.color) for entry in index.list_classes()] == [
@@ -1102,7 +1277,6 @@ def test_failed_class_command_keeps_state_and_clears_undo_history(
         controller.ui.actionRedo.trigger()
 
     assert state.project.classes == original
-    assert project.classes == original
     index = project.get_index()
     try:
         assert [(entry.id, entry.name) for entry in index.list_classes()] == [
@@ -1138,8 +1312,8 @@ def test_successful_class_edits_update_index_and_state(
 
     assert state.project.classes[0]["name"] == "Dog"
     assert state.project.class_colors[1] == "#ABCDEF"
-    assert project.classes[0]["name"] == "Dog"
-    assert project.classes[0]["color"] == "#ABCDEF"
+    assert project.load_classes()[0]["name"] == "Dog"
+    assert project.load_classes()[0]["color"] == "#ABCDEF"
     index = project.get_index()
     try:
         assert [(entry.name, entry.color) for entry in index.list_classes()] == [
@@ -1807,12 +1981,73 @@ def sam_escape_window(qtbot):
     window.annotation_view_controller.set_tool_mode("sam")
     escape_filter = mw_module._SamEscapeFilter(window)
     QApplication.instance().installEventFilter(escape_filter)
-    window.show()
-    window.activateWindow()
-    qtbot.waitUntil(window.isActiveWindow)
-    yield window, state, manager
-    QApplication.instance().removeEventFilter(escape_filter)
-    manager.shutdown()
+    try:
+        window.show()
+        window.activateWindow()
+        _wait_for_sam_window_activation(qtbot, window)
+        yield window, state, manager
+    finally:
+        QApplication.instance().removeEventFilter(escape_filter)
+        manager.shutdown()
+
+
+def _wait_for_sam_window_activation(qtbot, window) -> None:
+    start = perf_counter()
+    cpu_start = process_time()
+    ticks = [start]
+    timer = QTimer(window)
+    timer.setInterval(100)
+    timer.timeout.connect(lambda: ticks.append(perf_counter()))
+    timer.start()
+    try:
+        qtbot.waitUntil(window.isActiveWindow)
+    except QtTimeoutError as exc:
+        end = perf_counter()
+        ticks.append(end)
+        max_event_loop_gap = max(b - a for a, b in zip(ticks, ticks[1:]))
+        raise QtTimeoutError(
+            "SAM window activation timed out: "
+            f"wall={end - start:.2f}s, process_cpu={process_time() - cpu_start:.2f}s, "
+            f"event_loop_max_gap={max_event_loop_gap:.2f}s, timer_ticks={len(ticks) - 2}, "
+            f"platform={QApplication.platformName()}, "
+            f"application_state={QApplication.applicationState()}, "
+            f"visible={window.isVisible()}, enabled={window.isEnabled()}, "
+            f"active_window={QApplication.activeWindow()!r}, "
+            f"focus_widget={QApplication.focusWidget()!r}, "
+            f"modal_widget={QApplication.activeModalWidget()!r}, "
+            f"popup_widget={QApplication.activePopupWidget()!r}"
+        ) from exc
+    finally:
+        timer.stop()
+
+
+def test_sam_window_activation_timeout_reports_qt_state(qtbot) -> None:
+    window = QDialog()
+    qtbot.addWidget(window)
+
+    def fail_wait(_condition) -> None:
+        raise QtTimeoutError("simulated timeout")
+
+    with pytest.raises(
+        QtTimeoutError, match="SAM window activation timed out"
+    ) as error:
+        _wait_for_sam_window_activation(SimpleNamespace(waitUntil=fail_wait), window)
+
+    message = str(error.value)
+    for field in (
+        "wall=",
+        "process_cpu=",
+        "event_loop_max_gap=",
+        "timer_ticks=",
+        "platform=",
+        "application_state=",
+        "visible=False",
+        "active_window=",
+        "focus_widget=",
+        "modal_widget=",
+        "popup_widget=",
+    ):
+        assert field in message
 
 
 @pytest.mark.parametrize("focus_target", ["view", "dock", "floating_dock", "prompt"])

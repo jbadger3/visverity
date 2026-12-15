@@ -25,12 +25,13 @@ The Oxen status snapshot explicitly reports detached checkout state, including
 after reopening the repository and without requesting history. Missing or
 non-boolean checkout state in a worker snapshot is rejected, not assumed editable.
 `Project.rehydrate_project_index(historical=True)` reconstructs the local SQLite
-index from supported saved project formats 1 and 2, using historical CSV schemas
+index from supported saved project formats 1, 2, and 3, using historical CSV schemas
 and local index migrations. It validates CSV checksums and database integrity
 without upgrading/exporting tracked files or applying pending archive rollback.
-It preserves archived counts without reading or scanning JSONL; individual
-annotations are validated when loaded, not audited during index reconstruction.
-Manifest project versions must match the descriptor; format 2 requires a manifest.
+Current-schema archives preserve their counts without scanning JSONL; older
+archives require a read-only JSONL scan to derive counts by representation.
+Manifest project versions must match the descriptor; formats 2 and later require
+a manifest.
 `Project.open(..., historical=True)` rebuilds that local index and returns a
 read-only project. Both storage operations replace the local index, so callers
 must resolve unexported working metadata and close readers first. Revision
@@ -71,11 +72,12 @@ available. In select mode, overlays can be selected but bounding boxes cannot be
 moved or resized and polygon vertices cannot be dragged.
 Revision transitions update the active project's access mode and refresh these
 controls after resolving pending edits.
-`Project.get_index()` skips archive recovery in non-editable modes; it can still
-initialize or migrate the local SQLite index. Historical access accepts supported
-older project formats but requires an existing local index. Callers must rebuild
-or verify that index for the selected revision; access alone does not establish
-its provenance. Pending project-upgrade files are left untouched.
+`Project.get_index()` skips archive recovery in non-editable modes and rejects
+indexes that still require migration or annotation reconciliation. Historical
+access accepts supported older project formats but requires a prepared local
+index. Callers must rebuild or verify that index for the selected revision;
+access alone does not establish its provenance. Pending project-upgrade files
+are left untouched.
 Declining an upgrade opens the project in `UPGRADE_REQUIRED` access: the
 existing local index is kept, or a missing one is rebuilt from metadata CSVs
 using the historical reader. A missing index with a pending upgrade is not
@@ -151,10 +153,11 @@ The structure and version descriptions below document the current baseline.
 ## Format versions
 
 The `.visverity` JSON project descriptor records the project format version,
-independently of the application release. Project format 2 uses index schema 2 and annotation
-JSONL format 1. Format 1 projects require an upgrade before editable use;
-supported historical commits can be viewed without upgrading them. Upgrades retain temporary
-recovery copies until completion; Oxen users are reminded to commit afterward.
+independently of the application release. Project format 3 uses index schema 3
+and annotation JSONL format 1. Formats 1 and 2 require an upgrade before editable
+use; supported historical commits can be viewed without upgrading them. Upgrades
+retain temporary recovery copies until completion; Oxen users are reminded to
+commit afterward.
 The component mapping is defined in
 [`format_versions.py`](../src/visverity/projects/format_versions.py). Newer
 unsupported project versions are rejected; use a compatible VisVerity version

@@ -60,6 +60,41 @@ class _FakeCheckoutProbe:
         pass
 
 
+@pytest.mark.parametrize("historical", [False, True])
+def test_open_notifies_about_recovered_classes(tmp_path, monkeypatch, historical):
+    from visverity.projects import project_controller as module
+    from visverity.projects.project import Project, ProjectAccessMode
+
+    services, window, *_ = _build_services()
+    controller = ProjectController(services)
+    project = Project.create(tmp_path / "demo")
+    project.recovered_missing_classes = [(7, "Missing class (ID 7)")]
+    if historical:
+        project.set_access_mode(ProjectAccessMode.HISTORICAL_READ_ONLY)
+    notices = []
+    monkeypatch.setattr(
+        module.QMessageBox,
+        "warning",
+        lambda parent, title, text: notices.append((parent, title, text)),
+    )
+    monkeypatch.setattr(controller, "set_active_project", lambda _project: True)
+    if historical:
+        monkeypatch.setattr(
+            module,
+            "run_tracked_worker_with_progress",
+            lambda **kwargs: kwargs["on_finished"]({"project": project}),
+        )
+    else:
+        monkeypatch.setattr(Project, "open", lambda _path: project)
+
+    controller._prepare_project_open(project, 3, historical=historical)
+
+    assert len(notices) == 1
+    assert notices[0][:2] == (window, "Recovered Classes")
+    assert "Missing class (ID 7)" in notices[0][2]
+    assert "original class names are unavailable" in notices[0][2]
+
+
 class _ImmediateCheckoutProbe(_FakeCheckoutProbe):
     def open(self, path, **callbacks):
         super().open(path, **callbacks)
@@ -442,7 +477,7 @@ def test_tracked_open_preflight_fails_before_project_preparation(
 @pytest.mark.parametrize("version", [1, 2])
 @pytest.mark.parametrize("index_state", ["stale", "missing", "corrupt"])
 def test_detached_open_rebuilds_read_only_without_writing_sources(
-    tmp_path, monkeypatch, version, index_state
+    tmp_path, monkeypatch, version, index_state, legacy_archive
 ):
     from visverity.projects import project_controller as module
     from visverity.projects.project import Project, ProjectAccessMode
@@ -453,10 +488,9 @@ def test_detached_open_rebuilds_read_only_without_writing_sources(
     (project.path / ".oxen").mkdir()
     project.save_classes([{"id": 1, "name": "Committed"}])
     project.archive_project_index()
+    legacy_archive(project.metadata_dir, version)
     project.save_classes([{"id": 1, "name": "Stale local index"}])
-    if version == 1:
-        project.project_descriptor_path.write_text('{"version":1}\n')
-        (project.metadata_dir / "manifest.jsonl").unlink()
+    project.project_descriptor_path.write_text(f'{{"version":{version}}}\n')
     if index_state == "missing":
         project.index_path.unlink()
     elif index_state == "corrupt":
@@ -499,7 +533,7 @@ def test_detached_open_rebuilds_read_only_without_writing_sources(
 
     opened = state.project.current_project
     assert opened.access_mode is ProjectAccessMode.HISTORICAL_READ_ONLY
-    assert opened.classes[0]["name"] == "Committed"
+    assert opened.load_classes()[0]["name"] == "Committed"
     assert activated == [opened]
     assert not controller._lifecycle_active
     assert services.oxen_manager.open_calls == [project.path]
@@ -938,7 +972,7 @@ def test_declining_index_recovery_does_not_submit_work(tmp_path, monkeypatch):
 
 @pytest.mark.parametrize("index_present", [True, False])
 def test_declining_upgrade_opens_read_only_and_banner_upgrade_reopens_editable(
-    tmp_path, monkeypatch, index_present
+    tmp_path, monkeypatch, index_present, legacy_archive
 ):
     from visverity.projects import project_controller as module
     from visverity.projects.project import Project, ProjectAccessMode
@@ -948,8 +982,8 @@ def test_declining_upgrade_opens_read_only_and_banner_upgrade_reopens_editable(
     project = Project.create(tmp_path / "demo")
     project.save_classes([{"id": 3, "name": "cat", "color": "#123456"}])
     project.archive_project_index()
+    legacy_archive(project.metadata_dir, 1)
     project.project_descriptor_path.write_bytes(b'{"version":1}\n')
-    (project.metadata_dir / "manifest.jsonl").unlink()
     if not index_present:
         project.index_path.unlink()
     tracked = {
@@ -987,7 +1021,15 @@ def test_declining_upgrade_opens_read_only_and_banner_upgrade_reopens_editable(
     viewed = activated[-1]
     assert "Choose No to open the project read-only." in prompts[-1]
     assert viewed.access_mode is ProjectAccessMode.UPGRADE_REQUIRED
-    assert viewed.classes == [{"id": 3, "name": "cat", "color": "#123456"}]
+    assert viewed.load_classes() == [
+        {
+            "id": 3,
+            "name": "cat",
+            "color": "#123456",
+            "sort_order": 0,
+            "is_archived": False,
+        }
+    ]
     assert {path: path.read_bytes() for path in tracked} == tracked
 
     answers.append(module.QMessageBox.StandardButton.No)
@@ -1004,12 +1046,20 @@ def test_declining_upgrade_opens_read_only_and_banner_upgrade_reopens_editable(
     upgraded = activated[-1]
     assert upgraded.was_upgraded
     assert upgraded.access_mode is ProjectAccessMode.EDITABLE
-    assert upgraded.classes == [{"id": 3, "name": "cat", "color": "#123456"}]
+    assert upgraded.load_classes() == [
+        {
+            "id": 3,
+            "name": "cat",
+            "color": "#123456",
+            "sort_order": 0,
+            "is_archived": False,
+        }
+    ]
 
 
 @pytest.mark.parametrize("tracked", [False, True])
 def test_project_upgrade_uses_worker_and_requests_a_followup_oxen_commit(
-    tmp_path, monkeypatch, tracked
+    tmp_path, monkeypatch, tracked, legacy_archive
 ):
     from visverity.projects import project_controller as module
     from visverity.projects.project import Project
@@ -1018,8 +1068,8 @@ def test_project_upgrade_uses_worker_and_requests_a_followup_oxen_commit(
     controller = ProjectController(services)
     controller.require_oxen_user_configured = lambda _project=None: True
     project = Project.create(tmp_path / "demo")
+    legacy_archive(project.metadata_dir, 1)
     project.project_descriptor_path.write_bytes(b'{"version":1}\n')
-    (project.metadata_dir / "manifest.jsonl").unlink()
     if tracked:
         (project.path / ".oxen").mkdir()
         monkeypatch.setattr(module, "OxenManager", _ImmediateCheckoutProbe)

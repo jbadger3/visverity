@@ -126,7 +126,6 @@ def test_historical_coco_export_preserves_sources_and_pending_recovery(
     journal.parent.mkdir(parents=True)
     journal.write_bytes(b"pending rollback must not be read")
     project.set_access_mode(ProjectAccessMode.HISTORICAL_READ_ONLY)
-    project.classes = [{"id": 999, "name": "stale cache"}]
     before = {
         path.relative_to(project.path): (path.read_bytes(), path.stat().st_mtime_ns)
         for path in project.path.rglob("*")

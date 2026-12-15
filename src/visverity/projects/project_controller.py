@@ -346,6 +346,10 @@ class ProjectController(QObject):
                 return
             if not self.set_active_project(project):
                 return
+            if project.recovered_class_notice:
+                QMessageBox.warning(
+                    window, "Recovered Classes", project.recovered_class_notice
+                )
             if project.was_upgraded and (project.path / ".oxen").is_dir():
                 QMessageBox.information(
                     window,

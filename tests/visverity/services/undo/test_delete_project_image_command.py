@@ -21,17 +21,19 @@ def test_delete_project_image_command_redo_undo_for_root_level_asset(
     index = project.get_index()
     try:
         media_id = index.upsert_media(rel_path=rel_path)
-        index.set_annotation_state(
-            media_id,
-            status="review",
-            has_annotations=True,
-            object_count=3,
-        )
+        index.set_annotation_state(media_id, status="review")
+        index.replace_media_class_counts(media_id, {("caption", -1): 3})
     finally:
         index.close()
 
     annotation_path = project.annotations_dir / f"{image_path.name}.jsonl"
-    annotation_path.write_text('{"id": 1}\n', encoding="utf-8")
+    annotation_path.write_text(
+        "".join(
+            f'{{"id": {number}, "annotation_type": "caption", "caption": "frame"}}\n'
+            for number in range(1, 4)
+        ),
+        encoding="utf-8",
+    )
 
     command = DeleteProjectImageCommand(project=project, image_path=image_path)
     command.redo()
@@ -52,7 +54,7 @@ def test_delete_project_image_command_redo_undo_for_root_level_asset(
         state = index.get_annotation_state(restored.id)
         assert state is not None
         assert state.status == "review"
-        assert state.object_count == 3
+        assert restored.annotation_count == 3
     finally:
         index.close()
     assert annotation_path.exists()
@@ -70,18 +72,17 @@ def test_delete_project_image_command_redo_undo_for_copied_asset(
     index = project.get_index()
     try:
         media_id = index.upsert_media(rel_path=copied_rel.as_posix())
-        index.set_annotation_state(
-            media_id,
-            status="done",
-            has_annotations=True,
-            object_count=1,
-        )
+        index.set_annotation_state(media_id, status="done")
+        index.replace_media_class_counts(media_id, {("caption", -1): 1})
     finally:
         index.close()
 
     annotation_path = project.annotation_path_for_image(copied_abs)
     annotation_path.parent.mkdir(parents=True, exist_ok=True)
-    annotation_path.write_text("", encoding="utf-8")
+    annotation_path.write_text(
+        '{"id": 1, "annotation_type": "caption", "caption": "frame"}\n',
+        encoding="utf-8",
+    )
 
     command = DeleteProjectImageCommand(project=project, image_path=copied_abs)
     command.redo()

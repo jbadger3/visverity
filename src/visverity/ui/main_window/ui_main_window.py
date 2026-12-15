@@ -3,7 +3,7 @@
 ################################################################################
 ## Form generated from reading UI file 'main_window.ui'
 ##
-## Created by: Qt User Interface Compiler version 6.11.0
+## Created by: Qt User Interface Compiler version 6.12.0
 ##
 ## WARNING! All changes made in this file will be lost when recompiling UI file!
 ################################################################################
@@ -226,6 +226,11 @@ class Ui_MainWindow(object):
         self.classesTableViewController.setObjectName(u"classesTableViewController")
 
         self.verticalLayout_2.addWidget(self.classesTableViewController)
+
+        self.showArchivedClassesCheckBox = QCheckBox(self.classesGroupBox)
+        self.showArchivedClassesCheckBox.setObjectName(u"showArchivedClassesCheckBox")
+
+        self.verticalLayout_2.addWidget(self.showArchivedClassesCheckBox)
 
         self.classesButtonsLayout = QHBoxLayout()
         self.classesButtonsLayout.setObjectName(u"classesButtonsLayout")
@@ -545,7 +550,11 @@ class Ui_MainWindow(object):
         self.changeAnnotationClassButton.setText(QCoreApplication.translate("MainWindow", u"Change class", None))
         self.classesDockWidget.setWindowTitle(QCoreApplication.translate("MainWindow", u"Classes", None))
         self.classesGroupBox.setTitle("")
+        self.showArchivedClassesCheckBox.setText(QCoreApplication.translate("MainWindow", u"Show archived classes", None))
         self.addClassButton.setText(QCoreApplication.translate("MainWindow", u"+", None))
+#if QT_CONFIG(tooltip)
+        self.removeClassButton.setToolTip(QCoreApplication.translate("MainWindow", u"Archive the selected class", None))
+#endif // QT_CONFIG(tooltip)
         self.removeClassButton.setText(QCoreApplication.translate("MainWindow", u"-", None))
         self.mediaDockWidget.setWindowTitle(QCoreApplication.translate("MainWindow", u"Media", None))
         self.mediaTabWidget.setTabText(self.mediaTabWidget.indexOf(self.mediaViewWidgetController), QCoreApplication.translate("MainWindow", u"Files", None))

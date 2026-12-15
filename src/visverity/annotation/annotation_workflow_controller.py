@@ -4,6 +4,7 @@ from visverity.app_support import performance_trace as perf
 
 from copy import deepcopy
 from dataclasses import replace
+from functools import partial
 from pathlib import Path
 from typing import Any, Callable, TYPE_CHECKING
 
@@ -47,6 +48,7 @@ if TYPE_CHECKING:
     from visverity.ui.main_window.main_window_controller import MainWindowController
 
 from visverity.state.app_state import AppState
+from visverity.dataset.workspace_dataset_protocols import WorkspaceDatasetWriteResult
 from visverity.projects.project import Project
 from visverity.sam.sam_manager import SAM_MODELS_BY_SELECTION
 from visverity.state.sam_preview_masks import CroppedPreviewMasks, iter_preview_masks
@@ -282,8 +284,13 @@ class AnnotationWorkflowController(QObject):
             new_annotations,
             old_selected_keys,
             [new_selected_key],
-            self._apply_annotations_snapshot,
+            partial(
+                self._apply_annotations_snapshot,
+                restoration_image_path=self._app_state.selection.selected_image_path,
+            ),
             description="Add Bounding Box",
+            media_id=self._selected_media_id_for_writes(),
+            image_path=self._app_state.selection.selected_image_path,
         )
         self._app_services.undo_manager.push_command(command)
 
@@ -342,8 +349,13 @@ class AnnotationWorkflowController(QObject):
             new_annotations,
             old_selected_keys,
             [new_selected_key],
-            self._apply_annotations_snapshot,
+            partial(
+                self._apply_annotations_snapshot,
+                restoration_image_path=self._app_state.selection.selected_image_path,
+            ),
             description="Add Polygon",
+            media_id=self._selected_media_id_for_writes(),
+            image_path=self._app_state.selection.selected_image_path,
         )
         self._app_services.undo_manager.push_command(command)
 
@@ -373,8 +385,30 @@ class AnnotationWorkflowController(QObject):
         return False
 
     def _selected_media_id_for_writes(self) -> int | None:
-        selected_image_info = self._app_state.project.selected_image_info
-        return selected_image_info.id if selected_image_info is not None else None
+        return self._app_state.selected_annotation_media_id()
+
+    def _write_annotation_snapshot(
+        self,
+        project: Project | None,
+        media_id: int | None,
+        annotations: list[Annotation],
+        reason: str,
+        undo_annotations: tuple[Annotation, ...],
+        image_path: Path | None,
+    ) -> WorkspaceDatasetWriteResult:
+        dataset = self._app_state.workspace_dataset_view
+        if project is not None and undo_annotations:
+            if image_path is None:
+                raise ValueError("Cannot restore annotations without a selected image")
+            with project._allow_undo_annotation_assignments(
+                project.annotation_path_for_image(image_path), undo_annotations
+            ):
+                return dataset.replace_annotations(
+                    media_id=media_id, annotations=annotations, reason=reason
+                )
+        return dataset.replace_annotations(
+            media_id=media_id, annotations=annotations, reason=reason
+        )
 
     def _resolve_annotation_save_failure(
         self,
@@ -383,6 +417,8 @@ class AnnotationWorkflowController(QObject):
         annotations: list[Annotation],
         error: str | None,
         preexisting_suspension: bool,
+        undo_annotations: tuple[Annotation, ...] = (),
+        image_path: Path | None = None,
     ) -> bool:
         snapshot = deepcopy(annotations)
         message = error or _WRITE_FAILURE_MESSAGE
@@ -418,10 +454,13 @@ class AnnotationWorkflowController(QObject):
             dataset.set_suspended(False)
             saved = False
             try:
-                result = dataset.replace_annotations(
-                    media_id=media_id,
-                    annotations=deepcopy(snapshot),
-                    reason="Retry annotation save",
+                result = self._write_annotation_snapshot(
+                    project,
+                    media_id,
+                    deepcopy(snapshot),
+                    "Retry annotation save",
+                    undo_annotations,
+                    image_path,
                 )
             except Exception as exc:
                 message = str(exc) or _WRITE_FAILURE_MESSAGE
@@ -435,25 +474,42 @@ class AnnotationWorkflowController(QObject):
                 self.saveFailureResolved.emit(project)
                 return True
 
-    def _persist_annotations_replace(self, *, reason: str) -> bool:
+    def _persist_annotations_replace(
+        self,
+        *,
+        reason: str,
+        undo_annotations: tuple[Annotation, ...] = (),
+        restoration_image_path: Path | None = None,
+    ) -> bool:
         annotations = self._app_state.project.selected_image_annotations
         if annotations is None:
             return False
         project = self._app_state.project.current_project
         media_id = self._selected_media_id_for_writes()
         suspended = self._app_state.workspace_dataset_view.suspended
+        image_path = restoration_image_path
         try:
-            result = self._app_state.workspace_dataset_view.replace_annotations(
-                media_id=media_id,
-                annotations=annotations,
-                reason=reason,
+            result = self._write_annotation_snapshot(
+                project, media_id, annotations, reason, undo_annotations, image_path
             )
         except Exception as exc:
             return self._resolve_annotation_save_failure(
-                project, media_id, annotations, str(exc), suspended
+                project,
+                media_id,
+                annotations,
+                str(exc),
+                suspended,
+                undo_annotations,
+                image_path,
             )
         return result.ok or self._resolve_annotation_save_failure(
-            project, media_id, annotations, result.error, suspended
+            project,
+            media_id,
+            annotations,
+            result.error,
+            suspended,
+            undo_annotations,
+            image_path,
         )
 
     def _persist_annotation_patch(
@@ -484,6 +540,9 @@ class AnnotationWorkflowController(QObject):
         self,
         annotations: list[Annotation],
         selected_annotation_keys: list[str],
+        restored_annotations: tuple[Annotation, ...] = (),
+        *,
+        restoration_image_path: Path | None = None,
     ) -> bool:
         self._app_state.project.selected_image_annotations = list(annotations)
         self._app_state.selection.selected_annotation_keys = list(
@@ -492,7 +551,11 @@ class AnnotationWorkflowController(QObject):
         self._rebuild_annotation_cache()
         self._app_state.project.is_dirty = True
 
-        saved = self._persist_annotations_replace(reason="Replace annotations")
+        saved = self._persist_annotations_replace(
+            reason="Replace annotations",
+            undo_annotations=self._archived_restorations(restored_annotations),
+            restoration_image_path=restoration_image_path,
+        )
         self.render_annotation_visibility()
         return saved
 
@@ -501,6 +564,8 @@ class AnnotationWorkflowController(QObject):
         removed_entries: list[tuple[int, Annotation]],
         selected_annotation_keys: list[str],
         restore: bool,
+        *,
+        restoration_image_path: Path | None = None,
     ) -> bool:
         annotations = self._annotations()
 
@@ -523,9 +588,32 @@ class AnnotationWorkflowController(QObject):
         self._rebuild_annotation_cache()
         self._app_state.project.is_dirty = True
 
-        saved = self._persist_annotations_replace(reason="Delete annotations")
+        restored = (
+            tuple(annotation for _index, annotation in removed_entries)
+            if restore
+            else ()
+        )
+        saved = self._persist_annotations_replace(
+            reason="Delete annotations",
+            undo_annotations=self._archived_restorations(restored),
+            restoration_image_path=restoration_image_path,
+        )
         self.render_annotation_visibility()
         return saved
+
+    def _archived_restorations(
+        self, annotations: tuple[Annotation, ...]
+    ) -> tuple[Annotation, ...]:
+        archived_ids = {
+            class_id_value(class_def)
+            for class_def in self._app_state.project.classes
+            if class_def.get("is_archived", False)
+        }
+        return tuple(
+            annotation
+            for annotation in annotations
+            if getattr(annotation, "class_id", None) in archived_ids
+        )
 
     def _find_selected_annotation_index(self, annotation_key: str) -> int | None:
         annotations = self._app_state.project.selected_image_annotations or []
@@ -708,6 +796,8 @@ class AnnotationWorkflowController(QObject):
             old_segmentation,
             new_segmentation,
             self.apply_annotation_mask_change,
+            media_id=self._selected_media_id_for_writes(),
+            image_path=self._app_state.selection.selected_image_path,
         )
         self._app_services.undo_manager.push_command(command)
 
@@ -726,6 +816,8 @@ class AnnotationWorkflowController(QObject):
             new_bbox,
             self.apply_annotation_bbox_change,
             merge_context=self._undo_merge_context(annotation_key),
+            media_id=self._selected_media_id_for_writes(),
+            image_path=self._app_state.selection.selected_image_path,
         )
         self._app_services.undo_manager.push_command(command)
 
@@ -744,6 +836,8 @@ class AnnotationWorkflowController(QObject):
             new_polygons,
             self.apply_annotation_polygon_change,
             merge_context=self._undo_merge_context(annotation_key),
+            media_id=self._selected_media_id_for_writes(),
+            image_path=self._app_state.selection.selected_image_path,
         )
         self._app_services.undo_manager.push_command(command)
 
@@ -848,8 +942,13 @@ class AnnotationWorkflowController(QObject):
             new_annotations,
             old_selected_keys,
             [new_selected_key],
-            self._apply_annotations_snapshot,
+            partial(
+                self._apply_annotations_snapshot,
+                restoration_image_path=self._app_state.selection.selected_image_path,
+            ),
             description="Add Mask Annotation",
+            media_id=self._selected_media_id_for_writes(),
+            image_path=self._app_state.selection.selected_image_path,
         )
         self._app_services.undo_manager.push_command(command)
         return new_selected_key
@@ -923,8 +1022,9 @@ class AnnotationWorkflowController(QObject):
             return
 
         class_names = {
-            class_id_value(class_def): class_label(
-                class_def, class_id_value(class_def) or 0
+            class_id_value(class_def): (
+                class_label(class_def, class_id_value(class_def) or 0)
+                + (" (archived)" if class_def.get("is_archived", False) else "")
             )
             for class_def in (self._app_state.project.classes or [])
             if class_id_value(class_def) is not None
@@ -1328,6 +1428,8 @@ class AnnotationWorkflowController(QObject):
         ]
         class_options: list[tuple[str, int]] = []
         for class_def in classes:
+            if class_def.get("is_archived", False):
+                continue
             class_id = class_id_value(class_def)
             if class_id is None:
                 continue
@@ -1396,8 +1498,13 @@ class AnnotationWorkflowController(QObject):
             new_annotations,
             selected_annotation_keys,
             list(selected_annotation_keys),
-            self._apply_annotations_snapshot,
+            partial(
+                self._apply_annotations_snapshot,
+                restoration_image_path=self._app_state.selection.selected_image_path,
+            ),
             description="Change Annotation Class",
+            media_id=self._selected_media_id_for_writes(),
+            image_path=self._app_state.selection.selected_image_path,
         )
         self._app_services.undo_manager.push_command(command)
 
@@ -1526,8 +1633,13 @@ class AnnotationWorkflowController(QObject):
             new_annotations,
             old_selected_keys,
             new_selected_keys,
-            self._apply_annotations_snapshot,
+            partial(
+                self._apply_annotations_snapshot,
+                restoration_image_path=self._app_state.selection.selected_image_path,
+            ),
             description="Add SAM Annotation",
+            media_id=self._selected_media_id_for_writes(),
+            image_path=self._app_state.selection.selected_image_path,
         )
         self._app_services.undo_manager.push_command(command)
 
@@ -1545,8 +1657,13 @@ class AnnotationWorkflowController(QObject):
             new_annotations,
             old_selected_keys,
             new_selected_keys,
-            self._apply_annotations_snapshot,
+            partial(
+                self._apply_annotations_snapshot,
+                restoration_image_path=self._app_state.selection.selected_image_path,
+            ),
             description="Replace Annotations",
+            media_id=self._selected_media_id_for_writes(),
+            image_path=self._app_state.selection.selected_image_path,
         )
         self._app_services.undo_manager.push_command(command)
 
@@ -1589,7 +1706,12 @@ class AnnotationWorkflowController(QObject):
             removed_entries,
             old_selected_keys,
             new_selected_keys,
-            self._apply_deleted_annotations,
+            partial(
+                self._apply_deleted_annotations,
+                restoration_image_path=self._app_state.selection.selected_image_path,
+            ),
             description=description,
+            media_id=self._selected_media_id_for_writes(),
+            image_path=self._app_state.selection.selected_image_path,
         )
         self._app_services.undo_manager.push_command(command)

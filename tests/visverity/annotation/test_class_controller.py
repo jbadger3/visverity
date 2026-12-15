@@ -43,6 +43,20 @@ class _FakeButton:
     def setEnabled(self, value: bool) -> None:
         self.enabled = bool(value)
 
+    def setText(self, value: str) -> None:
+        self.text = value
+
+    def setToolTip(self, value: str) -> None:
+        self.tooltip = value
+
+    def setAccessibleName(self, value: str) -> None:
+        self.accessible_name = value
+
+
+class _FakeCheckBox:
+    def __init__(self) -> None:
+        self.toggled = _FakeSignal()
+
 
 class _FakeSelectionModel:
     def __init__(self) -> None:
@@ -71,12 +85,15 @@ class _FakeWindow(QObject):
         self._remove_button = remove_class_button
         self._change_annotation_class_button = change_annotation_class_button
         self._classes_table = classes_table
+        self._show_archived = _FakeCheckBox()
 
     def findChild(self, _child_type: Any, object_name: str) -> Any:
         if object_name == "addClassButton":
             return self._add_button
         if object_name == "removeClassButton":
             return self._remove_button
+        if object_name == "showArchivedClassesCheckBox":
+            return self._show_archived
         if object_name == "changeAnnotationClassButton":
             return self._change_annotation_class_button
         if object_name == "classesTableView":
@@ -100,6 +117,9 @@ class _FakeClassesTableController:
 
     def set_classes_editable(self, editable: bool) -> None:
         self.editable = editable
+
+    def set_show_archived(self, show: bool) -> None:
+        self.show_archived = show
 
     def update_class_name(self, class_id: int, name: str) -> None:
         self.name_update = (class_id, name)
@@ -138,9 +158,10 @@ class _FakeProject:
     def save_metadata(self) -> None:
         self.save_calls += 1
 
-    def save_classes(self, classes: list[dict[str, Any]]) -> None:
+    def save_classes(self, classes: list[dict[str, Any]]) -> list[dict[str, Any]]:
         self.classes = [dict(class_def) for class_def in classes]
         self.save_calls += 1
+        return [dict(class_def) for class_def in self.classes]
 
     def save_class_colors(self, colors: dict[int, str]) -> None:
         self.classes = [
@@ -429,7 +450,53 @@ def test_add_class_shows_message_when_no_project(monkeypatch) -> None:
     assert pushed == []
 
 
-def test_remove_selected_class_pushes_remove_command(monkeypatch) -> None:
+def test_add_class_rejects_name_reserved_by_archived_class(monkeypatch) -> None:
+    state = AppState()
+    state.project.classes = [{"id": 1, "name": "Person", "is_archived": True}]
+    state.project.current_project = _FakeProject(classes=state.project.classes)
+    services = _FakeServices()
+    controller = _controller(
+        state, _FakeClassesTableController(), app_services=services
+    )
+    warnings = []
+    monkeypatch.setattr(
+        class_controller_module.QInputDialog,
+        "getText",
+        lambda *_args: ("Person", True),
+    )
+    monkeypatch.setattr(
+        class_controller_module.QMessageBox,
+        "warning",
+        lambda _parent, _title, message: warnings.append(message),
+    )
+
+    controller.add_class()
+
+    assert services.pushed == []
+    assert "restore it" in warnings[0]
+
+
+def test_cancel_archive_does_not_push_undo_command(monkeypatch) -> None:
+    state = AppState()
+    state.project.classes = [{"id": 1, "name": "Person"}]
+    state.project.current_project = _FakeProject(classes=state.project.classes)
+    services = _FakeServices()
+    controller = _controller(
+        state, _FakeClassesTableController(selected_id=1), app_services=services
+    )
+    monkeypatch.setattr(
+        class_controller_module.QMessageBox,
+        "question",
+        lambda *_args: class_controller_module.QMessageBox.StandardButton.Cancel,
+    )
+
+    controller.remove_selected_class()
+
+    assert services.pushed == []
+    assert state.project.classes == [{"id": 1, "name": "Person"}]
+
+
+def test_remove_selected_class_pushes_archive_command(monkeypatch) -> None:
     app_state.project.current_project = _FakeProject(classes=[])
     app_state.project.classes = [{"id": 1, "name": "A"}, {"id": 2, "name": "B"}]
 
@@ -439,14 +506,22 @@ def test_remove_selected_class_pushes_remove_command(monkeypatch) -> None:
 
     captured: dict[str, Any] = {}
 
-    class _FakeRemoveClassCommand:
-        def __init__(self, state: AppState, class_id: int, on_apply: Any) -> None:
+    class _FakeArchiveClassCommand:
+        def __init__(
+            self, state: AppState, class_id: int, archived: bool, on_apply: Any
+        ) -> None:
             captured["state"] = state
             captured["class_id"] = class_id
+            captured["archived"] = archived
             captured["on_apply"] = on_apply
 
     monkeypatch.setattr(
-        class_controller_module, "RemoveClassCommand", _FakeRemoveClassCommand
+        class_controller_module, "SetClassArchivedCommand", _FakeArchiveClassCommand
+    )
+    monkeypatch.setattr(
+        class_controller_module.QMessageBox,
+        "question",
+        lambda *_args: class_controller_module.QMessageBox.StandardButton.Yes,
     )
 
     pushed: list[Any] = []
@@ -461,8 +536,78 @@ def test_remove_selected_class_pushes_remove_command(monkeypatch) -> None:
 
     assert captured["state"] is app_state
     assert captured["class_id"] == 2
+    assert captured["archived"] is True
     assert callable(captured["on_apply"])
     assert len(pushed) == 1
+
+
+def test_archive_undo_preserves_later_class_edits(monkeypatch, tmp_path) -> None:
+    from visverity.projects.project import Project
+    from visverity.services.undo.undo_manager import UndoManager
+
+    project = Project.create(tmp_path / "project")
+    project.save_classes(
+        [
+            {"id": 1, "name": "Cat"},
+            {"id": 2, "name": "Dog", "color": "#222222"},
+        ]
+    )
+    index = project.get_index()
+    cat_and_dog = index.upsert_media(rel_path="media/both.png")
+    dog_only = index.upsert_media(rel_path="media/dog.png")
+    index.replace_media_class_counts(cat_and_dog, {("bbox", 1): 1, ("bbox", 2): 1})
+    index.replace_media_class_counts(dog_only, {("bbox", 2): 1})
+    index._get_connection().execute("DELETE FROM archive_dirty_tables")
+    index.close()
+    state = AppState()
+    state.project.current_project = project
+    state.project.classes = project.load_classes()
+    state.project.class_colors = {1: "#FEDCBA", 2: "#222222"}
+    services = _FakeServices()
+    services.undo_manager = UndoManager()
+    controller = _controller(
+        state, _FakeClassesTableController(selected_id=1), app_services=services
+    )
+    monkeypatch.setattr(
+        class_controller_module.QMessageBox,
+        "question",
+        lambda *_args: class_controller_module.QMessageBox.StandardButton.Yes,
+    )
+
+    controller.remove_selected_class()
+    assert state.project.class_colors[1] == "#FEDCBA"
+    index = project.get_index()
+    assert index.dirty_archive_tables() == frozenset({"classes"})
+    assert index.get_media(cat_and_dog).annotation_count == 2
+    assert index.get_media(dog_only).annotation_count == 1
+    index.close()
+    controller.on_class_name_changed(2, "Wolf")
+    controller.on_class_color_changed(2, "#abcdef")
+    updated = project.load_classes()
+    updated[0]["external_metadata"] = "preserved"
+    updated.append({"id": 3, "name": "Bird"})
+    project.save_classes(updated)
+    index = project.get_index()
+    index._get_connection().execute("DELETE FROM archive_dirty_tables")
+    index.close()
+    services.undo_manager.undo()
+    classes = project.load_classes()
+    assert classes[0]["is_archived"] is False
+    assert classes[0]["external_metadata"] == "preserved"
+    assert state.project.class_colors[1] == "#FEDCBA"
+    assert (classes[1]["name"], classes[1]["color"]) == ("Wolf", "#abcdef")
+    assert classes[2]["name"] == "Bird"
+    assert state.project.classes == classes
+    index = project.get_index()
+    assert index.dirty_archive_tables() == frozenset({"classes"})
+    index.close()
+    services.undo_manager.redo()
+    classes = project.load_classes()
+    assert classes[0]["is_archived"] is True
+    assert classes[0]["external_metadata"] == "preserved"
+    assert (classes[1]["name"], classes[1]["color"]) == ("Wolf", "#abcdef")
+    assert classes[2]["name"] == "Bird"
+    assert state.project.classes == classes
 
 
 def test_remove_selected_class_shows_message_when_no_selection(monkeypatch) -> None:
