@@ -103,7 +103,7 @@ class RLEMask:
 
     Attributes:
         size: Mask dimensions in ``(height, width)`` order.
-        counts: COCO RLE counts as an uncompressed string. Bytes are decoded to
+        counts: COCO compressed RLE counts as a string. Bytes are decoded to
             text at the JSONL and adapter boundaries.
     """
 

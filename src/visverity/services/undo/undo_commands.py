@@ -6,6 +6,7 @@ import copy
 import logging
 import sqlite3
 from pathlib import Path
+import os
 from typing import TYPE_CHECKING, Any, Callable, Literal
 
 from PySide6.QtGui import QUndoCommand
@@ -499,14 +500,20 @@ class DeleteProjectImageCommand(VisverityCommand):
         self,
         *,
         project: Project,
-        image_path: Path | str,
+        image_path: Path | str | None,
+        media_id: int | None = None,
         on_after_apply: Callable[[Literal["redo", "undo"]], None] | None = None,
     ) -> None:
-        target_path = Path(image_path)
-        super().__init__(f"Delete Image '{target_path.name}'")
+        if image_path is None and media_id is None:
+            raise ValueError("A media ID or image path is required.")
+        target_path = Path(image_path) if image_path is not None else None
+        super().__init__(
+            f"Delete Image '{target_path.name if target_path is not None else media_id}'"
+        )
         self._project = project
         self._on_after_apply = on_after_apply
-        self._image_path = self._normalize_path(target_path)
+        self._image_path = self._normalize_path(target_path) if target_path else None
+        self._media_id = media_id
 
         self._media_snapshot: MediaRecord | None = None
         self._annotation_state_snapshot: MediaRecord | None = None
@@ -515,27 +522,29 @@ class DeleteProjectImageCommand(VisverityCommand):
 
     @staticmethod
     def _normalize_path(path: Path) -> Path:
-        try:
-            return path.resolve()
-        except OSError:
-            return path
+        return Path(os.path.abspath(path))
 
     def _capture_snapshot(self) -> None:
-        project_root = self._project.path.resolve()
         index = self._project.get_index()
         try:
-            try:
-                rel_path = self._image_path.relative_to(project_root).as_posix()
-                media = index.find_media_by_rel_path(rel_path)
-            except ValueError:
-                media = None
+            if self._media_id is not None:
+                media = index.get_media(self._media_id)
+            else:
+                assert self._image_path is not None
+                media = self._project.find_media_by_path(self._image_path, index=index)
+            if self._media_id is not None and media is None:
+                raise ValueError(f"Unknown project media ID: {self._media_id}")
             self._media_snapshot = media
             if media is not None:
                 self._annotation_state_snapshot = index.get_annotation_state(media.id)
         finally:
             index.close()
 
-        annotation_path = self._project.annotation_path_for_image(self._image_path)
+        if media is not None:
+            annotation_path = self._project.annotation_path_for_media(media)
+        else:
+            assert self._image_path is not None
+            annotation_path = self._project.annotation_path_for_image(self._image_path)
         if annotation_path.exists() and annotation_path.is_file():
             try:
                 self._annotation_file_snapshots[annotation_path] = (
@@ -549,7 +558,7 @@ class DeleteProjectImageCommand(VisverityCommand):
             self._on_after_apply(phase)
 
     def redo(self) -> None:
-        self._project.delete_image(self._image_path)
+        self._project.delete_image(self._image_path, media_id=self._media_id)
         self._after_apply("redo")
 
     def undo(self) -> None:

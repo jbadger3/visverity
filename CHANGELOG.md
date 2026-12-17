@@ -4,8 +4,28 @@
 
 ### Added
 
+- Import raw images and COCO datasets as linked media by default, or copy
+  images into the project. Import namespaces keep samples and annotations
+  separate; repeated source files require confirmation.
+- Relink a linked import on this machine from an image's context menu by
+  selecting a replacement image folder, including a renamed folder, while
+  preserving its nested paths.
+- Assign imported images to an optional train, test, or validation split.
+- Show a large unavailable-image placeholder and media-browser warnings for
+  encountered image-loading problems, distinguishing missing files from files
+  that cannot be opened. The placeholder displays the affected path across the
+  available view width.
+
 ### Changed
 
+- Show duplicate import paths in a scrollable confirmation dialog.
+- Select one image folder for COCO imports, with explicit errors for
+  ambiguous image paths. COCO paths can use the
+  selected image folder's name as an anchor.
+- Use project UUIDs, import namespaces, and media IDs for independent sample
+  identity, annotation resolution, and recovery.
+  Earlier schema-3 indexes and archives are incompatible with this development
+  version.
 - Archive and restore classes without rewriting annotations or losing counts.
 - Replace pycocotools with the Rust-based Hotcoco package for COCO mask
   operations and release packaging.
@@ -19,6 +39,7 @@
 
 ### Fixed
 
+- Import COCO masks with uncompressed RLE counts.
 - Skip COCO annotations for images that cannot be imported.
 - Treat missing annotation files as empty during project recovery and upgrades.
 - Preserve later class edits when undoing archive changes, and avoid unnecessary

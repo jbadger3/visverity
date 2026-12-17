@@ -22,7 +22,7 @@ from typing import Any
 import numpy as np
 import pytest
 
-from visverity.annotation.image_loader import ImageLoadResult
+from visverity.annotation.image_loader import ImageLoadResult, load_image
 from visverity.annotation import annotation_workflow_controller as workflow_module
 from visverity.annotation.annotation_cache import (
     AnnotationCache,
@@ -127,6 +127,7 @@ class _FakeAnnotationView:
     def __init__(self) -> None:
         self.cleared = 0
         self.images: list[Any] = []
+        self.unavailable_messages: list[str] = []
         self.sam_prompts: list[Any] = []
 
     def clear_image(self) -> None:
@@ -134,6 +135,10 @@ class _FakeAnnotationView:
 
     def set_image(self, pixmap: Any) -> None:
         self.images.append(pixmap)
+
+    def show_unavailable_image(self, message: str) -> None:
+        self.clear_image()
+        self.unavailable_messages.append(message)
 
     def set_sam_prompt_overlays(self, sam_prompts: list[Any]) -> None:
         self.sam_prompts = list(sam_prompts)
@@ -165,6 +170,9 @@ class _FakeAnnotationViewController:
 
     def set_image(self, pixmap: Any) -> None:
         self.annotation_view.set_image(pixmap)
+
+    def show_unavailable_image(self, message: str) -> None:
+        self.annotation_view.show_unavailable_image(message)
 
     def set_tool_mode(self, mode_name: str) -> None:
         self.tool_modes.append(mode_name)
@@ -1442,6 +1450,25 @@ def test_render_selected_image_sets_loaded_pixmap() -> None:
     assert window.status_messages == []
 
 
+def test_image_load_reports_when_file_cannot_be_checked(
+    tmp_path, monkeypatch, qapp
+) -> None:
+    image_path = tmp_path / "image.png"
+    image_path.write_bytes(b"not an image")
+
+    def deny_stat(self, *args, **kwargs):
+        raise PermissionError("access denied")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "stat", deny_stat)
+        result = load_image(image_path)
+
+    assert result.error is not None
+    assert "cannot be opened or checked" in result.error
+    assert "access denied" in result.error
+    assert "missing" not in result.error
+
+
 def test_render_selected_image_clears_view_and_shows_load_error() -> None:
     annotation_view = _FakeAnnotationView()
     window = _FakeWindow(annotation_view=annotation_view)
@@ -1466,7 +1493,44 @@ def test_render_selected_image_clears_view_and_shows_load_error() -> None:
 
     assert annotation_view.images == []
     assert annotation_view.cleared == 1
+    assert "Unable to load image" in annotation_view.unavailable_messages[0]
     assert window.status_messages == [("Unable to load image: /tmp/broken.png", 5000)]
+
+
+def test_unreadable_linked_image_clears_selection_and_reports_failure() -> None:
+    annotation_view = _FakeAnnotationView()
+    view_controller = _FakeAnnotationViewController(annotation_view)
+    image_path = Path("/tmp/broken.png")
+    workspace_dataset_view = _FakeWorkspaceDatasetView(
+        media_load_result_by_path={
+            image_path: SimpleNamespace(
+                image_path=image_path, pixmap=None, error="Unable to load image"
+            )
+        },
+        resolved_media_by_path={
+            image_path: SimpleNamespace(media_id=4, is_linked=True)
+        },
+    )
+    controller, _ = _build_controller(
+        app_state,
+        window=_FakeWindow(annotation_view=annotation_view),
+        workspace_dataset_view=workspace_dataset_view,
+        view_controller=view_controller,
+    )
+    results = []
+    controller.imageLoadFinished.connect(
+        lambda path, error: results.append((path, error))
+    )
+    controller.update_selected_image(
+        image_path,
+        refresh_annotation_visibility=lambda: None,
+        queue_render_cache_rebuild=lambda: None,
+    )
+    assert results == [(image_path, "Unable to load image")]
+    assert "relink" in annotation_view.unavailable_messages[0]
+    assert workspace_dataset_view.select_calls == [None]
+    assert app_state.project.selected_image_info is None
+    assert app_state.project.selected_image_annotations == []
 
 
 def test_render_selected_image_clears_view_for_none_selection() -> None:

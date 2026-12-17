@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (
     QApplication,
     QAbstractSpinBox,
     QDockWidget,
+    QFileDialog,
     QFrame,
     QHBoxLayout,
     QLabel,
@@ -37,6 +38,20 @@ from visverity.annotation.shared.annotation_view_controller import (
 )
 from visverity.exporters.export_wizard import run_export_wizard
 from visverity.importers.import_wizard import ImportWizard
+from visverity.ui.main_window.view_controllers.media_listview_controller import (
+    IMAGE_PATH_ROLE,
+    MEDIA_ID_ROLE,
+)
+from visverity.projects.media_paths import (
+    is_namespaced_sample,
+    linked_source_relative_path,
+    media_import_uuid,
+)
+from visverity.projects.media_roots import (
+    MediaRootMappingChanged,
+    MediaRootMappingUncertain,
+    MediaRoots,
+)
 from visverity.projects.project import Project, ProjectAccessMode
 from visverity.state.app_state import AppState
 from visverity.services.undo.undo_commands import (
@@ -201,11 +216,17 @@ class MainWindowController(QMainWindow):
         self._annotation_view_controller = AnnotationViewController(
             self.ui.annotationView
         )
-        self.ui.mediaDockWidget.media_list_view.deleteSelectedImage.connect(
-            self.on_deleteSelectedImage
+        self.ui.mediaDockWidget.media_list_view.deleteSelectedMedia.connect(
+            self._on_delete_selected_media
         )
         self.ui.mediaDockWidget.media_list_view.selectedImageChanged.connect(
-            lambda path: setattr(self._app_state.selection, "selected_image_path", path)
+            self._on_media_list_selection_changed
+        )
+        self.ui.mediaDockWidget.media_list_view.unmappedMediaSelected.connect(
+            self._handle_unmapped_media_selected
+        )
+        self.ui.mediaDockWidget.media_list_view.relinkSourceRequested.connect(
+            self._relink_media_source
         )
 
     @property
@@ -863,6 +884,9 @@ class MainWindowController(QMainWindow):
         controller.saveFailureCloseRequested.connect(
             self._annotation_save_close_requested
         )
+        controller.imageLoadFinished.connect(
+            self.ui.mediaDockWidget.media_list_view.record_image_load_result
+        )
         self._annotation_workflow_controller = controller
         self._wire_annotation_view_key_filter(controller)
 
@@ -1218,10 +1242,51 @@ class MainWindowController(QMainWindow):
             else:
                 selection.selected_image_path = None
 
-    def _handle_selected_image_path_changed(self, image_path: Path | None) -> None:
+    def _on_media_list_selection_changed(self, path: Path | None) -> None:
+        selection = self._app_state.selection
+        current = self.ui.mediaDockWidget.media_list_view.currentIndex()
+        media_id = current.data(MEDIA_ID_ROLE) if current.isValid() else None
+        self._media_selection_id = media_id if isinstance(media_id, int) else None
+        if path is not None and path == selection.selected_image_path:
+            self._handle_selected_image_path_changed(
+                path, media_id=self._media_selection_id
+            )
+            self._media_selection_id = None
+            return
+        if path is None and selection.selected_image_path is None:
+            try:
+                if self._annotation_workflow_controller is not None:
+                    self._handle_selected_image_path_changed(None)
+            finally:
+                self._media_selection_id = None
+        else:
+            try:
+                selection.selected_image_path = path
+            finally:
+                self._media_selection_id = None
+
+    def _handle_unmapped_media_selected(self, media_id: int) -> None:
+        if self._annotation_workflow_controller is None:
+            return
+        self._handle_selected_image_path_changed(None, unmapped_media_id=media_id)
+
+    def _handle_selected_image_path_changed(
+        self,
+        image_path: Path | None,
+        *,
+        unmapped_media_id: int | None = None,
+        media_id: int | None = None,
+    ) -> None:
         if image_path is not None and getattr(self, "_project_operation_active", False):
             return
         services = self._require_services()
+        if media_id is None and image_path is not None:
+            media_id = getattr(self, "_media_selection_id", None)
+        selected_project = (
+            self._app_state.project.current_project
+            if unmapped_media_id is not None
+            else None
+        )
         _logger.debug(
             f"_update_selected_image requested image_path={image_path!s} "
             f"prev_selected={self._app_state.selection.selected_image_path!s}"
@@ -1250,6 +1315,13 @@ class MainWindowController(QMainWindow):
                     f"expected={expected_generation} current={current_generation}"
                 )
                 return
+            if unmapped_media_id is not None and (
+                self._app_state.project.current_project is not selected_project
+                or not self.ui.mediaDockWidget.media_list_view.is_unmapped_media_selected(
+                    unmapped_media_id
+                )
+            ):
+                return
 
             with (
                 perf.annotation_load_context(expected_generation),
@@ -1269,9 +1341,15 @@ class MainWindowController(QMainWindow):
                 )
                 self.annotation_workflow_controller.update_selected_image(
                     selected_path,
+                    media_id=media_id,
                     refresh_annotation_visibility=services.annotation_sync.refresh_annotation_visibility,
                     queue_render_cache_rebuild=services.annotation_sync.queue_annotation_render_cache_rebuild,
                 )
+                if unmapped_media_id is not None:
+                    self.annotation_view_controller.show_unavailable_image(
+                        "Image source is not mapped on this machine.\n"
+                        "Right-click the image in the media browser to relink."
+                    )
                 _logger.debug(
                     "_apply_selected_image_update finished workflow controller update_selected_image"
                 )
@@ -1317,6 +1395,9 @@ class MainWindowController(QMainWindow):
         project = self._app_state.project.current_project
         if project is None:
             return
+        if payload.get("canceled"):
+            self.statusBar().showMessage("Import canceled.", 12000)
+            return
 
         counts = payload.get("counts", {})
         total_media = int(payload.get("total_media", 0))
@@ -1328,7 +1409,7 @@ class MainWindowController(QMainWindow):
         self.statusBar().showMessage(
             (
                 f"{prefix}Processed {imported_count} images "
-                f"({copied_count} copied). "
+                f"({imported_count - copied_count} linked, {copied_count} copied). "
                 f"Total media: {total_media}, Unstarted: {counts.get('unstarted', 0)}, "
                 f"Done: {counts.get('done', 0)}"
             ),
@@ -1341,6 +1422,9 @@ class MainWindowController(QMainWindow):
     def _handle_coco_import_payload(self, payload: dict[str, Any]) -> None:
         project = self._app_state.project.current_project
         if project is None:
+            return
+        if payload.get("canceled"):
+            self.statusBar().showMessage("Import canceled.", 12000)
             return
 
         imported_classes = payload.get("classes", [])
@@ -1360,7 +1444,8 @@ class MainWindowController(QMainWindow):
         self.statusBar().showMessage(
             (
                 f"{prefix}Processed COCO images: {imported_count} "
-                f"({copied_count} copied, {missing_count} missing). "
+                f"({imported_count - copied_count} linked, {copied_count} copied, "
+                f"{missing_count} missing). "
                 f"Total media: {total_media}, Unstarted: {counts.get('unstarted', 0)}, "
                 f"Done: {counts.get('done', 0)}"
             ),
@@ -1370,7 +1455,137 @@ class MainWindowController(QMainWindow):
         self.ui.mediaDockWidget.media_view_widget_controller.set_project(project)
         self._require_services().annotation_sync.refresh_annotation_visibility()
 
-    def on_deleteSelectedImage(self, path: str) -> None:
+    @Slot(int)
+    def _relink_media_source(self, media_id: int) -> None:
+        project = self._app_state.project.current_project
+        if project is None or self._project_operation_active:
+            return
+        try:
+            index = project.get_index()
+            try:
+                record = index.get_media(media_id)
+            finally:
+                index.close()
+            if record is None or not record.is_linked:
+                raise ValueError("The selected image is not active linked media.")
+            import_id = media_import_uuid(record)
+            relative = linked_source_relative_path(record)
+            roots = MediaRoots(project.uuid).load()
+            old_root = roots.get(import_id)
+            source_name = (
+                relative.parts[0]
+                if not is_namespaced_sample(record) and len(relative.parts) > 1
+                else None
+            )
+            old_folder = (
+                old_root / source_name
+                if old_root is not None
+                and source_name is not None
+                and import_id not in roots.prefixes
+                else old_root
+            )
+            initial = (
+                old_folder
+                if old_folder is not None and old_folder.is_dir()
+                else Path.home()
+            )
+            selected = QFileDialog.getExistingDirectory(
+                self,
+                "Select Images Folder",
+                str(initial),
+                QFileDialog.Option.ShowDirsOnly,
+            )
+            if not selected:
+                return
+            folder = Path(selected)
+            root = folder
+            candidate = root / (
+                Path(*relative.parts[1:]) if source_name is not None else relative
+            )
+            if (
+                not folder.is_absolute()
+                or not folder.is_dir()
+                or not candidate.is_file()
+            ):
+                raise ValueError(
+                    "Select the original image source folder. "
+                    f"The expected image was not found:\n{candidate}"
+                )
+            if (
+                QMessageBox.question(
+                    self,
+                    "Relink Image Source",
+                    "Relink images from this import?\n\n"
+                    f"Relink all images from original import to:\n\n{folder}",
+                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                    QMessageBox.StandardButton.No,
+                )
+                != QMessageBox.StandardButton.Yes
+            ):
+                return
+            if (
+                self._app_state.project.current_project is not project
+                or self._project_operation_active
+                or not self._confirm_close_with_unsaved_changes()
+            ):
+                return
+            if (
+                self._app_state.project.current_project is not project
+                or self._project_operation_active
+            ):
+                return
+            relinked_id, changed = project.relink_media_source(
+                media_id, root, expected_root=old_root, expected_roots=roots
+            )
+        except (MediaRootMappingChanged, MediaRootMappingUncertain) as exc:
+            _logger.exception("Media source mapping changed or is uncertain")
+            self._block_after_relink_failure(
+                project, "The media source mapping changed or could not be verified."
+            )
+            QMessageBox.warning(
+                self, "Relink Image Source", f"{exc}\n\nReopen the project."
+            )
+            return
+        except (OSError, RuntimeError, ValueError, sqlite3.Error) as exc:
+            _logger.exception("Could not relink image source")
+            QMessageBox.warning(self, "Relink Image Source", str(exc))
+            return
+
+        if changed:
+            self._require_services().undo_manager.clear()
+        try:
+            self.ui.mediaDockWidget.media_list_view.refresh_linked_source(relinked_id)
+        except (OSError, RuntimeError, ValueError, sqlite3.Error) as exc:
+            _logger.exception("Could not refresh relinked media")
+            self._block_after_relink_failure(
+                project, "The relinked media list could not be refreshed."
+            )
+            QMessageBox.warning(
+                self,
+                "Relink Image Source",
+                f"The source was relinked, but the media list could not be refreshed. "
+                f"Reopen the project to refresh it.\n\n{exc}",
+            )
+            return
+        self.statusBar().showMessage("Image source relinked on this machine.", 8000)
+
+    def _block_after_relink_failure(self, project: Project, reason: str) -> None:
+        self._require_services().undo_manager.clear()
+        self._app_state.selection.selected_image_path = None
+        project.set_access_mode(
+            ProjectAccessMode.BLOCKED, reason=f"{reason} Reopen the project."
+        )
+        self._refresh_project_access_ui()
+
+    def _on_delete_selected_media(self, media_id: int) -> None:
+        index = self.ui.mediaDockWidget.media_list_view.currentIndex()
+        path = index.data(IMAGE_PATH_ROLE)
+        if isinstance(path, str) or path is None:
+            self.on_deleteSelectedImage(path, media_id=media_id)
+
+    def on_deleteSelectedImage(
+        self, path: str | None, *, media_id: int | None = None
+    ) -> None:
         project = self._app_state.project.current_project
         if project is None:
             return
@@ -1380,7 +1595,9 @@ class MainWindowController(QMainWindow):
             )
             return
 
-        deleted_path = Path(path)
+        if path is None and media_id is None:
+            raise ValueError("A media ID or image path is required.")
+        deleted_path = Path(path) if path is not None else None
 
         def _normalized(candidate: Path) -> Path:
             try:
@@ -1390,12 +1607,17 @@ class MainWindowController(QMainWindow):
 
         def _refresh_after_delete(phase: str) -> None:
             if phase == "redo":
-                changed_selection = (
-                    self.ui.mediaDockWidget.media_list_view.remove_image_path(path)
-                )
+                view = self.ui.mediaDockWidget.media_list_view
+                if media_id is not None:
+                    changed_selection = view.remove_media_id(media_id)
+                else:
+                    assert path is not None
+                    changed_selection = view.remove_image_path(path)
                 selected_image_path = self._app_state.selection.selected_image_path
                 if (
                     not changed_selection
+                    and media_id is None
+                    and deleted_path is not None
                     and selected_image_path is not None
                     and _normalized(selected_image_path) == _normalized(deleted_path)
                 ):
@@ -1407,11 +1629,17 @@ class MainWindowController(QMainWindow):
                     self._app_state.project.selected_image_annotations = []
                 return
 
-            self.ui.mediaDockWidget.media_list_view.restore_image_path(path)
+            view = self.ui.mediaDockWidget.media_list_view
+            if media_id is not None:
+                view.restore_media_id(media_id)
+            else:
+                assert path is not None
+                view.restore_image_path(path)
 
         command = DeleteProjectImageCommand(
             project=project,
             image_path=path,
+            media_id=media_id,
             on_after_apply=_refresh_after_delete,
         )
         self._require_services().undo_manager.push_command(command)

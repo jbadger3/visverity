@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from uuid import uuid4
 
 import orjson
 import pytest
@@ -167,6 +168,97 @@ def test_discarding_uncommitted_annotation_resets_counts_and_status(
         assert record is not None
         assert record.annotation_status == "unstarted"
         assert record.annotation_count == 0
+    finally:
+        index.close()
+
+
+def test_discard_reconciles_linked_annotation_without_a_source_mapping(
+    tmp_path: Path,
+) -> None:
+    project = _project(tmp_path)
+    import_id = str(uuid4())
+    index = project.get_index()
+    try:
+        media_id = index.upsert_media(rel_path="train/dog.jpg")
+        index._get_connection().execute(
+            "UPDATE media SET is_linked = 1, import_id = ? WHERE id = ?",
+            (import_id, media_id),
+        )
+        index.replace_media_class_counts(media_id, {("caption", -1): 2})
+        media = index.get_media(media_id)
+        assert media is not None
+    finally:
+        index.close()
+
+    annotation = project.annotation_path_for_media(media)
+    annotation.parent.mkdir(parents=True)
+    annotation.write_text('{"id": 1, "annotation_type": "caption", "caption": "dog"}\n')
+    relative = annotation.relative_to(project.path).as_posix()
+    assert _reconciler(project).reconcile(DiscardResult(relative, "M")) is False
+
+    index = project.get_index()
+    try:
+        media = index.get_media(media_id)
+        assert media is not None
+        assert media.annotation_count == 1
+        assert media.annotation_status == "done"
+    finally:
+        index.close()
+
+
+def test_discard_reconciles_only_the_duplicate_linked_sample(tmp_path: Path) -> None:
+    project = _project(tmp_path)
+    import_id = uuid4()
+    index = project.get_index()
+    try:
+        records = [
+            index.insert_imported_media(
+                import_id=import_id,
+                logical_path="images/dog.jpg",
+                is_linked=True,
+                sample_source_path="dog.jpg",
+            )
+            for _ in range(2)
+        ]
+        for record in records:
+            index.replace_media_class_counts(record.id, {("caption", -1): 2})
+    finally:
+        index.close()
+    annotation = project.annotation_path_for_media(records[1])
+    annotation.parent.mkdir(parents=True)
+    annotation.write_text('{"id": 1, "annotation_type": "caption", "caption": "dog"}\n')
+    _reconciler(project).reconcile(
+        DiscardResult(annotation.relative_to(project.path).as_posix(), "M")
+    )
+    index = project.get_index()
+    try:
+        assert index.get_media(records[0].id).annotation_count == 2
+        assert index.get_media(records[1].id).annotation_count == 1
+    finally:
+        index.close()
+
+
+def test_discard_project_media_does_not_remove_linked_media_with_same_relative_path(
+    tmp_path: Path,
+) -> None:
+    project = _project(tmp_path)
+    index = project.get_index()
+    try:
+        media_id = index.upsert_media(rel_path="media/train/dog.jpg")
+        index._get_connection().execute(
+            "UPDATE media SET is_linked = 1, import_id = ? WHERE id = ?",
+            (str(uuid4()), media_id),
+        )
+    finally:
+        index.close()
+
+    assert (
+        _reconciler(project).reconcile(DiscardResult("media/train/dog.jpg", "U"))
+        is False
+    )
+    index = project.get_index()
+    try:
+        assert index.get_media(media_id) is not None
     finally:
         index.close()
 

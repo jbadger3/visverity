@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections import Counter
+from pathlib import Path
 import polars as pl
 from typing import Sequence
 
@@ -71,6 +72,9 @@ class DiscardReconciler:
     def _reconcile_media(self, result: DiscardResult, index: ProjectIndex) -> bool:
         project = self._project
         media_path = project.path / result.rel_path
+        existing = index.find_media_including_deleted(result.rel_path)
+        if existing is not None and existing.is_linked:
+            return False
         if result.letter in ("A", "U"):
             purged = index.purge_media_by_rel_path(result.rel_path)
             # An uncommitted media file's annotation file has no meaning without it.
@@ -105,6 +109,36 @@ class DiscardReconciler:
     def _reconcile_annotation(self, result: DiscardResult, index: ProjectIndex) -> None:
         media_rel_path = media_rel_path_for_annotation(result.rel_path)
         record = index.find_media_by_rel_path(media_rel_path)
+        if record is not None and record.is_linked:
+            record = None
+        prefix = "annotations/linked/"
+        if result.rel_path.startswith(prefix):
+            import_id, separator, name = result.rel_path[len(prefix) :].partition("/")
+            if separator and name.endswith(".jsonl"):
+                parts = Path(name).parts
+                if (
+                    len(parts) >= 3
+                    and parts[0] == ".visverity-samples"
+                    and parts[1].isdecimal()
+                ):
+                    linked = index.get_media(int(parts[1]))
+                else:
+                    linked = index.find_media_by_logical_path(
+                        name[: -len(".jsonl")], import_id=import_id
+                    )
+                if (
+                    linked is not None
+                    and linked.is_linked
+                    and linked.import_id == import_id
+                    and self._project.annotation_path_for_media(linked)
+                    == self._project.path / result.rel_path
+                ):
+                    if record is not None and record.id != linked.id:
+                        raise ValueError(
+                            f"Ambiguous annotation path during discard: {result.rel_path}"
+                        )
+                    record = linked
+                    media_rel_path = linked.rel_path or media_rel_path
         if record is None:
             return
         self._apply_annotation_state(
@@ -114,9 +148,14 @@ class DiscardReconciler:
     def _apply_annotation_state(
         self, index: ProjectIndex, media_id: int, media_rel_path: str, *, restored: bool
     ) -> None:
-        load = self._project.load_annotations_for_image(
-            self._project.path / media_rel_path
+        record = index.get_media(media_id)
+        if record is None:
+            raise ValueError(f"Unknown media_id during discard: {media_id}")
+        load = self._project.load_annotations(
+            self._project.annotation_path_for_media(record)
         )
+        if not load.ok:
+            raise ValueError(load.error)
         annotations = load.annotations
         class_counts = Counter(map(annotation_count_key, annotations))
 

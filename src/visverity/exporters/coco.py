@@ -188,6 +188,12 @@ class CocoExportWorker(ExportWorkerBase):
                             canceled = True
                             break
 
+                        if media.is_linked:
+                            raise ValueError(
+                                "Exporting linked media is not yet supported. "
+                                f"Partial output may already exist in {dataset_path}."
+                            )
+
                         self.progress.emit(
                             processed_media,
                             total_media,

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from contextlib import closing, contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
@@ -13,14 +13,29 @@ from pathlib import Path
 import shutil
 import sqlite3
 import stat
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import orjson
 from typing import Any, Callable
 from visverity.annotation.codecs import annotation_from_json, annotation_to_json
 from visverity.annotation.types import Annotation
 from visverity.projects.format_versions import PROJECT_FORMATS, PROJECT_FORMAT_VERSION
-from visverity.projects.index_models import ClassRecord
+from visverity.projects.index_models import ClassRecord, MediaRecord
+from visverity.projects.media_roots import (
+    MediaRootMappingChanged,
+    MediaRoots,
+    SourceRoots,
+    find_duplicate_sources,
+    mapped_source_relative,
+)
+from visverity.projects.media_paths import (
+    is_namespaced_sample,
+    linked_annotation_path,
+    linked_source_relative_path,
+    media_import_uuid,
+    media_relative_path,
+    namespaced_linked_path,
+)
 from visverity.projects.index_version import read_index_version
 from visverity.projects.project_index import (
     IndexAnnotationRebuildRequired,
@@ -229,6 +244,9 @@ class Project:
             ValueError: If the project descriptor is missing or invalid.
             UnsupportedProjectVersionError: If the project format is unsupported.
         """
+        return int(self._read_project_descriptor()["version"])
+
+    def _read_project_descriptor(self) -> dict[str, Any]:
         try:
             descriptor = orjson.loads(self.project_descriptor_path.read_bytes())
         except (OSError, orjson.JSONDecodeError) as exc:
@@ -248,7 +266,26 @@ class Project:
                 f"Unsupported VisVerity project version {descriptor['version']}: "
                 f"{self.project_descriptor_path}. Please update VisVerity to the latest version."
             )
-        return descriptor["version"]
+        if "uuid" in descriptor:
+            value = descriptor["uuid"]
+            try:
+                if not isinstance(value, str) or str(UUID(value)) != value:
+                    raise ValueError("project UUID must be a canonical UUID string")
+            except ValueError as exc:
+                raise ValueError(
+                    f"Invalid project UUID in {self.project_descriptor_path}"
+                ) from exc
+        return descriptor
+
+    @property
+    def uuid(self) -> UUID:
+        """Return the stable project identity from its descriptor."""
+        descriptor = self._read_project_descriptor()
+        if "uuid" not in descriptor:
+            raise ValueError(
+                f"Project descriptor has no UUID: {self.project_descriptor_path}"
+            )
+        return UUID(descriptor["uuid"])
 
     def validate_project_folder(self) -> int:
         """Validate the project descriptor and required project directories.
@@ -307,7 +344,9 @@ class Project:
         index.close()
         self.archive_project_index()
         with self.project_descriptor_path.open("xb") as descriptor_file:
-            descriptor_file.write(orjson.dumps({"version": PROJECT_FORMAT_VERSION}))
+            descriptor_file.write(
+                orjson.dumps({"version": PROJECT_FORMAT_VERSION, "uuid": str(uuid4())})
+            )
 
     def write_oxenignore(self) -> None:
         """Add required ignore rules to an editable project.
@@ -461,6 +500,229 @@ class Project:
         finally:
             index.close()
 
+    def resolve_media_path(
+        self,
+        record: MediaRecord,
+        *,
+        roots: Mapping[UUID, Path] | None = None,
+    ) -> Path | None:
+        """Resolve an image using its local source mapping.
+
+        Args:
+            record: Indexed media record.
+            roots: Optional preloaded source mappings for batch resolution.
+
+        Returns:
+            Image path, even if the image is offline, or None if unmapped.
+
+        Raises:
+            ValueError: If the record or source mapping contains an invalid path.
+        """
+        relative = media_relative_path(record.rel_path)
+        if not record.is_linked:
+            return self.path / relative
+        relative = linked_source_relative_path(record)
+        import_uuid = media_import_uuid(record)
+        mappings = MediaRoots(self.uuid).load() if roots is None else roots
+        root = mappings.get(import_uuid)
+        if root is None:
+            return None
+        if not root.is_absolute():
+            raise ValueError(f"Media source root must be absolute: {root}")
+        return root / mapped_source_relative(mappings, import_uuid, relative)
+
+    def annotation_path_for_media(self, record: MediaRecord) -> Path:
+        """Return a project-owned annotation path without resolving the image.
+
+        Args:
+            record: Indexed media record.
+
+        Returns:
+            Project-owned JSONL path.
+
+        Raises:
+            ValueError: If the record contains an invalid path or import ID.
+        """
+        if not record.is_linked:
+            return self.annotation_path_for_image(
+                self.path / media_relative_path(record.rel_path)
+            )
+        return linked_annotation_path(self.annotations_dir, record)
+
+    def relink_media_source(
+        self,
+        media_id: int,
+        root: Path,
+        *,
+        expected_root: Path | None,
+        expected_roots: Mapping[UUID, Path] | None = None,
+    ) -> tuple[UUID, bool]:
+        """Update a linked import's local root after validating one of its images.
+
+        Args:
+            media_id: Active linked image used to verify the selected folder.
+            root: Absolute replacement for the originally selected image folder.
+            expected_root: Mapping observed before the user selected the folder.
+            expected_roots: Optional full source mapping snapshot.
+
+        Returns:
+            Import UUID and whether its local mapping changed.
+
+        Raises:
+            ValueError: If the media, folder, or expected mapping is invalid.
+            OSError: If the source or mapping cannot be accessed.
+        """
+        root = Path(root)
+        if not root.is_absolute() or not root.is_dir():
+            raise ValueError(f"Select an existing absolute source folder: {root}")
+        index = self.get_index()
+        try:
+            with index.transaction():
+                index.reserve_transaction_write()
+                record = index.get_media(media_id)
+                if record is None or not record.is_linked:
+                    raise ValueError("The selected image is not active linked media.")
+                import_id = media_import_uuid(record)
+                relative = linked_source_relative_path(record)
+                source_prefix = (
+                    relative.parts[0]
+                    if not is_namespaced_sample(record) and len(relative.parts) > 1
+                    else None
+                )
+                selected_relative = (
+                    Path(*relative.parts[1:]) if source_prefix else relative
+                )
+                candidate = root / selected_relative
+                if not candidate.is_file():
+                    raise ValueError(
+                        f"The selected folder does not contain the expected image:\n{candidate}"
+                    )
+                mappings = MediaRoots(self.uuid)
+                existing_roots = mappings.load()
+                if existing_roots.get(import_id) != expected_root or (
+                    expected_roots is not None and existing_roots != expected_roots
+                ):
+                    raise MediaRootMappingChanged(
+                        "The media source mapping changed while relinking. Try again."
+                    )
+                previous_prefix = existing_roots.prefixes.get(import_id)
+                previous_folder = (
+                    expected_root / source_prefix
+                    if expected_root is not None
+                    and source_prefix is not None
+                    and previous_prefix is None
+                    else expected_root
+                )
+                if root == previous_folder:
+                    return import_id, False
+                if root != expected_root:
+                    source_paths = index.linked_source_paths(import_id)
+                    if source_prefix is not None:
+                        prefix_mapping = SourceRoots(
+                            prefixes={import_id: source_prefix}
+                        )
+                        source_paths = [
+                            mapped_source_relative(
+                                prefix_mapping, import_id, Path(path)
+                            ).as_posix()
+                            for path in source_paths
+                        ]
+                    conflicts = find_duplicate_sources(
+                        index,
+                        existing_roots,
+                        root,
+                        source_paths,
+                        exclude_import_id=import_id,
+                        include_repeated=False,
+                    )
+                    if conflicts:
+                        raise ValueError(
+                            f"Cannot relink: image already belongs to another import: {min(conflicts)}"
+                        )
+                changed = mappings.replace_if_unchanged(
+                    import_id,
+                    root,
+                    expected_root=expected_root,
+                    expected_roots=existing_roots,
+                    source_prefix=source_prefix,
+                )
+        finally:
+            index.close()
+        return import_id, changed
+
+    def find_media_by_path(
+        self, image_path: Path | str, *, index: ProjectIndex | None = None
+    ) -> MediaRecord | None:
+        """Find active copied or linked media by its resolved image path.
+
+        Args:
+            image_path: Image path to find.
+            index: Optional open index; owned by the caller when provided.
+
+        Returns:
+            Matching media record, or None if no active record matches.
+        """
+        lexical = Path(os.path.abspath(image_path))
+        owned_index = index is None
+        if index is None:
+            index = self.get_index()
+        try:
+            resolved = lexical.resolve()
+            roots: SourceRoots | None = None
+            matches: dict[int, MediaRecord] = {}
+            for path, project_root, resolve_roots in (
+                (lexical, Path(os.path.abspath(self.path)), False),
+                (resolved, self.path.resolve(), True),
+            ):
+                if path.is_relative_to(project_root):
+                    relative = path.relative_to(project_root).as_posix()
+                    record = index.find_media_by_rel_path(relative)
+                    if record is not None and not record.is_linked:
+                        matches[record.id] = record
+                if roots is None:
+                    roots = (
+                        MediaRoots(self.uuid).load()
+                        if index.has_linked_media()
+                        else SourceRoots()
+                    )
+                for import_id, source_root in roots.items():
+                    root = (
+                        source_root.resolve()
+                        if resolve_roots
+                        else Path(os.path.abspath(source_root))
+                    )
+                    if not path.is_relative_to(root):
+                        continue
+                    relative = path.relative_to(root).as_posix()
+                    for record in index.find_linked_samples(import_id, relative):
+                        matches[record.id] = record
+                    if import_id in roots.prefixes:
+                        relative = (
+                            Path(roots.prefixes[import_id]) / relative
+                        ).as_posix()
+                    for stored_path in (
+                        relative,
+                        *(
+                            namespaced_linked_path(import_id, relative, split)
+                            for split in ("train", "val", "test")
+                        ),
+                    ):
+                        record = index.find_media_by_rel_path(stored_path)
+                        if (
+                            record is not None
+                            and record.is_linked
+                            and record.import_id == str(import_id)
+                        ):
+                            matches[record.id] = record
+            if len(matches) > 1:
+                raise ValueError(
+                    f"Image path matches multiple media samples: {image_path}"
+                )
+            return next(iter(matches.values()), None)
+        finally:
+            if owned_index:
+                index.close()
+
     def annotation_path_for_image(self, image_path: Path | str) -> Path:
         """Return the annotation JSONL path for a given image path, mirroring subdirectory structure under annotations_dir.
 
@@ -533,7 +795,10 @@ class Project:
 
     def load_annotations_for_image(self, image_path: Path) -> AnnotationLoadResult:
         """Load the JSONL annotation payload for a given image path."""
-        annotation_path = self.annotation_path_for_image(image_path)
+        return self.load_annotations(self.annotation_path_for_image(image_path))
+
+    def load_annotations(self, annotation_path: Path) -> AnnotationLoadResult:
+        """Load annotations from a project-owned JSONL path."""
         if not annotation_path.exists():
             return AnnotationLoadResult(annotation_path=annotation_path, annotations=[])
 
@@ -661,25 +926,50 @@ class Project:
         jsonl_files = sorted(self.annotations_dir.rglob("*.jsonl"))
         return jsonl_files
 
-    def delete_image(self, image_path: Path | str) -> None:
+    def delete_image(
+        self, image_path: Path | str | None, *, media_id: int | None = None
+    ) -> None:
         """Remove image media from the index and delete associated annotation files."""
         self.require_editable()
-        candidate = Path(image_path)
-        try:
-            normalized_path = candidate.resolve()
-        except OSError:
-            normalized_path = candidate
+        if image_path is None and media_id is None:
+            raise ValueError("A media ID or image path is required.")
+        candidate = Path(image_path) if image_path is not None else None
+        normalized_path = candidate.resolve() if candidate is not None else None
 
         index = self.get_index()
         try:
-            rel_path = normalized_path.relative_to(self.path.resolve()).as_posix()
-            index.delete_media_by_rel_path(rel_path)
-        except ValueError:
-            pass
+            if media_id is not None:
+                media = index.get_media(media_id)
+            else:
+                assert candidate is not None
+                media = self.find_media_by_path(candidate, index=index)
+            if media_id is not None and media is None:
+                raise ValueError(f"Unknown project media ID: {media_id}")
+            if media_id is not None and media is not None:
+                media_path = self.resolve_media_path(media)
+                if (
+                    media_path is None
+                    and normalized_path is not None
+                    or media_path is not None
+                    and media_path.resolve() != normalized_path
+                ):
+                    raise ValueError(
+                        f"Image path does not match project media ID: {media_id}"
+                    )
+            if media is not None:
+                index.delete_media(media.id)
+            elif normalized_path is None or not normalized_path.is_relative_to(
+                self.path.resolve()
+            ):
+                raise ValueError(f"Unknown project media: {normalized_path}")
         finally:
             index.close()
 
-        path = self.annotation_path_for_image(normalized_path)
+        if media is not None:
+            path = self.annotation_path_for_media(media)
+        else:
+            assert normalized_path is not None
+            path = self.annotation_path_for_image(normalized_path)
 
         try:
             path.unlink(missing_ok=True)
@@ -941,9 +1231,12 @@ class Project:
                 sync_directory(self.path)
             if not self.project_index_valid():
                 self.rehydrate_project_index(progress=progress)
+            descriptor = self._read_project_descriptor()
+            descriptor["version"] = PROJECT_FORMAT_VERSION
+            descriptor.setdefault("uuid", str(uuid4()))
             write_json(
                 self.project_descriptor_path,
-                {"version": PROJECT_FORMAT_VERSION},
+                descriptor,
                 temporary_dir=workspace,
             )
             ready = orjson.loads(ready_path.read_bytes())

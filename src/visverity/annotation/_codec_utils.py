@@ -94,6 +94,16 @@ def iscrowd(value: object, *, coco: bool = False) -> bool:
     )
 
 
+def rle_size(size: object) -> tuple[int, int]:
+    if not isinstance(size, (list, tuple)) or len(size) != 2:
+        raise AnnotationCodecError("RLE size must be (height, width)")
+    height = integer(size[0], "RLE height")
+    width = integer(size[1], "RLE width")
+    if height <= 0 or width <= 0:
+        raise AnnotationCodecError("RLE dimensions must be positive")
+    return height, width
+
+
 def rle_mask(value: object) -> RLEMask:
     mask = mapping(value, "segmentation")
     check_fields(
@@ -102,13 +112,7 @@ def rle_mask(value: object) -> RLEMask:
         required={"size", "counts"},
         context="RLE segmentation",
     )
-    size = mask["size"]
-    if not isinstance(size, (list, tuple)) or len(size) != 2:
-        raise AnnotationCodecError("RLE size must be (height, width)")
-    height = integer(size[0], "RLE height")
-    width = integer(size[1], "RLE width")
-    if height <= 0 or width <= 0:
-        raise AnnotationCodecError("RLE dimensions must be positive")
+    height, width = rle_size(mask["size"])
     counts = mask["counts"]
     if isinstance(counts, bytes):
         try:

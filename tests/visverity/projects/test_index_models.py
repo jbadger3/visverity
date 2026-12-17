@@ -73,7 +73,8 @@ def test_media_record_from_row_converts_sqlite_values(
         """
         SELECT 7, 'media/frame.png', 1920, 1080, 'image', 'review', 2,
                'annotator-1', 5, 1, '2026-09-18T10:00:00+00:00', 2,
-               'commit', 'user_deleted', '2026-09-18T10:00:00+00:00'
+               'commit', 'user_deleted', '2026-09-18T10:00:00+00:00',
+               'import-1', 'images/frame.png', 1
         """
     ).fetchone()
 
@@ -86,6 +87,9 @@ def test_media_record_from_row_converts_sqlite_values(
     assert record.annotation_count == 5
     assert record.is_deleted is True
     assert record.deleted_commit_hash == "commit"
+    assert record.import_id == "import-1"
+    assert record.logical_path == "images/frame.png"
+    assert record.is_linked is True
 
 
 def test_media_record_from_row_accepts_null() -> None:

@@ -2,11 +2,14 @@ from __future__ import annotations
 
 from collections import Counter
 from pathlib import Path
+from uuid import uuid4
 
 import orjson
+import pytest
 from visverity.annotation.codecs import annotation_to_json
 from visverity.annotation.types import (
     Annotation,
+    CaptionAnnotation,
     ImageClassAnnotation,
     annotation_count_key,
 )
@@ -16,7 +19,12 @@ from visverity.dataset.project_workspace_dataset_provider import (
 )
 from visverity.dataset.workspace_dataset_protocols import WorkspaceDatasetProvider
 from visverity.projects.project import Project
-from visverity.projects.project_index import MediaRecord
+from visverity.projects import media_roots
+from visverity.projects.media_roots import MediaRoots
+from visverity.dataset.project_workspace_dataset_writer import (
+    ProjectWorkspaceDatasetWriter,
+)
+from visverity.projects.project_index import MediaRecord, ProjectIndex
 
 
 def _create_project(tmp_path: Path) -> Project:
@@ -241,6 +249,9 @@ def test_get_media_page_uses_batched_annotation_state_lookup() -> None:
                 2: type("State", (), {"annotation_status": "done"})(),
             }
 
+        def duplicate_filenames(self, filenames: list[str]) -> set[str]:
+            return set()
+
         def close(self) -> None:
             return
 
@@ -252,6 +263,10 @@ def test_get_media_page_uses_batched_annotation_state_lookup() -> None:
         def get_index(self) -> _IndexStub:
             return self._index
 
+        def resolve_media_path(self, record, *, roots=None) -> Path:
+            assert roots is None
+            return self.path / record.rel_path
+
     index = _IndexStub()
     provider = ProjectWorkspaceDatasetProvider(project=_ProjectStub(index))  # type: ignore[arg-type]
 
@@ -260,3 +275,72 @@ def test_get_media_page_uses_batched_annotation_state_lookup() -> None:
     assert [item.media_id for item in page] == [1, 2]
     assert [item.status for item in page] == ["unstarted", "done"]
     assert index.get_annotation_states_calls == 1
+
+
+def test_linked_media_annotations_survive_missing_and_relocated_sources(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(media_roots, "get_app_data_dir", lambda: tmp_path / "settings")
+    project = _create_project(tmp_path)
+    import_id = uuid4()
+    index = project.get_index()
+    try:
+        media_id = index.upsert_media(rel_path="train/images/dog.jpg")
+        index._get_connection().execute(
+            "UPDATE media SET import_id = ?, is_linked = 1 WHERE id = ?",
+            (str(import_id), media_id),
+        )
+    finally:
+        index.close()
+
+    writer = ProjectWorkspaceDatasetWriter(project=project)
+    annotation = CaptionAnnotation(id=1, caption="a dog")
+    assert writer.replace_annotations(
+        media_id=media_id, annotations=[annotation], reason="test"
+    ).ok
+    annotation_path = (
+        project.annotations_dir
+        / "linked"
+        / str(import_id)
+        / "train/images/dog.jpg.jsonl"
+    )
+    assert annotation_path.is_file()
+    provider = ProjectWorkspaceDatasetProvider(project=project)
+    item = provider.get_media_page(limit=10, offset=0, query=DatasetQuery())[0]
+    assert item.absolute_path is None
+    assert item.display_name == "dog.jpg"
+    assert provider.load_media(media_id=media_id).error is not None
+    snapshot = provider.load_annotations_snapshot(media_id=media_id)
+    assert snapshot.media_path is None
+    assert snapshot.annotations == (annotation,)
+    assert snapshot.image_info is not None
+    assert snapshot.image_info.annotation_count == 1
+
+    project.archive_project_index()
+    restored_index = ProjectIndex(tmp_path / "recovered.sqlite")
+    restored_index.rehydrate(
+        project.metadata_dir, annotations_dir=project.annotations_dir
+    )
+    try:
+        restored = restored_index.get_media(media_id)
+        assert restored is not None
+        assert restored.annotation_count == 1
+        assert restored.is_linked
+        assert restored_index.prune_missing_files(project.path) == 0
+    finally:
+        restored_index.close()
+
+    roots = MediaRoots(project.uuid)
+    roots.set(import_id, tmp_path / "source")
+    first_path = tmp_path / "source/train/images/dog.jpg"
+    assert provider.resolve_media(media_id=media_id).absolute_path == first_path
+    assert provider.resolve_media(media_path=first_path).media_id == media_id
+    roots.set(import_id, tmp_path / "relocated")
+    second_path = tmp_path / "relocated/train/images/dog.jpg"
+    assert provider.resolve_media(media_id=media_id).absolute_path == second_path
+    assert provider.resolve_media(media_path=first_path) is None
+    assert provider.resolve_media(media_path=second_path).media_id == media_id
+    assert provider.load_annotations_snapshot(media_id=media_id).annotations == (
+        annotation,
+    )
+    assert annotation_path.is_file()

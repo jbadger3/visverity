@@ -4,6 +4,7 @@ from contextlib import closing
 import os
 from pathlib import Path
 import sqlite3
+from uuid import UUID
 
 import orjson
 import pytest
@@ -273,18 +274,32 @@ def test_create_writes_versioned_descriptor_without_creating_oxen(
     project = _new_project(tmp_path)
 
     assert project.project_descriptor_path == project.path / ".visverity"
-    assert orjson.loads(project.project_descriptor_path.read_bytes()) == {
-        "version": PROJECT_FORMAT_VERSION
-    }
+    descriptor = orjson.loads(project.project_descriptor_path.read_bytes())
+    assert descriptor["version"] == PROJECT_FORMAT_VERSION
+    assert str(UUID(descriptor["uuid"])) == descriptor["uuid"]
+    assert project.uuid == UUID(descriptor["uuid"])
     assert not (project.path / ".oxen").exists()
     assert project.oxenignore_path.is_file()
     assert project.is_project_folder
-    assert Project.open(project.path).path == project.path
+    reopened = Project.open(project.path)
+    assert reopened.path == project.path
+    assert reopened.uuid == project.uuid
     with sqlite3.connect(project.index_path) as connection:
         assert (
             connection.execute("PRAGMA user_version").fetchone()[0]
             == INDEX_SCHEMA_VERSION
         )
+
+
+def test_invalid_project_uuid_is_rejected_without_changing_the_project(tmp_path: Path):
+    project = _new_project(tmp_path)
+    project.project_descriptor_path.write_bytes(b'{"version":3,"uuid":"invalid"}')
+    before_index = project.index_path.read_bytes()
+
+    with pytest.raises(ValueError, match="Invalid project UUID"):
+        Project.open(project.path)
+
+    assert project.index_path.read_bytes() == before_index
 
 
 @pytest.mark.parametrize("tracked", [False, True])
@@ -755,9 +770,9 @@ def test_legacy_upgrade_requires_consent_and_preserves_unarchived_data(
             "is_archived": False,
         }
     ]
-    assert orjson.loads(project.project_descriptor_path.read_bytes()) == {
-        "version": PROJECT_FORMAT_VERSION
-    }
+    descriptor = orjson.loads(project.project_descriptor_path.read_bytes())
+    assert descriptor["version"] == PROJECT_FORMAT_VERSION
+    assert str(UUID(descriptor["uuid"])) == descriptor["uuid"]
     assert (
         orjson.loads((project.metadata_dir / "manifest.jsonl").read_bytes())[
             "project_format_version"

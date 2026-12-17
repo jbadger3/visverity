@@ -41,6 +41,8 @@ SCHEMA = """
     );
     CREATE TABLE IF NOT EXISTS media (
         id INTEGER PRIMARY KEY, rel_path TEXT NOT NULL UNIQUE,
+        import_id TEXT, logical_path TEXT NOT NULL,
+        is_linked INTEGER NOT NULL DEFAULT 0 CHECK(is_linked IN (0, 1)),
         media_type TEXT NOT NULL DEFAULT 'image' CHECK(media_type IN ('image', 'video')),
         width INTEGER, height INTEGER, extra_metadata JSONB, jsondata JSONB,
         annotation_status TEXT NOT NULL DEFAULT 'unstarted' CHECK(annotation_status IN ('unstarted', 'in_progress', 'done', 'skipped', 'review')),
@@ -50,6 +52,7 @@ SCHEMA = """
         deleted_in_run_id INTEGER REFERENCES annotation_runs(id) ON DELETE SET NULL,
         deleted_commit_hash TEXT, deletion_reason TEXT, updated_at TEXT NOT NULL DEFAULT ''
     );
+    CREATE INDEX IF NOT EXISTS idx_media_logical_path ON media(logical_path);
     CREATE TABLE IF NOT EXISTS tags (
         id INTEGER PRIMARY KEY AUTOINCREMENT, 
         name TEXT NOT NULL UNIQUE,
@@ -140,7 +143,7 @@ SCHEMA = """
         VALUES (
             NEW.id,
             NEW.id,
-            NEW.rel_path,
+            NEW.rel_path || ' ' || NEW.logical_path,
             replace(NEW.rel_path, rtrim(NEW.rel_path, replace(NEW.rel_path, '/', '')), ''),
             (
                 SELECT COALESCE(GROUP_CONCAT(t.name, ' '), '')
@@ -170,7 +173,7 @@ SCHEMA = """
         SELECT
             NEW.id,
             NEW.id,
-            NEW.rel_path,
+            NEW.rel_path || ' ' || NEW.logical_path,
             replace(NEW.rel_path, rtrim(NEW.rel_path, replace(NEW.rel_path, '/', '')), ''),
             (SELECT COALESCE(GROUP_CONCAT(t.name, ' '), '') FROM media_tags mt JOIN tags t ON mt.tag_id = t.id WHERE mt.media_id = NEW.id),
             (SELECT COALESCE(GROUP_CONCAT(c.name, ' '), '') FROM media_class_counts cc JOIN classes c ON c.id = cc.class_reference_id WHERE cc.media_id = NEW.id AND cc.count > 0)
@@ -259,7 +262,7 @@ SCHEMA = """
 
 FTS_REBUILD_SQL = """
     INSERT INTO media_fts(rowid, media_id, rel_path, filename, tags_concat, classes_concat)
-    SELECT m.id, m.id, m.rel_path,
+    SELECT m.id, m.id, m.rel_path || ' ' || m.logical_path,
         replace(m.rel_path, rtrim(m.rel_path, replace(m.rel_path, '/', '')), ''),
         (SELECT COALESCE(GROUP_CONCAT(t.name, ' '), '') FROM media_tags mt JOIN tags t ON mt.tag_id = t.id WHERE mt.media_id = m.id),
         (SELECT COALESCE(GROUP_CONCAT(c.name, ' '), '') FROM media_class_counts cc JOIN classes c ON c.id = cc.class_reference_id WHERE cc.media_id = m.id AND cc.count > 0)

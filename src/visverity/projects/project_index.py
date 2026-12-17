@@ -13,6 +13,7 @@ import shutil
 import sqlite3
 from tempfile import TemporaryDirectory
 from typing import TYPE_CHECKING, Any, Callable, Iterator, Sequence
+from uuid import UUID
 
 import orjson
 from visverity.annotation.codecs import annotation_from_json
@@ -32,6 +33,13 @@ from visverity.projects.index_models import (
     DatasetSummaryStatsRecord,
     MediaRecord,
     UserRecord,
+)
+from visverity.projects.media_paths import (
+    linked_annotation_path,
+    linked_source_relative_path,
+    media_relative_path,
+    namespaced_sample_path,
+    source_relative_path,
 )
 from visverity.projects.archive_tracking import (
     ensure_archive_tracking,
@@ -70,7 +78,8 @@ if TYPE_CHECKING:
 _ANNOTATION_COUNT_EXPR = "(SELECT COALESCE(SUM(cc.count), 0) FROM media_class_counts cc WHERE cc.media_id = m.id)"
 _MEDIA_COLUMNS = (
     "m.id, m.rel_path, m.width, m.height, m.media_type, m.annotation_status, m.current_run_id, m.annotator_id, "
-    f"{_ANNOTATION_COUNT_EXPR}, m.is_deleted, m.deleted_at, m.deleted_in_run_id, m.deleted_commit_hash, m.deletion_reason, m.updated_at"
+    f"{_ANNOTATION_COUNT_EXPR}, m.is_deleted, m.deleted_at, m.deleted_in_run_id, m.deleted_commit_hash, m.deletion_reason, m.updated_at, "
+    "m.import_id, m.logical_path, m.is_linked"
 )
 _FILENAME_EXPR = (
     "replace(m.rel_path, rtrim(m.rel_path, replace(m.rel_path, '/', '')), '')"
@@ -139,7 +148,44 @@ class ProjectIndex:
                 self._db_path.unlink(missing_ok=True)
                 raise
         else:
-            conn.executescript(SCHEMA)
+            read_index_version(conn, self._db_path)
+            trigger_row = conn.execute(
+                "SELECT sql FROM sqlite_master WHERE type = 'trigger' "
+                "AND name = 'trg_media_fts_after_insert'"
+            ).fetchone()
+            rebuild_fts = (
+                trigger_row is not None and "NEW.logical_path" not in trigger_row[0]
+            )
+            logical_index = next(
+                (
+                    row
+                    for row in conn.execute('PRAGMA index_list("media")')
+                    if row[1] == "idx_media_logical_path"
+                ),
+                None,
+            )
+            replace_logical_index = logical_index is not None and logical_index[2]
+            if rebuild_fts or replace_logical_index:
+                changes = ""
+                if rebuild_fts:
+                    changes += (
+                        "DROP TRIGGER IF EXISTS trg_media_fts_after_insert;\n"
+                        "DROP TRIGGER IF EXISTS trg_media_fts_after_update;\n"
+                    )
+                if replace_logical_index:
+                    changes += "DROP INDEX IF EXISTS idx_media_logical_path;\n"
+                try:
+                    conn.executescript("BEGIN IMMEDIATE;\n" + changes + SCHEMA)
+                    if rebuild_fts:
+                        conn.execute("DELETE FROM media_fts")
+                        conn.execute(FTS_REBUILD_SQL)
+                    conn.commit()
+                except Exception:
+                    if conn.in_transaction:
+                        conn.rollback()
+                    raise
+            else:
+                conn.executescript(SCHEMA)
             ensure_archive_tracking(conn, self._db_path)
         has_summary_row = (
             conn.execute("SELECT 1 FROM dataset_summary_stats WHERE id = 1").fetchone()
@@ -194,6 +240,14 @@ class ProjectIndex:
         finally:
             self._transaction_depth -= 1
 
+    def reserve_transaction_write(self) -> None:
+        """Reserve the SQLite writer before checking import conflicts."""
+        if self._transaction_depth == 0:
+            raise RuntimeError("A transaction is required to reserve the writer")
+        self._get_connection().execute(
+            "UPDATE archive_dirty_tables SET table_name = table_name WHERE 0"
+        )
+
     def upsert_media(
         self,
         *,
@@ -210,14 +264,16 @@ class ProjectIndex:
         existing = self.find_media_by_rel_path(rel_path)
         if existing is None:
             media_id = self._next_id(conn, "media")
+            logical_path = rel_path.removeprefix("media/")
             payload = MediaRecord(
-                media_id, rel_path, width, height, media_type
+                media_id, rel_path, width, height, media_type, logical_path=logical_path
             ).to_dict()
             conn.execute(
-                "INSERT INTO media(id, rel_path, media_type, width, height, jsondata, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                "INSERT INTO media(id, rel_path, logical_path, media_type, width, height, jsondata, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     media_id,
                     rel_path,
+                    logical_path,
                     media_type,
                     width,
                     height,
@@ -253,6 +309,80 @@ class ProjectIndex:
         )
         return media_id
 
+    def insert_imported_media(
+        self,
+        *,
+        import_id: UUID,
+        logical_path: str,
+        is_linked: bool,
+        linked_rel_path: str | None = None,
+        sample_source_path: str | None = None,
+        width: int | None = None,
+        height: int | None = None,
+    ) -> MediaRecord:
+        """Insert one imported image without updating any existing media."""
+        logical = media_relative_path(logical_path).as_posix()
+        if linked_rel_path is not None and (
+            not is_linked or sample_source_path is not None
+        ):
+            raise ValueError("A linked source path cannot be used for copied media.")
+        conn = self._get_connection()
+        media_id = self._next_id(conn, "media")
+        rel_path = (
+            namespaced_sample_path(import_id, media_id, sample_source_path)
+            if is_linked and sample_source_path is not None
+            else media_relative_path(linked_rel_path).as_posix()
+            if linked_rel_path is not None
+            else logical
+            if is_linked
+            else (
+                Path("media")
+                / "imports"
+                / str(import_id)
+                / ".visverity-samples"
+                / str(media_id)
+                / logical
+            ).as_posix()
+            if sample_source_path is not None
+            else (Path("media") / "imports" / str(import_id) / logical).as_posix()
+        )
+        record = MediaRecord(
+            media_id,
+            rel_path,
+            width,
+            height,
+            "image",
+            import_id=str(import_id),
+            logical_path=logical,
+            is_linked=is_linked,
+        )
+        conn.execute(
+            "INSERT INTO media(id, rel_path, import_id, logical_path, is_linked, "
+            "media_type, width, height, jsondata, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                media_id,
+                rel_path,
+                str(import_id),
+                logical,
+                int(is_linked),
+                "image",
+                width,
+                height,
+                orjson.dumps(record.to_dict()).decode("utf-8"),
+                _utc_now_iso(),
+            ),
+        )
+        return record
+
+    def assign_media_split(self, media_id: int, split: str) -> None:
+        """Assign an imported image to a dataset split."""
+        if split not in {"train", "val", "test"}:
+            raise ValueError(f"Invalid dataset split: {split!r}")
+        self._get_connection().execute(
+            "INSERT INTO dataset_splits(media_id, split, created_at) VALUES (?, ?, ?)",
+            (media_id, split, _utc_now_iso()),
+        )
+
     def restore_media(
         self,
         media: MediaRecord,
@@ -260,15 +390,21 @@ class ProjectIndex:
         discovered_at: str | None = None,
     ) -> int:
         conn = self._get_connection()
+        if not media.rel_path:
+            raise ValueError("Restored media must have a relative path")
+        logical_path = media.logical_path or media.rel_path.removeprefix("media/")
         extra_metadata = (
             orjson.dumps({"discovered_at": discovered_at}).decode("utf-8")
             if discovered_at
             else None
         )
         conn.execute(
-            "UPDATE media SET rel_path = ?, media_type = ?, width = ?, height = ?, extra_metadata = COALESCE(?, extra_metadata), is_deleted = 0, deleted_at = NULL, deleted_in_run_id = NULL, deleted_commit_hash = NULL, deletion_reason = NULL, updated_at = ? WHERE id = ?",
+            "UPDATE media SET rel_path = ?, import_id = ?, logical_path = ?, is_linked = ?, media_type = ?, width = ?, height = ?, extra_metadata = COALESCE(?, extra_metadata), is_deleted = 0, deleted_at = NULL, deleted_in_run_id = NULL, deleted_commit_hash = NULL, deletion_reason = NULL, updated_at = ? WHERE id = ?",
             (
                 media.rel_path,
+                media.import_id,
+                logical_path,
+                media.is_linked,
                 media.media_type,
                 media.width,
                 media.height,
@@ -279,10 +415,13 @@ class ProjectIndex:
         )
         if conn.execute("SELECT changes()").fetchone()[0] == 0:
             conn.execute(
-                "INSERT INTO media(id, rel_path, media_type, width, height, extra_metadata, jsondata, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                "INSERT INTO media(id, rel_path, import_id, logical_path, is_linked, media_type, width, height, extra_metadata, jsondata, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     media.id,
                     media.rel_path,
+                    media.import_id,
+                    logical_path,
+                    media.is_linked,
                     media.media_type,
                     media.width,
                     media.height,
@@ -327,6 +466,73 @@ class ProjectIndex:
             .fetchone()
         )
         return MediaRecord.from_row(row)
+
+    def find_media_by_logical_path(
+        self, logical_path: str, *, import_id: str | None = None
+    ) -> MediaRecord | None:
+        """Find active media by logical path, rejecting ambiguous matches."""
+        import_clause = " AND m.import_id = ?" if import_id is not None else ""
+        rows = (
+            self._get_connection()
+            .execute(
+                f"SELECT {_MEDIA_COLUMNS} FROM media m WHERE m.logical_path = ? "
+                f"AND m.is_deleted = 0{import_clause} LIMIT 2",
+                (logical_path, import_id) if import_id is not None else (logical_path,),
+            )
+            .fetchall()
+        )
+        if len(rows) > 1:
+            raise ValueError(f"Ambiguous media logical path: {logical_path}")
+        return MediaRecord.from_row(rows[0] if rows else None)
+
+    def imported_source_records(self) -> Iterator[MediaRecord]:
+        """Iterate active imported media for local source conflict detection."""
+        rows = self._get_connection().execute(
+            f"SELECT {_MEDIA_COLUMNS} FROM media m "
+            "WHERE m.import_id IS NOT NULL AND m.is_deleted = 0"
+        )
+        for row in rows:
+            record = MediaRecord.from_row(row)
+            if record is not None:
+                yield record
+
+    def find_linked_samples(
+        self, import_id: UUID, source_relative: str
+    ) -> list[MediaRecord]:
+        """Find active per-sample linked records for one source-relative path."""
+        escaped = (
+            source_relative.replace("!", "!!").replace("%", "!%").replace("_", "!_")
+        )
+        pattern = f".visverity-linked/{import_id}/%/{escaped}"
+        rows = self._get_connection().execute(
+            f"SELECT {_MEDIA_COLUMNS} FROM media m WHERE m.import_id = ? "
+            "AND m.is_linked = 1 AND m.is_deleted = 0 AND m.rel_path LIKE ? ESCAPE '!'",
+            (str(import_id), pattern),
+        )
+        return [
+            record
+            for row in rows
+            if (record := MediaRecord.from_row(row)) is not None
+            and linked_source_relative_path(record).as_posix() == source_relative
+        ]
+
+    def duplicate_filenames(self, filenames: Sequence[str]) -> set[str]:
+        """Return names shared by active samples anywhere in the project."""
+        names = list(dict.fromkeys(filenames))
+        duplicates: set[str] = set()
+        for offset in range(0, len(names), 500):
+            batch = names[offset : offset + 500]
+            placeholders = ",".join("?" for _ in batch)
+            duplicates.update(
+                row[0]
+                for row in self._get_connection().execute(
+                    f"SELECT {_FILENAME_EXPR} AS filename FROM media m "
+                    f"WHERE m.is_deleted = 0 AND {_FILENAME_EXPR} IN ({placeholders}) "
+                    "GROUP BY filename HAVING COUNT(*) > 1",
+                    batch,
+                )
+            )
+        return duplicates
 
     def get_annotation_state(
         self,
@@ -399,6 +605,59 @@ class ProjectIndex:
         )
         return MediaRecord.from_row(row)
 
+    def find_logical_path_conflicts(self, paths: Sequence[str]) -> set[str]:
+        """Find existing logical paths, including archived media, in bounded batches."""
+        unique_paths = list(dict.fromkeys(paths))
+        conflicts: set[str] = set()
+        connection = self._get_connection()
+        for offset in range(0, len(unique_paths), 500):
+            batch = unique_paths[offset : offset + 500]
+            placeholders = ",".join("?" for _ in batch)
+            conflicts.update(
+                row[0]
+                for row in connection.execute(
+                    f"SELECT logical_path FROM media WHERE logical_path IN ({placeholders})",
+                    batch,
+                )
+            )
+        return conflicts
+
+    def find_rel_path_conflicts(self, paths: Sequence[str]) -> set[str]:
+        """Find physical or source-relative paths already used by any media."""
+        unique_paths = list(dict.fromkeys(paths))
+        conflicts: set[str] = set()
+        connection = self._get_connection()
+        for offset in range(0, len(unique_paths), 500):
+            batch = unique_paths[offset : offset + 500]
+            placeholders = ",".join("?" for _ in batch)
+            conflicts.update(
+                row[0]
+                for row in connection.execute(
+                    f"SELECT rel_path FROM media WHERE rel_path IN ({placeholders})",
+                    batch,
+                )
+            )
+        return conflicts
+
+    def linked_source_paths(self, import_id: UUID) -> list[str]:
+        """Return source-relative paths for an import, including archived media."""
+        rows = self._get_connection().execute(
+            "SELECT rel_path FROM media WHERE import_id = ? AND is_linked = 1",
+            (str(import_id),),
+        )
+        return [source_relative_path(import_id, row[0]).as_posix() for row in rows]
+
+    def has_linked_media(self) -> bool:
+        """Return whether the index contains any active linked media."""
+        return (
+            self._get_connection()
+            .execute(
+                "SELECT 1 FROM media WHERE is_linked = 1 AND is_deleted = 0 LIMIT 1"
+            )
+            .fetchone()
+            is not None
+        )
+
     def purge_media_by_rel_path(self, rel_path: str) -> bool:
         """Hard-delete a media row (soft-deleted or not); dependent rows go via ON DELETE CASCADE."""
         cursor = self._get_connection().execute(
@@ -438,8 +697,10 @@ class ProjectIndex:
                 escaped = (
                     token.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
                 )
-                clauses.append("m.rel_path LIKE ? ESCAPE '\\'")
-                params.append(f"%{escaped}%")
+                clauses.append(
+                    "(m.rel_path LIKE ? ESCAPE '\\' OR m.logical_path LIKE ? ESCAPE '\\')"
+                )
+                params.extend((f"%{escaped}%", f"%{escaped}%"))
         if query.media_ids is not None:
             joins += " JOIN json_each(?) AS ids ON ids.value = m.id"
             params.insert(0, orjson.dumps(list(query.media_ids)).decode("utf-8"))
@@ -614,7 +875,9 @@ class ProjectIndex:
 
     def prune_missing_files(self, project_root: Path) -> int:
         conn = self._get_connection()
-        rows = conn.execute("SELECT id, rel_path FROM media").fetchall()
+        rows = conn.execute(
+            "SELECT id, rel_path FROM media WHERE is_linked = 0"
+        ).fetchall()
         ids = [
             int(media_id)
             for media_id, rel_path in rows
@@ -814,7 +1077,7 @@ class ProjectIndex:
         connection = self._get_connection()
         pending_rebuild = self.has_pending_annotation_rebuild()
         media_rows = connection.execute(
-            "SELECT id, rel_path FROM media ORDER BY id"
+            "SELECT id, rel_path, import_id, logical_path, is_linked FROM media ORDER BY id"
         ).fetchall()
         known_paths: set[Path] = set()
         classes = {record.id: record for record in self.list_classes()}
@@ -825,18 +1088,28 @@ class ProjectIndex:
         corrections = 0
         with self.transaction():
             for position, media in enumerate(media_rows):
-                relative = Path(media["rel_path"])
-                if (
-                    relative.is_absolute()
-                    or ".." in relative.parts
-                    or not relative.parts
-                    or relative.parts[0] != "media"
-                ):
-                    raise ValueError(
-                        f"Unmatched media path during recovery: {relative}"
+                relative = media_relative_path(media["rel_path"])
+                if media["is_linked"]:
+                    path = linked_annotation_path(
+                        annotations_dir,
+                        MediaRecord(
+                            media["id"],
+                            media["rel_path"],
+                            None,
+                            None,
+                            "image",
+                            import_id=media["import_id"],
+                            logical_path=media["logical_path"],
+                            is_linked=True,
+                        ),
                     )
-                path = annotations_dir / relative.relative_to("media")
-                path = path.with_name(path.name + ".jsonl")
+                else:
+                    if relative.parts[0] != "media":
+                        raise ValueError(
+                            f"Unmatched media path during recovery: {relative}"
+                        )
+                    path = annotations_dir / relative.relative_to("media")
+                    path = path.with_name(path.name + ".jsonl")
                 if not path.resolve().is_relative_to(annotations_dir.resolve()):
                     raise ValueError(f"Annotation path escapes its project: {path}")
                 known_paths.add(path.resolve())
@@ -1129,6 +1402,25 @@ class ProjectIndex:
         conn.execute(
             "INSERT INTO classes(id, name, color, sort_order, jsondata) VALUES (?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET name=excluded.name, color=excluded.color, sort_order=excluded.sort_order, jsondata=excluded.jsondata",
             (class_id, name, color, sort_order, orjson.dumps(existing).decode("utf-8")),
+        )
+
+    def insert_imported_class(
+        self, *, class_id: int, name: str, color: str | None, metadata: dict[str, Any]
+    ) -> None:
+        """Insert a new class while retaining imported category metadata."""
+        conn = self._get_connection()
+        sort_order = self._next_class_sort_order(conn)
+        payload = {
+            **metadata,
+            "id": class_id,
+            "name": name,
+            "color": color,
+            "sort_order": sort_order,
+            "is_archived": False,
+        }
+        conn.execute(
+            "INSERT INTO classes(id, name, color, sort_order, jsondata) VALUES (?, ?, ?, ?, ?)",
+            (class_id, name, color, sort_order, orjson.dumps(payload).decode("utf-8")),
         )
 
     def delete_class(self, class_id: int) -> bool:

@@ -73,6 +73,40 @@ def test_empty_query_returns_all_active_media_in_id_order(index: ProjectIndex) -
     assert index.count_media(DatasetQuery()) == 1
 
 
+def test_logical_path_conflicts_include_archived_media_across_batches(
+    index: ProjectIndex,
+) -> None:
+    _add_media(index, "media/train/images/dog.jpg")
+    archived = _add_media(index, "media/val/images/cat.jpg")
+    index.delete_media(archived)
+    paths = [f"unrelated/{number}.jpg" for number in range(1_100)]
+    paths += ["train/images/dog.jpg", "val/images/cat.jpg", "train/images/dog.jpg"]
+
+    assert index.find_logical_path_conflicts(paths) == {
+        "train/images/dog.jpg",
+        "val/images/cat.jpg",
+    }
+    assert index.find_logical_path_conflicts([]) == set()
+
+
+def test_logical_paths_can_repeat_with_distinct_storage_paths(
+    index: ProjectIndex,
+) -> None:
+    _add_media(index, "media/train/images/dog.jpg")
+
+    index._get_connection().execute(
+        "INSERT INTO media(rel_path, import_id, logical_path, is_linked) "
+        "VALUES (?, ?, ?, 1)",
+        (
+            "train/images/dog.jpg",
+            "6e20f02f-553f-4efb-81b7-12bf36052ef8",
+            "train/images/dog.jpg",
+        ),
+    )
+    with pytest.raises(ValueError, match="Ambiguous"):
+        index.find_media_by_logical_path("train/images/dog.jpg")
+
+
 def test_shared_classes_preserve_metadata(index: ProjectIndex) -> None:
     index.replace_classes([{"id": 1, "name": "person", "custom": "kept"}])
     index.replace_classes([{"id": 1, "name": "person", "color": "#fff"}])

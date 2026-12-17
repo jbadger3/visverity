@@ -77,19 +77,26 @@ class DatasetMediaItem:
     """Immutable media row payload used by list/proxy consumers."""
 
     media_id: int
-    absolute_path: Path
+    absolute_path: Path | None
     rel_path: str | None = None
     display_name: str = ""
     width: int | None = None
     height: int | None = None
     status: str | None = None
+    import_id: str | None = None
+    is_linked: bool = False
 
     def __post_init__(self) -> None:
-        absolute_path = Path(self.absolute_path)
+        absolute_path = (
+            Path(self.absolute_path) if self.absolute_path is not None else None
+        )
         object.__setattr__(self, "absolute_path", absolute_path)
 
         if not self.display_name:
-            object.__setattr__(self, "display_name", absolute_path.name)
+            if absolute_path is not None:
+                object.__setattr__(self, "display_name", absolute_path.name)
+            elif self.rel_path:
+                object.__setattr__(self, "display_name", Path(self.rel_path).name)
 
 
 @dataclass(frozen=True, slots=True)
@@ -97,14 +104,15 @@ class DatasetAnnotationsSnapshot:
     """Immutable selected-media annotation payload returned by a provider."""
 
     media_id: int
-    media_path: Path
+    media_path: Path | None
     annotation_path: Path | None = None
     image_info: MediaRecord | None = None
     annotations: tuple[Annotation, ...] = field(default_factory=tuple)
     source_revision: str | None = None
 
     def __post_init__(self) -> None:
-        object.__setattr__(self, "media_path", Path(self.media_path))
+        if self.media_path is not None:
+            object.__setattr__(self, "media_path", Path(self.media_path))
 
         annotation_path = self.annotation_path
         if annotation_path is not None:

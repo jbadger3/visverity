@@ -121,11 +121,48 @@ The structure and version descriptions below document the current baseline.
 
  - annotations/
 
- Contains one json lines (.jsonl) file per media item (image, movie, etc.). The folder mirrors the subdirectory structure of `media/`, and each file is named `<media filename>.jsonl`.
+ Contains one JSON Lines (`.jsonl`) file per media item. Existing copied media
+ retain their mirrored annotation paths. New imports keep annotations under
+ `annotations/imports/<import-id>/` for copied images or
+ `annotations/linked/<import-id>/` for linked images. New samples include
+ `.visverity-samples/<media-id>/` before their logical path so repeated source
+ files have independent annotations. Existing annotation paths are unchanged.
 
  - media/
 
- The root folder for all images, movies, or other types of files to be annotated
+ The root folder for project-owned media. New copied imports are stored under
+ `media/imports/<import-id>/.visverity-samples/<media-id>/`; linked images
+ remain outside the project.
+
+ Linked imports use a machine-local mapping from import ID to source root.
+ Right-click a linked image in the media list and choose **Relink image
+ source…** to select a replacement for the selected image folder. The folder
+ may be renamed, but paths inside it must match. The selected image must exist
+ there; other images in the import may still be
+ missing. Matching paths do not verify image identity. Relinking affects only
+ the local mapping, leaves annotations and source files unchanged, and clears
+ undo/redo history when the mapping changes. Linked images and their local
+ roots are not included in Oxen history; copy the images into the project if
+ they need to be project-owned.
+ Unmapped linked images and encountered image-load failures are marked in the
+ media browser. Selecting an unavailable image shows a placeholder; linked
+ images include relinking guidance. These availability indicators are local
+ runtime state, not tracked project metadata, and are refreshed on a successful
+ image load or when a source mapping changes.
+
+ Raw and COCO imports optionally assign every imported image to the selected
+ train, test, or validation split; None leaves images unassigned. Select the
+ folder containing the images; nested folders are preserved. The chosen split
+ supplies the logical path prefix
+ (`train`, `test`, or `val`), independently of the source folder name. With
+ None, the selected folder name supplies the prefix. COCO import selects one
+ JSON file and one source folder. JSON paths can also use the selected folder's
+ name as an anchor. Ambiguous matches abort the import. If an active sample
+ already references a source file, or the same source occurs twice in the COCO
+ file, the user can cancel or import separate samples. Source provenance for
+ new copied imports is stored locally; older copied imports may not be
+ recognized as duplicates. The media browser disambiguates repeated filenames
+ using import and sample identities.
 
  - metadata/
 

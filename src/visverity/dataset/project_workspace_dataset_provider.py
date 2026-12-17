@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from dataclasses import replace
 from pathlib import Path
+from typing import Mapping
+from uuid import UUID
 
 from visverity.annotation.image_loader import ImageLoadResult, load_image
 from visverity.dataset.domain import (
@@ -11,6 +13,7 @@ from visverity.dataset.domain import (
 )
 from visverity.projects.project import Project
 from visverity.projects.project_index import MediaRecord
+from visverity.projects.media_roots import MediaRoots
 
 
 class ProjectWorkspaceDatasetProvider:
@@ -75,20 +78,7 @@ class ProjectWorkspaceDatasetProvider:
                 )
 
             assert media_path is not None
-            candidate = Path(media_path)
-            try:
-                normalized = candidate.resolve()
-            except OSError:
-                normalized = candidate
-
-            try:
-                rel_path = normalized.relative_to(
-                    self._project.path.resolve()
-                ).as_posix()
-            except ValueError:
-                return None
-
-            record = index.find_media_by_rel_path(rel_path)
+            record = self._project.find_media_by_path(media_path, index=index)
             if record is None:
                 return None
 
@@ -114,7 +104,11 @@ class ProjectWorkspaceDatasetProvider:
             raise ValueError(f"Unknown media_id: {media_id}")
 
         media_path = self._resolve_media_path(record)
-        annotation_result = self._project.load_annotations_for_image(media_path)
+        annotation_result = self._project.load_annotations(
+            self._project.annotation_path_for_media(record)
+        )
+        if not annotation_result.ok:
+            raise ValueError(annotation_result.error)
 
         image_info = record
         if (
@@ -151,6 +145,12 @@ class ProjectWorkspaceDatasetProvider:
             media_item = self.resolve_media(media_id=media_id)
             if media_item is not None:
                 target_path = media_item.absolute_path
+                if target_path is None:
+                    return ImageLoadResult(
+                        image_path=None,
+                        pixmap=None,
+                        error="The linked media source is not mapped on this machine.",
+                    )
         elif media_path is not None:
             target_path = Path(media_path)
 
@@ -167,10 +167,18 @@ class ProjectWorkspaceDatasetProvider:
             status_by_media_id = index.get_annotation_states(
                 [record.id for record in records]
             )
+            duplicate_names = index.duplicate_filenames(
+                [Path(record.rel_path).name for record in records if record.rel_path]
+            )
         finally:
             index.close()
 
         media_items: list[DatasetMediaItem] = []
+        roots = (
+            MediaRoots(self._project.uuid).load()
+            if any(record.is_linked for record in records)
+            else None
+        )
         for record in records:
             annotation_state = status_by_media_id.get(record.id)
             status = (
@@ -178,21 +186,40 @@ class ProjectWorkspaceDatasetProvider:
                 if annotation_state is not None
                 else None
             )
-            media_items.append(self._build_media_item(record, status=status))
+            media_items.append(
+                self._build_media_item(
+                    record, status=status, roots=roots, duplicate_names=duplicate_names
+                )
+            )
         return media_items
 
     def _build_media_item(
-        self, record: MediaRecord, *, status: str | None
+        self,
+        record: MediaRecord,
+        *,
+        status: str | None,
+        roots: Mapping[UUID, Path] | None = None,
+        duplicate_names: set[str] | None = None,
     ) -> DatasetMediaItem:
+        name = Path(record.rel_path).name if record.rel_path else ""
+        display_name = (
+            f"{name} ({(record.import_id or 'project')[:8]} / {record.id})"
+            if duplicate_names is not None and name in duplicate_names
+            else ""
+        )
         return DatasetMediaItem(
             media_id=record.id,
-            absolute_path=self._resolve_media_path(record),
-            rel_path=record.rel_path,
+            absolute_path=self._resolve_media_path(record, roots=roots),
+            rel_path=record.logical_path if record.is_linked else record.rel_path,
             width=record.width,
             height=record.height,
             status=status,
+            import_id=record.import_id,
+            is_linked=record.is_linked,
+            display_name=display_name,
         )
 
-    def _resolve_media_path(self, record: MediaRecord) -> Path:
-        assert record.rel_path is not None, "Media record must have a relative path"
-        return self._project.path / record.rel_path
+    def _resolve_media_path(
+        self, record: MediaRecord, *, roots: Mapping[UUID, Path] | None = None
+    ) -> Path | None:
+        return self._project.resolve_media_path(record, roots=roots)

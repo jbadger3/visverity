@@ -20,5 +20,6 @@
         <file alias="polygon.svg">icons/polygon-light.svg</file>
         <file alias="sam.svg">icons/sam.svg</file>
         <file alias="keypoint.svg">icons/line-segments-light.svg</file>
+        <file alias="image-broken.svg">icons/image-broken.svg</file>
     </qresource>
 </RCC>

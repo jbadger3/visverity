@@ -3,7 +3,15 @@ from __future__ import annotations
 from typing import Any, Callable
 from pathlib import Path
 
-from PySide6.QtWidgets import QMainWindow
+from PySide6.QtCore import Slot
+from PySide6.QtWidgets import (
+    QApplication,
+    QDialog,
+    QDialogButtonBox,
+    QMainWindow,
+    QPlainTextEdit,
+    QVBoxLayout,
+)
 
 from visverity.services.runtime_jobs import (
     RuntimeJobsService,
@@ -15,14 +23,49 @@ from visverity.projects.project import ProjectAccessError
 
 
 class _ImportJob(SignalWorker):
-    def __init__(self, worker, manager):
+    def __init__(self, worker, manager, window=None):
         super().__init__(cancelable=False)
         self._worker = worker
         self._manager = manager
+        self._window = window
         self._payload = {}
         self._targets = iter(())
         self._target_count = 0
         self._completed_targets = 0
+        if window is not None:
+            worker.duplicate_confirmation_enabled = True
+            worker.duplicateSourcesFound.connect(self._confirm_duplicates)
+
+    @Slot(object)
+    def _confirm_duplicates(self, paths: list[str]) -> None:
+        try:
+            dialog = QDialog(QApplication.activeModalWidget() or self._window)
+            dialog.setWindowTitle(
+                "Some image files are already included in this import or project."
+            )
+            dialog.resize(640, 300)
+            dialog.setMaximumWidth(720)
+            layout = QVBoxLayout(dialog)
+            path_list = QPlainTextEdit(dialog)
+            path_list.setAccessibleName("Duplicate image paths")
+            path_list.setReadOnly(True)
+            path_list.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
+            path_list.setFixedHeight(220)
+            path_list.setPlainText("\n".join(paths))
+            layout.addWidget(path_list)
+            buttons = QDialogButtonBox(dialog)
+            buttons.addButton(
+                "Import anyway", QDialogButtonBox.ButtonRole.AcceptRole
+            )
+            buttons.addButton(QDialogButtonBox.StandardButton.Cancel)
+            buttons.accepted.connect(dialog.accept)
+            buttons.rejected.connect(dialog.reject)
+            layout.addWidget(buttons)
+            accepted = dialog.exec() == QDialog.DialogCode.Accepted
+        except Exception:
+            self._worker.respond_to_duplicates(False)
+            raise
+        self._worker.respond_to_duplicates(accepted)
 
     def run(self):
         self.progress.emit(0, 0, "Importing files and annotations...")
@@ -32,6 +75,9 @@ class _ImportJob(SignalWorker):
 
     def _prepared(self, payload):
         self._payload = payload
+        if payload.get("canceled"):
+            self.finished.emit(payload)
+            return
         if self._manager is None:
             self.progress.emit(0, 0, "Import complete.")
             self.finished.emit(payload)
@@ -119,7 +165,7 @@ def run_import_worker(
         window=window,
         runtime_jobs=runtime_jobs,
         worker=_ImportJob(
-            worker, services.oxen_manager if worker.stage_with_oxen else None
+            worker, services.oxen_manager if worker.stage_with_oxen else None, window
         ),
         category="import",
         on_finished=on_finished,

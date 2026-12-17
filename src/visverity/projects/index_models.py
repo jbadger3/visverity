@@ -26,6 +26,9 @@ class MediaRecord:
     deleted_commit_hash: str | None = None
     deletion_reason: str | None = None
     updated_at: str = ""
+    import_id: str | None = None
+    logical_path: str | None = None
+    is_linked: bool = False
 
     @property
     def status(self) -> str:
@@ -60,6 +63,9 @@ class MediaRecord:
                 "deleted_commit_hash": self.deleted_commit_hash,
                 "deletion_reason": self.deletion_reason,
                 "updated_at": self.updated_at,
+                "import_id": self.import_id,
+                "logical_path": self.logical_path,
+                "is_linked": self.is_linked,
             }
         )
         return payload
@@ -98,6 +104,9 @@ class MediaRecord:
             if payload.get("deletion_reason") is not None
             else None,
             updated_at=str(payload.get("updated_at", "")),
+            import_id=payload.get("import_id"),
+            logical_path=payload.get("logical_path"),
+            is_linked=bool(payload.get("is_linked", False)),
         )
 
     @classmethod
@@ -120,6 +129,9 @@ class MediaRecord:
             row[12],
             row[13],
             str(row[14]),
+            row[15],
+            row[16],
+            bool(row[17]),
         )
 
 
