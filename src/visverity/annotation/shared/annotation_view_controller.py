@@ -292,6 +292,10 @@ class AnnotationViewController(QObject):
         self.cleanup_mode_handlers()
         self._annotation_view.clear_image()
 
+    def show_unavailable_image(self, message: str) -> None:
+        self.cleanup_mode_handlers()
+        self._annotation_view.show_unavailable_image(message)
+
     def set_image(self, pixmap: QPixmap) -> None:
         self.cleanup_mode_handlers()
         self._annotation_view.set_image(pixmap)

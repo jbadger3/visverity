@@ -1,10 +1,9 @@
 from __future__ import annotations
 
 from collections import Counter
-from pathlib import Path
-
 from visverity.annotation.types import Annotation, annotation_count_key
 from visverity.projects.project import Project
+from visverity.projects.index_models import MediaRecord
 from visverity.dataset.workspace_dataset_protocols import WorkspaceDatasetWriteResult
 
 
@@ -29,13 +28,13 @@ class ProjectWorkspaceDatasetWriter:
         block_reason = self._project.write_block_reason
         if block_reason is not None:
             return WorkspaceDatasetWriteResult(ok=False, error=block_reason)
-        media_path = self._resolve_media_path(media_id)
-        if media_path is None:
+        media = self._get_media(media_id)
+        if media is None:
             return WorkspaceDatasetWriteResult(
                 ok=False, error=f"Unknown media_id: {media_id}"
             )
 
-        annotation_path = self._project.annotation_path_for_image(media_path)
+        annotation_path = self._project.annotation_path_for_media(media)
         normalized_annotations = list(annotations)
         if any(
             not isinstance(annotation, Annotation)
@@ -61,12 +60,8 @@ class ProjectWorkspaceDatasetWriter:
         block_reason = self._project.write_block_reason
         if block_reason is not None:
             return WorkspaceDatasetWriteResult(ok=False, error=block_reason)
-        media_path = self._resolve_media_path(media_id)
-        if (
-            media_path is None
-            or not isinstance(annotation_key, str)
-            or not annotation_key
-        ):
+        media = self._get_media(media_id)
+        if media is None or not isinstance(annotation_key, str) or not annotation_key:
             return WorkspaceDatasetWriteResult(
                 ok=False, error=f"Unknown media_id: {media_id}"
             )
@@ -75,7 +70,11 @@ class ProjectWorkspaceDatasetWriter:
                 ok=False, error="Replacement must use the typed annotation model"
             )
 
-        annotation_result = self._project.load_annotations_for_image(media_path)
+        annotation_result = self._project.load_annotations(
+            self._project.annotation_path_for_media(media)
+        )
+        if not annotation_result.ok:
+            return WorkspaceDatasetWriteResult(ok=False, error=annotation_result.error)
         annotations = list(annotation_result.annotations)
         target_index = self._resolve_annotation_index(annotations, annotation_key)
         if target_index is None:
@@ -105,8 +104,8 @@ class ProjectWorkspaceDatasetWriter:
         block_reason = self._project.write_block_reason
         if block_reason is not None:
             return WorkspaceDatasetWriteResult(ok=False, error=block_reason)
-        media_path = self._resolve_media_path(media_id)
-        if media_path is None:
+        media = self._get_media(media_id)
+        if media is None:
             return WorkspaceDatasetWriteResult(
                 ok=False, error=f"Unknown media_id: {media_id}"
             )
@@ -115,7 +114,11 @@ class ProjectWorkspaceDatasetWriter:
                 ok=False, error="No annotation keys provided"
             )
 
-        annotation_result = self._project.load_annotations_for_image(media_path)
+        annotation_result = self._project.load_annotations(
+            self._project.annotation_path_for_media(media)
+        )
+        if not annotation_result.ok:
+            return WorkspaceDatasetWriteResult(ok=False, error=annotation_result.error)
         annotations = list(annotation_result.annotations)
 
         indices_to_remove: set[int] = set()
@@ -151,17 +154,14 @@ class ProjectWorkspaceDatasetWriter:
         finally:
             index.close()
 
-    def _resolve_media_path(self, media_id: int) -> Path | None:
+    def _get_media(self, media_id: int) -> MediaRecord | None:
         index = self._project.get_index()
         try:
             record = index.get_media(int(media_id))
         finally:
             index.close()
 
-        if record is None:
-            return None
-        assert record.rel_path, "Unable to resolve media path."
-        return self._project.path / record.rel_path
+        return record
 
     def _resolve_annotation_index(
         self,

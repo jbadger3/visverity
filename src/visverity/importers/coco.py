@@ -1,118 +1,107 @@
 from __future__ import annotations
+
 import logging
-
-import shutil
-from collections import Counter, defaultdict
+import os
+from collections import defaultdict
 from pathlib import Path
-from typing import Any
 
-import orjson
-from PySide6.QtCore import Slot
+from PySide6.QtCore import Signal, Slot
 
-from visverity.annotation.codecs import annotation_to_json
-from visverity.annotation.types import annotation_count_key
 from visverity.importers.base import (
     IMAGE_EXTENSIONS,
+    DatasetSplit,
     ImportWorkerBase,
-    parallel_import_map,
+    portable_import_path,
 )
-from visverity.importers.coco_annotations import annotation_from_coco
+from visverity.importers.coco_source import CocoSource
+from visverity.importers.source import ImportImage
+from visverity.projects.media_paths import media_relative_path
 from visverity.projects.project import Project
 
 _logger = logging.getLogger(__name__)
 
 
-def _coco_import_result_payload(
-    *,
-    canceled: bool,
-    imported_count: int,
-    copied_count: int,
-    missing_count: int,
-    total_media: int,
-    counts: dict[str, int],
-    classes: list[dict[str, Any]],
-) -> dict[str, Any]:
-    return {
-        "kind": "coco",
-        "canceled": canceled,
-        "imported_count": imported_count,
-        "copied_count": copied_count,
-        "missing_count": missing_count,
-        "total_media": total_media,
-        "counts": counts,
-        "classes": classes,
-    }
-
-
-def _copy_coco_image(job):
-    image, source, destination = job
-    destination.parent.mkdir(parents=True, exist_ok=True)
-    if not destination.exists():
-        shutil.copy2(source, destination)
-    return image, destination
-
-
-def _write_coco_annotations(job) -> None:
-    path, annotations = job
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("wb") as handle:
-        for new_id, annotation in enumerate(annotations, start=1):
-            typed_annotation = annotation_from_coco({**annotation, "id": new_id})
-            handle.write(orjson.dumps(annotation_to_json(typed_annotation)) + b"\n")
+def _optional_dimension(image: dict[str, object], name: str) -> int | None:
+    value = image.get(name)
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return int(value)
+    return None
 
 
 class CocoImportWorker(ImportWorkerBase):
+    skippedImagesFound = Signal(str)
+
     def __init__(
         self,
         project: Project,
         coco_json_path: Path,
         images_root: Path,
+        *,
+        split_root: Path | None = None,
+        copy_media: bool = False,
+        split: DatasetSplit | None = None,
     ) -> None:
         super().__init__(project)
         self._coco_json_path = Path(coco_json_path)
         self._images_root = Path(images_root)
+        self._split_root = (
+            Path(split_root) if split_root is not None else self._images_root
+        )
+        self._copy_media = copy_media
+        self._split: DatasetSplit | None = split
 
     @Slot()
     def run(self) -> None:
+        skipped_images: list[str] = []
+        report_emitted = False
+
+        def report_skipped_images() -> None:
+            nonlocal report_emitted
+            if skipped_images and not report_emitted:
+                report_emitted = True
+                self.skippedImagesFound.emit(
+                    f"COCO JSON: {self._coco_json_path.absolute()}\n"
+                    f"Image folder: {self._images_root.absolute()}\n\n"
+                    f"Skipped image records: {len(skipped_images)}\n\n"
+                    + "\n\n".join(skipped_images)
+                )
+
         try:
             project = self.project
             project.require_editable()
-            with open(self._coco_json_path, "r", encoding="utf-8") as handle:
-                coco_data = orjson.loads(handle.read())
+            data = CocoSource(self._coco_json_path)
+            images = data.images
+            if not images:
+                raise ValueError("COCO JSON must include a non-empty images list.")
 
-            if not isinstance(coco_data, dict):
-                self.failed.emit("COCO JSON must be a dictionary object.")
-                return
+            split_root = Path(os.path.abspath(self._split_root))
+            images_root = Path(os.path.abspath(self._images_root))
+            if (
+                not split_root.is_dir()
+                or not split_root.name
+                or not images_root.is_dir()
+                or not images_root.is_relative_to(split_root)
+                or not images_root.resolve().is_relative_to(split_root.resolve())
+            ):
+                raise ValueError(
+                    "The COCO image root must be inside the selected split folder."
+                )
 
-            images = coco_data.get("images")
-            annotations = coco_data.get("annotations", [])
-            categories = coco_data.get("categories", [])
+            candidates_by_name: dict[str, list[Path]] = defaultdict(list)
+            for candidate in images_root.rglob("*"):
+                if candidate.suffix.lower() in IMAGE_EXTENSIONS and candidate.is_file():
+                    candidates_by_name[candidate.name].append(candidate)
 
-            if not isinstance(images, list) or not images:
-                self.failed.emit("COCO JSON must include a non-empty images list.")
-                return
-            if not isinstance(annotations, list):
-                self.failed.emit("COCO JSON annotations must be a list.")
-                return
-            if not isinstance(categories, list):
-                self.failed.emit("COCO JSON categories must be a list.")
-                return
-
-            copied_count = 0
-            imported_count = 0
+            jobs: list[ImportImage] = []
+            image_ids: set[int] = set()
+            logical_paths: set[str] = set()
             missing_count = 0
-            canceled = False
-
-            # Nest copies under the selected images root's own name so imports
-            # from different batches don't collide and stay easy to trace.
-            import_root = project.media_dir / self._images_root.name
-            resolved_import_root = import_root.resolve()
-
-            jobs = []
-            destinations = set()
-            image_ids = set()
-            for image in images:
+            for image_index, image in enumerate(images):
                 if not isinstance(image, dict):
+                    skipped_images.append(
+                        f"images[{image_index}]: expected an object; "
+                        "file_name unavailable"
+                    )
                     continue
                 image_id = image.get("id")
                 file_name = image.get("file_name")
@@ -122,142 +111,119 @@ class CocoImportWorker(ImportWorkerBase):
                     or not isinstance(file_name, str)
                     or not file_name
                 ):
+                    reasons: list[str] = []
+                    if isinstance(image_id, bool) or not isinstance(image_id, int):
+                        reasons.append("id must be an integer")
+                    if not isinstance(file_name, str) or not file_name:
+                        reasons.append("file_name must be a non-empty string")
+                    entry = f"images[{image_index}]: {'; '.join(reasons)}"
+                    if isinstance(file_name, str) and file_name:
+                        entry += f"\n  file_name: {file_name}"
+                    skipped_images.append(entry)
                     continue
-                name = Path(file_name)
+                name = media_relative_path(file_name)
                 if name.suffix.lower() not in IMAGE_EXTENSIONS:
+                    skipped_images.append(
+                        f"images[{image_index}]: unsupported image type\n"
+                        f"  file_name: {file_name}"
+                    )
                     continue
-                source = (self._images_root / name).resolve()
-                destination = (import_root / name).resolve()
-                if not destination.is_relative_to(resolved_import_root):
-                    continue
-                if destination in destinations or image_id in image_ids:
-                    continue
-                if not source.is_file():
+                anchored_paths = {
+                    name.parts[position + 1 :]
+                    for position, part in enumerate(name.parts[:-1])
+                    if part == images_root.name
+                }
+                matches = [
+                    candidate
+                    for candidate in candidates_by_name.get(name.name, [])
+                    if (
+                        candidate.relative_to(images_root).parts[-len(name.parts) :]
+                        == name.parts
+                        or candidate.relative_to(images_root).parts in anchored_paths
+                    )
+                ]
+                if not matches:
                     missing_count += 1
                     continue
-                destinations.add(destination)
-                image_ids.add(image_id)
-                jobs.append((image, source, destination))
-
-            annotations_by_image_id: dict[int, list[dict[str, Any]]] = defaultdict(list)
-            class_counts_by_image: dict[int, Counter[tuple[str, int]]] = defaultdict(
-                Counter
-            )
-            for annotation in annotations:
-                if not isinstance(annotation, dict):
-                    continue
-                image_id = annotation.get("image_id")
-                if isinstance(image_id, bool):
-                    continue
-                if isinstance(image_id, float):
-                    image_id = int(image_id)
-                if not isinstance(image_id, int) or image_id not in image_ids:
-                    continue
-                typed_annotation = annotation_from_coco({**annotation, "id": 1})
-                class_counts_by_image[image_id][
-                    annotation_count_key(typed_annotation)
-                ] += 1
-                annotations_by_image_id[image_id].append(annotation)
-
-            normalized_classes = [
-                class_def for class_def in categories if isinstance(class_def, dict)
-            ]
-            import_root.mkdir(parents=True, exist_ok=True)
-            index = project.get_index()
-            annotation_file_by_image_id: dict[int, Path] = {}
-            try:
-                with index.transaction():
-                    index.replace_classes(normalized_classes)
-                    total = len(jobs)
-                    for offset, (image, destination) in enumerate(
-                        parallel_import_map(_copy_coco_image, jobs), start=1
-                    ):
-                        if self._is_canceled():
-                            canceled = True
-                            break
-
-                        self.progress.emit(
-                            offset, total, f"Processing COCO image {offset}/{total}"
+                if len(matches) > 1:
+                    raise ValueError(
+                        f"Ambiguous COCO image path {file_name!r}: "
+                        + ", ".join(
+                            sorted(
+                                path.relative_to(images_root).as_posix()
+                                for path in matches
+                            )
                         )
-
-                        image_id = image.get("id")
-                        width = image.get("width")
-                        height = image.get("height")
-                        width_value = (
-                            int(width)
-                            if isinstance(width, (int, float))
-                            and not isinstance(width, bool)
-                            else None
-                        )
-                        height_value = (
-                            int(height)
-                            if isinstance(height, (int, float))
-                            and not isinstance(height, bool)
-                            else None
-                        )
-
-                        rel_path = str(destination.relative_to(project.path).as_posix())
-                        indexed_image_path = str(destination)
-                        copied_count += 1
-
-                        annotation_count = len(
-                            annotations_by_image_id.get(image_id, [])
-                        )
-                        status = "done" if annotation_count > 0 else "unstarted"
-
-                        media_id = index.upsert_media(
-                            rel_path=rel_path,
-                            width=width_value,
-                            height=height_value,
-                        )
-                        index.replace_media_class_counts(
-                            media_id,
-                            class_counts_by_image.get(image_id, {}),
-                        )
-                        index.set_annotation_state(
-                            media_id,
-                            status=status,
-                        )
-                        annotation_file_by_image_id[image_id] = (
-                            project.annotation_path_for_image(Path(indexed_image_path))
-                        )
-                        imported_count += 1
-
-                project.annotations_dir.mkdir(exist_ok=True)
-                write_total = len(annotation_file_by_image_id)
-                writes = [
-                    (path, annotations_by_image_id.get(image_id, []))
-                    for image_id, path in annotation_file_by_image_id.items()
-                ]
-                for offset, _ in enumerate(
-                    parallel_import_map(_write_coco_annotations, writes), start=1
-                ):
-                    if self._is_canceled():
-                        canceled = True
-                        break
-                    self.progress.emit(
-                        offset,
-                        write_total,
-                        f"Writing annotations {offset}/{write_total}",
                     )
+                source = matches[0]
+                if not source.resolve().is_relative_to(images_root.resolve()):
+                    raise ValueError(
+                        f"COCO image is outside the image root: {file_name}"
+                    )
+                if image_id in image_ids:
+                    raise ValueError(f"Duplicate COCO image ID: {image_id}")
+                image_ids.add(image_id)
+                logical_path = (
+                    Path(self._split if self._split is not None else images_root.name)
+                    / source.relative_to(images_root)
+                ).as_posix()
+                logical_path = portable_import_path(logical_path)
+                if logical_path in logical_paths:
+                    raise ValueError(f"Duplicate COCO image path: {file_name}")
+                logical_paths.add(logical_path)
+                jobs.append(
+                    ImportImage(
+                        source_path=source,
+                        logical_path=logical_path,
+                        source_relative_path=source.relative_to(images_root).as_posix(),
+                        annotation_key=image_id,
+                        width=_optional_dimension(image, "width"),
+                        height=_optional_dimension(image, "height"),
+                    )
+                )
 
-                counts = index.counts_by_status()
-                total_media = index.total_media()
-            finally:
-                index.close()
+            data.prepare_annotations(image_ids)
+            if not jobs:
+                raise ValueError(
+                    f"No available supported COCO images were found ({missing_count} missing)."
+                )
 
+            result = self.import_media_and_annotations(
+                source_root=images_root,
+                images=jobs,
+                source=data,
+                copy_media=self._copy_media,
+                split=self._split,
+                progress_label="Processing COCO image",
+            )
+
+            report_skipped_images()
             self._complete_import(
                 project,
-                _coco_import_result_payload(
-                    canceled=canceled,
-                    imported_count=imported_count,
-                    copied_count=copied_count,
-                    missing_count=missing_count,
-                    total_media=total_media,
-                    counts=counts,
-                    classes=normalized_classes,
-                ),
+                {
+                    "kind": "coco",
+                    "canceled": False,
+                    "imported_count": result.imported_count,
+                    "copied_count": result.copied_count,
+                    "reimported_count": result.reimported_count,
+                    "skipped_deleted_count": result.skipped_deleted_count,
+                    "missing_count": missing_count,
+                    "total_media": result.total_media,
+                    "counts": result.counts,
+                    "classes": result.classes,
+                    "oxen_paths": result.oxen_paths,
+                },
+            )
+        except InterruptedError:
+            report_skipped_images()
+            self.finished.emit(
+                {
+                    "kind": "coco",
+                    "canceled": True,
+                    "project_path": str(self.project.path),
+                }
             )
         except Exception as exc:
+            report_skipped_images()
             _logger.exception("COCO import failed", extra={"fields": self.log_fields})
             self.failed.emit(f"COCO import failed:\n{exc}")

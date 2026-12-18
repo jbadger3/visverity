@@ -4,12 +4,14 @@ import logging
 import importlib
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
+from uuid import UUID
 
 from PySide6.QtCore import QModelIndex, Qt, Signal
-from PySide6.QtGui import QStandardItem, QStandardItemModel
-from PySide6.QtWidgets import QListView, QWidget
+from PySide6.QtGui import QContextMenuEvent, QStandardItem, QStandardItemModel
+from PySide6.QtWidgets import QListView, QMenu, QWidget
 
 from visverity.dataset.domain import DatasetQuery
+from visverity.projects.media_roots import MediaRoots
 from visverity.projects.project import Project
 
 if TYPE_CHECKING:
@@ -20,14 +22,24 @@ _logger = logging.getLogger(__name__)
 
 IMAGE_LIST_PAGE_SIZE = 200
 IMAGE_PATH_ROLE = Qt.ItemDataRole.UserRole + 1
-MEDIA_ID_ROLE = Qt.ItemDataRole.UserRole + 110
+MEDIA_ID_ROLE = Qt.ItemDataRole.UserRole + 2
+IMPORT_ID_ROLE = Qt.ItemDataRole.UserRole + 3
+IS_LINKED_ROLE = Qt.ItemDataRole.UserRole + 4
+BASE_LABEL_ROLE = Qt.ItemDataRole.UserRole + 5
+BASE_TOOLTIP_ROLE = Qt.ItemDataRole.UserRole + 6
+IS_DELETED_ROLE = Qt.ItemDataRole.UserRole + 7
+_UNMAPPED_MESSAGE = "Linked media source is not mapped on this machine."
 
 
 class MediaListViewController(QListView):
     """Provides paginated media loading into the media list view."""
 
     deleteSelectedImage = Signal(str)
+    deleteSelectedMedia = Signal(int)
     selectedImageChanged = Signal(object)  # Path | None
+    unmappedMediaSelected = Signal(int)
+    relinkSourceRequested = Signal(int)
+    restoreDeletedMedia = Signal(int)
 
     def __init__(
         self,
@@ -47,6 +59,7 @@ class MediaListViewController(QListView):
         self._offset = 0
         self._is_loading = False
         self._has_more = True
+        self._media_errors: dict[int, tuple[str, str]] = {}
 
         self.setModel(self._model)
         scrollbar = self.verticalScrollBar()
@@ -73,6 +86,7 @@ class MediaListViewController(QListView):
         self._offset = 0
         self._is_loading = False
         self._has_more = False
+        self._media_errors.clear()
         self.clearSelection()
         self.setCurrentIndex(QModelIndex())
         self._model.clear()
@@ -97,7 +111,7 @@ class MediaListViewController(QListView):
     def _on_active_query_changed(self, query: Any) -> None:
         del query
         if self._project is not None:
-            self._reload()
+            self.refresh()
 
     def _is_default_query(self) -> bool:
         return self._workspace_dataset_view.active_query == DatasetQuery()
@@ -107,10 +121,13 @@ class MediaListViewController(QListView):
             self.clear()
             return
 
+        if project is not self._project:
+            self._media_errors.clear()
         self._project = project
-        self._reload()
+        self.refresh()
 
-    def _reload(self) -> None:
+    def refresh(self) -> None:
+        """Reload the current media query."""
         self._offset = 0
         self._is_loading = False
         self._has_more = True
@@ -123,6 +140,11 @@ class MediaListViewController(QListView):
         if not first_index.isValid():
             return
         self.setCurrentIndex(first_index)
+
+    @property
+    def show_deleted(self) -> bool:
+        """Return whether the current query includes deleted media."""
+        return self._workspace_dataset_view.active_query.include_deleted
 
     def load_next_page(self) -> None:
         if self._project is None or not self._has_more or self._is_loading:
@@ -157,12 +179,89 @@ class MediaListViewController(QListView):
             if model is None:
                 return
             path_value = model.data(current_index, IMAGE_PATH_ROLE)
-            if path_value is None:
+            media_id = model.data(current_index, MEDIA_ID_ROLE)
+            if model.data(current_index, IS_DELETED_ROLE):
+                event.accept()
                 return
-            self.deleteSelectedImage.emit(path_value)
+            if isinstance(media_id, int):
+                self.deleteSelectedMedia.emit(media_id)
+            if path_value is not None:
+                self.deleteSelectedImage.emit(path_value)
             event.accept()
             return
         super().keyPressEvent(event)
+
+    def contextMenuEvent(self, event: QContextMenuEvent) -> None:
+        index = self.indexAt(event.pos())
+        if not index.isValid() and event.reason() == QContextMenuEvent.Reason.Keyboard:
+            index = self.currentIndex()
+        if not index.isValid():
+            return
+        media_id = index.data(MEDIA_ID_ROLE)
+        if not isinstance(media_id, int):
+            return
+        menu = QMenu(self)
+        restore = (
+            menu.addAction("Restore image") if index.data(IS_DELETED_ROLE) else None
+        )
+        relink = (
+            menu.addAction("Relink image source…")
+            if index.data(IS_LINKED_ROLE) and restore is None
+            else None
+        )
+        if restore is None and relink is None:
+            return
+        selected = menu.exec(event.globalPos())
+        if restore is not None and selected is restore:
+            self.restoreDeletedMedia.emit(media_id)
+        elif relink is not None and selected is relink:
+            self.relinkSourceRequested.emit(media_id)
+
+    def refresh_linked_source(self, import_id: UUID) -> bool:
+        """Refresh loaded paths and return whether the selected row was affected."""
+        if self._project is None:
+            return False
+        roots = MediaRoots(self._project.uuid).load()
+        current = self.currentIndex()
+        selected_row = current.row() if current.isValid() else -1
+        selected_path: Path | None = None
+        selected_affected = False
+        index = self._project.get_index()
+        try:
+            for row in range(self._model.rowCount()):
+                item = self._model.item(row, 0)
+                if not item.data(IS_LINKED_ROLE) or item.data(IMPORT_ID_ROLE) != str(
+                    import_id
+                ):
+                    continue
+                media = index.get_media(item.data(MEDIA_ID_ROLE))
+                if (
+                    media is None
+                    or not media.is_linked
+                    or media.import_id != str(import_id)
+                ):
+                    raise ValueError(
+                        "A linked image changed while refreshing the list."
+                    )
+                resolved = self._project.resolve_media_path(media, roots=roots)
+                item.setData(
+                    str(resolved) if resolved is not None else None, IMAGE_PATH_ROLE
+                )
+                item.setToolTip(
+                    f"{resolved}\nRight-click to relink this image source."
+                    if resolved is not None
+                    else "Linked media source is not mapped on this machine. Right-click to relink."
+                )
+                item.setData(item.toolTip(), BASE_TOOLTIP_ROLE)
+                self._update_item_warning(item)
+                if row == selected_row:
+                    selected_affected = True
+                    selected_path = resolved
+        finally:
+            index.close()
+        if selected_affected:
+            self.selectedImageChanged.emit(selected_path)
+        return selected_affected
 
     @staticmethod
     def _normalize_path(path: Path | str) -> Path:
@@ -184,6 +283,20 @@ class MediaListViewController(QListView):
 
     def remove_image_path(self, path_value: str) -> bool:
         row = self._find_row_by_path(path_value)
+        return self._remove_row(row)
+
+    def remove_media_id(self, media_id: int) -> bool:
+        row = next(
+            (
+                row
+                for row in range(self._model.rowCount())
+                if self._model.item(row, 0).data(MEDIA_ID_ROLE) == media_id
+            ),
+            -1,
+        )
+        return self._remove_row(row)
+
+    def _remove_row(self, row: int) -> bool:
         if row < 0:
             return False
 
@@ -219,7 +332,22 @@ class MediaListViewController(QListView):
         media = self._find_media_for_path(path_value)
         if media is None:
             return False
+        return self._restore_media(media)
 
+    def restore_media_id(self, media_id: int) -> bool:
+        if self._project is None or not self._is_default_query():
+            return False
+        for row in range(self._model.rowCount()):
+            if self._model.item(row, 0).data(MEDIA_ID_ROLE) == media_id:
+                return False
+        index = self._project.get_index()
+        try:
+            media = index.get_media(media_id)
+        finally:
+            index.close()
+        return False if media is None else self._restore_media(media)
+
+    def _restore_media(self, media: MediaRecord) -> bool:
         item = self._create_item_from_media(media)
         insert_row = self._model.rowCount()
         for row in range(self._model.rowCount()):
@@ -239,14 +367,22 @@ class MediaListViewController(QListView):
         return False
 
     def _create_item_from_media(self, media: MediaRecord) -> QStandardItem:
-        resolved_path = self._resolve_asset_path(media.rel_path)
+        resolved_path = (
+            self._project.resolve_media_path(media)
+            if self._project is not None
+            else None
+        )
         if resolved_path is not None:
             label = resolved_path.name
-            tooltip = str(resolved_path)
+            tooltip = (
+                f"{resolved_path}\nRight-click to relink this image source."
+                if media.is_linked
+                else str(resolved_path)
+            )
             path_value = str(resolved_path)
         else:
-            label = f"media:{media.id}"
-            tooltip = label
+            label = Path(media.rel_path).name if media.rel_path else f"media:{media.id}"
+            tooltip = "Linked media source is not mapped on this machine. Right-click to relink."
             path_value = None
 
         item = QStandardItem(label)
@@ -254,19 +390,95 @@ class MediaListViewController(QListView):
         item.setToolTip(tooltip)
         item.setData(path_value, IMAGE_PATH_ROLE)
         item.setData(media.id, MEDIA_ID_ROLE)
+        item.setData(media.import_id, IMPORT_ID_ROLE)
+        item.setData(media.is_linked, IS_LINKED_ROLE)
+        item.setData(media.is_deleted, IS_DELETED_ROLE)
+        if media.is_deleted:
+            label += " (deleted)"
+        item.setData(label, BASE_LABEL_ROLE)
+        item.setData(tooltip, BASE_TOOLTIP_ROLE)
+        self._update_item_warning(item)
         return item
 
     def _create_item_from_media_item(self, media_item: Any) -> QStandardItem:
         resolved_path = media_item.absolute_path
-        label = media_item.display_name or resolved_path.name
-        tooltip = str(resolved_path)
+        label = media_item.display_name or f"media:{media_item.media_id}"
+        tooltip = (
+            (
+                f"{resolved_path}\nRight-click to relink this image source."
+                if media_item.is_linked
+                else str(resolved_path)
+            )
+            if resolved_path is not None
+            else "Linked media source is not mapped on this machine. Right-click to relink."
+        )
 
         item = QStandardItem(label)
         item.setEditable(False)
         item.setToolTip(tooltip)
-        item.setData(str(resolved_path), IMAGE_PATH_ROLE)
+        item.setData(
+            str(resolved_path) if resolved_path is not None else None, IMAGE_PATH_ROLE
+        )
         item.setData(media_item.media_id, MEDIA_ID_ROLE)
+        item.setData(media_item.import_id, IMPORT_ID_ROLE)
+        item.setData(media_item.is_linked, IS_LINKED_ROLE)
+        item.setData(media_item.is_deleted, IS_DELETED_ROLE)
+        if media_item.is_deleted:
+            label += " (deleted)"
+        item.setData(label, BASE_LABEL_ROLE)
+        item.setData(tooltip, BASE_TOOLTIP_ROLE)
+        self._update_item_warning(item)
         return item
+
+    def _update_item_warning(self, item: QStandardItem) -> None:
+        media_id = item.data(MEDIA_ID_ROLE)
+        path = item.data(IMAGE_PATH_ROLE)
+        cached = self._media_errors.get(media_id)
+        error = (
+            _UNMAPPED_MESSAGE
+            if item.data(IS_LINKED_ROLE) and path is None
+            else cached[1]
+            if cached is not None and cached[0] == path
+            else None
+        )
+        label = item.data(BASE_LABEL_ROLE)
+        tooltip = item.data(BASE_TOOLTIP_ROLE)
+        item.setText(f"{label} ⚠️" if error else label)
+        item.setToolTip(
+            f"{error}\n{tooltip}"
+            if error and not tooltip.startswith(error)
+            else tooltip
+        )
+
+    def is_unmapped_media_selected(self, media_id: int) -> bool:
+        """Check that the current row still represents an unmapped linked image."""
+        current = self.currentIndex()
+        return bool(
+            current.isValid()
+            and current.data(MEDIA_ID_ROLE) == media_id
+            and current.data(IS_LINKED_ROLE)
+            and current.data(IMAGE_PATH_ROLE) is None
+        )
+
+    def record_image_load_result(self, image_path: Path, error: str | None) -> None:
+        """Track an encountered image-loading problem for the current project."""
+        current = self.currentIndex()
+        row = (
+            current.row()
+            if current.isValid() and current.data(IMAGE_PATH_ROLE) == str(image_path)
+            else self._find_row_by_path(str(image_path))
+        )
+        if row < 0:
+            return
+        item = self._model.item(row, 0)
+        media_id = item.data(MEDIA_ID_ROLE)
+        if not isinstance(media_id, int):
+            return
+        if error is None:
+            self._media_errors.pop(media_id, None)
+        else:
+            self._media_errors[media_id] = (str(item.data(IMAGE_PATH_ROLE)), error)
+        self._update_item_warning(item)
 
     def _create_workspace_dataset_view(self) -> Any:
         module = importlib.import_module("visverity.dataset.workspace_dataset_view")
@@ -284,21 +496,7 @@ class MediaListViewController(QListView):
     def _find_media_for_path(self, path_value: str) -> MediaRecord | None:
         if self._project is None:
             return None
-
-        normalized = self._normalize_path(path_value)
-        project_root = self._normalize_path(self._project.path)
-
-        rel_path: str | None
-        try:
-            rel_path = normalized.relative_to(project_root).as_posix()
-        except ValueError:
-            rel_path = None
-
-        index = self._project.get_index()
-        try:
-            return index.find_media_by_rel_path(rel_path) if rel_path else None
-        finally:
-            index.close()
+        return self._project.find_media_by_path(path_value)
 
     def _on_scroll(self, value: int) -> None:
         scrollbar = self.verticalScrollBar()
@@ -313,6 +511,9 @@ class MediaListViewController(QListView):
         )
 
         if not current.isValid():
+            self.selectedImageChanged.emit(None)
+            return
+        if current.data(IS_DELETED_ROLE):
             self.selectedImageChanged.emit(None)
             return
 
@@ -332,10 +533,6 @@ class MediaListViewController(QListView):
             return
 
         self.selectedImageChanged.emit(None)
-
-    def _resolve_asset_path(self, rel_path: str | None) -> Path | None:
-        if self._project is None:
-            return None
-        if rel_path:
-            return self._project.path / rel_path
-        return None
+        media_id = model.data(current, MEDIA_ID_ROLE)
+        if model.data(current, IS_LINKED_ROLE) and isinstance(media_id, int):
+            self.unmappedMediaSelected.emit(media_id)

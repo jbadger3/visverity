@@ -40,16 +40,23 @@ CREATE_SQL = (
     index_v1.CREATE_SQL.replace(_OLD_CLASSES_SQL, CLASSES_SQL.strip())
     .replace(_OLD_COUNTS_SQL, COUNTS_SQL.strip())
     .replace(
+        "id INTEGER PRIMARY KEY, rel_path TEXT NOT NULL UNIQUE,",
+        "id INTEGER PRIMARY KEY, rel_path TEXT NOT NULL UNIQUE,\n"
+        "    import_id TEXT, logical_path TEXT NOT NULL,\n"
+        "    is_linked INTEGER NOT NULL DEFAULT 0 CHECK(is_linked IN (0, 1)),",
+    )
+    .replace(
         "annotator_id TEXT NOT NULL DEFAULT 'local_user', object_count INTEGER NOT NULL DEFAULT 0,\n"
         "    has_annotations INTEGER GENERATED ALWAYS AS (object_count > 0) STORED,",
         "annotator_id TEXT NOT NULL DEFAULT 'local_user',",
     )
     + index_v2.TRACKING_TABLE_SQL
-    + ";"
+    + ";CREATE INDEX idx_media_logical_path ON media(logical_path);"
 )
 
 _COLUMNS = dict(index_v1._V1_COLUMNS)
 _COLUMNS["media"] = _COLUMNS["media"].replace("object_count has_annotations ", "")
+_COLUMNS["media"] += " import_id logical_path is_linked"
 _COLUMNS["classes"] += " is_archived"
 _COLUMNS["media_class_counts"] = (
     "media_id annotation_type class_id class_reference_id count"
@@ -58,6 +65,7 @@ _INTEGER_COLUMNS = dict(index_v1._V1_INTEGER_COLUMNS)
 _INTEGER_COLUMNS["media"] = _INTEGER_COLUMNS["media"].replace(
     "object_count has_annotations ", ""
 )
+_INTEGER_COLUMNS["media"] += " is_linked"
 _INTEGER_COLUMNS["classes"] += " is_archived"
 _INTEGER_COLUMNS["media_class_counts"] += " class_reference_id"
 _PRIMARY_KEYS = dict(index_v1._V1_PRIMARY_KEYS)

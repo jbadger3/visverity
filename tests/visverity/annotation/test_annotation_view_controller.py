@@ -5,8 +5,8 @@ from typing import Any
 
 import numpy as np
 from hotcoco import mask as coco_mask
-from PySide6.QtCore import QObject, QPointF, Qt
-from PySide6.QtGui import QUndoStack
+from PySide6.QtCore import QObject, QPointF, QSize, Qt
+from PySide6.QtGui import QPixmap, QUndoStack
 
 from visverity.annotation.shared.annotation_view_controller import (
     AnnotationViewController,
@@ -18,11 +18,51 @@ from visverity.state.project_state import ProjectState
 from visverity.ui.main_window.annotation_view.annotation_view_keyfilter import (
     AnnotationViewKeyFilter,
 )
+from visverity.ui.main_window.annotation_view.annotation_view import AnnotationView
 
 
 class _DummyAnnotationView(QObject):
     def __init__(self) -> None:
         super().__init__()
+
+
+def test_unavailable_image_placeholder_clears_on_new_image(qtbot) -> None:
+    view = AnnotationView()
+    qtbot.addWidget(view)
+    view.resize(500, 300)
+    view.show()
+    view.show_unavailable_image("Image unavailable")
+    assert view._unavailable_panel.isVisible()
+    assert view._unavailable_message.text() == "Image unavailable"
+    icon = view._unavailable_panel.findChild(
+        type(view._unavailable_message), "unavailableImageIcon"
+    )
+    assert not icon.pixmap().isNull()
+    assert icon.pixmap().deviceIndependentSize().toSize() == QSize(175, 175)
+    assert view._pixmap_item is None
+    view.resize(700, 400)
+    qtbot.waitUntil(lambda: view._unavailable_panel.size() == view.viewport().size())
+    view.set_image(QPixmap(20, 20))
+    assert not view._unavailable_panel.isVisible()
+    view.show_unavailable_image("Image unavailable")
+    view.clear_image()
+    assert not view._unavailable_panel.isVisible()
+
+
+def test_unavailable_image_message_uses_available_view_width(qtbot) -> None:
+    view = AnnotationView()
+    qtbot.addWidget(view)
+    view.resize(700, 500)
+    view.show()
+    view.show_unavailable_image(
+        "Unable to load image! ⚠️\nThe file is missing.\n"
+        + "/".join(["long-folder-name"] * 8)
+    )
+    qtbot.waitUntil(lambda: view._unavailable_panel.isVisible())
+    message = view._unavailable_message
+    assert message.width() >= view.viewport().width() - 24
+    view.resize(900, 500)
+    qtbot.waitUntil(lambda: message.width() >= view.viewport().width() - 24)
 
 
 def test_archived_classes_are_not_available_through_number_shortcuts(qapp) -> None:

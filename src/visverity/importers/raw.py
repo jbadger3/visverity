@@ -1,13 +1,19 @@
 from __future__ import annotations
 import logging
+import os
 
-import shutil
 from pathlib import Path
 from typing import Any
 
 from PySide6.QtCore import Slot
 
-from visverity.importers.base import IMAGE_EXTENSIONS, ImportWorkerBase
+from visverity.importers.base import (
+    IMAGE_EXTENSIONS,
+    DatasetSplit,
+    ImportWorkerBase,
+    portable_import_path,
+)
+from visverity.importers.source import ImportImage
 from visverity.projects.project import Project
 
 _logger = logging.getLogger(__name__)
@@ -21,6 +27,8 @@ def _raw_import_result_payload(
     total_media: int,
     counts: dict[str, int],
     oxen_paths: list[str],
+    reimported_count: int = 0,
+    skipped_deleted_count: int = 0,
 ) -> dict[str, Any]:
     return {
         "kind": "raw_images",
@@ -30,12 +38,9 @@ def _raw_import_result_payload(
         "total_media": total_media,
         "counts": counts,
         "oxen_paths": oxen_paths,
+        "reimported_count": reimported_count,
+        "skipped_deleted_count": skipped_deleted_count,
     }
-
-
-def _top_level_dirs(dirs: set[Path]) -> list[Path]:
-    """Drop directories already covered by an ancestor, since adding a directory is recursive."""
-    return sorted(d for d in dirs if not any(parent in dirs for parent in d.parents))
 
 
 def _collect_image_paths(images_root: Path) -> list[Path]:
@@ -48,80 +53,86 @@ def _collect_image_paths(images_root: Path) -> list[Path]:
 
 
 class RawImportWorker(ImportWorkerBase):
-    def __init__(self, project: Project, source_root: Path) -> None:
+    def __init__(
+        self,
+        project: Project,
+        source_root: Path,
+        *,
+        copy_media: bool = False,
+        split: DatasetSplit | None = None,
+    ) -> None:
         super().__init__(project)
         self._source_root = Path(source_root)
+        self._copy_media = copy_media
+        self._split: DatasetSplit | None = split
+        self.reimport_overwrites_annotations = True
 
     @Slot()
     def run(self) -> None:
         try:
             project = self.project
             project.require_editable()
-            image_paths = _collect_image_paths(self._source_root)
+            source_root = Path(os.path.abspath(self._source_root))
+            if not source_root.is_dir() or not source_root.name:
+                raise ValueError(f"Select an image folder: {self._source_root}")
+            resolved_source_root = source_root.resolve(strict=True)
+            image_paths = _collect_image_paths(source_root)
             if not image_paths:
                 self.failed.emit("No supported image files were found.")
                 return
 
-            copied_count = 0
-            imported_count = 0
-            canceled = False
-            touched_dirs: set[Path] = set()
-
-            index = project.get_index()
-            # Nest copies under the selected source folder's own name so imports
-            # from different batches don't collide and stay easy to trace.
-            import_root = project.media_dir / self._source_root.name
-            import_root.mkdir(parents=True, exist_ok=True)
-
-            try:
-                with index.transaction():
-                    total = len(image_paths)
-                    for offset, image_path in enumerate(image_paths, start=1):
-                        if self._is_canceled():
-                            canceled = True
-                            break
-
-                        self.progress.emit(
-                            offset, total, f"Importing image {offset}/{total}"
-                        )
-
-                        relative_from_source = image_path.relative_to(self._source_root)
-                        destination = import_root / relative_from_source
-                        destination.parent.mkdir(parents=True, exist_ok=True)
-                        if not destination.exists():
-                            shutil.copy2(image_path, destination)
-                        rel_path = str(destination.relative_to(project.path).as_posix())
-                        copied_count += 1
-
-                        annotation_path = project.annotation_path_for_image(destination)
-                        annotation_path.parent.mkdir(parents=True, exist_ok=True)
-                        annotation_path.touch(exist_ok=True)
-                        touched_dirs.add(destination.parent)
-                        touched_dirs.add(annotation_path.parent)
-
-                        media_id = index.upsert_media(rel_path=rel_path)
-                        index.set_annotation_state(
-                            media_id,
-                            status="unstarted",
-                        )
-                        imported_count += 1
-
-                counts = index.counts_by_status()
-                total_media = index.total_media()
-            finally:
-                index.close()
+            jobs: list[ImportImage] = []
+            for image_path in image_paths:
+                if not image_path.resolve().is_relative_to(resolved_source_root):
+                    raise ValueError(
+                        f"Image is outside the selected folder: {image_path}"
+                    )
+                logical_path = (
+                    Path(self._split if self._split is not None else source_root.name)
+                    / image_path.relative_to(source_root)
+                ).as_posix()
+                jobs.append(
+                    ImportImage(
+                        source_path=image_path,
+                        logical_path=portable_import_path(logical_path),
+                        source_relative_path=image_path.relative_to(
+                            source_root
+                        ).as_posix(),
+                    )
+                )
+            result = self.import_media_and_annotations(
+                source_root=source_root,
+                images=jobs,
+                source=None,
+                copy_media=self._copy_media,
+                split=self._split,
+                progress_label="Importing image",
+            )
 
             self._complete_import(
                 project,
                 _raw_import_result_payload(
-                    canceled=canceled,
-                    imported_count=imported_count,
-                    copied_count=copied_count,
-                    total_media=total_media,
-                    counts=counts,
-                    oxen_paths=[str(path) for path in _top_level_dirs(touched_dirs)],
+                    canceled=False,
+                    imported_count=result.imported_count,
+                    copied_count=result.copied_count,
+                    total_media=result.total_media,
+                    counts=result.counts,
+                    oxen_paths=result.oxen_paths,
+                    reimported_count=result.reimported_count,
+                    skipped_deleted_count=result.skipped_deleted_count,
                 ),
             )
+        except InterruptedError:
+            payload = _raw_import_result_payload(
+                canceled=True,
+                imported_count=0,
+                copied_count=0,
+                total_media=0,
+                counts={},
+                oxen_paths=[],
+            )
+            payload["project_path"] = str(self.project.path)
+            self.finished.emit(payload)
         except Exception as exc:
             _logger.exception(
                 "Raw image import failed", extra={"fields": self.log_fields}

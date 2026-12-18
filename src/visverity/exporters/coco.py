@@ -167,7 +167,7 @@ class CocoExportWorker(ExportWorkerBase):
             processed_media = 0
 
             try:
-                total_media = index.total_media()
+                total_media = index.summary_stats().total_active_media
                 categories = _normalize_classes(
                     [
                         {"id": record.id, "name": record.name, "color": record.color}
@@ -187,6 +187,12 @@ class CocoExportWorker(ExportWorkerBase):
                         if self._is_canceled():
                             canceled = True
                             break
+
+                        if media.is_linked:
+                            raise ValueError(
+                                "Exporting linked media is not yet supported. "
+                                f"Partial output may already exist in {dataset_path}."
+                            )
 
                         self.progress.emit(
                             processed_media,

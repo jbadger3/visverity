@@ -82,6 +82,7 @@ class AnnotationWorkflowController(QObject):
     saveFailureStarted = Signal(object)
     saveFailureResolved = Signal(object)
     saveFailureCloseRequested = Signal(object)
+    imageLoadFinished = Signal(object, object)  # Path, error | None
 
     def __init__(
         self,
@@ -287,6 +288,7 @@ class AnnotationWorkflowController(QObject):
             partial(
                 self._apply_annotations_snapshot,
                 restoration_image_path=self._app_state.selection.selected_image_path,
+                restoration_media_id=self._selected_media_id_for_writes(),
             ),
             description="Add Bounding Box",
             media_id=self._selected_media_id_for_writes(),
@@ -352,6 +354,7 @@ class AnnotationWorkflowController(QObject):
             partial(
                 self._apply_annotations_snapshot,
                 restoration_image_path=self._app_state.selection.selected_image_path,
+                restoration_media_id=self._selected_media_id_for_writes(),
             ),
             description="Add Polygon",
             media_id=self._selected_media_id_for_writes(),
@@ -400,8 +403,22 @@ class AnnotationWorkflowController(QObject):
         if project is not None and undo_annotations:
             if image_path is None:
                 raise ValueError("Cannot restore annotations without a selected image")
+            if media_id is not None:
+                index = project.get_index()
+                try:
+                    media = index.get_media(media_id)
+                finally:
+                    index.close()
+                if media is None:
+                    raise ValueError(f"Unknown project media ID: {media_id}")
+            else:
+                media = project.find_media_by_path(image_path)
+            if media is not None:
+                annotation_path = project.annotation_path_for_media(media)
+            else:
+                annotation_path = project.annotation_path_for_image(image_path)
             with project._allow_undo_annotation_assignments(
-                project.annotation_path_for_image(image_path), undo_annotations
+                annotation_path, undo_annotations
             ):
                 return dataset.replace_annotations(
                     media_id=media_id, annotations=annotations, reason=reason
@@ -480,6 +497,7 @@ class AnnotationWorkflowController(QObject):
         reason: str,
         undo_annotations: tuple[Annotation, ...] = (),
         restoration_image_path: Path | None = None,
+        restoration_media_id: int | None = None,
     ) -> bool:
         annotations = self._app_state.project.selected_image_annotations
         if annotations is None:
@@ -489,6 +507,17 @@ class AnnotationWorkflowController(QObject):
         suspended = self._app_state.workspace_dataset_view.suspended
         image_path = restoration_image_path
         try:
+            if undo_annotations and (
+                (restoration_media_id is not None and restoration_media_id != media_id)
+                or (
+                    restoration_media_id is None
+                    and restoration_image_path
+                    != self._app_state.selection.selected_image_path
+                )
+            ):
+                raise ValueError(
+                    "Cannot restore archived class annotations for another image"
+                )
             result = self._write_annotation_snapshot(
                 project, media_id, annotations, reason, undo_annotations, image_path
             )
@@ -543,6 +572,7 @@ class AnnotationWorkflowController(QObject):
         restored_annotations: tuple[Annotation, ...] = (),
         *,
         restoration_image_path: Path | None = None,
+        restoration_media_id: int | None = None,
     ) -> bool:
         self._app_state.project.selected_image_annotations = list(annotations)
         self._app_state.selection.selected_annotation_keys = list(
@@ -555,6 +585,7 @@ class AnnotationWorkflowController(QObject):
             reason="Replace annotations",
             undo_annotations=self._archived_restorations(restored_annotations),
             restoration_image_path=restoration_image_path,
+            restoration_media_id=restoration_media_id,
         )
         self.render_annotation_visibility()
         return saved
@@ -566,6 +597,7 @@ class AnnotationWorkflowController(QObject):
         restore: bool,
         *,
         restoration_image_path: Path | None = None,
+        restoration_media_id: int | None = None,
     ) -> bool:
         annotations = self._annotations()
 
@@ -597,6 +629,7 @@ class AnnotationWorkflowController(QObject):
             reason="Delete annotations",
             undo_annotations=self._archived_restorations(restored),
             restoration_image_path=restoration_image_path,
+            restoration_media_id=restoration_media_id,
         )
         self.render_annotation_visibility()
         return saved
@@ -945,6 +978,7 @@ class AnnotationWorkflowController(QObject):
             partial(
                 self._apply_annotations_snapshot,
                 restoration_image_path=self._app_state.selection.selected_image_path,
+                restoration_media_id=self._selected_media_id_for_writes(),
             ),
             description="Add Mask Annotation",
             media_id=self._selected_media_id_for_writes(),
@@ -971,17 +1005,33 @@ class AnnotationWorkflowController(QObject):
             self._app_services.annotation_sync.refresh_annotation_visibility()
 
     @perf.timed("render.selected_image")
-    def render_selected_image(self, image_path: Path | None) -> None:
+    def render_selected_image(
+        self, image_path: Path | None, *, media_id: int | None = None
+    ) -> bool:
         result = self._app_state.workspace_dataset_view.load_media(
             media_path=image_path
         )
-        if result.pixmap is None:
+        if result.error is not None:
+            media = (
+                self._app_state.workspace_dataset_view.resolve_media(
+                    media_id=media_id, media_path=image_path
+                )
+                if image_path is not None
+                else None
+            )
+            message = result.error
+            if media is not None and media.is_linked:
+                message += "\nRight-click the image in the media browser to relink."
+            self._annotation_view_controller.show_unavailable_image(message)
+            self._window.statusBar().showMessage(result.error.replace("\n", " "), 5000)
+        elif result.pixmap is None:
             self._annotation_view_controller.clear_image()
         else:
             self._annotation_view_controller.set_image(result.pixmap)
 
-        if result.error is not None:
-            self._window.statusBar().showMessage(result.error, 5000)
+        if image_path is not None:
+            self.imageLoadFinished.emit(image_path, result.error)
+        return result.error is None
 
     def _sam_label_with_score(self, score: float | None) -> str:
         if score is None:
@@ -1351,6 +1401,7 @@ class AnnotationWorkflowController(QObject):
         self,
         image_path: Path | None,
         *,
+        media_id: int | None = None,
         refresh_annotation_visibility: Callable[[], None],
         queue_render_cache_rebuild: Callable[[], None],
     ) -> None:
@@ -1368,13 +1419,18 @@ class AnnotationWorkflowController(QObject):
         self._app_state.sam.sam_review_selection = []
         self._app_state.sam.sam_review_active_mask_index = None
 
-        self.render_selected_image(image_path)
+        image_loaded = self.render_selected_image(image_path, media_id=media_id)
         refresh_annotation_visibility()
-        self.load_selected_image_data(image_path)
+        if image_loaded:
+            self.load_selected_image_data(image_path, media_id=media_id)
+        else:
+            self._app_state.workspace_dataset_view.select_media(None)
         queue_render_cache_rebuild()
 
     @perf.timed("annotation_load.selected_data")
-    def load_selected_image_data(self, image_path: Path | None) -> None:
+    def load_selected_image_data(
+        self, image_path: Path | None, *, media_id: int | None = None
+    ) -> None:
         self._app_state.project.selected_annotation_path = None
         self._app_state.project.selected_image_info = None
         self._app_state.project.selected_image_annotations = []
@@ -1384,7 +1440,9 @@ class AnnotationWorkflowController(QObject):
             return
 
         workspace_dataset_view = self._app_state.workspace_dataset_view
-        media_item = workspace_dataset_view.resolve_media(media_path=image_path)
+        media_item = workspace_dataset_view.resolve_media(
+            media_id=media_id, media_path=image_path
+        )
         if media_item is None:
             return
 
@@ -1501,6 +1559,7 @@ class AnnotationWorkflowController(QObject):
             partial(
                 self._apply_annotations_snapshot,
                 restoration_image_path=self._app_state.selection.selected_image_path,
+                restoration_media_id=self._selected_media_id_for_writes(),
             ),
             description="Change Annotation Class",
             media_id=self._selected_media_id_for_writes(),
@@ -1636,6 +1695,7 @@ class AnnotationWorkflowController(QObject):
             partial(
                 self._apply_annotations_snapshot,
                 restoration_image_path=self._app_state.selection.selected_image_path,
+                restoration_media_id=self._selected_media_id_for_writes(),
             ),
             description="Add SAM Annotation",
             media_id=self._selected_media_id_for_writes(),
@@ -1660,6 +1720,7 @@ class AnnotationWorkflowController(QObject):
             partial(
                 self._apply_annotations_snapshot,
                 restoration_image_path=self._app_state.selection.selected_image_path,
+                restoration_media_id=self._selected_media_id_for_writes(),
             ),
             description="Replace Annotations",
             media_id=self._selected_media_id_for_writes(),
@@ -1709,6 +1770,7 @@ class AnnotationWorkflowController(QObject):
             partial(
                 self._apply_deleted_annotations,
                 restoration_image_path=self._app_state.selection.selected_image_path,
+                restoration_media_id=self._selected_media_id_for_writes(),
             ),
             description=description,
             media_id=self._selected_media_id_for_writes(),

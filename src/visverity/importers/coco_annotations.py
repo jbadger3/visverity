@@ -5,15 +5,19 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
+from hotcoco import mask as coco_mask  # pyright: ignore[reportMissingModuleSource]
+
 from visverity.annotation._codec_utils import (
     AnnotationCodecError,
     area,
+    check_fields,
     integer,
     iscrowd,
     mapping,
     number,
     optional_bbox,
     rle_mask,
+    rle_size,
 )
 from visverity.annotation.types import (
     Annotation,
@@ -25,7 +29,35 @@ from visverity.annotation.types import (
     MaskAnnotation,
     Polygon,
     PolygonAnnotation,
+    RLEMask,
 )
+
+
+def _coco_rle_mask(value: Mapping[str, Any]) -> RLEMask:
+    counts = value.get("counts")
+    if not isinstance(counts, list):
+        return rle_mask(value)
+    check_fields(
+        value,
+        allowed={"size", "counts"},
+        required={"size", "counts"},
+        context="RLE segmentation",
+    )
+    height, width = rle_size(value["size"])
+    if not counts or any(
+        isinstance(count, bool) or not isinstance(count, int) or count < 0
+        for count in counts
+    ):
+        raise AnnotationCodecError(
+            "Uncompressed RLE counts must be non-negative integers"
+        )
+    if sum(counts) != height * width:
+        raise AnnotationCodecError("Uncompressed RLE counts do not match the mask size")
+    try:
+        encoded = coco_mask.frPyObjects(dict(value), height, width)
+    except (OverflowError, TypeError, ValueError) as exc:
+        raise AnnotationCodecError(f"Invalid uncompressed RLE: {exc}") from exc
+    return rle_mask(encoded)
 
 
 def _coco_common(payload: Mapping[str, Any], *, with_class: bool) -> dict[str, Any]:
@@ -71,7 +103,7 @@ def annotation_from_coco(value: object) -> Annotation:
                 )
             return MaskAnnotation(
                 **common,
-                segmentation=rle_mask(segmentation),
+                segmentation=_coco_rle_mask(mapping(segmentation, "segmentation")),
                 bbox=bbox,
                 area=annotation_area,
                 iscrowd=crowd,

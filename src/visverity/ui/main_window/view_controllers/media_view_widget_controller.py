@@ -29,6 +29,7 @@ class MediaViewWidgetController(QWidget):
         self._search_timer.setInterval(SEARCH_DEBOUNCE_MS)
         self._search_timer.timeout.connect(self._apply_search_text)
         self.ui.searchLineEdit.textChanged.connect(self._search_timer.start)
+        self.ui.showDeletedCheckBox.toggled.connect(self._set_show_deleted)
 
     @property
     def media_list_view(self) -> MediaListViewController:
@@ -52,6 +53,10 @@ class MediaViewWidgetController(QWidget):
         self._workspace_dataset_view.update_active_query(
             search_text=self.ui.searchLineEdit.text()
         )
+
+    def _set_show_deleted(self, checked: bool) -> None:
+        if self._workspace_dataset_view is not None:
+            self._workspace_dataset_view.update_active_query(include_deleted=checked)
 
     def _reset_search(self) -> None:
         self._search_timer.stop()

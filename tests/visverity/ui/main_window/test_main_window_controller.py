@@ -4,6 +4,7 @@ from pathlib import Path
 from time import perf_counter, process_time
 from types import SimpleNamespace
 from typing import Callable
+from uuid import uuid4
 
 import numpy as np
 import pytest
@@ -26,8 +27,12 @@ from visverity.annotation.types import BBoxAnnotation, MaskAnnotation, RLEMask
 from visverity.dataset.empty_workspace_dataset_provider import (
     EmptyWorkspaceDatasetProvider,
 )
+from visverity.dataset.project_workspace_dataset_provider import (
+    ProjectWorkspaceDatasetProvider,
+)
 from visverity.dataset.workspace_dataset_view import WorkspaceDatasetView
 from visverity.projects.project import Project, ProjectAccessMode
+from visverity.projects import media_roots
 from visverity.services.undo.undo_manager import UndoManager
 from visverity.state.app_state import AppState, app_state
 from visverity.sam.sam_manager import SAMManager
@@ -45,6 +50,7 @@ from visverity.ui.main_window.view_controllers.classes_tableview_controller impo
 )
 from visverity.ui.main_window.view_controllers.media_listview_controller import (
     IMAGE_PATH_ROLE,
+    MEDIA_ID_ROLE,
 )
 
 
@@ -202,6 +208,207 @@ def _new_controller() -> MainWindowController:
     return MainWindowController(app_state)
 
 
+def test_selecting_duplicate_source_uses_selected_media_id(
+    tmp_path, monkeypatch, qtbot
+) -> None:
+    from visverity.dataset.project_workspace_dataset_writer import (
+        ProjectWorkspaceDatasetWriter,
+    )
+
+    monkeypatch.setattr(media_roots, "get_app_data_dir", lambda: tmp_path / "settings")
+    monkeypatch.setattr(mw_module, "ImportWizard", _FakeImportWizard)
+    project = Project.create(tmp_path / "project")
+    root = tmp_path / "source"
+    (root / "images").mkdir(parents=True)
+    image = QPixmap(5, 5)
+    image.fill(Qt.GlobalColor.red)
+    assert image.save(str(root / "images" / "same.png"))
+    index = project.get_index()
+    try:
+        index.upsert_class(class_id=1, name="object", color="#ff0000")
+        records = []
+        for _ in range(2):
+            import_id = uuid4()
+            record = index.insert_imported_media(
+                import_id=import_id,
+                logical_path="images/same.png",
+                is_linked=True,
+                source_relative_path="images/same.png",
+            )
+            records.append(record)
+            media_roots.MediaRoots(project.uuid).set(import_id, root)
+    finally:
+        index.close()
+    writer = ProjectWorkspaceDatasetWriter(project=project)
+    for record, coordinate in zip(records, (1, 2)):
+        assert writer.replace_annotations(
+            media_id=record.id,
+            annotations=[BBoxAnnotation(id=1, class_id=1, bbox=(coordinate, 0, 1, 1))],
+            reason="setup",
+        ).ok
+
+    state = AppState()
+    state.project.current_project = project
+    state.workspace_dataset_view = WorkspaceDatasetView(
+        provider=ProjectWorkspaceDatasetProvider(project=project)
+    )
+    window = MainWindowController(state)
+    qtbot.addWidget(window)
+    services = _FakeRuntimeServices()
+    commands = []
+    services.undo_manager.push_command = commands.append
+    window.bind_and_wire(services)
+    browser = window.ui.mediaDockWidget.media_list_view
+    browser.set_project(project)
+    qtbot.waitUntil(
+        lambda: state.workspace_dataset_view.selected_media_id == records[0].id
+    )
+
+    browser.setCurrentIndex(browser.model().index(1, 0))
+
+    qtbot.waitUntil(
+        lambda: state.workspace_dataset_view.selected_media_id == records[1].id
+    )
+    assert state.project.selected_image_info.id == records[1].id
+    assert state.project.selected_image_annotations[0].bbox == (2, 0, 1, 1)
+
+    qtbot.keyClick(browser, Qt.Key.Key_Delete)
+    assert len(commands) == 1
+    commands[0].redo()
+    index = project.get_index()
+    try:
+        assert index.get_media(records[0].id) is not None
+        assert index.get_media(records[1].id) is None
+    finally:
+        index.close()
+    assert project.annotation_path_for_media(records[0]).exists()
+    assert project.annotation_path_for_media(records[1]).exists()
+    commands[0].undo()
+    assert project.annotation_path_for_media(records[1]).exists()
+
+
+def test_missing_images_show_placeholder_and_browser_warning(
+    tmp_path, monkeypatch, qtbot
+) -> None:
+    monkeypatch.setattr(media_roots, "get_app_data_dir", lambda: tmp_path / "settings")
+    monkeypatch.setattr(mw_module, "ImportWizard", _FakeImportWizard)
+    project = Project.create(tmp_path / "project")
+    linked_id = uuid4()
+    index = project.get_index()
+    try:
+        missing = index.insert_imported_media(
+            import_id=uuid4(), logical_path="images/missing.png", is_linked=False
+        )
+        index.insert_imported_media(
+            import_id=uuid4(), logical_path="train/unmapped.png", is_linked=True
+        )
+        index.insert_imported_media(
+            import_id=linked_id, logical_path="train/missing.png", is_linked=True
+        )
+        valid = index.insert_imported_media(
+            import_id=uuid4(), logical_path="images/valid.png", is_linked=False
+        )
+        broken = index.insert_imported_media(
+            import_id=uuid4(), logical_path="images/broken.png", is_linked=False
+        )
+    finally:
+        index.close()
+    media_roots.MediaRoots(project.uuid).set(linked_id, tmp_path / "linked")
+    valid_path = project.resolve_media_path(valid)
+    valid_path.parent.mkdir(parents=True)
+    image = QPixmap(5, 5)
+    image.fill(Qt.GlobalColor.red)
+    assert image.save(str(valid_path))
+    broken_path = project.resolve_media_path(broken)
+    broken_path.parent.mkdir(parents=True)
+    broken_path.write_bytes(b"not an image")
+
+    state = AppState()
+    state.project.current_project = project
+    state.workspace_dataset_view = WorkspaceDatasetView(
+        provider=ProjectWorkspaceDatasetProvider(project=project)
+    )
+    window = MainWindowController(state)
+    qtbot.addWidget(window)
+    window.bind_and_wire(_FakeRuntimeServices())
+    window.resize(800, 600)
+    window.show()
+    browser = window.ui.mediaDockWidget.media_list_view
+    browser.set_project(project)
+    canvas = window.ui.annotationView
+    qtbot.waitUntil(lambda: canvas._unavailable_panel.isVisible())
+    assert canvas._unavailable_message.text() == (
+        "Unable to load image! ⚠️\n"
+        f"The file is missing.\n{project.resolve_media_path(missing)}"
+    )
+    assert browser.model().index(0, 0).data().endswith("⚠️")
+    assert browser.model().index(1, 0).data().endswith("⚠️")
+    assert "file is missing" in browser.model().index(0, 0).data(
+        Qt.ItemDataRole.ToolTipRole
+    )
+
+    browser.setCurrentIndex(browser.model().index(1, 0))
+    qtbot.waitUntil(lambda: "not mapped" in canvas._unavailable_message.text())
+    assert "relink" in canvas._unavailable_message.text()
+    assert state.selection.selected_image_path is None
+
+    browser.setCurrentIndex(browser.model().index(2, 0))
+    qtbot.waitUntil(lambda: "file is missing" in canvas._unavailable_message.text())
+    assert "relink" in canvas._unavailable_message.text()
+    assert browser.model().index(2, 0).data().endswith("⚠️")
+
+    browser.setCurrentIndex(browser.model().index(3, 0))
+    qtbot.waitUntil(lambda: not canvas._unavailable_panel.isVisible())
+    assert canvas._pixmap_item is not None
+    assert browser.model().index(0, 0).data().endswith("⚠️")
+    assert browser.model().index(2, 0).data().endswith("⚠️")
+    assert not browser.model().index(3, 0).data().endswith("⚠️")
+
+    browser.setCurrentIndex(browser.model().index(4, 0))
+    qtbot.waitUntil(lambda: "cannot be opened" in canvas._unavailable_message.text())
+    assert canvas._unavailable_message.text() == (
+        f"Unable to load image! ⚠️\nThe file cannot be opened.\n{broken_path}"
+    )
+    assert "cannot be opened" in browser.model().index(4, 0).data(
+        Qt.ItemDataRole.ToolTipRole
+    )
+
+    missing_path = project.resolve_media_path(missing)
+    missing_path.parent.mkdir(parents=True)
+    assert image.save(str(missing_path))
+    browser.setCurrentIndex(browser.model().index(0, 0))
+    qtbot.waitUntil(lambda: not browser.model().index(0, 0).data().endswith("⚠️"))
+    assert canvas._pixmap_item is not None
+
+
+def test_clearing_unmapped_selection_clears_placeholder(tmp_path, monkeypatch, qtbot):
+    monkeypatch.setattr(media_roots, "get_app_data_dir", lambda: tmp_path / "settings")
+    monkeypatch.setattr(mw_module, "ImportWizard", _FakeImportWizard)
+    project = Project.create(tmp_path / "project")
+    index = project.get_index()
+    try:
+        index.insert_imported_media(
+            import_id=uuid4(), logical_path="train/unmapped.png", is_linked=True
+        )
+    finally:
+        index.close()
+    state = AppState()
+    state.project.current_project = project
+    state.workspace_dataset_view = WorkspaceDatasetView(
+        provider=ProjectWorkspaceDatasetProvider(project=project)
+    )
+    window = MainWindowController(state)
+    qtbot.addWidget(window)
+    window.bind_and_wire(_FakeRuntimeServices())
+    window.show()
+    browser = window.ui.mediaDockWidget.media_list_view
+    browser.set_project(project)
+    canvas = window.ui.annotationView
+    qtbot.waitUntil(lambda: canvas._unavailable_panel.isVisible())
+    browser.clear()
+    qtbot.waitUntil(lambda: not canvas._unavailable_panel.isVisible())
+
+
 def test_inference_indicator_combines_worker_and_sam_loading(
     monkeypatch, qtbot
 ) -> None:
@@ -237,6 +444,80 @@ def test_inference_indicator_combines_worker_and_sam_loading(
     finally:
         sam.shutdown()
         service.shutdown()
+
+
+def test_relink_loads_the_image_and_retained_annotations(
+    tmp_path, monkeypatch, qtbot
+) -> None:
+    from uuid import uuid4
+
+    from PySide6.QtWidgets import QMessageBox
+
+    from visverity.dataset.project_workspace_dataset_provider import (
+        ProjectWorkspaceDatasetProvider,
+    )
+    from visverity.dataset.project_workspace_dataset_writer import (
+        ProjectWorkspaceDatasetWriter,
+    )
+    from visverity.projects import media_roots
+
+    monkeypatch.setattr(media_roots, "get_app_data_dir", lambda: tmp_path / "settings")
+    monkeypatch.setattr(mw_module, "ImportWizard", _FakeImportWizard)
+    project = Project.create(tmp_path / "project")
+    index = project.get_index()
+    try:
+        index.upsert_class(class_id=1, name="dog", color="#ff0000")
+        record = index.insert_imported_media(
+            import_id=uuid4(), logical_path="train/dog.png", is_linked=True
+        )
+    finally:
+        index.close()
+    annotation = BBoxAnnotation(id=1, class_id=1, bbox=(0, 0, 3, 3))
+    assert (
+        ProjectWorkspaceDatasetWriter(project=project)
+        .replace_annotations(
+            media_id=record.id, annotations=[annotation], reason="setup"
+        )
+        .ok
+    )
+    root = tmp_path / "source"
+    (root / "train").mkdir(parents=True)
+    pixmap = QPixmap(10, 10)
+    pixmap.fill(QColor("white"))
+    assert pixmap.save(str(root / "train/dog.png"))
+
+    state = AppState()
+    state.project.current_project = project
+    state.workspace_dataset_view = WorkspaceDatasetView(
+        provider=ProjectWorkspaceDatasetProvider(project=project)
+    )
+    window = MainWindowController(state)
+    qtbot.addWidget(window)
+    services = _FakeRuntimeServices()
+    services.undo_manager.clear = lambda: None
+    window.bind_and_wire(services)
+    window.ui.mediaDockWidget.media_view_widget_controller.set_project(project)
+    monkeypatch.setattr(
+        mw_module.QFileDialog, "getExistingDirectory", lambda *args: str(root / "train")
+    )
+    monkeypatch.setattr(
+        mw_module.QMessageBox,
+        "question",
+        lambda *args: QMessageBox.StandardButton.Yes,
+    )
+
+    window._relink_media_source(record.id)
+
+    qtbot.waitUntil(
+        lambda: (
+            state.project.selected_image_info is not None
+            and state.project.selected_image_info.id == record.id
+        ),
+        timeout=3000,
+    )
+    assert state.selection.selected_image_path == root / "train/dog.png"
+    assert state.project.selected_image_annotations == [annotation]
+    assert not window.ui.annotationView._pixmap_item.pixmap().isNull()
 
 
 def test_inference_activity_text_shares_status_bar_with_messages(
@@ -981,6 +1262,7 @@ def test_read_only_media_delete_keys_leave_project_and_undo_unchanged(
     view = controller.ui.mediaDockWidget.media_list_view
     item = QStandardItem("image.png")
     item.setData(str(image_path), IMAGE_PATH_ROLE)
+    item.setData(media_id, MEDIA_ID_ROLE)
     view._model.appendRow(item)
     view.setCurrentIndex(view._model.index(0, 0))
     services.undo_manager.push_command(QUndoCommand())
@@ -1017,7 +1299,7 @@ def test_read_only_media_delete_keys_leave_project_and_undo_unchanged(
     qtbot.keyClick(view, key)
     assert constructed == [str(image_path)]
     assert view._model.rowCount() == 0
-    assert not annotation_path.exists()
+    assert annotation_path.read_bytes() == b"{}\n"
     assert services.undo_manager.undo_stack.count() == 2
     index = project.get_index()
     try:
@@ -2187,7 +2469,12 @@ def test_on_delete_selected_image_pushes_undoable_command_and_refreshes(
 
     class _FakeDeleteProjectImageCommand:
         def __init__(
-            self, *, project: object, image_path: str, on_after_apply: object
+            self,
+            *,
+            project: object,
+            image_path: str,
+            on_after_apply: object,
+            media_id: int | None = None,
         ) -> None:
             captured["project"] = project
             captured["image_path"] = image_path
@@ -2199,7 +2486,7 @@ def test_on_delete_selected_image_pushes_undoable_command_and_refreshes(
         pushed_commands.append(command)
         callback = captured.get("on_after_apply")
         if callable(callback):
-            callback("redo")
+            callback("redo", False)
 
     services.undo_manager.push_command = _push_command
     monkeypatch.setattr(
@@ -2216,3 +2503,102 @@ def test_on_delete_selected_image_pushes_undoable_command_and_refreshes(
     assert app_state.project.selected_image_annotations == []
     assert remove_calls == ["/tmp/frame-1.png"]
     assert services.refresh_calls == baseline_refresh_calls
+
+
+@pytest.mark.parametrize("show_deleted", [False, True])
+@pytest.mark.parametrize("missing", [False, True])
+def test_delete_undo_warns_only_when_annotation_file_is_missing(
+    monkeypatch, tmp_path: Path, show_deleted: bool, missing: bool
+) -> None:
+    _ensure_qapplication()
+    state = AppState()
+    project = Project.create(tmp_path / "project")
+    image = project.media_dir / "image.png"
+    image.write_bytes(b"image")
+    annotation = project.annotation_path_for_image(image)
+    if not missing:
+        annotation.write_bytes(b"existing\n")
+    index = project.get_index()
+    try:
+        media_id = index.upsert_media(rel_path="media/image.png")
+    finally:
+        index.close()
+    state.project.current_project = project
+    controller = MainWindowController(state)
+    services = _FakeRuntimeServices()
+    services.undo_manager = UndoManager()
+    controller._services = services
+    view = controller.ui.mediaDockWidget.media_list_view
+    monkeypatch.setattr(
+        type(view), "show_deleted", property(lambda _self: show_deleted)
+    )
+    monkeypatch.setattr(view, "refresh", lambda: None)
+    monkeypatch.setattr(view, "remove_media_id", lambda _id: False)
+    monkeypatch.setattr(view, "restore_media_id", lambda _id: None)
+    warnings = []
+    monkeypatch.setattr(
+        mw_module.QMessageBox,
+        "warning",
+        lambda _parent, title, text: warnings.append((title, text)),
+    )
+
+    controller.on_deleteSelectedImage(str(image), media_id=media_id)
+    assert not warnings
+    services.undo_manager.undo()
+    assert len(warnings) == int(missing)
+    assert annotation.read_bytes() == (b"" if missing else b"existing\n")
+    if missing:
+        assert "could not be recovered" in warnings[0][1]
+    services.undo_manager.redo()
+    services.undo_manager.undo()
+    assert len(warnings) == int(missing)
+    controller.deleteLater()
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+
+
+@pytest.mark.parametrize("missing", [False, True])
+def test_restore_and_redo_warn_only_when_annotation_file_is_missing(
+    monkeypatch, tmp_path: Path, missing: bool
+) -> None:
+    _ensure_qapplication()
+    state = AppState()
+    project = Project.create(tmp_path / "project")
+    image = project.media_dir / "image.png"
+    image.write_bytes(b"image")
+    annotation = project.annotation_path_for_image(image)
+    if not missing:
+        annotation.write_bytes(b"existing\n")
+    index = project.get_index()
+    try:
+        media_id = index.upsert_media(rel_path="media/image.png")
+    finally:
+        index.close()
+    project.delete_image(image)
+    state.project.current_project = project
+    controller = MainWindowController(state)
+    services = _FakeRuntimeServices()
+    services.undo_manager = UndoManager()
+    controller._services = services
+    monkeypatch.setattr(
+        controller.ui.mediaDockWidget.media_list_view, "refresh", lambda: None
+    )
+    warnings = []
+    monkeypatch.setattr(
+        mw_module.QMessageBox,
+        "warning",
+        lambda _parent, title, text: warnings.append((title, text)),
+    )
+
+    controller._restore_deleted_media(media_id)
+    assert len(warnings) == int(missing)
+    services.undo_manager.undo()
+    annotation.unlink()
+    services.undo_manager.redo()
+    assert len(warnings) == int(missing) + 1
+    assert "could not be recovered" in warnings[-1][1]
+    assert annotation.read_bytes() == b""
+    services.undo_manager.undo()
+    services.undo_manager.redo()
+    assert len(warnings) == int(missing) + 1
+    controller.deleteLater()
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)

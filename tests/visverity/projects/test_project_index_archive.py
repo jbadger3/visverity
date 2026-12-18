@@ -158,6 +158,39 @@ def test_archive_then_rehydrate_round_trips_all_tables(tmp_path: Path) -> None:
         target.close()
 
 
+def test_import_identity_survives_archive_and_restore(tmp_path: Path) -> None:
+    source = _index(tmp_path / "source.sqlite")
+    try:
+        media_id = source.upsert_media(rel_path="media/identity/image.png")
+        source._get_connection().execute(
+            "UPDATE media SET import_id = ?, logical_path = ?, is_linked = 1 WHERE id = ?",
+            ("c6d62b36-f813-412f-9591-cc8fb68d26c9", "images/image.png", media_id),
+        )
+        export_dir = tmp_path / "metadata"
+        source.archive(export_dir=export_dir)
+    finally:
+        source.close()
+
+    target = ProjectIndex(tmp_path / "rehydrated.sqlite")
+    target.rehydrate(export_dir)
+    try:
+        media = target.get_media(media_id)
+        assert media is not None
+        assert media.import_id == "c6d62b36-f813-412f-9591-cc8fb68d26c9"
+        assert media.logical_path == "images/image.png"
+        assert media.is_linked
+        target.delete_media(media_id)
+        target.purge_media_by_rel_path("media/identity/image.png")
+        target.restore_media(media)
+        restored = target.get_media(media_id)
+        assert restored is not None
+        assert restored.import_id == media.import_id
+        assert restored.logical_path == media.logical_path
+        assert restored.is_linked
+    finally:
+        target.close()
+
+
 def test_rehydrate_discards_preexisting_database_file(tmp_path: Path) -> None:
     source = _index(tmp_path / "source.sqlite")
     export_dir = tmp_path / "metadata"
@@ -893,8 +926,11 @@ def test_rehydrate_reports_import_batches_before_table_finishes(tmp_path: Path) 
     try:
         with source.transaction():
             source._get_connection().executemany(
-                "INSERT INTO media(rel_path, media_type, updated_at) VALUES (?, 'image', '2026-10-29T12:00:00+00:00')",
-                ((f"media/item-{number}.png",) for number in range(5_001)),
+                "INSERT INTO media(rel_path, logical_path, media_type, updated_at) VALUES (?, ?, 'image', '2026-10-29T12:00:00+00:00')",
+                (
+                    (f"media/item-{number}.png", f"item-{number}.png")
+                    for number in range(5_001)
+                ),
             )
         source.archive(metadata)
     finally:

@@ -4,13 +4,26 @@
 
 ### Added
 
+- Browse and restore deleted media. Reimport matching deleted images or skip
+  them; reimport replaces their annotations.
+- Import raw images and COCO datasets as linked or copied media, assign a
+  dataset split, and relink moved image folders.
+- Show an unavailable-image placeholder and warnings for missing or
+  unreadable images.
+
 ### Changed
 
-- Archive and restore classes without rewriting annotations or losing counts.
-- Replace pycocotools with the Rust-based Hotcoco package for COCO mask
-  operations and release packaging.
-- Track annotation counts by representation and shared class, including
-  classless captions.
+- Preserve images and annotations when deleting media; deleted media is excluded
+  from active counts and exports.
+- Improve import performance, duplicate warnings, and COCO image matching and
+  error reporting.
+- Support combined COCO segmentation and keypoints, uncompressed RLE masks,
+  and bounding boxes with empty segmentation.
+- Preserve compatible COCO keypoint definitions and reject ambiguous or
+  conflicting imports.
+- Earlier development projects using schema-3 indexes or archives, or the
+  previous per-sample import layout, are incompatible with this version.
+- Preserve annotation counts when archiving and restoring classes.
 - Show a shared status-bar indicator while inference models are preparing,
   loading, or running, with model-specific activity text.
 - Name release installers by version and target, such as

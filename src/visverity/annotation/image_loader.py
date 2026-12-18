@@ -39,10 +39,18 @@ def load_image(image_path: Path | None) -> ImageLoadResult:
 
     pixmap = QPixmap(str(image_path))
     if pixmap.isNull():
+        try:
+            image_path.stat()
+        except (FileNotFoundError, NotADirectoryError):
+            reason = "The file is missing."
+        except OSError as exc:
+            reason = f"The file cannot be opened or checked: {exc}"
+        else:
+            reason = "The file cannot be opened."
         return ImageLoadResult(
             image_path=image_path,
             pixmap=None,
-            error=f"Unable to load image: {image_path}",
+            error=f"Unable to load image! ⚠️\n{reason}\n{image_path}",
         )
 
     return ImageLoadResult(image_path=image_path, pixmap=pixmap)

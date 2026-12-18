@@ -6,6 +6,7 @@ import copy
 import logging
 import sqlite3
 from pathlib import Path
+import os
 from typing import TYPE_CHECKING, Any, Callable, Literal
 
 from PySide6.QtGui import QUndoCommand
@@ -493,86 +494,91 @@ class DeleteImageAnnotationsCommand(AnnotationCommand):
 
 
 class DeleteProjectImageCommand(VisverityCommand):
-    """Undoable delete for project image media and associated annotation files."""
+    """Undoable soft deletion of project media."""
 
     def __init__(
         self,
         *,
         project: Project,
-        image_path: Path | str,
-        on_after_apply: Callable[[Literal["redo", "undo"]], None] | None = None,
+        image_path: Path | str | None,
+        media_id: int | None = None,
+        on_after_apply: Callable[[Literal["redo", "undo"], bool], None] | None = None,
     ) -> None:
-        target_path = Path(image_path)
-        super().__init__(f"Delete Image '{target_path.name}'")
+        if image_path is None and media_id is None:
+            raise ValueError("A media ID or image path is required.")
+        target_path = Path(image_path) if image_path is not None else None
+        super().__init__(
+            f"Delete Image '{target_path.name if target_path is not None else media_id}'"
+        )
         self._project = project
         self._on_after_apply = on_after_apply
-        self._image_path = self._normalize_path(target_path)
+        self._image_path = self._normalize_path(target_path) if target_path else None
+        self._media_id = media_id
 
         self._media_snapshot: MediaRecord | None = None
-        self._annotation_state_snapshot: MediaRecord | None = None
-        self._annotation_file_snapshots: dict[Path, str] = {}
         self._capture_snapshot()
 
     @staticmethod
     def _normalize_path(path: Path) -> Path:
-        try:
-            return path.resolve()
-        except OSError:
-            return path
+        return Path(os.path.abspath(path))
 
     def _capture_snapshot(self) -> None:
-        project_root = self._project.path.resolve()
         index = self._project.get_index()
         try:
-            try:
-                rel_path = self._image_path.relative_to(project_root).as_posix()
-                media = index.find_media_by_rel_path(rel_path)
-            except ValueError:
-                media = None
+            if self._media_id is not None:
+                media = index.get_media(self._media_id)
+            else:
+                assert self._image_path is not None
+                media = self._project.find_media_by_path(self._image_path, index=index)
+            if self._media_id is not None and media is None:
+                raise ValueError(f"Unknown project media ID: {self._media_id}")
+            if media is None:
+                raise ValueError(f"Unknown project media: {self._image_path}")
             self._media_snapshot = media
-            if media is not None:
-                self._annotation_state_snapshot = index.get_annotation_state(media.id)
         finally:
             index.close()
 
-        annotation_path = self._project.annotation_path_for_image(self._image_path)
-        if annotation_path.exists() and annotation_path.is_file():
-            try:
-                self._annotation_file_snapshots[annotation_path] = (
-                    annotation_path.read_text(encoding="utf-8")
-                )
-            except OSError:
-                pass
-
-    def _after_apply(self, phase: Literal["redo", "undo"]) -> None:
+    def _after_apply(
+        self, phase: Literal["redo", "undo"], recreated_annotations: bool = False
+    ) -> None:
         if self._on_after_apply is not None:
-            self._on_after_apply(phase)
+            self._on_after_apply(phase, recreated_annotations)
 
     def redo(self) -> None:
-        self._project.delete_image(self._image_path)
+        self._project.delete_image(self._image_path, media_id=self._media_id)
         self._after_apply("redo")
 
     def undo(self) -> None:
-        self._project.require_editable()
         media = self._media_snapshot
-        if media is not None:
-            index = self._project.get_index()
-            try:
-                restored_media_id = index.restore_media(media)
-                annotation_state = self._annotation_state_snapshot
-                if annotation_state is not None:
-                    index.set_annotation_state(
-                        restored_media_id,
-                        status=annotation_state.annotation_status,
-                    )
-            finally:
-                index.close()
+        if media is None:
+            raise RuntimeError("Deleted media snapshot is unavailable.")
+        recreated_annotations = self._project.restore_deleted_media(media.id)
+        self._after_apply("undo", recreated_annotations)
 
-        for annotation_path, payload in self._annotation_file_snapshots.items():
-            try:
-                annotation_path.parent.mkdir(parents=True, exist_ok=True)
-                annotation_path.write_text(payload, encoding="utf-8")
-            except OSError:
-                continue
 
-        self._after_apply("undo")
+class RestoreProjectImageCommand(VisverityCommand):
+    """Undoable restoration of a soft-deleted media item."""
+
+    def __init__(
+        self, *, project: Project, media_id: int, on_after_apply: Callable[[bool], None]
+    ) -> None:
+        super().__init__("Restore Image")
+        self._project = project
+        self._media_id = media_id
+        self._on_after_apply = on_after_apply
+
+    def redo(self) -> None:
+        recreated_annotations = self._project.restore_deleted_media(self._media_id)
+        self._on_after_apply(recreated_annotations)
+
+    def undo(self) -> None:
+        index = self._project.get_index()
+        try:
+            media = index.get_media(self._media_id)
+            if media is None:
+                raise ValueError(f"Unknown project media ID: {self._media_id}")
+            path = self._project.resolve_media_path(media)
+        finally:
+            index.close()
+        self._project.delete_image(path, media_id=self._media_id)
+        self._on_after_apply(False)

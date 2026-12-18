@@ -184,7 +184,7 @@ class ProjectController(QObject):
 
         index = project.get_index()
         counts = index.counts_by_status()
-        total = index.total_media()
+        total = index.summary_stats().total_active_media
         index.close()
 
         window.setWindowTitle(f"{project.name} - {app_state.display_name}")

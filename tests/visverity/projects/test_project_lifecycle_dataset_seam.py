@@ -58,8 +58,8 @@ class _FakeIndex:
     def counts_by_status(self) -> dict[str, int]:
         return {"unstarted": 4, "done": 2}
 
-    def total_media(self) -> int:
-        return 6
+    def summary_stats(self) -> SimpleNamespace:
+        return SimpleNamespace(total_active_media=6)
 
     def close(self) -> None:
         self.closed = True

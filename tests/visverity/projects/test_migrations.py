@@ -106,6 +106,11 @@ def test_current_index_migration_preserves_class_references_and_counts(legacy_in
 
     assert read_index_version(connection, path) == 3
     assert tuple(
+        connection.execute(
+            "SELECT import_id, logical_path, is_linked FROM media"
+        ).fetchone()
+    ) == (None, "a.png", 0)
+    assert tuple(
         connection.execute("SELECT id, name, is_archived FROM classes").fetchone()
     ) == (7, "preserved", 0)
     assert tuple(
@@ -119,6 +124,43 @@ def test_current_index_migration_preserves_class_references_and_counts(legacy_in
     assert connection.execute(
         "SELECT 1 FROM sqlite_master WHERE name = 'test_classes_reference'"
     ).fetchone()
+
+
+def test_previous_schema_3_is_rejected_before_initialization_changes_it(tmp_path):
+    path = tmp_path / "previous-v3.sqlite"
+    previous_sql = index_v3.CREATE_SQL.replace(
+        "    import_id TEXT, logical_path TEXT NOT NULL,\n"
+        "    is_linked INTEGER NOT NULL DEFAULT 0 CHECK(is_linked IN (0, 1)),\n",
+        "",
+    ).replace(
+        "CREATE INDEX idx_media_logical_path ON media(logical_path);",
+        "",
+    )
+    with sqlite3.connect(path) as connection:
+        connection.executescript(previous_sql)
+        connection.execute("PRAGMA user_version = 3")
+        connection.execute("INSERT INTO media(id, rel_path) VALUES (1, 'media/a.png')")
+        schema_before = connection.execute(
+            "SELECT type, name, sql FROM sqlite_master ORDER BY type, name"
+        ).fetchall()
+
+    index = ProjectIndex(path)
+    try:
+        with pytest.raises(IndexVersionError, match="Unrecognized project index"):
+            index.initialize()
+    finally:
+        index.close()
+
+    with sqlite3.connect(path) as connection:
+        assert (
+            connection.execute(
+                "SELECT type, name, sql FROM sqlite_master ORDER BY type, name"
+            ).fetchall()
+            == schema_before
+        )
+        assert connection.execute("SELECT id, rel_path FROM media").fetchall() == [
+            (1, "media/a.png")
+        ]
 
 
 def test_historical_schema_two_archive_rehydrates_without_source_changes(
@@ -375,6 +417,7 @@ def test_project_upgrade_checkpoints_steps_and_keeps_one_original_backup(
     assert journal["project_format_version"] == 3
     assert orjson.loads((workspace / "marker").read_bytes()) == {"version": 1}
     assert project.validate_project_descriptor() == 3
+    project_uuid = project.uuid
 
     def finish_step(path):
         attempts.append(3)
@@ -393,6 +436,7 @@ def test_project_upgrade_checkpoints_steps_and_keeps_one_original_backup(
 
     assert attempts == ([2, 3, 2, 3] if restore_backup else [2, 3, 3])
     assert upgraded.load_classes()[0]["name"] == "migrated"
+    assert upgraded.uuid == project_uuid
     assert (
         orjson.loads((project.metadata_dir / "manifest.jsonl").read_bytes())[
             "project_format_version"

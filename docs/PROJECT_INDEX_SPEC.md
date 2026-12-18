@@ -37,6 +37,13 @@ type `caption` and class ID `-1`. Per-media totals and annotation presence are
 derived from these rows. Counts represent annotation records, not distinct
 physical objects.
 
+COCO imports stage counts for newly imported media in a temporary SQLite table
+within the import transaction. When SQLite supports connection-level trigger
+control, the count insert briefly disables triggers, then restores them and
+updates the summary, archive dirty marker, and affected search entries before
+commit. Foreign keys remain enabled. Other writes retain normal triggers; if
+trigger control is unavailable, the import uses those triggers for count rows.
+
 Tasks may use overlapping representations, so task-specific totals cannot be
 added together to calculate the overall annotation total.
 
@@ -110,6 +117,12 @@ on `media` and `media_class_counts`.
 | `dataset_traceability_logs` | Append-only audit log. Each entry stores the user, optional previous and current Oxen commit hashes, a summary payload, and a SHA-256 `entry_hash` chained to the previous entry. | `id`, `user_id`, `oxen_commit_hash`, `prev_oxen_commit_hash`, `timestamp`, `summary`, `previous_entry_hash`, `entry_hash` (unique) | `users` |
 | `dataset_splits` | Train/val/test split membership for media. The schema allows one row per split for each media item. | `(media_id, split)` | `media` (CASCADE) |
 | `dataset_summary_stats` | Single row of dataset totals and per-status counts, read in constant time. Maintained by triggers and not archived. | `id` (always 1), `total_media`, `total_active_media`, `total_annotations`, `*_count` per status | Derived from `media` and `media_class_counts` |
+
+Imported samples have an import ID and logical path; logical paths may repeat.
+The media ID identifies each sample, including repeated paths in one import.
+New storage paths incorporate both identities, while existing paths remain
+unchanged. Machine-local source mappings also retain copied-import provenance
+and legacy relink prefixes; they are not archived with the project.
 | `media_fts` | Contentless FTS5 trigram search table over path, filename, tags and classes. Only active media have search rows; it is kept in sync by triggers and is not archived. | `media_id`, `rel_path`, `filename`, `tags_concat`, `classes_concat` | `media` via triggers |
 | `archive_dirty_tables` | Local-only archive freshness markers; not archived. | `table_name` (primary key) | Maintained by triggers on archived tables |
 

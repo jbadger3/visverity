@@ -43,13 +43,32 @@ def test_media_listview_controller_sets_project_and_updates_selection_state() ->
         def query_media(self, query, *, limit: int, offset: int):
             del query, limit, offset
             return [
-                SimpleNamespace(id=1, rel_path="image-a.png", width=None, height=None),
-                SimpleNamespace(id=2, rel_path="image-b.png", width=None, height=None),
+                SimpleNamespace(
+                    id=1,
+                    rel_path="image-a.png",
+                    width=None,
+                    height=None,
+                    is_linked=False,
+                    is_deleted=False,
+                    import_id=None,
+                ),
+                SimpleNamespace(
+                    id=2,
+                    rel_path="image-b.png",
+                    width=None,
+                    height=None,
+                    is_linked=False,
+                    is_deleted=False,
+                    import_id=None,
+                ),
             ]
 
         def get_annotation_states(self, media_ids: list[int]) -> dict[int, object]:
             del media_ids
             return {}
+
+        def duplicate_filenames(self, filenames: list[str]) -> set[str]:
+            return set()
 
         def close(self) -> None:
             self.closed = True
@@ -61,6 +80,9 @@ def test_media_listview_controller_sets_project_and_updates_selection_state() ->
 
         def get_index(self) -> _FakeIndex:
             return self._index
+
+        def resolve_media_path(self, media, *, roots=None) -> Path:
+            return self.path / media.rel_path
 
     project = _FakeProject()
     data_view = WorkspaceDatasetView(

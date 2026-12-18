@@ -48,10 +48,10 @@ def test_coco_export_assigns_annotation_and_image_ids(
     annotation = BBoxAnnotation(id=99, image_id=42, class_id=3, bbox=(1, 2, 4, 5))
     annotation_path = tmp_path / "annotations.jsonl"
     annotation_path.write_bytes(orjson.dumps(annotation_to_json(annotation)) + b"\n")
-    media = SimpleNamespace(rel_path="image.png", width=12, height=10)
+    media = SimpleNamespace(rel_path="image.png", width=12, height=10, is_linked=False)
     index = SimpleNamespace(
         list_classes=lambda: [SimpleNamespace(id=3, name="object", color=None)],
-        total_media=lambda: 1,
+        summary_stats=lambda: SimpleNamespace(total_active_media=1),
         query_media=lambda _query, limit, offset: [media] if offset == 0 else [],
         close=lambda: None,
     )
@@ -75,7 +75,33 @@ def test_coco_export_assigns_annotation_and_image_ids(
     assert payload["annotations"][0]["image_id"] == 1
 
 
-@pytest.mark.parametrize("failing_read", ["total_media", "list_classes"])
+def test_coco_export_reports_linked_media_as_unsupported(tmp_path: Path) -> None:
+    project = Project.create(tmp_path / "project")
+    index = project.get_index()
+    try:
+        media_id = index.upsert_media(rel_path="train/dog.jpg")
+        index._get_connection().execute(
+            "UPDATE media SET is_linked = 1, import_id = ? WHERE id = ?",
+            ("6e20f02f-553f-4efb-81b7-12bf36052ef8", media_id),
+        )
+    finally:
+        index.close()
+    worker = CocoExportWorker(project, tmp_path, "export", "annotations", False)
+    failures: list[str] = []
+    finished: list[object] = []
+    worker.failed.connect(failures.append)
+    worker.finished.connect(finished.append)
+
+    worker.run()
+
+    assert len(failures) == 1
+    assert "Exporting linked media is not yet supported" in failures[0]
+    assert "Partial output may already exist" in failures[0]
+    assert finished == []
+    assert not (tmp_path / "export" / "annotations.json").exists()
+
+
+@pytest.mark.parametrize("failing_read", ["summary_stats", "list_classes"])
 def test_coco_export_closes_index_when_initial_read_fails(
     tmp_path: Path, failing_read: str
 ) -> None:
@@ -85,7 +111,9 @@ def test_coco_export_closes_index_when_initial_read_fails(
         raise OSError("index read failed")
 
     index = SimpleNamespace(
-        total_media=fail if failing_read == "total_media" else lambda: 0,
+        summary_stats=fail
+        if failing_read == "summary_stats"
+        else lambda: SimpleNamespace(total_active_media=0),
         list_classes=fail if failing_read == "list_classes" else lambda: [],
         close=lambda: closed.append(True),
     )
@@ -101,6 +129,37 @@ def test_coco_export_closes_index_when_initial_read_fails(
     assert closed == [True]
     assert len(failures) == 1
     assert "index read failed" in failures[0]
+
+
+def test_coco_export_excludes_deleted_media_and_counts_only_active(
+    tmp_path: Path,
+) -> None:
+    project = Project.create(tmp_path / "project")
+    index = project.get_index()
+    try:
+        index.upsert_media(rel_path="media/active.png")
+        deleted_id = index.upsert_media(rel_path="media/deleted.png")
+    finally:
+        index.close()
+    (project.media_dir / "active.png").write_bytes(b"active")
+    (project.media_dir / "deleted.png").write_bytes(b"deleted")
+    project.delete_image(project.media_dir / "deleted.png", media_id=deleted_id)
+    worker = CocoExportWorker(project, tmp_path, "export", "annotations", True)
+    failures: list[str] = []
+    progress: list[tuple[int, int]] = []
+    worker.failed.connect(failures.append)
+    worker.progress.connect(
+        lambda current, total, _text: progress.append((current, total))
+    )
+
+    worker.run()
+
+    assert failures == []
+    payload = orjson.loads((tmp_path / "export/annotations.json").read_bytes())
+    assert len(payload["images"]) == 1
+    assert payload["images"][0]["file_name"].endswith("active.png")
+    assert progress == [(1, 1)]
+    assert (project.media_dir / "deleted.png").read_bytes() == b"deleted"
 
 
 @pytest.mark.parametrize("version", [1, 2])
@@ -259,6 +318,8 @@ def test_coco_export_rejects_unsafe_destinations(
             bbox=(1.0, 2.0, 4.0, 5.0),
             area=20.0,
             iscrowd=True,
+            instance_id=42,
+            track_id="track-1",
             score=0.91,
             origin=AnnotationOrigin(
                 kind="model", id="detector", version="v2", run_id="run-1"
@@ -270,6 +331,8 @@ def test_coco_export_rejects_unsafe_destinations(
             segmentation=_sample_mask_rle(),
             bbox=(2.0, 1.0, 3.0, 3.0),
             area=9.0,
+            instance_id=42,
+            track_id="track-1",
         ),
         PolygonAnnotation(
             id=3,
@@ -277,6 +340,8 @@ def test_coco_export_rejects_unsafe_destinations(
             segmentation=(((0.0, 0.0), (4.0, 0.0), (4.0, 3.0)),),
             bbox=(0.0, 0.0, 4.0, 3.0),
             area=6.0,
+            instance_id=42,
+            track_id="track-1",
         ),
         KeypointsAnnotation(
             id=4,
@@ -291,6 +356,8 @@ def test_coco_export_rejects_unsafe_destinations(
             ),
             bbox=(2.0, 3.0, 20.0, 30.0),
             area=400.0,
+            instance_id=42,
+            track_id="track-1",
         ),
         CaptionAnnotation(id=5, image_id=10, caption="A labeled scene"),
         ImageClassAnnotation(id="image-label-6", image_id=10, class_id=6, score=0.97),
@@ -298,6 +365,80 @@ def test_coco_export_rejects_unsafe_destinations(
 )
 def test_native_json_annotation_round_trip(annotation) -> None:
     assert annotation_from_json(annotation_to_json(annotation)) == annotation
+
+
+def test_native_json_object_ids_are_optional() -> None:
+    payload = {
+        "annotation_type": "bbox",
+        "id": 1,
+        "class_id": 2,
+        "bbox": [0, 0, 1, 1],
+    }
+
+    annotation = annotation_from_json(payload)
+
+    assert isinstance(annotation, BBoxAnnotation)
+    assert annotation.instance_id is None and annotation.track_id is None
+    assert "instance_id" not in annotation_to_json(annotation)
+    assert "track_id" not in annotation_to_json(annotation)
+
+
+def test_project_saves_and_loads_object_ids(tmp_path: Path) -> None:
+    project = Project.create(tmp_path / "project")
+    project.save_classes([{"id": 2, "name": "person"}])
+    path = project.annotations_dir / "image.jpg.jsonl"
+    annotations = [
+        BBoxAnnotation(
+            id=1, class_id=2, bbox=(0, 0, 1, 1), instance_id="person-1", track_id=7
+        ),
+        PolygonAnnotation(
+            id=2,
+            class_id=2,
+            segmentation=(((0, 0), (1, 0), (0, 1)),),
+            instance_id="person-1",
+            track_id=7,
+        ),
+    ]
+
+    assert project.save_annotations(path, annotations).ok
+    result = project.load_annotations(path)
+
+    assert result.ok
+    assert result.annotations == annotations
+
+
+@pytest.mark.parametrize("field", ["instance_id", "track_id"])
+@pytest.mark.parametrize("value", [True, "", " ", 1.5])
+def test_native_json_rejects_invalid_object_ids(field, value) -> None:
+    with pytest.raises(AnnotationCodecError, match=field):
+        annotation_from_json(
+            {
+                "annotation_type": "bbox",
+                "id": 1,
+                "class_id": 2,
+                "bbox": [0, 0, 1, 1],
+                field: value,
+            }
+        )
+
+
+@pytest.mark.parametrize("field", ["instance_id", "track_id"])
+def test_native_json_rejects_invalid_object_ids_on_write(field) -> None:
+    annotation = BBoxAnnotation(id=1, class_id=2, bbox=(0, 0, 1, 1), **{field: ""})
+    with pytest.raises(AnnotationCodecError, match=field):
+        annotation_to_json(annotation)
+
+
+def test_native_json_rejects_object_ids_on_captions() -> None:
+    with pytest.raises(AnnotationCodecError, match="unsupported fields"):
+        annotation_from_json(
+            {
+                "annotation_type": "caption",
+                "id": 1,
+                "caption": "A scene",
+                "instance_id": 2,
+            }
+        )
 
 
 def test_native_json_keypoints_use_named_fields() -> None:
@@ -397,6 +538,60 @@ def test_coco_rle_mask_round_trip() -> None:
     assert isinstance(annotation, MaskAnnotation)
     assert annotation.class_id == 5
     assert annotation_to_coco(annotation) == coco
+
+
+@pytest.mark.parametrize(
+    ("counts", "expected"),
+    [
+        ([1, 2, 2, 1], [[0, 1, 0], [1, 0, 1]]),
+        ([6], [[0, 0, 0], [0, 0, 0]]),
+        ([0, 6], [[1, 1, 1], [1, 1, 1]]),
+    ],
+)
+def test_coco_uncompressed_rle_is_converted_to_compressed_mask(
+    counts, expected
+) -> None:
+    coco = {
+        "id": 3,
+        "image_id": 10,
+        "category_id": 5,
+        "segmentation": {"size": [2, 3], "counts": counts},
+        "bbox": [0, 0, 3, 2],
+        "area": sum(counts[1::2]),
+        "iscrowd": 1,
+    }
+
+    annotation = annotation_from_coco(coco)
+
+    assert isinstance(annotation, MaskAnnotation)
+    encoded = annotation_to_coco(annotation)["segmentation"]
+    assert isinstance(encoded["counts"], str)
+    np.testing.assert_array_equal(coco_mask.decode(encoded), expected)
+    assert annotation_from_json(annotation_to_json(annotation)) == annotation
+
+
+@pytest.mark.parametrize(
+    ("counts", "error"),
+    [
+        ([], "non-negative integers"),
+        ([-1, 7], "non-negative integers"),
+        ([True, 5], "non-negative integers"),
+        ([1.5, 4.5], "non-negative integers"),
+        ([5], "do not match"),
+        ([7], "do not match"),
+    ],
+)
+def test_coco_uncompressed_rle_rejects_invalid_counts(counts, error) -> None:
+    coco = {
+        "id": 3,
+        "image_id": 10,
+        "category_id": 5,
+        "segmentation": {"size": [2, 3], "counts": counts},
+        "bbox": [0, 0, 3, 2],
+        "area": 1,
+    }
+    with pytest.raises(AnnotationCodecError, match=error):
+        annotation_from_coco(coco)
 
 
 def test_coco_keypoints_round_trip_and_derive_num_keypoints() -> None:

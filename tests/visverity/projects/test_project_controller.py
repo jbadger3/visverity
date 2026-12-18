@@ -165,8 +165,8 @@ class _FakeIndex:
     def counts_by_status(self) -> dict[str, int]:
         return {"unstarted": 3, "done": 2}
 
-    def total_media(self) -> int:
-        return 5
+    def summary_stats(self) -> Any:
+        return SimpleNamespace(total_active_media=5)
 
     def query_media(self, query: Any, *, limit: int = 0, offset: int = 0) -> list[Any]:
         del query, limit, offset

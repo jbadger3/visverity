@@ -4,16 +4,18 @@ from typing import Any, Callable
 from visverity.app_support import performance_trace as perf
 
 import numpy as np
-from PySide6.QtCore import QLineF, QPointF, QRectF, Qt, Slot
+from PySide6.QtCore import QLineF, QPointF, QRectF, QSize, Qt, Slot
 from PySide6.QtGui import (
     QBrush,
     QColor,
     QCursor,
+    QIcon,
     QPainter,
     QPaintEvent,
     QPainterPath,
     QPen,
     QPixmap,
+    QResizeEvent,
     QWheelEvent,
 )
 from PySide6.QtWidgets import (
@@ -21,9 +23,12 @@ from PySide6.QtWidgets import (
     QGraphicsPathItem,
     QGraphicsScene,
     QGraphicsView,
+    QLabel,
+    QVBoxLayout,
     QWidget,
 )
 import logging
+import visverity.resources.resources_rc  # noqa: F401
 from visverity.ui.main_window.annotation_view.annotation_overlay_renderer import (
     AnnotationOverlayRenderer,
     MaskRasterBridge,
@@ -75,6 +80,35 @@ class AnnotationView(QGraphicsView):
         )
 
         self.setScene(self._scene)
+        self._unavailable_panel = QWidget(self.viewport())
+        self._unavailable_panel.setAttribute(
+            Qt.WidgetAttribute.WA_TransparentForMouseEvents
+        )
+        panel_layout = QVBoxLayout(self._unavailable_panel)
+        panel_layout.setAlignment(Qt.AlignmentFlag.AlignVCenter)
+        icon = QLabel(self._unavailable_panel)
+        icon.setObjectName("unavailableImageIcon")
+        icon.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        pixmap = QIcon(":/icons/image-broken.svg").pixmap(
+            QSize(175, 175), self.devicePixelRatioF()
+        )
+        if pixmap.isNull():
+            raise RuntimeError(
+                "The unavailable-image icon resource could not be loaded."
+            )
+        painter = QPainter(pixmap)
+        painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_SourceIn)
+        painter.fillRect(pixmap.rect(), QColor("#888888"))
+        painter.end()
+        icon.setPixmap(pixmap)
+        panel_layout.addWidget(icon)
+        self._unavailable_message = QLabel(self._unavailable_panel)
+        self._unavailable_message.setObjectName("unavailableImageMessage")
+        self._unavailable_message.setTextFormat(Qt.TextFormat.PlainText)
+        self._unavailable_message.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._unavailable_message.setWordWrap(True)
+        panel_layout.addWidget(self._unavailable_message)
+        self._unavailable_panel.hide()
         self.setRenderHint(QPainter.RenderHint.Antialiasing)
         self.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
@@ -378,13 +412,21 @@ class AnnotationView(QGraphicsView):
         self._polygon_preview_item = None
         self._manual_zoom = False
         self.resetTransform()
+        self._unavailable_panel.hide()
         _logger.debug("clear_image end")
+
+    def show_unavailable_image(self, message: str) -> None:
+        self.clear_image()
+        self._unavailable_message.setText(message)
+        self._unavailable_panel.setGeometry(self.viewport().rect())
+        self._unavailable_panel.show()
 
     def set_image(self, pixmap: QPixmap) -> None:
         _logger.debug(
             f"set_image start width={pixmap.width()} height={pixmap.height()}"
         )
         self._replace_scene()
+        self._unavailable_panel.hide()
         self._pixmap_item = self._scene.addPixmap(pixmap)
         self.overlay_renderer.reset_state()
         self._reset_runtime_state()
@@ -599,8 +641,9 @@ class AnnotationView(QGraphicsView):
             return
         self.overlay_renderer.set_sam_prompt_overlays(prompts)
 
-    def resizeEvent(self, event) -> None:
+    def resizeEvent(self, event: QResizeEvent) -> None:
         super().resizeEvent(event)
+        self._unavailable_panel.setGeometry(self.viewport().rect())
         if not self._manual_zoom:
             self._fit_scene()
 

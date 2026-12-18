@@ -30,8 +30,8 @@ _INSERTS = {
         lambda value: (value, f"class{value}"),
     ),
     "media": (
-        "INSERT INTO media(id, rel_path, updated_at) VALUES (?, ?, '2026-01-01')",
-        lambda value: (value, f"media/{value}.png"),
+        "INSERT INTO media(id, rel_path, logical_path, updated_at) VALUES (?, ?, ?, '2026-01-01')",
+        lambda value: (value, f"media/{value}.png", f"{value}.png"),
     ),
     "media_tags": (
         "INSERT INTO media_tags(media_id, tag_id) VALUES (?, 1)",
@@ -74,7 +74,7 @@ def index(tmp_path: Path):
         statement, parameters = _INSERTS[table]
         connection.execute(statement, parameters(1))
     connection.execute(
-        "INSERT INTO media(id, rel_path, updated_at) VALUES (2, 'media/2.png', '2026-01-01')"
+        "INSERT INTO media(id, rel_path, logical_path, updated_at) VALUES (2, 'media/2.png', '2.png', '2026-01-01')"
     )
     connection.execute("DELETE FROM archive_dirty_tables")
     yield index

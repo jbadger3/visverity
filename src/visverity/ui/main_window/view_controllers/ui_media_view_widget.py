@@ -15,8 +15,8 @@ from PySide6.QtGui import (QBrush, QColor, QConicalGradient, QCursor,
     QFont, QFontDatabase, QGradient, QIcon,
     QImage, QKeySequence, QLinearGradient, QPainter,
     QPalette, QPixmap, QRadialGradient, QTransform)
-from PySide6.QtWidgets import (QApplication, QLineEdit, QSizePolicy, QVBoxLayout,
-    QWidget)
+from PySide6.QtWidgets import (QApplication, QCheckBox, QLineEdit, QSizePolicy,
+    QVBoxLayout, QWidget)
 
 from visverity.ui.main_window.view_controllers.media_listview_controller import MediaListViewController
 
@@ -32,6 +32,11 @@ class Ui_MediaViewWidgetController(object):
         self.searchLineEdit.setClearButtonEnabled(True)
 
         self.verticalLayout_3.addWidget(self.searchLineEdit)
+
+        self.showDeletedCheckBox = QCheckBox(mediaViewWidgetController)
+        self.showDeletedCheckBox.setObjectName(u"showDeletedCheckBox")
+
+        self.verticalLayout_3.addWidget(self.showDeletedCheckBox)
 
         self.mediaListViewController = MediaListViewController(mediaViewWidgetController)
         self.mediaListViewController.setObjectName(u"mediaListViewController")
@@ -50,6 +55,7 @@ class Ui_MediaViewWidgetController(object):
         self.searchLineEdit.setToolTip(QCoreApplication.translate("MediaViewWidgetController", u"Search file names, paths and tags", None))
 #endif // QT_CONFIG(tooltip)
         self.searchLineEdit.setPlaceholderText(QCoreApplication.translate("MediaViewWidgetController", u"Search files, class names, tags...", None))
+        self.showDeletedCheckBox.setText(QCoreApplication.translate("MediaViewWidgetController", u"Show deleted", None))
         pass
     # retranslateUi
 
