@@ -117,7 +117,10 @@ def test_discarding_uncommitted_media_purges_row_and_annotation_file(
     assert not annotation_path.exists()
     index = project.get_index()
     try:
-        assert index.find_media_including_deleted("media/sub/a.png") is None
+        assert (
+            index.find_media_by_rel_path("media/sub/a.png", include_deleted=True)
+            is None
+        )
     finally:
         index.close()
 
@@ -206,17 +209,16 @@ def test_discard_reconciles_linked_annotation_without_a_source_mapping(
         index.close()
 
 
-def test_discard_reconciles_only_the_duplicate_linked_sample(tmp_path: Path) -> None:
+def test_discard_reconciles_only_the_matching_linked_import(tmp_path: Path) -> None:
     project = _project(tmp_path)
-    import_id = uuid4()
     index = project.get_index()
     try:
         records = [
             index.insert_imported_media(
-                import_id=import_id,
+                import_id=uuid4(),
                 logical_path="images/dog.jpg",
                 is_linked=True,
-                sample_source_path="dog.jpg",
+                source_relative_path="dog.jpg",
             )
             for _ in range(2)
         ]
@@ -383,7 +385,7 @@ def test_reconcile_many_handles_a_batch_and_reads_the_committed_csv_once(
         assert (
             index.find_media_by_rel_path("media/b.png").annotation_status == "unstarted"
         )
-        assert index.find_media_including_deleted("media/c.png") is None
+        assert index.find_media_by_rel_path("media/c.png", include_deleted=True) is None
     finally:
         index.close()
     assert reconciler._committed_states is None

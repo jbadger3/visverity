@@ -48,9 +48,7 @@ def migrate_index_v2_to_v3(connection: sqlite3.Connection) -> None:
         "WHEN substr(rel_path, 1, 6) = 'media/' THEN substr(rel_path, 7) "
         "ELSE rel_path END"
     )
-    connection.execute(
-        "CREATE INDEX idx_media_logical_path ON media(logical_path)"
-    )
+    connection.execute("CREATE INDEX idx_media_logical_path ON media(logical_path)")
     connection.execute(
         "ALTER TABLE classes ADD COLUMN is_archived INTEGER NOT NULL DEFAULT 0 "
         "CHECK(is_archived IN (0, 1))"

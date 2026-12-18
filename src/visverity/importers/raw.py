@@ -4,7 +4,6 @@ import os
 
 from pathlib import Path
 from typing import Any
-from uuid import uuid4
 
 from PySide6.QtCore import Slot
 
@@ -12,9 +11,9 @@ from visverity.importers.base import (
     IMAGE_EXTENSIONS,
     DatasetSplit,
     ImportWorkerBase,
-    importing_batch,
     portable_import_path,
 )
+from visverity.importers.source import ImportImage
 from visverity.projects.project import Project
 
 _logger = logging.getLogger(__name__)
@@ -28,6 +27,8 @@ def _raw_import_result_payload(
     total_media: int,
     counts: dict[str, int],
     oxen_paths: list[str],
+    reimported_count: int = 0,
+    skipped_deleted_count: int = 0,
 ) -> dict[str, Any]:
     return {
         "kind": "raw_images",
@@ -37,6 +38,8 @@ def _raw_import_result_payload(
         "total_media": total_media,
         "counts": counts,
         "oxen_paths": oxen_paths,
+        "reimported_count": reimported_count,
+        "skipped_deleted_count": skipped_deleted_count,
     }
 
 
@@ -61,7 +64,8 @@ class RawImportWorker(ImportWorkerBase):
         super().__init__(project)
         self._source_root = Path(source_root)
         self._copy_media = copy_media
-        self._split = split
+        self._split: DatasetSplit | None = split
+        self.reimport_overwrites_annotations = True
 
     @Slot()
     def run(self) -> None:
@@ -77,7 +81,7 @@ class RawImportWorker(ImportWorkerBase):
                 self.failed.emit("No supported image files were found.")
                 return
 
-            jobs: list[tuple[Path, str]] = []
+            jobs: list[ImportImage] = []
             for image_path in image_paths:
                 if not image_path.resolve().is_relative_to(resolved_source_root):
                     raise ValueError(
@@ -87,65 +91,35 @@ class RawImportWorker(ImportWorkerBase):
                     Path(self._split if self._split is not None else source_root.name)
                     / image_path.relative_to(source_root)
                 ).as_posix()
-                jobs.append((image_path, portable_import_path(logical_path)))
-            import_id = uuid4()
-            source_paths = [
-                image.relative_to(source_root).as_posix() for image, _ in jobs
-            ]
-            index = project.get_index()
-            try:
-                duplicates = self.confirm_duplicate_sources(
-                    index, source_root, source_paths
+                jobs.append(
+                    ImportImage(
+                        source_path=image_path,
+                        logical_path=portable_import_path(logical_path),
+                        source_relative_path=image_path.relative_to(
+                            source_root
+                        ).as_posix(),
+                    )
                 )
-                with importing_batch(
-                    project,
-                    index,
-                    import_id,
-                    source_root=source_root,
-                    is_linked=not self._copy_media,
-                    source_paths=source_paths,
-                    confirmed_duplicates=duplicates,
-                ) as batch:
-                    total = len(jobs)
-                    for offset, (image_path, logical_path) in enumerate(jobs, start=1):
-                        if self._is_canceled():
-                            raise InterruptedError(
-                                "Import canceled; no images were imported."
-                            )
-
-                        self.progress.emit(
-                            offset, total, f"Importing image {offset}/{total}"
-                        )
-
-                        record = index.insert_imported_media(
-                            import_id=import_id,
-                            logical_path=logical_path,
-                            is_linked=not self._copy_media,
-                            sample_source_path=source_paths[offset - 1],
-                        )
-                        if self._split is not None:
-                            index.assign_media_split(record.id, self._split)
-                        batch.write(record, image_path, b"")
-                        index.set_annotation_state(record.id, status="unstarted")
-                        if self._is_canceled():
-                            raise InterruptedError(
-                                "Import canceled; no images were imported."
-                            )
-
-                counts = index.counts_by_status()
-                total_media = index.total_media()
-            finally:
-                index.close()
+            result = self.import_media_and_annotations(
+                source_root=source_root,
+                images=jobs,
+                source=None,
+                copy_media=self._copy_media,
+                split=self._split,
+                progress_label="Importing image",
+            )
 
             self._complete_import(
                 project,
                 _raw_import_result_payload(
                     canceled=False,
-                    imported_count=len(jobs),
-                    copied_count=len(jobs) if self._copy_media else 0,
-                    total_media=total_media,
-                    counts=counts,
-                    oxen_paths=batch.oxen_paths(),
+                    imported_count=result.imported_count,
+                    copied_count=result.copied_count,
+                    total_media=result.total_media,
+                    counts=result.counts,
+                    oxen_paths=result.oxen_paths,
+                    reimported_count=result.reimported_count,
+                    skipped_deleted_count=result.skipped_deleted_count,
                 ),
             )
         except InterruptedError:

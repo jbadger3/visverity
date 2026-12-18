@@ -216,6 +216,7 @@ class ProjectWorkspaceDatasetProvider:
             status=status,
             import_id=record.import_id,
             is_linked=record.is_linked,
+            is_deleted=record.is_deleted,
             display_name=display_name,
         )
 

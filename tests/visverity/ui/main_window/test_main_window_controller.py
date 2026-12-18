@@ -227,16 +227,16 @@ def test_selecting_duplicate_source_uses_selected_media_id(
     try:
         index.upsert_class(class_id=1, name="object", color="#ff0000")
         records = []
-        import_id = uuid4()
         for _ in range(2):
+            import_id = uuid4()
             record = index.insert_imported_media(
                 import_id=import_id,
                 logical_path="images/same.png",
                 is_linked=True,
-                sample_source_path="images/same.png",
+                source_relative_path="images/same.png",
             )
             records.append(record)
-        media_roots.MediaRoots(project.uuid).set(import_id, root)
+            media_roots.MediaRoots(project.uuid).set(import_id, root)
     finally:
         index.close()
     writer = ProjectWorkspaceDatasetWriter(project=project)
@@ -282,7 +282,7 @@ def test_selecting_duplicate_source_uses_selected_media_id(
     finally:
         index.close()
     assert project.annotation_path_for_media(records[0]).exists()
-    assert not project.annotation_path_for_media(records[1]).exists()
+    assert project.annotation_path_for_media(records[1]).exists()
     commands[0].undo()
     assert project.annotation_path_for_media(records[1]).exists()
 
@@ -1299,7 +1299,7 @@ def test_read_only_media_delete_keys_leave_project_and_undo_unchanged(
     qtbot.keyClick(view, key)
     assert constructed == [str(image_path)]
     assert view._model.rowCount() == 0
-    assert not annotation_path.exists()
+    assert annotation_path.read_bytes() == b"{}\n"
     assert services.undo_manager.undo_stack.count() == 2
     index = project.get_index()
     try:
@@ -2486,7 +2486,7 @@ def test_on_delete_selected_image_pushes_undoable_command_and_refreshes(
         pushed_commands.append(command)
         callback = captured.get("on_after_apply")
         if callable(callback):
-            callback("redo")
+            callback("redo", False)
 
     services.undo_manager.push_command = _push_command
     monkeypatch.setattr(
@@ -2503,3 +2503,102 @@ def test_on_delete_selected_image_pushes_undoable_command_and_refreshes(
     assert app_state.project.selected_image_annotations == []
     assert remove_calls == ["/tmp/frame-1.png"]
     assert services.refresh_calls == baseline_refresh_calls
+
+
+@pytest.mark.parametrize("show_deleted", [False, True])
+@pytest.mark.parametrize("missing", [False, True])
+def test_delete_undo_warns_only_when_annotation_file_is_missing(
+    monkeypatch, tmp_path: Path, show_deleted: bool, missing: bool
+) -> None:
+    _ensure_qapplication()
+    state = AppState()
+    project = Project.create(tmp_path / "project")
+    image = project.media_dir / "image.png"
+    image.write_bytes(b"image")
+    annotation = project.annotation_path_for_image(image)
+    if not missing:
+        annotation.write_bytes(b"existing\n")
+    index = project.get_index()
+    try:
+        media_id = index.upsert_media(rel_path="media/image.png")
+    finally:
+        index.close()
+    state.project.current_project = project
+    controller = MainWindowController(state)
+    services = _FakeRuntimeServices()
+    services.undo_manager = UndoManager()
+    controller._services = services
+    view = controller.ui.mediaDockWidget.media_list_view
+    monkeypatch.setattr(
+        type(view), "show_deleted", property(lambda _self: show_deleted)
+    )
+    monkeypatch.setattr(view, "refresh", lambda: None)
+    monkeypatch.setattr(view, "remove_media_id", lambda _id: False)
+    monkeypatch.setattr(view, "restore_media_id", lambda _id: None)
+    warnings = []
+    monkeypatch.setattr(
+        mw_module.QMessageBox,
+        "warning",
+        lambda _parent, title, text: warnings.append((title, text)),
+    )
+
+    controller.on_deleteSelectedImage(str(image), media_id=media_id)
+    assert not warnings
+    services.undo_manager.undo()
+    assert len(warnings) == int(missing)
+    assert annotation.read_bytes() == (b"" if missing else b"existing\n")
+    if missing:
+        assert "could not be recovered" in warnings[0][1]
+    services.undo_manager.redo()
+    services.undo_manager.undo()
+    assert len(warnings) == int(missing)
+    controller.deleteLater()
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+
+
+@pytest.mark.parametrize("missing", [False, True])
+def test_restore_and_redo_warn_only_when_annotation_file_is_missing(
+    monkeypatch, tmp_path: Path, missing: bool
+) -> None:
+    _ensure_qapplication()
+    state = AppState()
+    project = Project.create(tmp_path / "project")
+    image = project.media_dir / "image.png"
+    image.write_bytes(b"image")
+    annotation = project.annotation_path_for_image(image)
+    if not missing:
+        annotation.write_bytes(b"existing\n")
+    index = project.get_index()
+    try:
+        media_id = index.upsert_media(rel_path="media/image.png")
+    finally:
+        index.close()
+    project.delete_image(image)
+    state.project.current_project = project
+    controller = MainWindowController(state)
+    services = _FakeRuntimeServices()
+    services.undo_manager = UndoManager()
+    controller._services = services
+    monkeypatch.setattr(
+        controller.ui.mediaDockWidget.media_list_view, "refresh", lambda: None
+    )
+    warnings = []
+    monkeypatch.setattr(
+        mw_module.QMessageBox,
+        "warning",
+        lambda _parent, title, text: warnings.append((title, text)),
+    )
+
+    controller._restore_deleted_media(media_id)
+    assert len(warnings) == int(missing)
+    services.undo_manager.undo()
+    annotation.unlink()
+    services.undo_manager.redo()
+    assert len(warnings) == int(missing) + 1
+    assert "could not be recovered" in warnings[-1][1]
+    assert annotation.read_bytes() == b""
+    services.undo_manager.undo()
+    services.undo_manager.redo()
+    assert len(warnings) == int(missing) + 1
+    controller.deleteLater()
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)

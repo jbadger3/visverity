@@ -1,12 +1,14 @@
 from types import SimpleNamespace
 from pathlib import Path
 
+import orjson
 import pytest
 from PySide6.QtCore import QThread
 from PySide6.QtWidgets import (
     QApplication,
     QDialog,
     QDialogButtonBox,
+    QLabel,
     QMainWindow,
     QPlainTextEdit,
 )
@@ -120,6 +122,114 @@ def test_duplicate_confirmation_displays_all_paths_in_bounded_scroll_area(
     monkeypatch.setattr(QDialog, "exec", cancel)
     import_controller._ImportJob._confirm_duplicates(job, paths)
     assert responses == [False]
+
+
+@pytest.mark.parametrize(
+    ("button_text", "overwrites_annotations", "expected_action"),
+    [
+        ("Skip all", True, "skip"),
+        ("Reimport all", True, "reimport"),
+        ("Cancel", False, "cancel"),
+    ],
+)
+def test_deleted_source_confirmation_offers_explicit_choices_and_raw_warning(
+    monkeypatch, qtbot, button_text, overwrites_annotations, expected_action
+):
+    window = QMainWindow()
+    qtbot.addWidget(window)
+    responses = []
+    job = SimpleNamespace(
+        _window=window,
+        _worker=SimpleNamespace(respond_to_deleted_sources=responses.append),
+    )
+    paths = ["/images/deleted.png"]
+
+    def choose(dialog):
+        assert dialog.windowTitle() == "Previously deleted images were found"
+        dialog.show()
+        QApplication.processEvents()
+        label_text = "\n".join(label.text() for label in dialog.findChildren(QLabel))
+        if overwrites_annotations:
+            assert "empty files" in label_text
+        else:
+            assert "restores every deleted record" in label_text
+        path_list = dialog.findChild(QPlainTextEdit)
+        assert path_list.toPlainText().splitlines() == paths
+        buttons = dialog.findChild(QDialogButtonBox)
+        assert {button.text() for button in buttons.buttons()} >= {
+            "Skip all",
+            "Reimport all",
+        }
+        next(
+            button for button in buttons.buttons() if button.text() == button_text
+        ).click()
+        return dialog.result()
+
+    monkeypatch.setattr(QDialog, "exec", choose)
+    import_controller._ImportJob._confirm_deleted_sources(
+        job, paths, overwrites_annotations
+    )
+    assert responses == [expected_action]
+
+
+@pytest.mark.parametrize("has_available_image", [False, True])
+def test_coco_skipped_image_report_is_copyable_on_gui_thread(
+    tmp_path, monkeypatch, qtbot, has_available_image
+):
+    project = Project.create(tmp_path / "project")
+    images = tmp_path / "images"
+    images.mkdir()
+    records = [
+        {"id": index + 2, "file_name": f"nested/{index:03d}-{'long' * 40}.gif"}
+        for index in range(100)
+    ]
+    records.append({"file_name": "bad.png"})
+    if has_available_image:
+        (images / "sample.png").write_bytes(b"image")
+        records.insert(0, {"id": 1, "file_name": "sample.png"})
+    coco = tmp_path / "coco.json"
+    coco.write_bytes(orjson.dumps({"images": records}))
+    window = QMainWindow()
+    qtbot.addWidget(window)
+    worker = CocoImportWorker(project, coco, images)
+    job = import_controller._ImportJob(worker, None, window)
+    reports, completed, failed = [], [], []
+    job.finished.connect(completed.append)
+    job.failed.connect(failed.append)
+
+    def close_dialog(dialog):
+        assert QThread.currentThread() == QApplication.instance().thread()
+        assert dialog.windowTitle() == "COCO import: skipped images"
+        dialog.show()
+        QApplication.processEvents()
+        details = dialog.findChild(QPlainTextEdit)
+        assert details.isReadOnly()
+        assert details.lineWrapMode() == QPlainTextEdit.LineWrapMode.NoWrap
+        text = details.toPlainText()
+        assert f"COCO JSON: {coco}" in text
+        assert f"Image folder: {images}" in text
+        assert "Skipped image records: 101" in text
+        assert f"file_name: nested/000-{'long' * 40}.gif" in text
+        assert f"file_name: nested/099-{'long' * 40}.gif" in text
+        assert "file_name: bad.png" in text
+        assert details.verticalScrollBar().maximum() > 0
+        assert dialog.width() <= 720
+        buttons = dialog.findChild(QDialogButtonBox)
+        next(
+            button for button in buttons.buttons() if button.text() == "Copy report"
+        ).click()
+        assert QApplication.clipboard().text() == text
+        reports.append(text)
+        buttons.button(QDialogButtonBox.StandardButton.Close).click()
+        return dialog.result()
+
+    monkeypatch.setattr(QDialog, "exec", close_dialog)
+    job.run()
+    qtbot.waitUntil(lambda: bool(completed or failed), timeout=10000)
+
+    assert len(reports) == 1
+    assert bool(completed) is has_available_image
+    assert bool(failed) is not has_available_image
 
 
 def test_untracked_raw_import_does_not_archive_or_request_oxen(tmp_path, monkeypatch):

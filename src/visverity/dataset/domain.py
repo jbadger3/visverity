@@ -44,6 +44,7 @@ class DatasetQuery:
     media_ids: tuple[int, ...] | None = None
     sort_key: SortKey | None = None
     sort_direction: SortDirection = SortDirection.ASC
+    include_deleted: bool = False
 
     def __post_init__(self) -> None:
         search_text = (self.search_text or "").strip()
@@ -85,6 +86,7 @@ class DatasetMediaItem:
     status: str | None = None
     import_id: str | None = None
     is_linked: bool = False
+    is_deleted: bool = False
 
     def __post_init__(self) -> None:
         absolute_path = (

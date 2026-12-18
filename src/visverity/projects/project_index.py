@@ -21,6 +21,7 @@ from visverity.annotation.types import Annotation, AnnotationType, annotation_co
 import polars as pl
 
 from visverity.projects.schema import (
+    FTS_INSERT_SELECT_SQL,
     FTS_REBUILD_SQL,
     SCHEMA,
     SUMMARY_TRIGGER_NAMES,
@@ -36,9 +37,8 @@ from visverity.projects.index_models import (
 )
 from visverity.projects.media_paths import (
     linked_annotation_path,
-    linked_source_relative_path,
     media_relative_path,
-    namespaced_sample_path,
+    namespaced_import_path,
     source_relative_path,
 )
 from visverity.projects.archive_tracking import (
@@ -109,6 +109,133 @@ def _utc_now_iso() -> str:
 
 class IndexAnnotationRebuildRequired(ValueError):
     """The index requires explicit legacy annotation reconstruction."""
+
+
+class ImportedClassCountBatch:
+    """Stage class counts for new media through ProjectIndex.import_class_counts.
+
+    The ProjectIndex creates this batch inside an active import transaction so
+    annotation counts can be accumulated as media is imported, then bulk-written
+    to the index when the context exits successfully.
+    """
+
+    _CHUNK_SIZE = 4096
+
+    def __init__(self, conn: sqlite3.Connection, import_id: UUID) -> None:
+        self._conn = conn
+        self._import_id = str(import_id)
+        self._rows: list[tuple[int, str, int, int]] = []
+        conn.execute(
+            "CREATE TEMP TABLE imported_class_counts ("
+            "media_id INTEGER NOT NULL, annotation_type TEXT NOT NULL, "
+            "class_id INTEGER NOT NULL, count INTEGER NOT NULL, "
+            "PRIMARY KEY(media_id, annotation_type, class_id)) WITHOUT ROWID"
+        )
+
+    def add(self, media_id: int, class_counts: dict[tuple[str, int], int]) -> None:
+        """Stage one imported media item's counts."""
+        for (annotation_type, class_id), count in class_counts.items():
+            self._rows.append((media_id, annotation_type, int(class_id), int(count)))
+            if len(self._rows) >= self._CHUNK_SIZE:
+                self._flush()
+
+    def _flush(self) -> None:
+        self._conn.executemany(
+            "INSERT INTO temp.imported_class_counts VALUES (?, ?, ?, ?)", self._rows
+        )
+        self._rows.clear()
+
+    def finish(self) -> None:
+        """Insert staged counts and refresh dependent index state."""
+        self._flush()
+        conn = self._conn
+        if (
+            conn.execute("SELECT 1 FROM temp.imported_class_counts LIMIT 1").fetchone()
+            is None
+        ):
+            return
+        invalid = conn.execute(
+            "SELECT 1 FROM temp.imported_class_counts s "
+            "LEFT JOIN media m ON m.id = s.media_id "
+            "WHERE m.id IS NULL OR m.import_id IS NOT ? OR m.is_deleted != 0 "
+            "OR EXISTS (SELECT 1 FROM media_class_counts cc WHERE cc.media_id = s.media_id) "
+            "LIMIT 1",
+            (self._import_id,),
+        ).fetchone()
+        if invalid is not None:
+            raise ValueError("Class count batches require new media from this import")
+
+        insert_sql = (
+            "INSERT INTO media_class_counts(media_id, annotation_type, class_id, count) "
+            "SELECT media_id, annotation_type, class_id, count FROM temp.imported_class_counts"
+        )
+        trigger_flag = getattr(sqlite3, "SQLITE_DBCONFIG_ENABLE_TRIGGER", None)
+        if (
+            trigger_flag is None
+            or not hasattr(conn, "getconfig")
+            or not hasattr(conn, "setconfig")
+        ):
+            _logger.warning(
+                "SQLite trigger control is unavailable; using normal import count triggers"
+            )
+            conn.execute(insert_sql)
+            return
+        try:
+            triggers_enabled = conn.getconfig(trigger_flag)
+        except sqlite3.NotSupportedError:
+            _logger.warning(
+                "SQLite trigger control is unsupported; using normal import count triggers"
+            )
+            conn.execute(insert_sql)
+            return
+        if not triggers_enabled:
+            raise RuntimeError(
+                "SQLite triggers must be enabled before importing counts"
+            )
+        if not conn.execute("PRAGMA foreign_keys").fetchone()[0]:
+            raise RuntimeError(
+                "SQLite foreign keys must be enabled before importing counts"
+            )
+        try:
+            conn.setconfig(trigger_flag, False)
+        except sqlite3.NotSupportedError:
+            if not conn.getconfig(trigger_flag):
+                raise RuntimeError("SQLite trigger configuration changed unexpectedly")
+            _logger.warning(
+                "SQLite trigger control is unsupported; using normal import count triggers"
+            )
+            conn.execute(insert_sql)
+            return
+        try:
+            if conn.getconfig(trigger_flag):
+                raise RuntimeError("Failed to disable SQLite triggers for import")
+            conn.execute(insert_sql)
+        finally:
+            conn.setconfig(trigger_flag, triggers_enabled)
+            if conn.getconfig(trigger_flag) != triggers_enabled:
+                raise RuntimeError("Failed to restore SQLite trigger configuration")
+
+        conn.execute(
+            "UPDATE dataset_summary_stats SET total_annotations = total_annotations + "
+            "(SELECT SUM(count) FROM temp.imported_class_counts), "
+            "last_updated_at = datetime('now') WHERE id = 1"
+        )
+        conn.execute(
+            "INSERT OR IGNORE INTO archive_dirty_tables(table_name) VALUES ('media_class_counts')"
+        )
+        conn.execute(
+            "DELETE FROM media_fts WHERE rowid IN "
+            "(SELECT media_id FROM temp.imported_class_counts)"
+        )
+        conn.execute(
+            FTS_INSERT_SELECT_SQL
+            + " FROM (SELECT DISTINCT media_id FROM temp.imported_class_counts) s "
+            "JOIN media m ON m.id = s.media_id WHERE m.is_deleted = 0"
+        )
+
+    def close(self) -> None:
+        """Remove temporary staging data."""
+        self._conn.execute("DROP TABLE temp.imported_class_counts")
 
 
 class ProjectIndex:
@@ -248,6 +375,25 @@ class ProjectIndex:
             "UPDATE archive_dirty_tables SET table_name = table_name WHERE 0"
         )
 
+    @contextmanager
+    def import_class_counts(self, import_id: UUID) -> Iterator[ImportedClassCountBatch]:
+        """Stage and insert counts for newly imported media within a transaction."""
+        if self._transaction_depth == 0:
+            raise RuntimeError(
+                "An import transaction is required to stage class counts"
+            )
+        conn = self._get_connection()
+        if conn.execute(
+            "SELECT 1 FROM media WHERE import_id = ? LIMIT 1", (str(import_id),)
+        ).fetchone():
+            raise ValueError("Class count batches require a new import ID")
+        counts = ImportedClassCountBatch(conn, import_id)
+        try:
+            yield counts
+            counts.finish()
+        finally:
+            counts.close()
+
     def upsert_media(
         self,
         *,
@@ -316,34 +462,25 @@ class ProjectIndex:
         logical_path: str,
         is_linked: bool,
         linked_rel_path: str | None = None,
-        sample_source_path: str | None = None,
+        source_relative_path: str | None = None,
         width: int | None = None,
         height: int | None = None,
     ) -> MediaRecord:
         """Insert one imported image without updating any existing media."""
         logical = media_relative_path(logical_path).as_posix()
         if linked_rel_path is not None and (
-            not is_linked or sample_source_path is not None
+            not is_linked or source_relative_path is not None
         ):
             raise ValueError("A linked source path cannot be used for copied media.")
         conn = self._get_connection()
         media_id = self._next_id(conn, "media")
         rel_path = (
-            namespaced_sample_path(import_id, media_id, sample_source_path)
-            if is_linked and sample_source_path is not None
+            namespaced_import_path(import_id, source_relative_path)
+            if is_linked and source_relative_path is not None
             else media_relative_path(linked_rel_path).as_posix()
             if linked_rel_path is not None
             else logical
             if is_linked
-            else (
-                Path("media")
-                / "imports"
-                / str(import_id)
-                / ".visverity-samples"
-                / str(media_id)
-                / logical
-            ).as_posix()
-            if sample_source_path is not None
             else (Path("media") / "imports" / str(import_id) / logical).as_posix()
         )
         record = MediaRecord(
@@ -373,6 +510,70 @@ class ProjectIndex:
             ),
         )
         return record
+
+    def reimport_deleted_media(
+        self,
+        media_id: int,
+        *,
+        import_id: UUID,
+        logical_path: str,
+        is_linked: bool,
+        source_relative_path: str,
+        width: int | None,
+        height: int | None,
+        split: str | None,
+    ) -> MediaRecord:
+        """Restore deleted media with new storage and reset its imported annotations."""
+        logical = media_relative_path(logical_path).as_posix()
+        source_relative = media_relative_path(source_relative_path).as_posix()
+        rel_path = (
+            namespaced_import_path(import_id, source_relative)
+            if is_linked
+            else (Path("media") / "imports" / str(import_id) / logical).as_posix()
+        )
+        conn = self._get_connection()
+        row = conn.execute(
+            "SELECT jsondata FROM media WHERE id = ? AND is_deleted = 1",
+            (media_id,),
+        ).fetchone()
+        if row is None:
+            raise ValueError(f"Media {media_id} is not deleted.")
+        if conn.execute(
+            "SELECT 1 FROM media WHERE rel_path = ? AND id != ?", (rel_path, media_id)
+        ).fetchone():
+            raise ValueError(f"Imported media path is already in use: {rel_path}")
+
+        conn.execute(
+            "UPDATE media SET rel_path = ?, import_id = ?, logical_path = ?, "
+            "is_linked = ?, width = ?, height = ?, annotation_status = 'unstarted', "
+            "current_run_id = NULL, annotator_id = 'local_user', is_deleted = 0, "
+            "deleted_at = NULL, deleted_in_run_id = NULL, deleted_commit_hash = NULL, "
+            "deletion_reason = NULL, updated_at = ? WHERE id = ? AND is_deleted = 1",
+            (
+                rel_path,
+                str(import_id),
+                logical,
+                int(is_linked),
+                width,
+                height,
+                _utc_now_iso(),
+                media_id,
+            ),
+        )
+        conn.execute("DELETE FROM media_class_counts WHERE media_id = ?", (media_id,))
+        conn.execute("DELETE FROM dataset_splits WHERE media_id = ?", (media_id,))
+
+        media = self.get_media(media_id)
+        if media is None:
+            raise RuntimeError(f"Reimported media {media_id} is unavailable.")
+        existing = orjson.loads(row[0]) if row[0] else {}
+        conn.execute(
+            "UPDATE media SET jsondata = ? WHERE id = ?",
+            (orjson.dumps(media.to_dict(existing)).decode("utf-8"), media_id),
+        )
+        if split is not None:
+            self.assign_media_split(media_id, split)
+        return media
 
     def assign_media_split(self, media_id: int, split: str) -> None:
         """Assign an imported image to a dataset split."""
@@ -445,22 +646,31 @@ class ProjectIndex:
             )
         return len(rows)
 
-    def get_media(self, media_id: int) -> MediaRecord | None:
+    def get_media(
+        self, media_id: int, *, include_deleted: bool = False
+    ) -> MediaRecord | None:
+        """Get media by ID, excluding deleted records unless explicitly requested."""
+        deleted_filter = "" if include_deleted else " AND m.is_deleted = 0"
         row = (
             self._get_connection()
             .execute(
-                f"SELECT {_MEDIA_COLUMNS} FROM media m WHERE m.id = ? AND m.is_deleted = 0",
+                f"SELECT {_MEDIA_COLUMNS} FROM media m WHERE m.id = ?{deleted_filter}",
                 (media_id,),
             )
             .fetchone()
         )
         return MediaRecord.from_row(row)
 
-    def find_media_by_rel_path(self, rel_path: str) -> MediaRecord | None:
+    def find_media_by_rel_path(
+        self, rel_path: str, *, include_deleted: bool = False
+    ) -> MediaRecord | None:
+        """Find media by relative path, excluding deleted records by default."""
+        deleted_filter = "" if include_deleted else " AND m.is_deleted = 0"
         row = (
             self._get_connection()
             .execute(
-                f"SELECT {_MEDIA_COLUMNS} FROM media m WHERE m.rel_path = ? AND m.is_deleted = 0",
+                f"SELECT {_MEDIA_COLUMNS} FROM media m "
+                f"WHERE m.rel_path = ?{deleted_filter}",
                 (rel_path,),
             )
             .fetchone()
@@ -485,11 +695,14 @@ class ProjectIndex:
             raise ValueError(f"Ambiguous media logical path: {logical_path}")
         return MediaRecord.from_row(rows[0] if rows else None)
 
-    def imported_source_records(self) -> Iterator[MediaRecord]:
-        """Iterate active imported media for local source conflict detection."""
+    def imported_source_records(
+        self, *, deleted: bool = False
+    ) -> Iterator[MediaRecord]:
+        """Iterate imported media of the requested deletion state."""
         rows = self._get_connection().execute(
             f"SELECT {_MEDIA_COLUMNS} FROM media m "
-            "WHERE m.import_id IS NOT NULL AND m.is_deleted = 0"
+            "WHERE m.import_id IS NOT NULL AND m.is_deleted = ?",
+            (int(deleted),),
         )
         for row in rows:
             record = MediaRecord.from_row(row)
@@ -499,22 +712,13 @@ class ProjectIndex:
     def find_linked_samples(
         self, import_id: UUID, source_relative: str
     ) -> list[MediaRecord]:
-        """Find active per-sample linked records for one source-relative path."""
-        escaped = (
-            source_relative.replace("!", "!!").replace("%", "!%").replace("_", "!_")
+        """Find the active linked record for an import and source-relative path."""
+        record = self.find_media_by_rel_path(
+            namespaced_import_path(import_id, source_relative)
         )
-        pattern = f".visverity-linked/{import_id}/%/{escaped}"
-        rows = self._get_connection().execute(
-            f"SELECT {_MEDIA_COLUMNS} FROM media m WHERE m.import_id = ? "
-            "AND m.is_linked = 1 AND m.is_deleted = 0 AND m.rel_path LIKE ? ESCAPE '!'",
-            (str(import_id), pattern),
-        )
-        return [
-            record
-            for row in rows
-            if (record := MediaRecord.from_row(row)) is not None
-            and linked_source_relative_path(record).as_posix() == source_relative
-        ]
+        if record is None or not record.is_linked or record.import_id != str(import_id):
+            return []
+        return [record]
 
     def duplicate_filenames(self, filenames: Sequence[str]) -> set[str]:
         """Return names shared by active samples anywhere in the project."""
@@ -594,17 +798,6 @@ class ProjectIndex:
         media = self.find_media_by_rel_path(rel_path)
         return self.delete_media(media.id) if media else False
 
-    def find_media_including_deleted(self, rel_path: str) -> MediaRecord | None:
-        row = (
-            self._get_connection()
-            .execute(
-                f"SELECT {_MEDIA_COLUMNS} FROM media m WHERE m.rel_path = ?",
-                (rel_path,),
-            )
-            .fetchone()
-        )
-        return MediaRecord.from_row(row)
-
     def find_logical_path_conflicts(self, paths: Sequence[str]) -> set[str]:
         """Find existing logical paths, including archived media, in bounded batches."""
         unique_paths = list(dict.fromkeys(paths))
@@ -683,24 +876,36 @@ class ProjectIndex:
     def _build_query_parts(query: DatasetQuery) -> tuple[str, str, list[Any], bool]:
         """Return (joins, where, params, has_search) for a DatasetQuery."""
         joins = ""
-        clauses = ["m.is_deleted = 0"]
+        clauses = [] if query.include_deleted else ["m.is_deleted = 0"]
         params: list[Any] = []
         tokens = _SEARCH_TOKEN.findall(query.search_text or "")
         fts_tokens = [token for token in tokens if len(token) >= _TRIGRAM_MIN_LENGTH]
-        if fts_tokens:
+        if fts_tokens and not query.include_deleted:
             joins += " JOIN media_fts ON media_fts.rowid = m.id"
             clauses.append("media_fts MATCH ?")
             params.append(" ".join(f'"{token}"' for token in fts_tokens))
         for token in tokens:
-            if len(token) < _TRIGRAM_MIN_LENGTH:
+            if len(token) < _TRIGRAM_MIN_LENGTH or query.include_deleted:
                 # Trigram FTS cannot match under 3 chars, so fall back to a path substring match.
                 escaped = (
                     token.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
                 )
-                clauses.append(
-                    "(m.rel_path LIKE ? ESCAPE '\\' OR m.logical_path LIKE ? ESCAPE '\\')"
-                )
-                params.extend((f"%{escaped}%", f"%{escaped}%"))
+                pattern = f"%{escaped}%"
+                if query.include_deleted and len(token) >= _TRIGRAM_MIN_LENGTH:
+                    clauses.append(
+                        "(m.rel_path LIKE ? ESCAPE '\\' OR m.logical_path LIKE ? ESCAPE '\\' "
+                        "OR EXISTS (SELECT 1 FROM media_tags mt JOIN tags t ON t.id = mt.tag_id "
+                        "WHERE mt.media_id = m.id AND t.name LIKE ? ESCAPE '\\') "
+                        "OR EXISTS (SELECT 1 FROM media_class_counts cc JOIN classes c "
+                        "ON c.id = cc.class_reference_id WHERE cc.media_id = m.id "
+                        "AND cc.count > 0 AND c.name LIKE ? ESCAPE '\\'))"
+                    )
+                    params.extend((pattern, pattern, pattern, pattern))
+                else:
+                    clauses.append(
+                        "(m.rel_path LIKE ? ESCAPE '\\' OR m.logical_path LIKE ? ESCAPE '\\')"
+                    )
+                    params.extend((pattern, pattern))
         if query.media_ids is not None:
             joins += " JOIN json_each(?) AS ids ON ids.value = m.id"
             params.insert(0, orjson.dumps(list(query.media_ids)).decode("utf-8"))
@@ -729,7 +934,8 @@ class ProjectIndex:
                 f"WHERE mt.media_id = m.id AND t.name IN ({','.join('?' for _ in query.tags)}))"
             )
             params.extend(query.tags)
-        return joins, f" WHERE {' AND '.join(clauses)}", params, bool(fts_tokens)
+        where = f" WHERE {' AND '.join(clauses)}" if clauses else ""
+        return joins, where, params, bool(fts_tokens and not query.include_deleted)
 
     @staticmethod
     def _build_order_by(query: DatasetQuery, *, has_search: bool) -> str:
@@ -1278,6 +1484,40 @@ class ProjectIndex:
         return [
             record for row in rows if (record := ClassRecord.from_row(row)) is not None
         ]
+
+    def class_has_annotations(
+        self, class_id: int, annotation_type: AnnotationType
+    ) -> bool:
+        """Check for class annotations, including those on deleted media."""
+        return (
+            self._get_connection()
+            .execute(
+                "SELECT 1 FROM media_class_counts "
+                "WHERE class_reference_id = ? AND annotation_type = ? LIMIT 1",
+                (class_id, annotation_type.value),
+            )
+            .fetchone()
+            is not None
+        )
+
+    def add_imported_class_metadata(
+        self, class_id: int, metadata: dict[str, Any]
+    ) -> None:
+        """Add metadata to a class without overwriting existing fields."""
+        conn = self._get_connection()
+        row = conn.execute(
+            "SELECT jsondata FROM classes WHERE id = ?", (class_id,)
+        ).fetchone()
+        if row is None:
+            raise ValueError(f"Class {class_id} does not exist")
+        payload = orjson.loads(row[0]) if row[0] else {}
+        if any(key in payload and payload[key] not in (None, []) for key in metadata):
+            raise ValueError(f"Imported metadata would overwrite class {class_id}")
+        payload.update(metadata)
+        conn.execute(
+            "UPDATE classes SET jsondata = ? WHERE id = ?",
+            (orjson.dumps(payload).decode("utf-8"), class_id),
+        )
 
     def replace_classes(self, classes: Sequence[dict[str, Any]]) -> None:
         """Replace shared class definitions."""

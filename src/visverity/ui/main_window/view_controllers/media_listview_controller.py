@@ -22,11 +22,12 @@ _logger = logging.getLogger(__name__)
 
 IMAGE_LIST_PAGE_SIZE = 200
 IMAGE_PATH_ROLE = Qt.ItemDataRole.UserRole + 1
-MEDIA_ID_ROLE = Qt.ItemDataRole.UserRole + 110
-IMPORT_ID_ROLE = Qt.ItemDataRole.UserRole + 111
-IS_LINKED_ROLE = Qt.ItemDataRole.UserRole + 112
-BASE_LABEL_ROLE = Qt.ItemDataRole.UserRole + 113
-BASE_TOOLTIP_ROLE = Qt.ItemDataRole.UserRole + 114
+MEDIA_ID_ROLE = Qt.ItemDataRole.UserRole + 2
+IMPORT_ID_ROLE = Qt.ItemDataRole.UserRole + 3
+IS_LINKED_ROLE = Qt.ItemDataRole.UserRole + 4
+BASE_LABEL_ROLE = Qt.ItemDataRole.UserRole + 5
+BASE_TOOLTIP_ROLE = Qt.ItemDataRole.UserRole + 6
+IS_DELETED_ROLE = Qt.ItemDataRole.UserRole + 7
 _UNMAPPED_MESSAGE = "Linked media source is not mapped on this machine."
 
 
@@ -38,6 +39,7 @@ class MediaListViewController(QListView):
     selectedImageChanged = Signal(object)  # Path | None
     unmappedMediaSelected = Signal(int)
     relinkSourceRequested = Signal(int)
+    restoreDeletedMedia = Signal(int)
 
     def __init__(
         self,
@@ -109,7 +111,7 @@ class MediaListViewController(QListView):
     def _on_active_query_changed(self, query: Any) -> None:
         del query
         if self._project is not None:
-            self._reload()
+            self.refresh()
 
     def _is_default_query(self) -> bool:
         return self._workspace_dataset_view.active_query == DatasetQuery()
@@ -122,9 +124,10 @@ class MediaListViewController(QListView):
         if project is not self._project:
             self._media_errors.clear()
         self._project = project
-        self._reload()
+        self.refresh()
 
-    def _reload(self) -> None:
+    def refresh(self) -> None:
+        """Reload the current media query."""
         self._offset = 0
         self._is_loading = False
         self._has_more = True
@@ -137,6 +140,11 @@ class MediaListViewController(QListView):
         if not first_index.isValid():
             return
         self.setCurrentIndex(first_index)
+
+    @property
+    def show_deleted(self) -> bool:
+        """Return whether the current query includes deleted media."""
+        return self._workspace_dataset_view.active_query.include_deleted
 
     def load_next_page(self) -> None:
         if self._project is None or not self._has_more or self._is_loading:
@@ -172,6 +180,9 @@ class MediaListViewController(QListView):
                 return
             path_value = model.data(current_index, IMAGE_PATH_ROLE)
             media_id = model.data(current_index, MEDIA_ID_ROLE)
+            if model.data(current_index, IS_DELETED_ROLE):
+                event.accept()
+                return
             if isinstance(media_id, int):
                 self.deleteSelectedMedia.emit(media_id)
             if path_value is not None:
@@ -184,14 +195,26 @@ class MediaListViewController(QListView):
         index = self.indexAt(event.pos())
         if not index.isValid() and event.reason() == QContextMenuEvent.Reason.Keyboard:
             index = self.currentIndex()
-        if not index.isValid() or not index.data(IS_LINKED_ROLE):
+        if not index.isValid():
             return
         media_id = index.data(MEDIA_ID_ROLE)
         if not isinstance(media_id, int):
             return
         menu = QMenu(self)
-        relink = menu.addAction("Relink image source…")
-        if menu.exec(event.globalPos()) is relink:
+        restore = (
+            menu.addAction("Restore image") if index.data(IS_DELETED_ROLE) else None
+        )
+        relink = (
+            menu.addAction("Relink image source…")
+            if index.data(IS_LINKED_ROLE) and restore is None
+            else None
+        )
+        if restore is None and relink is None:
+            return
+        selected = menu.exec(event.globalPos())
+        if restore is not None and selected is restore:
+            self.restoreDeletedMedia.emit(media_id)
+        elif relink is not None and selected is relink:
             self.relinkSourceRequested.emit(media_id)
 
     def refresh_linked_source(self, import_id: UUID) -> bool:
@@ -369,6 +392,9 @@ class MediaListViewController(QListView):
         item.setData(media.id, MEDIA_ID_ROLE)
         item.setData(media.import_id, IMPORT_ID_ROLE)
         item.setData(media.is_linked, IS_LINKED_ROLE)
+        item.setData(media.is_deleted, IS_DELETED_ROLE)
+        if media.is_deleted:
+            label += " (deleted)"
         item.setData(label, BASE_LABEL_ROLE)
         item.setData(tooltip, BASE_TOOLTIP_ROLE)
         self._update_item_warning(item)
@@ -396,6 +422,9 @@ class MediaListViewController(QListView):
         item.setData(media_item.media_id, MEDIA_ID_ROLE)
         item.setData(media_item.import_id, IMPORT_ID_ROLE)
         item.setData(media_item.is_linked, IS_LINKED_ROLE)
+        item.setData(media_item.is_deleted, IS_DELETED_ROLE)
+        if media_item.is_deleted:
+            label += " (deleted)"
         item.setData(label, BASE_LABEL_ROLE)
         item.setData(tooltip, BASE_TOOLTIP_ROLE)
         self._update_item_warning(item)
@@ -482,6 +511,9 @@ class MediaListViewController(QListView):
         )
 
         if not current.isValid():
+            self.selectedImageChanged.emit(None)
+            return
+        if current.data(IS_DELETED_ROLE):
             self.selectedImageChanged.emit(None)
             return
 

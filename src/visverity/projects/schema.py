@@ -260,15 +260,14 @@ SCHEMA = """
     CREATE INDEX IF NOT EXISTS idx_splits_split ON dataset_splits(split);
 """
 
-FTS_REBUILD_SQL = """
+FTS_INSERT_SELECT_SQL = """
     INSERT INTO media_fts(rowid, media_id, rel_path, filename, tags_concat, classes_concat)
     SELECT m.id, m.id, m.rel_path || ' ' || m.logical_path,
         replace(m.rel_path, rtrim(m.rel_path, replace(m.rel_path, '/', '')), ''),
         (SELECT COALESCE(GROUP_CONCAT(t.name, ' '), '') FROM media_tags mt JOIN tags t ON mt.tag_id = t.id WHERE mt.media_id = m.id),
         (SELECT COALESCE(GROUP_CONCAT(c.name, ' '), '') FROM media_class_counts cc JOIN classes c ON c.id = cc.class_reference_id WHERE cc.media_id = m.id AND cc.count > 0)
-    FROM media m
-    WHERE m.is_deleted = 0
 """
+FTS_REBUILD_SQL = FTS_INSERT_SELECT_SQL + " FROM media m WHERE m.is_deleted = 0"
 
 _STATUS_COUNT_COLUMNS = {
     "unstarted": "unstarted_count",

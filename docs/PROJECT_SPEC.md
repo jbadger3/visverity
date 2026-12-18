@@ -121,17 +121,16 @@ The structure and version descriptions below document the current baseline.
 
  - annotations/
 
- Contains one JSON Lines (`.jsonl`) file per media item. Existing copied media
- retain their mirrored annotation paths. New imports keep annotations under
- `annotations/imports/<import-id>/` for copied images or
- `annotations/linked/<import-id>/` for linked images. New samples include
- `.visverity-samples/<media-id>/` before their logical path so repeated source
- files have independent annotations. Existing annotation paths are unchanged.
+ Contains one JSON Lines (`.jsonl`) file per media item. Imported annotations
+ mirror their logical image paths under `annotations/imports/<import-id>/` for
+ copied images or `annotations/linked/<import-id>/` for linked images. Separate
+ imports have separate namespaces, and a COCO import rejects repeated image
+ paths within the same dataset.
 
  - media/
 
- The root folder for project-owned media. New copied imports are stored under
- `media/imports/<import-id>/.visverity-samples/<media-id>/`; linked images
+ The root folder for project-owned media. Copied images are stored under
+ `media/imports/<import-id>/` using their logical image paths; linked images
  remain outside the project.
 
  Linked imports use a machine-local mapping from import ID to source root.
@@ -163,6 +162,11 @@ The structure and version descriptions below document the current baseline.
  new copied imports is stored locally; older copied imports may not be
  recognized as duplicates. The media browser disambiguates repeated filenames
  using import and sample identities.
+ Imports buffer each image's JSONL and write it with bounded background
+ workers; copied imports also use background copy workers. There is no byte
+ limit on buffered annotations. Index changes are committed only after all
+ writes finish; on cancellation or failure, running writes finish before
+ import-owned files are removed.
 
  - metadata/
 
@@ -209,4 +213,14 @@ at a different stage from the project or an archived snapshot. See
 [`PROJECT_INDEX_SPEC.md`](PROJECT_INDEX_SPEC.md) for legacy index detection.
 The archive manifest identifies its snapshot's versions. Annotation JSONL has no
 per-file version marker.
+
+Spatial object annotations can optionally store an `instance_id` shared by
+representations of an object within one image and a `track_id` for tracking
+across video frames. Both identifiers are integers or non-empty strings and are
+omitted when unset. Older application builds reject these new fields; the
+project format version does not currently signal their presence. These fields
+do not establish video tracking behavior. COCO import splits an object with
+both segmentation and keypoints into separate annotations sharing an
+image-scoped `instance_id`; its bounding box remains geometry on both. COCO
+export does not preserve these identifiers or recombine linked representations.
 

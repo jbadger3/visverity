@@ -8,6 +8,7 @@ from PySide6.QtWidgets import (
     QApplication,
     QDialog,
     QDialogButtonBox,
+    QLabel,
     QMainWindow,
     QPlainTextEdit,
     QVBoxLayout,
@@ -19,6 +20,7 @@ from visverity.services.runtime_jobs import (
     run_tracked_worker_with_progress,
 )
 from visverity.importers.base import ImportWorkerBase
+from visverity.importers.coco import CocoImportWorker
 from visverity.projects.project import ProjectAccessError
 
 
@@ -32,9 +34,13 @@ class _ImportJob(SignalWorker):
         self._targets = iter(())
         self._target_count = 0
         self._completed_targets = 0
+        self._skipped_images_report = ""
+        if isinstance(worker, CocoImportWorker):
+            worker.skippedImagesFound.connect(self._record_skipped_images)
         if window is not None:
             worker.duplicate_confirmation_enabled = True
             worker.duplicateSourcesFound.connect(self._confirm_duplicates)
+            worker.deletedSourcesFound.connect(self._confirm_deleted_sources)
 
     @Slot(object)
     def _confirm_duplicates(self, paths: list[str]) -> None:
@@ -54,9 +60,7 @@ class _ImportJob(SignalWorker):
             path_list.setPlainText("\n".join(paths))
             layout.addWidget(path_list)
             buttons = QDialogButtonBox(dialog)
-            buttons.addButton(
-                "Import anyway", QDialogButtonBox.ButtonRole.AcceptRole
-            )
+            buttons.addButton("Import anyway", QDialogButtonBox.ButtonRole.AcceptRole)
             buttons.addButton(QDialogButtonBox.StandardButton.Cancel)
             buttons.accepted.connect(dialog.accept)
             buttons.rejected.connect(dialog.reject)
@@ -67,13 +71,111 @@ class _ImportJob(SignalWorker):
             raise
         self._worker.respond_to_duplicates(accepted)
 
+    @Slot(object, bool)
+    def _confirm_deleted_sources(
+        self, paths: list[str], overwrites_annotations: bool
+    ) -> None:
+        action = "cancel"
+        try:
+            dialog = QDialog(QApplication.activeModalWidget() or self._window)
+            dialog.setWindowTitle("Previously deleted images were found")
+            dialog.resize(640, 350)
+            dialog.setMaximumWidth(720)
+            layout = QVBoxLayout(dialog)
+            label_text = (
+                "These source files match media that was deleted from this project. "
+                "Choose whether to leave the deleted records unchanged and continue "
+                "with other images, or reimport these files."
+            )
+            if overwrites_annotations:
+                label_text += (
+                    "\n\nReimporting raw images replaces their annotations with "
+                    "empty files."
+                )
+            else:
+                label_text += (
+                    "\n\nReimporting restores every deleted record matching each "
+                    "source and replaces its annotations."
+                )
+            label = QLabel(label_text, dialog)
+            label.setWordWrap(True)
+            layout.addWidget(label)
+            path_list = QPlainTextEdit(dialog)
+            path_list.setAccessibleName("Deleted image source paths")
+            path_list.setReadOnly(True)
+            path_list.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
+            path_list.setFixedHeight(180)
+            path_list.setPlainText("\n".join(paths))
+            layout.addWidget(path_list)
+            buttons = QDialogButtonBox(dialog)
+            skip_button = buttons.addButton(
+                "Skip all", QDialogButtonBox.ButtonRole.ActionRole
+            )
+            reimport_button = buttons.addButton(
+                "Reimport all", QDialogButtonBox.ButtonRole.ActionRole
+            )
+            cancel_button = buttons.addButton(QDialogButtonBox.StandardButton.Cancel)
+
+            def set_action(value: str) -> None:
+                nonlocal action
+                action = value
+                dialog.accept()
+
+            skip_button.clicked.connect(lambda: set_action("skip"))
+            reimport_button.clicked.connect(lambda: set_action("reimport"))
+            cancel_button.clicked.connect(dialog.reject)
+            layout.addWidget(buttons)
+            dialog.exec()
+        except Exception:
+            self._worker.respond_to_deleted_sources("cancel")
+            raise
+        self._worker.respond_to_deleted_sources(action)
+
+    @Slot(str)
+    def _record_skipped_images(self, report: str) -> None:
+        self._skipped_images_report = report
+
+    def _show_skipped_images(self) -> None:
+        report, self._skipped_images_report = self._skipped_images_report, ""
+        if not report:
+            return
+        if self._window is None:
+            self.output.emit("stderr", report)
+            return
+        dialog = QDialog(QApplication.activeModalWidget() or self._window)
+        dialog.setWindowTitle("COCO import: skipped images")
+        dialog.resize(640, 350)
+        dialog.setMaximumWidth(720)
+        layout = QVBoxLayout(dialog)
+        label = QLabel(
+            "These image records were skipped. Paths are as listed in the COCO JSON.",
+            dialog,
+        )
+        label.setWordWrap(True)
+        layout.addWidget(label)
+        details = QPlainTextEdit(dialog)
+        details.setAccessibleName("Skipped COCO image report")
+        details.setReadOnly(True)
+        details.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
+        details.setPlainText(report)
+        layout.addWidget(details)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close, dialog)
+        copy_button = buttons.addButton(
+            "Copy report", QDialogButtonBox.ButtonRole.ActionRole
+        )
+        copy_button.clicked.connect(lambda: QApplication.clipboard().setText(report))
+        buttons.rejected.connect(dialog.reject)
+        layout.addWidget(buttons)
+        dialog.exec()
+
     def run(self):
         self.progress.emit(0, 0, "Importing files and annotations...")
         self.run_local(
-            self._worker, on_finished=self._prepared, on_failed=self.failed.emit
+            self._worker, on_finished=self._prepared, on_failed=self._import_failed
         )
 
     def _prepared(self, payload):
+        self._show_skipped_images()
         self._payload = payload
         if payload.get("canceled"):
             self.finished.emit(payload)
@@ -95,6 +197,10 @@ class _ImportJob(SignalWorker):
             self._staging_failed("The Oxen repository is unavailable.")
             return
         self._stage_next({})
+
+    def _import_failed(self, message):
+        self._show_skipped_images()
+        self.failed.emit(message)
 
     def _stage_next(self, result):
         target = next(self._targets, None)

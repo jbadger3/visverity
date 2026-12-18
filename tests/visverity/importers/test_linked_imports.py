@@ -1,14 +1,17 @@
 from pathlib import Path
+from threading import Event, Thread
 from uuid import UUID
 
 import orjson
 import pytest
 
+from visverity.annotation.types import BBoxAnnotation
 from visverity.dataset.domain import DatasetQuery
 from visverity.dataset.project_workspace_dataset_provider import (
     ProjectWorkspaceDatasetProvider,
 )
-from visverity.importers.base import ImportBatch
+from visverity.importers.base import ImportBatch, ImportWorkerBase
+import visverity.importers.base as import_base
 from visverity.importers.coco import CocoImportWorker
 from visverity.importers import import_wizard
 from visverity.importers.import_wizard import (
@@ -17,8 +20,10 @@ from visverity.importers.import_wizard import (
     ImportWizardDialog,
 )
 from visverity.importers.raw import RawImportWorker
+from visverity.importers.source import ImportClass, ImportImage
 from visverity.projects.media_roots import MediaRoots
 from visverity.projects.project import Project
+from visverity.projects.project_index import ImportedClassCountBatch
 from visverity.services.undo.undo_commands import DeleteProjectImageCommand
 
 
@@ -79,7 +84,7 @@ def test_duplicate_source_confirmation_preserves_distinct_samples(
             project.resolve_media_path(records[1]), media_id=records[1].id
         )
         assert first.read_bytes() == b"first"
-        assert not second.exists()
+        assert second.read_bytes() == b"second"
     finally:
         index.close()
 
@@ -132,16 +137,10 @@ def test_raw_import_preserves_split_and_recovers(
         resolved = project.resolve_media_path(record)
         assert resolved is not None and resolved.read_bytes() == b"dog"
         if copy_media:
-            assert (
-                record.rel_path
-                == f"media/imports/{import_id}/.visverity-samples/{record.id}/train/images/dog.jpg"
-            )
+            assert record.rel_path == f"media/imports/{import_id}/train/images/dog.jpg"
             assert resolved != image
         else:
-            assert (
-                record.rel_path
-                == f".visverity-linked/{import_id}/{record.id}/images/dog.jpg"
-            )
+            assert record.rel_path == f".visverity-linked/{import_id}/images/dog.jpg"
             assert resolved == image
         assert MediaRoots(project.uuid).load()[import_id] == split
     finally:
@@ -583,7 +582,7 @@ def test_separate_split_imports_have_distinct_ids_and_keep_names(
 
 @pytest.mark.parametrize("existing_copy", [False, True])
 @pytest.mark.parametrize("archived", [False, True])
-def test_conflicting_import_aborts_without_changes(
+def test_duplicate_import_modes_preserve_or_reimport_records(
     tmp_path: Path, existing_copy: bool, archived: bool
 ) -> None:
     project = Project.create(tmp_path / "project")
@@ -608,23 +607,288 @@ def test_conflicting_import_aborts_without_changes(
     (split / "new.jpg").write_bytes(b"new")
     before_roots = MediaRoots(project.uuid).load()
 
-    completed, failures = run_worker(
-        RawImportWorker(project, split, copy_media=not existing_copy)
-    )
+    worker = RawImportWorker(project, split, copy_media=not existing_copy)
+    if archived:
+        worker.duplicate_confirmation_enabled = True
+        worker.deletedSourcesFound.connect(
+            lambda _paths, _overwrites: worker.respond_to_deleted_sources("reimport")
+        )
+    completed, failures = run_worker(worker)
     if archived:
         assert failures == []
         assert completed[0]["imported_count"] == 2
+        assert completed[0]["reimported_count"] == 1
     else:
         assert completed == []
         assert len(failures) == 1 and "require confirmation" in failures[0]
-    assert annotation_path.read_bytes() == b"existing annotation"
-    assert (MediaRoots(project.uuid).load() == before_roots) is not archived
+    if archived:
+        assert not annotation_path.exists()
+        assert MediaRoots(project.uuid).load() != before_roots
+    else:
+        assert annotation_path.read_bytes() == b"existing annotation"
+        assert MediaRoots(project.uuid).load() == before_roots
     index = project.get_index()
     try:
         assert (
-            index.find_media_by_logical_path("train/new.jpg") is None
-        ) is not archived
-        assert index.find_media_including_deleted(record.rel_path) is not None
+            index.find_media_by_logical_path("train/new.jpg") is not None
+        ) is archived
+        if archived:
+            restored = index.find_media_by_logical_path("train/dog.jpg")
+            assert restored is not None and restored.id == record.id
+            assert not restored.is_deleted
+            assert not project.annotation_path_for_media(restored).read_bytes()
+        else:
+            assert (
+                index.find_media_by_rel_path(record.rel_path, include_deleted=True)
+                is not None
+            )
+    finally:
+        index.close()
+
+
+def test_skip_deleted_sources_leaves_records_and_annotations_untouched(
+    tmp_path: Path,
+) -> None:
+    project = Project.create(tmp_path / "project")
+    root = tmp_path / "images"
+    root.mkdir()
+    image = root / "dog.jpg"
+    image.write_bytes(b"dog")
+    assert run_worker(RawImportWorker(project, root))[1] == []
+    index = project.get_index()
+    try:
+        original = index.find_media_by_logical_path("images/dog.jpg")
+        assert original is not None
+        annotation_path = project.annotation_path_for_media(original)
+        annotation_path.write_bytes(b"preserve these annotations\n")
+    finally:
+        index.close()
+    project.delete_image(image, media_id=original.id)
+    (root / "new.jpg").write_bytes(b"new")
+
+    worker = RawImportWorker(project, root)
+    worker.duplicate_confirmation_enabled = True
+    requested = []
+    worker.deletedSourcesFound.connect(
+        lambda paths, replaces: (
+            requested.append((paths, replaces)),
+            worker.respond_to_deleted_sources("skip"),
+        )
+    )
+    completed, failures = run_worker(worker)
+
+    assert failures == []
+    assert completed[0]["imported_count"] == 1
+    assert completed[0]["skipped_deleted_count"] == 1
+    assert requested == [([str(image.resolve())], True)]
+    assert annotation_path.read_bytes() == b"preserve these annotations\n"
+    index = project.get_index()
+    try:
+        deleted = index.get_media(original.id, include_deleted=True)
+        assert deleted is not None and deleted.is_deleted
+        assert index.find_media_by_logical_path("images/dog.jpg") is None
+        assert index.find_media_by_logical_path("images/new.jpg") is not None
+    finally:
+        index.close()
+
+
+@pytest.mark.parametrize("old_copy", [False, True])
+@pytest.mark.parametrize("reimport_copy", [False, True])
+def test_reimport_all_restores_all_matching_records_in_selected_storage_mode(
+    tmp_path: Path, old_copy: bool, reimport_copy: bool
+) -> None:
+    project = Project.create(tmp_path / "project")
+    root = tmp_path / "images"
+    root.mkdir()
+    image = root / "dog.jpg"
+    image.write_bytes(b"dog")
+    assert run_worker(RawImportWorker(project, root, copy_media=old_copy))[1] == []
+    second = RawImportWorker(project, root, copy_media=old_copy)
+    second.duplicate_confirmation_enabled = True
+    second.duplicateSourcesFound.connect(
+        lambda _paths: second.respond_to_duplicates(True)
+    )
+    assert run_worker(second)[1] == []
+
+    index = project.get_index()
+    try:
+        index.upsert_class(class_id=1, name="dog", color=None)
+        old_records = index.query_media(DatasetQuery())
+        assert len(old_records) == 2
+        old_paths = []
+        old_annotation_paths = []
+        for record in old_records:
+            index.replace_media_class_counts(record.id, {("bbox", 1): 1})
+            index.set_annotation_state(record.id, status="review")
+            annotation_path = project.annotation_path_for_media(record)
+            annotation_path.write_bytes(f"old {record.id}\n".encode())
+            old_annotation_paths.append(annotation_path)
+            old_paths.append(
+                project.resolve_media_path(record) if not record.is_linked else None
+            )
+    finally:
+        index.close()
+    for record in old_records:
+        project.delete_image(project.resolve_media_path(record), media_id=record.id)
+
+    worker = RawImportWorker(project, root, copy_media=reimport_copy)
+    worker.duplicate_confirmation_enabled = True
+    worker.deletedSourcesFound.connect(
+        lambda _paths, replaces: (
+            worker.respond_to_deleted_sources("reimport")
+            if replaces
+            else worker.respond_to_deleted_sources("cancel")
+        )
+    )
+    completed, failures = run_worker(worker)
+
+    assert failures == []
+    assert completed[0]["imported_count"] == 2
+    assert completed[0]["reimported_count"] == 2
+    index = project.get_index()
+    try:
+        restored = index.query_media(DatasetQuery())
+        assert {record.id for record in restored} == {
+            record.id for record in old_records
+        }
+        assert all(record.is_linked is not reimport_copy for record in restored)
+        assert all(record.annotation_status == "unstarted" for record in restored)
+        assert all(record.annotation_count == 0 for record in restored)
+        assert all(
+            index._get_connection()
+            .execute(
+                "SELECT COUNT(*) FROM media_class_counts WHERE media_id = ?",
+                (record.id,),
+            )
+            .fetchone()[0]
+            == 0
+            for record in restored
+        )
+        roots = MediaRoots(project.uuid).load()
+        assert all(roots[UUID(record.import_id)] == root for record in restored)
+    finally:
+        index.close()
+    assert all(not path.exists() for path in old_annotation_paths)
+    assert all(path is None or not path.exists() for path in old_paths)
+    assert all(
+        project.annotation_path_for_media(record).read_bytes() == b""
+        for record in restored
+    )
+
+
+@pytest.mark.parametrize("copy_media", [False, True])
+def test_failed_reimport_leaves_deleted_media_and_annotations_unchanged(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, copy_media: bool
+) -> None:
+    project = Project.create(tmp_path / "project")
+    root = tmp_path / "images"
+    root.mkdir()
+    image = root / "dog.jpg"
+    image.write_bytes(b"dog")
+    assert run_worker(RawImportWorker(project, root))[1] == []
+    index = project.get_index()
+    try:
+        record = index.find_media_by_logical_path("images/dog.jpg")
+        assert record is not None
+        annotation_path = project.annotation_path_for_media(record)
+        annotation_path.write_bytes(b"preserve on failure\n")
+    finally:
+        index.close()
+    project.delete_image(image, media_id=record.id)
+    roots_before = MediaRoots(project.uuid).load()
+
+    def fail_write(*_args, **_kwargs):
+        raise OSError("simulated reimport write failure")
+
+    monkeypatch.setattr(
+        import_base,
+        "_copy_import_media" if copy_media else "_write_import_annotations",
+        fail_write,
+    )
+    worker = RawImportWorker(project, root, copy_media=copy_media)
+    worker.duplicate_confirmation_enabled = True
+    worker.deletedSourcesFound.connect(
+        lambda _paths, _overwrites: worker.respond_to_deleted_sources("reimport")
+    )
+    completed, failures = run_worker(worker)
+
+    assert completed == []
+    assert len(failures) == 1 and "simulated reimport write failure" in failures[0]
+    assert annotation_path.read_bytes() == b"preserve on failure\n"
+    assert MediaRoots(project.uuid).load() == roots_before
+    index = project.get_index()
+    try:
+        deleted = index.get_media(record.id, include_deleted=True)
+        assert deleted is not None and deleted.is_deleted
+    finally:
+        index.close()
+
+
+@pytest.mark.parametrize("copy_media", [False, True])
+def test_coco_reimport_replaces_deleted_media_annotations(
+    tmp_path: Path, copy_media: bool
+) -> None:
+    project = Project.create(tmp_path / "project")
+    root = tmp_path / "images"
+    root.mkdir()
+    image = root / "dog.jpg"
+    image.write_bytes(b"dog")
+    assert run_worker(RawImportWorker(project, root))[1] == []
+    index = project.get_index()
+    try:
+        record = index.find_media_by_logical_path("images/dog.jpg")
+        assert record is not None
+        annotation_path = project.annotation_path_for_media(record)
+        annotation_path.write_bytes(b"retained\n")
+    finally:
+        index.close()
+    project.delete_image(image, media_id=record.id)
+    coco_path = tmp_path / "data.json"
+    coco_path.write_bytes(
+        orjson.dumps(
+            {
+                "images": [{"id": 1, "file_name": "dog.jpg", "width": 1, "height": 1}],
+                "annotations": [
+                    {
+                        "id": 1,
+                        "image_id": 1,
+                        "category_id": 1,
+                        "bbox": [0, 0, 1, 1],
+                    }
+                ],
+                "categories": [{"id": 1, "name": "dog"}],
+            }
+        )
+    )
+
+    worker = CocoImportWorker(project, coco_path, root, copy_media=copy_media)
+    worker.duplicate_confirmation_enabled = True
+    requested = []
+    worker.deletedSourcesFound.connect(
+        lambda paths, replaces: (
+            requested.append((paths, replaces)),
+            worker.respond_to_deleted_sources("reimport"),
+        )
+    )
+    completed, failures = run_worker(worker)
+
+    assert failures == []
+    assert completed[0]["reimported_count"] == 1
+    assert requested == [([str(image.resolve())], False)]
+    assert not annotation_path.exists()
+    index = project.get_index()
+    try:
+        restored = index.get_media(record.id)
+        assert restored is not None and not restored.is_deleted
+        assert restored.is_linked is not copy_media
+        assert restored.annotation_count == 1
+        assert restored.annotation_status == "done"
+        annotations = (
+            project.annotation_path_for_media(restored).read_text().splitlines()
+        )
+        assert len(annotations) == 1
+        assert orjson.loads(annotations[0])["annotation_type"] == "bbox"
+        assert index.total_media() == 1
     finally:
         index.close()
 
@@ -649,7 +913,7 @@ def test_import_revalidates_duplicate_sources_after_confirmation(
                 import_id=import_id,
                 logical_path="images/b.jpg",
                 is_linked=True,
-                sample_source_path="b.jpg",
+                source_relative_path="b.jpg",
             )
         finally:
             index.close()
@@ -735,6 +999,390 @@ def test_coco_split_paths_and_class_id_remapping(
         index.close()
 
 
+@pytest.mark.parametrize("copy_media", [False, True])
+def test_coco_import_shares_directories_and_preserves_nested_paths(
+    tmp_path: Path, copy_media: bool
+) -> None:
+    project = Project.create(tmp_path / "project")
+    images = tmp_path / "images"
+    for relative in ("2025/dog.jpg", "2025/cat.jpg", "other/dog.jpg"):
+        image = images / relative
+        image.parent.mkdir(parents=True, exist_ok=True)
+        image.write_bytes(relative.encode())
+    coco = tmp_path / "annotations.json"
+    coco.write_bytes(
+        orjson.dumps(
+            {
+                "images": [
+                    {"id": 1, "file_name": "2025/dog.jpg"},
+                    {"id": 2, "file_name": "2025/cat.jpg"},
+                    {"id": 3, "file_name": "other/dog.jpg"},
+                ],
+                "categories": [{"id": 1, "name": "dog"}],
+                "annotations": [
+                    {"id": 1, "image_id": 1, "category_id": 1, "bbox": [0, 0, 1, 1]},
+                    {"id": 2, "image_id": 1, "category_id": 1, "bbox": [2, 2, 1, 1]},
+                    {"id": 3, "image_id": 3, "category_id": 1, "bbox": [1, 1, 1, 1]},
+                ],
+            }
+        )
+    )
+    completed, failures = run_worker(
+        CocoImportWorker(project, coco, images, copy_media=copy_media)
+    )
+    assert failures == []
+    assert completed[0]["imported_count"] == 3
+
+    def verify() -> None:
+        index = project.get_index()
+        try:
+            records = {
+                record.logical_path: record
+                for record in index.query_media(DatasetQuery())
+            }
+            dog = records["images/2025/dog.jpg"]
+            cat = records["images/2025/cat.jpg"]
+            other = records["images/other/dog.jpg"]
+            assert dog.import_id == cat.import_id == other.import_id
+            namespace = "imports" if copy_media else "linked"
+            base = project.annotations_dir / namespace / str(dog.import_id) / "images"
+            dog_path = project.annotation_path_for_media(dog)
+            assert dog_path == base / "2025/dog.jpg.jsonl"
+            assert project.annotation_path_for_media(cat) == base / "2025/cat.jpg.jsonl"
+            assert (
+                project.annotation_path_for_media(other) == base / "other/dog.jpg.jsonl"
+            )
+            assert len(dog_path.read_bytes().splitlines()) == 2
+            assert project.annotation_path_for_media(cat).read_bytes() == b""
+            assert (
+                len(project.annotation_path_for_media(other).read_bytes().splitlines())
+                == 1
+            )
+            resolved = project.resolve_media_path(dog)
+            assert resolved is not None and resolved.read_bytes() == b"2025/dog.jpg"
+            if copy_media:
+                assert (
+                    resolved
+                    == project.media_dir
+                    / "imports"
+                    / str(dog.import_id)
+                    / "images/2025/dog.jpg"
+                )
+            else:
+                assert resolved == images / "2025/dog.jpg"
+                assert project.find_media_by_path(resolved, index=index).id == dog.id
+        finally:
+            index.close()
+
+    verify()
+    project.archive_project_index()
+    project.rehydrate_project_index()
+    verify()
+
+
+@pytest.mark.parametrize("copy_media", [False, True])
+def test_shared_import_accepts_independent_sidecar_source(
+    tmp_path: Path, copy_media: bool
+) -> None:
+    project = Project.create(tmp_path / "project")
+    root = tmp_path / "images"
+    image = root / "nested" / "dog.jpg"
+    image.parent.mkdir(parents=True)
+    image.write_bytes(b"dog")
+    label = tmp_path / "labels" / "dog.txt"
+    label.parent.mkdir()
+    label.write_text("3", encoding="utf-8")
+
+    class SidecarSource:
+        classes = [ImportClass(source_id=4, name="dog")]
+
+        def annotations_for_image(self, source_image_id, project_image_id, class_ids):
+            assert source_image_id == label
+            width = float(label.read_text(encoding="utf-8"))
+            yield BBoxAnnotation(
+                id=1,
+                image_id=project_image_id,
+                class_id=class_ids[4],
+                bbox=(1.0, 2.0, width, 4.0),
+            )
+
+    index = project.get_index()
+    try:
+        index.upsert_class(class_id=4, name="cat", color=None)
+        index.upsert_class(class_id=7, name="dog", color=None)
+    finally:
+        index.close()
+    item = ImportImage(
+        source_path=image,
+        source_relative_path="nested/dog.jpg",
+        logical_path="train/nested/dog.jpg",
+        annotation_key=label,
+    )
+    worker = ImportWorkerBase(project)
+    result = worker.import_media_and_annotations(
+        source_root=root,
+        images=[item],
+        source=SidecarSource(),
+        copy_media=copy_media,
+        split="train",
+        progress_label="Importing",
+    )
+    assert result.imported_count == 1
+    assert result.copied_count == int(copy_media)
+    index = project.get_index()
+    try:
+        record = index.find_media_by_logical_path(item.logical_path)
+        assert record is not None
+        old_annotation = project.annotation_path_for_media(record)
+        annotation = orjson.loads(old_annotation.read_bytes())
+        assert annotation["image_id"] == record.id
+        assert annotation["class_id"] == 7
+        assert annotation["bbox"] == [1, 2, 3, 4]
+        assert record.annotation_count == 1
+        assert index.summary_stats().total_annotations == 1
+        media_id = record.id
+        media_path = project.resolve_media_path(record)
+        assert media_path is not None and media_path.read_bytes() == b"dog"
+    finally:
+        index.close()
+
+    project.delete_image(media_path, media_id=media_id)
+    label.write_text("5", encoding="utf-8")
+    worker.duplicate_confirmation_enabled = True
+    worker.deletedSourcesFound.connect(
+        lambda _paths, _overwrites: worker.respond_to_deleted_sources("reimport")
+    )
+    result = worker.import_media_and_annotations(
+        source_root=root,
+        images=[item],
+        source=SidecarSource(),
+        copy_media=copy_media,
+        split="train",
+        progress_label="Importing",
+    )
+    assert result.reimported_count == 1
+    index = project.get_index()
+    try:
+        restored = index.get_media(media_id)
+        assert restored is not None
+        annotation = orjson.loads(
+            project.annotation_path_for_media(restored).read_bytes()
+        )
+        assert annotation["bbox"] == [1, 2, 5, 4]
+        assert annotation["class_id"] == 7
+        assert restored.annotation_count == 1
+        assert index.summary_stats().total_annotations == 1
+    finally:
+        index.close()
+    assert not old_annotation.exists()
+
+
+@pytest.mark.parametrize("copy_media", [False, True])
+def test_independent_sidecar_failure_rolls_back_import(
+    tmp_path: Path, copy_media: bool
+) -> None:
+    project = Project.create(tmp_path / "project")
+    root = tmp_path / "images"
+    root.mkdir()
+    first = root / "a.jpg"
+    second = root / "b.jpg"
+    first.write_bytes(b"a")
+    second.write_bytes(b"b")
+
+    class SidecarSource:
+        classes = [ImportClass(source_id=4, name="dog")]
+
+        def annotations_for_image(self, source_image_id, project_image_id, class_ids):
+            if source_image_id == "bad":
+                raise ValueError("Invalid sidecar")
+            yield BBoxAnnotation(
+                id=1,
+                image_id=project_image_id,
+                class_id=class_ids[4],
+                bbox=(1.0, 2.0, 3.0, 4.0),
+            )
+
+    items = [
+        ImportImage(first, "images/a.jpg", "a.jpg", "good"),
+        ImportImage(second, "images/b.jpg", "b.jpg", "bad"),
+    ]
+    with pytest.raises(ValueError, match="Invalid sidecar"):
+        ImportWorkerBase(project).import_media_and_annotations(
+            source_root=root,
+            images=items,
+            source=SidecarSource(),
+            copy_media=copy_media,
+            split=None,
+            progress_label="Importing",
+        )
+    index = project.get_index()
+    try:
+        assert index.total_media() == 0
+        assert index.list_classes() == []
+        assert index.summary_stats().total_annotations == 0
+    finally:
+        index.close()
+    assert MediaRoots(project.uuid).load() == {}
+    assert not list(project.annotations_dir.rglob("*.jsonl"))
+    assert not list(project.media_dir.rglob("*.jpg"))
+
+
+@pytest.mark.parametrize(
+    ("problem", "copy_media", "error"),
+    [
+        ("mismatched_source", False, "does not match its relative path"),
+        ("mismatched_source", True, "does not match its relative path"),
+        ("escaping_symlink", False, "outside the source root"),
+        ("escaping_symlink", True, "outside the source root"),
+        ("relative_traversal", False, "Invalid media relative path"),
+        ("unsafe_logical", False, "not portable"),
+        ("copied_provenance", True, "logical path does not match"),
+        ("missing_source", False, "not an absolute file"),
+    ],
+)
+def test_shared_import_rejects_invalid_work_item_before_changes(
+    tmp_path: Path, problem: str, copy_media: bool, error: str
+) -> None:
+    project = Project.create(tmp_path / "project")
+    root = tmp_path / "images"
+    root.mkdir()
+    image = root / "cat.jpg"
+    image.write_bytes(b"cat")
+    (root / "dog.jpg").write_bytes(b"dog")
+    source_path = image
+    source_relative = "cat.jpg"
+    logical = "train/cat.jpg"
+    if problem == "mismatched_source":
+        source_relative = "dog.jpg"
+    elif problem == "escaping_symlink":
+        outside = tmp_path / "outside.jpg"
+        outside.write_bytes(b"outside")
+        source_path = root / "escape.jpg"
+        try:
+            source_path.symlink_to(outside)
+        except OSError as exc:
+            pytest.skip(f"File symlinks are unavailable: {exc}")
+        source_relative = "escape.jpg"
+        logical = "train/escape.jpg"
+    elif problem == "relative_traversal":
+        source_relative = "../cat.jpg"
+    elif problem == "unsafe_logical":
+        logical = "train/CON.jpg"
+    elif problem == "copied_provenance":
+        logical = "train/dog.jpg"
+    elif problem == "missing_source":
+        source_path = root / "missing.jpg"
+        source_relative = "missing.jpg"
+        logical = "train/missing.jpg"
+    item = ImportImage(source_path, logical, source_relative)
+    valid_item = ImportImage(root / "dog.jpg", "train/dog.jpg", "dog.jpg")
+    worker = ImportWorkerBase(project)
+    confirmations = []
+    worker.duplicateSourcesFound.connect(confirmations.append)
+    worker.deletedSourcesFound.connect(lambda *args: confirmations.append(args))
+    with pytest.raises(ValueError, match=error):
+        worker.import_media_and_annotations(
+            source_root=root,
+            images=[valid_item, item],
+            source=None,
+            copy_media=copy_media,
+            split=None,
+            progress_label="Importing",
+        )
+    assert confirmations == []
+    index = project.get_index()
+    try:
+        assert index.total_media() == 0
+    finally:
+        index.close()
+    assert MediaRoots(project.uuid).load() == {}
+    assert not list(project.annotations_dir.rglob("*.jsonl"))
+    assert not list(project.media_dir.rglob("*.jpg"))
+
+
+@pytest.mark.parametrize("copy_media", [False, True])
+@pytest.mark.parametrize("source_is_alias", [False, True])
+def test_shared_import_accepts_symlink_within_source_root(
+    tmp_path: Path, copy_media: bool, source_is_alias: bool
+) -> None:
+    project = Project.create(tmp_path / "project")
+    root = tmp_path / "images"
+    root.mkdir()
+    (root / "dog.jpg").write_bytes(b"dog")
+    alias = root / "alias.jpg"
+    try:
+        alias.symlink_to(root / "dog.jpg")
+    except OSError as exc:
+        pytest.skip(f"File symlinks are unavailable: {exc}")
+    result = ImportWorkerBase(project).import_media_and_annotations(
+        source_root=root,
+        images=[
+            ImportImage(
+                alias if source_is_alias else root / "dog.jpg",
+                "train/alias.jpg",
+                "alias.jpg",
+            )
+        ],
+        source=None,
+        copy_media=copy_media,
+        split="train",
+        progress_label="Importing",
+    )
+    assert result.imported_count == 1
+    index = project.get_index()
+    try:
+        record = index.find_media_by_logical_path("train/alias.jpg")
+        assert record is not None
+        imported = project.resolve_media_path(record)
+        assert imported is not None and imported.read_bytes() == b"dog"
+    finally:
+        index.close()
+
+
+def test_import_writer_accepts_custom_source(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project = Project.create(tmp_path / "project")
+    images = tmp_path / "images"
+    images.mkdir()
+    (images / "dog.jpg").write_bytes(b"dog")
+
+    class OtherSource:
+        images = [{"id": 10, "file_name": "dog.jpg"}]
+        classes = [ImportClass(source_id=4, name="dog")]
+
+        def prepare_annotations(self, image_ids):
+            assert image_ids == {10}
+
+        def annotations_for_image(self, image_id, project_image_id, category_ids):
+            assert image_id == 10
+            yield BBoxAnnotation(
+                id=1,
+                image_id=project_image_id,
+                class_id=category_ids[4],
+                bbox=(1.0, 2.0, 3.0, 4.0),
+            )
+
+    monkeypatch.setattr("visverity.importers.coco.CocoSource", lambda _: OtherSource())
+    completed, failures = run_worker(
+        CocoImportWorker(project, tmp_path / "unused.json", images)
+    )
+    assert failures == []
+    assert completed[0]["imported_count"] == 1
+    index = project.get_index()
+    try:
+        record = index.query_media(DatasetQuery())[0]
+        annotation = orjson.loads(
+            project.annotation_path_for_media(record).read_bytes()
+        )
+        assert annotation["bbox"] == [1, 2, 3, 4]
+        assert annotation["class_id"] == 4
+        assert annotation["image_id"] == record.id
+        assert record.annotation_count == 1
+    finally:
+        index.close()
+
+
 def test_duplicate_coco_paths_abort_before_class_changes(tmp_path: Path) -> None:
     project = Project.create(tmp_path / "project")
     split = tmp_path / "train"
@@ -754,7 +1402,7 @@ def test_duplicate_coco_paths_abort_before_class_changes(tmp_path: Path) -> None
     )
     completed, failures = run_worker(CocoImportWorker(project, coco, split))
     assert completed == []
-    assert failures and "require confirmation" in failures[0]
+    assert failures and "Duplicate COCO image path" in failures[0]
     index = project.get_index()
     try:
         assert index.list_classes() == []
@@ -763,69 +1411,6 @@ def test_duplicate_coco_paths_abort_before_class_changes(tmp_path: Path) -> None
         index.close()
     assert MediaRoots(project.uuid).load() == {}
     assert list(project.annotations_dir.iterdir()) == []
-
-
-@pytest.mark.parametrize("copy_media", [False, True])
-def test_duplicate_coco_paths_can_be_imported_separately(
-    tmp_path: Path, copy_media: bool
-) -> None:
-    project = Project.create(tmp_path / "project")
-    root = tmp_path / "images"
-    root.mkdir()
-    (root / "dog.jpg").write_bytes(b"dog")
-    coco = tmp_path / "coco.json"
-    coco.write_bytes(
-        orjson.dumps(
-            {
-                "images": [
-                    {"id": 1, "file_name": "dog.jpg"},
-                    {"id": 2, "file_name": "dog.jpg"},
-                ],
-                "categories": [{"id": 1, "name": "dog"}],
-                "annotations": [
-                    {"id": 1, "image_id": 1, "category_id": 1, "bbox": [0, 0, 1, 1]},
-                    {"id": 2, "image_id": 2, "category_id": 1, "bbox": [2, 2, 1, 1]},
-                ],
-            }
-        )
-    )
-    worker = CocoImportWorker(project, coco, root, copy_media=copy_media)
-    worker.duplicate_confirmation_enabled = True
-    worker.duplicateSourcesFound.connect(
-        lambda _paths: worker.respond_to_duplicates(True)
-    )
-    completed, failures = run_worker(worker)
-    assert failures == []
-    assert completed[0]["imported_count"] == 2
-    index = project.get_index()
-    try:
-        records = index.query_media(DatasetQuery())
-        assert len(records) == 2
-        annotations = [
-            orjson.loads(project.annotation_path_for_media(record).read_bytes())
-            for record in records
-        ]
-        assert [annotation["bbox"] for annotation in annotations] == [
-            [0.0, 0.0, 1.0, 1.0],
-            [2.0, 2.0, 1.0, 1.0],
-        ]
-        assert [annotation["image_id"] for annotation in annotations] == [
-            record.id for record in records
-        ]
-    finally:
-        index.close()
-    project.archive_project_index()
-    project.rehydrate_project_index()
-    index = project.get_index()
-    try:
-        recovered = index.query_media(DatasetQuery())
-        assert [record.id for record in recovered] == [record.id for record in records]
-        assert [
-            orjson.loads(project.annotation_path_for_media(record).read_bytes())["bbox"]
-            for record in recovered
-        ] == [[0.0, 0.0, 1.0, 1.0], [2.0, 2.0, 1.0, 1.0]]
-    finally:
-        index.close()
 
 
 @pytest.mark.parametrize("copy_media", [False, True])
@@ -956,6 +1541,352 @@ def test_cancellation_after_copy_rolls_back(
         index.close()
 
 
+@pytest.mark.parametrize("kind", ["raw", "coco"])
+@pytest.mark.parametrize("outcome", ["cancel", "failure"])
+def test_parallel_copy_abort_waits_for_running_tasks(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, kind: str, outcome: str
+) -> None:
+    project = Project.create(tmp_path / "project")
+    root = tmp_path / "source"
+    root.mkdir()
+    (root / "a.jpg").write_bytes(b"first")
+    (root / "b.jpg").write_bytes(b"second")
+    if kind == "raw":
+        worker = RawImportWorker(project, root, copy_media=True)
+    else:
+        coco = tmp_path / "coco.json"
+        coco.write_bytes(
+            orjson.dumps(
+                {
+                    "images": [
+                        {"id": 1, "file_name": "a.jpg"},
+                        {"id": 2, "file_name": "b.jpg"},
+                    ]
+                }
+            )
+        )
+        worker = CocoImportWorker(project, coco, root, copy_media=True)
+
+    second_started = Event()
+    release_second = Event()
+    second_finished = Event()
+    first_aborted = Event()
+    cleanup_started = Event()
+    original_copy = import_base._copy_import_media
+    original_cleanup = ImportBatch.cleanup
+
+    def controlled_copy(source: Path, destination: Path) -> None:
+        if source.name == "a.jpg":
+            if not second_started.wait(5):
+                raise RuntimeError("Second copy did not start")
+            if outcome == "cancel":
+                worker.request_cancel()
+            first_aborted.set()
+            if outcome == "failure":
+                raise OSError("copy failed")
+        else:
+            second_started.set()
+            if not release_second.wait(5):
+                raise RuntimeError("Second copy was not released")
+            original_copy(source, destination)
+            second_finished.set()
+
+    def checked_cleanup(batch: ImportBatch) -> None:
+        cleanup_started.set()
+        assert second_finished.is_set()
+        original_cleanup(batch)
+
+    def release_copy() -> None:
+        try:
+            if first_aborted.wait(5):
+                cleanup_started.wait(0.2)
+        finally:
+            release_second.set()
+
+    monkeypatch.setattr(import_base, "_copy_import_media", controlled_copy)
+    monkeypatch.setattr(ImportBatch, "cleanup", checked_cleanup)
+    coordinator = Thread(target=release_copy)
+    coordinator.start()
+    try:
+        completed, failures = run_worker(worker)
+    finally:
+        release_second.set()
+        coordinator.join(timeout=5)
+
+    assert not coordinator.is_alive()
+    assert second_finished.is_set() and cleanup_started.is_set()
+    if outcome == "cancel":
+        assert failures == []
+        assert completed[0]["canceled"]
+    else:
+        assert completed == []
+        assert failures and "copy failed" in failures[0]
+    assert not list(project.media_dir.rglob("*.jpg"))
+    assert not list(project.annotations_dir.rglob("*.jsonl"))
+    assert MediaRoots(project.uuid).load() == {}
+    index = project.get_index()
+    try:
+        assert index.total_media() == 0
+    finally:
+        index.close()
+
+
+@pytest.mark.parametrize("kind", ["raw", "coco"])
+@pytest.mark.parametrize("copy_media", [False, True])
+@pytest.mark.parametrize("outcome", ["cancel", "failure"])
+def test_parallel_annotation_abort_waits_for_running_tasks(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    kind: str,
+    copy_media: bool,
+    outcome: str,
+) -> None:
+    project = Project.create(tmp_path / "project")
+    seed = tmp_path / "seed"
+    seed.mkdir()
+    (seed / "old.jpg").write_bytes(b"old")
+    assert run_worker(RawImportWorker(project, seed))[1] == []
+    roots_before = MediaRoots(project.uuid).load()
+    files_before = {
+        path: path.read_bytes() for path in project.annotations_dir.rglob("*.jsonl")
+    }
+    index = project.get_index()
+    try:
+        index._get_connection().execute("DELETE FROM archive_dirty_tables")
+    finally:
+        index.close()
+
+    root = tmp_path / "images"
+    root.mkdir()
+    (root / "a.jpg").write_bytes(b"first")
+    (root / "b.jpg").write_bytes(b"second")
+    if kind == "raw":
+        worker = RawImportWorker(project, root, copy_media=copy_media)
+    else:
+        coco = tmp_path / "coco.json"
+        coco.write_bytes(
+            orjson.dumps(
+                {
+                    "images": [
+                        {"id": 1, "file_name": "a.jpg"},
+                        {"id": 2, "file_name": "b.jpg"},
+                    ],
+                    "categories": [{"id": 1, "name": "dog"}],
+                    "annotations": [
+                        {
+                            "id": 1,
+                            "image_id": 1,
+                            "category_id": 1,
+                            "bbox": [0, 0, 1, 1],
+                        }
+                    ],
+                }
+            )
+        )
+        worker = CocoImportWorker(project, coco, root, copy_media=copy_media)
+
+    second_started = Event()
+    release_second = Event()
+    second_finished = Event()
+    first_aborted = Event()
+    cleanup_started = Event()
+    original_write = import_base._write_import_annotations
+    original_cleanup = ImportBatch.cleanup
+
+    def controlled_write(path: Path, payload: bytes) -> None:
+        if path.name == "a.jpg.jsonl":
+            if not second_started.wait(5):
+                raise RuntimeError("Second annotation write did not start")
+            if outcome == "cancel":
+                worker.request_cancel()
+            first_aborted.set()
+            original_write(path, payload)
+            if outcome == "failure":
+                raise OSError("annotation write failed")
+        else:
+            second_started.set()
+            if not release_second.wait(5):
+                raise RuntimeError("Second annotation write was not released")
+            original_write(path, payload)
+            second_finished.set()
+
+    def checked_cleanup(batch: ImportBatch) -> None:
+        cleanup_started.set()
+        assert second_finished.is_set()
+        original_cleanup(batch)
+
+    def release_write() -> None:
+        try:
+            if first_aborted.wait(5):
+                cleanup_started.wait(0.2)
+        finally:
+            release_second.set()
+
+    monkeypatch.setattr(import_base, "_write_import_annotations", controlled_write)
+    monkeypatch.setattr(ImportBatch, "cleanup", checked_cleanup)
+    coordinator = Thread(target=release_write)
+    coordinator.start()
+    try:
+        completed, failures = run_worker(worker)
+    finally:
+        release_second.set()
+        coordinator.join(timeout=5)
+
+    assert not coordinator.is_alive()
+    assert second_finished.is_set() and cleanup_started.is_set()
+    if outcome == "cancel":
+        assert failures == []
+        assert completed[0]["canceled"]
+    else:
+        assert completed == []
+        assert failures and "annotation write failed" in failures[0]
+    assert MediaRoots(project.uuid).load() == roots_before
+    assert {
+        path: path.read_bytes() for path in project.annotations_dir.rglob("*.jsonl")
+    } == files_before
+    assert not list(project.media_dir.rglob("*.jpg"))
+    index = project.get_index()
+    try:
+        assert index.total_media() == 1
+        assert index.summary_stats().total_annotations == 0
+        assert index.dirty_archive_tables() == frozenset()
+    finally:
+        index.close()
+
+
+@pytest.mark.parametrize("copy_media", [False, True])
+def test_coco_import_waits_for_annotation_writes_before_success(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, copy_media: bool
+) -> None:
+    project = Project.create(tmp_path / "project")
+    root = tmp_path / "images"
+    root.mkdir()
+    (root / "a.jpg").write_bytes(b"first")
+    (root / "b.jpg").write_bytes(b"second")
+    coco = tmp_path / "coco.json"
+    coco.write_bytes(
+        orjson.dumps(
+            {
+                "images": [
+                    {"id": 1, "file_name": "a.jpg"},
+                    {"id": 2, "file_name": "b.jpg"},
+                ],
+                "categories": [{"id": 1, "name": "dog"}],
+                "annotations": [
+                    {"id": 1, "image_id": 1, "category_id": 1, "bbox": [0, 0, 1, 1]}
+                ],
+            }
+        )
+    )
+    worker = CocoImportWorker(project, coco, root, copy_media=copy_media)
+    finished = Event()
+    worker.finished.connect(lambda _result: finished.set())
+    first_started, second_started, release = Event(), Event(), Event()
+    observed: list[tuple[bool, dict]] = []
+    original_write = import_base._write_import_annotations
+
+    def blocked_write(path: Path, payload: bytes) -> None:
+        (first_started if path.name == "a.jpg.jsonl" else second_started).set()
+        if not release.wait(5):
+            raise RuntimeError("Annotation writes were not released")
+        original_write(path, payload)
+
+    def inspect_before_release() -> None:
+        try:
+            if first_started.wait(5) and second_started.wait(5):
+                observed.append((finished.wait(0.2), MediaRoots(project.uuid).load()))
+        finally:
+            release.set()
+
+    monkeypatch.setattr(import_base, "_write_import_annotations", blocked_write)
+    coordinator = Thread(target=inspect_before_release)
+    coordinator.start()
+    try:
+        completed, failures = run_worker(worker)
+    finally:
+        release.set()
+        coordinator.join(timeout=5)
+
+    assert not coordinator.is_alive()
+    assert observed == [(False, {})]
+    assert failures == []
+    assert completed[0]["imported_count"] == 2
+    index = project.get_index()
+    try:
+        assert index.summary_stats().total_annotations == 1
+        assert len(index.query_media(DatasetQuery(search_text="dog"))) == 1
+        assert len(list(project.annotations_dir.rglob("*.jsonl"))) == 2
+    finally:
+        index.close()
+
+
+@pytest.mark.parametrize("copy_media", [False, True])
+@pytest.mark.parametrize("outcome", ["cancel", "failure"])
+def test_coco_count_batch_abort_preserves_existing_project(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, copy_media: bool, outcome: str
+) -> None:
+    project = Project.create(tmp_path / "project")
+    annotations = tmp_path / "coco.json"
+    annotations.write_bytes(
+        orjson.dumps(
+            {
+                "images": [{"id": 1, "file_name": "dog.jpg"}],
+                "categories": [{"id": 1, "name": "dog"}],
+                "annotations": [
+                    {"id": 1, "image_id": 1, "category_id": 1, "bbox": [0, 0, 1, 1]}
+                ],
+            }
+        )
+    )
+    first = tmp_path / "first"
+    first.mkdir()
+    (first / "dog.jpg").write_bytes(b"first")
+    assert run_worker(CocoImportWorker(project, annotations, first))[1] == []
+    roots_before = MediaRoots(project.uuid).load()
+    files_before = {
+        path: path.read_bytes() for path in project.annotations_dir.rglob("*.jsonl")
+    }
+    index = project.get_index()
+    try:
+        index._get_connection().execute("DELETE FROM archive_dirty_tables")
+    finally:
+        index.close()
+
+    second = tmp_path / "second"
+    second.mkdir()
+    (second / "dog.jpg").write_bytes(b"second")
+    worker = CocoImportWorker(project, annotations, second, copy_media=copy_media)
+    original = ImportedClassCountBatch.finish
+
+    def abort_after_finish(counts: ImportedClassCountBatch) -> None:
+        original(counts)
+        if outcome == "cancel":
+            worker.request_cancel()
+        else:
+            raise RuntimeError("batch refresh failure")
+
+    monkeypatch.setattr(ImportedClassCountBatch, "finish", abort_after_finish)
+    completed, failures = run_worker(worker)
+    if outcome == "cancel":
+        assert failures == []
+        assert completed[0]["canceled"]
+    else:
+        assert not completed and failures and "batch refresh failure" in failures[0]
+    assert MediaRoots(project.uuid).load() == roots_before
+    assert {
+        path: path.read_bytes() for path in project.annotations_dir.rglob("*.jsonl")
+    } == files_before
+    assert not list(project.media_dir.rglob("*.jpg"))
+    index = project.get_index()
+    try:
+        assert index.total_media() == 1
+        assert index.summary_stats().total_annotations == 1
+        assert len(index.query_media(DatasetQuery(search_text="dog"))) == 1
+        assert index.dirty_archive_tables() == frozenset()
+    finally:
+        index.close()
+
+
 def test_existing_import_directory_is_never_overwritten(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -964,7 +1895,7 @@ def test_existing_import_directory_is_never_overwritten(
     split.mkdir()
     (split / "dog.jpg").write_bytes(b"dog")
     import_id = UUID("a816a160-796c-47dd-a142-8d0b9983dfc5")
-    monkeypatch.setattr("visverity.importers.raw.uuid4", lambda: import_id)
+    monkeypatch.setattr(import_base, "uuid4", lambda: import_id)
     existing = project.annotations_dir / "linked" / str(import_id) / "old.jsonl"
     existing.parent.mkdir(parents=True)
     existing.write_bytes(b"preserve")

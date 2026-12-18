@@ -539,7 +539,7 @@ def test_load_classes_returns_independent_snapshot(tmp_path: Path) -> None:
     assert project.load_classes()[0]["extra"] == "retained"
 
 
-def test_delete_image_removes_media_and_annotation_file(tmp_path: Path) -> None:
+def test_delete_image_retains_annotation_file(tmp_path: Path) -> None:
     project = _new_project(tmp_path)
     image_path = (project.media_dir / "image_a.png").resolve()
     image_path.write_bytes(b"image")
@@ -565,10 +565,10 @@ def test_delete_image_removes_media_and_annotation_file(tmp_path: Path) -> None:
         assert index.find_media_by_rel_path(rel_path) is None
     finally:
         index.close()
-    assert not annotation_path.exists()
+    assert annotation_path.exists()
 
 
-def test_delete_image_removes_nested_media_and_annotation_file(
+def test_delete_image_retains_nested_annotation_file(
     tmp_path: Path,
 ) -> None:
     project = _new_project(tmp_path)
@@ -598,7 +598,7 @@ def test_delete_image_removes_nested_media_and_annotation_file(
         assert index.find_media_by_rel_path(copied_image_rel.as_posix()) is None
     finally:
         index.close()
-    assert not annotation_path.exists()
+    assert annotation_path.exists()
 
 
 def test_list_annotations_finds_nested_files(tmp_path: Path) -> None:
@@ -1536,5 +1536,42 @@ def test_deleted_media_without_jsonl_restores_with_zero_counts(tmp_path):
             .fetchone()[0]
             == 0
         )
+    finally:
+        index.close()
+
+
+def test_deleted_media_survives_archive_recovery_and_restore(tmp_path):
+    project = _new_project(tmp_path)
+    media_id, annotation = _annotated_archive(project)
+    original = annotation.read_bytes()
+    index = project.get_index()
+    try:
+        image = project.resolve_media_path(index.get_media(media_id))
+    finally:
+        index.close()
+    project.delete_image(image, media_id=media_id)
+    project.archive_project_index()
+    project.index_path.unlink()
+
+    reopened = Project.open(project.path, allow_recovery=True)
+    index = reopened.get_index()
+    try:
+        deleted = index.get_media(media_id, include_deleted=True)
+        assert deleted is not None
+        assert deleted.is_deleted
+        assert deleted.annotation_count == 1
+        assert deleted.annotation_status == "done"
+        assert index.summary_stats().total_active_media == 0
+    finally:
+        index.close()
+    assert annotation.read_bytes() == original
+    assert reopened.restore_deleted_media(media_id) is False
+    assert annotation.read_bytes() == original
+    index = reopened.get_index()
+    try:
+        restored = index.get_media(media_id)
+        assert restored is not None
+        assert restored.annotation_count == 1
+        assert restored.annotation_status == "done"
     finally:
         index.close()

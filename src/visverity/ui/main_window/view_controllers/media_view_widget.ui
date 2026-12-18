@@ -25,6 +25,13 @@
     </widget>
    </item>
    <item>
+    <widget class="QCheckBox" name="showDeletedCheckBox">
+     <property name="text">
+      <string>Show deleted</string>
+     </property>
+    </widget>
+   </item>
+   <item>
     <widget class="MediaListViewController" name="mediaListViewController">
      <property name="alternatingRowColors">
       <bool>true</bool>

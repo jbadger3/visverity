@@ -43,7 +43,7 @@ from visverity.ui.main_window.view_controllers.media_listview_controller import 
     MEDIA_ID_ROLE,
 )
 from visverity.projects.media_paths import (
-    is_namespaced_sample,
+    is_namespaced_import,
     linked_source_relative_path,
     media_import_uuid,
 )
@@ -57,6 +57,7 @@ from visverity.state.app_state import AppState
 from visverity.services.undo.undo_commands import (
     ClassCommandError,
     DeleteProjectImageCommand,
+    RestoreProjectImageCommand,
 )
 from visverity.services.undo.undo_manager import AnnotationImageMismatchError
 from visverity.ui.about_dialog import AboutDialog
@@ -227,6 +228,9 @@ class MainWindowController(QMainWindow):
         )
         self.ui.mediaDockWidget.media_list_view.relinkSourceRequested.connect(
             self._relink_media_source
+        )
+        self.ui.mediaDockWidget.media_list_view.restoreDeletedMedia.connect(
+            self._restore_deleted_media
         )
 
     @property
@@ -1386,66 +1390,43 @@ class MainWindowController(QMainWindow):
         ):
             return
         import_type = payload.get("import_type")
-        if import_type == "raw_images":
-            self._handle_raw_import_payload(payload)
-        elif import_type == "coco":
-            self._handle_coco_import_payload(payload)
-
-    def _handle_raw_import_payload(self, payload: dict[str, Any]) -> None:
-        project = self._app_state.project.current_project
-        if project is None:
+        if import_type not in {"raw_images", "coco"}:
             return
         if payload.get("canceled"):
             self.statusBar().showMessage("Import canceled.", 12000)
             return
 
-        counts = payload.get("counts", {})
-        total_media = int(payload.get("total_media", 0))
-        imported_count = int(payload.get("imported_count", 0))
-        copied_count = int(payload.get("copied_count", 0))
-        canceled = bool(payload.get("canceled", False))
-        prefix = "Import canceled. " if canceled else "Import complete. "
-
-        self.statusBar().showMessage(
-            (
-                f"{prefix}Processed {imported_count} images "
-                f"({imported_count - copied_count} linked, {copied_count} copied). "
-                f"Total media: {total_media}, Unstarted: {counts.get('unstarted', 0)}, "
-                f"Done: {counts.get('done', 0)}"
-            ),
-            12000,
-        )
-
-        self.ui.mediaDockWidget.media_view_widget_controller.set_project(project)
-        self._require_services().annotation_sync.refresh_annotation_visibility()
-
-    def _handle_coco_import_payload(self, payload: dict[str, Any]) -> None:
-        project = self._app_state.project.current_project
-        if project is None:
-            return
-        if payload.get("canceled"):
-            self.statusBar().showMessage("Import canceled.", 12000)
-            return
-
-        imported_classes = payload.get("classes", [])
-        if isinstance(imported_classes, list):
-            self.classes_dock_controller.set_classes_in_state(
-                [item for item in imported_classes if isinstance(item, dict)]
-            )
+        if import_type == "coco":
+            imported_classes = payload.get("classes", [])
+            if isinstance(imported_classes, list):
+                self.classes_dock_controller.set_classes_in_state(
+                    [item for item in imported_classes if isinstance(item, dict)]
+                )
 
         counts = payload.get("counts", {})
         total_media = int(payload.get("total_media", 0))
         imported_count = int(payload.get("imported_count", 0))
         copied_count = int(payload.get("copied_count", 0))
-        missing_count = int(payload.get("missing_count", 0))
-        canceled = bool(payload.get("canceled", False))
-        prefix = "Import canceled. " if canceled else "Import complete. "
+        reimported_count = int(payload.get("reimported_count", 0))
+        skipped_deleted_count = int(payload.get("skipped_deleted_count", 0))
+        if reimported_count:
+            self._require_services().undo_manager.clear()
 
-        self.statusBar().showMessage(
-            (
-                f"{prefix}Processed COCO images: {imported_count} "
+        if import_type == "coco":
+            processed = (
+                f"Processed COCO images: {imported_count} "
                 f"({imported_count - copied_count} linked, {copied_count} copied, "
-                f"{missing_count} missing). "
+                f"{int(payload.get('missing_count', 0))} missing)."
+            )
+        else:
+            processed = (
+                f"Processed {imported_count} images "
+                f"({imported_count - copied_count} linked, {copied_count} copied)."
+            )
+        self.statusBar().showMessage(
+            (
+                f"Import complete. {processed} Reimported {reimported_count}, "
+                f"skipped deleted {skipped_deleted_count}. "
                 f"Total media: {total_media}, Unstarted: {counts.get('unstarted', 0)}, "
                 f"Done: {counts.get('done', 0)}"
             ),
@@ -1474,7 +1455,7 @@ class MainWindowController(QMainWindow):
             old_root = roots.get(import_id)
             source_name = (
                 relative.parts[0]
-                if not is_namespaced_sample(record) and len(relative.parts) > 1
+                if not is_namespaced_import(record) and len(relative.parts) > 1
                 else None
             )
             old_folder = (
@@ -1605,9 +1586,14 @@ class MainWindowController(QMainWindow):
             except OSError:
                 return candidate
 
-        def _refresh_after_delete(phase: str) -> None:
+        def _refresh_after_delete(phase: str, recreated_annotations: bool) -> None:
+            if recreated_annotations:
+                self._warn_missing_restored_annotations()
+            view = self.ui.mediaDockWidget.media_list_view
+            if view.show_deleted:
+                view.refresh()
+                return
             if phase == "redo":
-                view = self.ui.mediaDockWidget.media_list_view
                 if media_id is not None:
                     changed_selection = view.remove_media_id(media_id)
                 else:
@@ -1629,7 +1615,6 @@ class MainWindowController(QMainWindow):
                     self._app_state.project.selected_image_annotations = []
                 return
 
-            view = self.ui.mediaDockWidget.media_list_view
             if media_id is not None:
                 view.restore_media_id(media_id)
             else:
@@ -1643,3 +1628,37 @@ class MainWindowController(QMainWindow):
             on_after_apply=_refresh_after_delete,
         )
         self._require_services().undo_manager.push_command(command)
+
+    def _restore_deleted_media(self, media_id: int) -> None:
+        project = self._app_state.project.current_project
+        if project is None:
+            return
+        if project.write_block_reason is not None:
+            self.statusBar().showMessage(
+                f"Cannot restore media: {project.write_block_reason}", 5000
+            )
+            return
+
+        def _refresh_after_restore(recreated_annotations: bool) -> None:
+            self.ui.mediaDockWidget.media_list_view.refresh()
+            if recreated_annotations:
+                self._warn_missing_restored_annotations()
+
+        command = RestoreProjectImageCommand(
+            project=project,
+            media_id=media_id,
+            on_after_apply=_refresh_after_restore,
+        )
+        try:
+            self._require_services().undo_manager.push_command(command)
+        except (OSError, sqlite3.Error, ValueError, RuntimeError) as exc:
+            QMessageBox.critical(self, "Restore image", str(exc))
+            return
+
+    def _warn_missing_restored_annotations(self) -> None:
+        QMessageBox.warning(
+            self,
+            "Restore image",
+            "The annotation file was missing. An empty file was created; "
+            "any previous annotations could not be recovered.",
+        )

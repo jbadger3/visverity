@@ -37,6 +37,13 @@ type `caption` and class ID `-1`. Per-media totals and annotation presence are
 derived from these rows. Counts represent annotation records, not distinct
 physical objects.
 
+COCO imports stage counts for newly imported media in a temporary SQLite table
+within the import transaction. When SQLite supports connection-level trigger
+control, the count insert briefly disables triggers, then restores them and
+updates the summary, archive dirty marker, and affected search entries before
+commit. Foreign keys remain enabled. Other writes retain normal triggers; if
+trigger control is unavailable, the import uses those triggers for count rows.
+
 Tasks may use overlapping representations, so task-specific totals cannot be
 added together to calculate the overall annotation total.
 

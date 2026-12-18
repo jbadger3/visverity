@@ -20,6 +20,7 @@ from visverity.projects.media_paths import (
 )
 
 if TYPE_CHECKING:
+    from visverity.projects.index_models import MediaRecord
     from visverity.projects.project_index import ProjectIndex
 
 _lock = RLock()
@@ -263,8 +264,9 @@ def find_duplicate_sources(
     *,
     exclude_import_id: UUID | None = None,
     include_repeated: bool = True,
+    deleted: bool = False,
 ) -> set[Path]:
-    """Find repeated source files, including active previously imported samples."""
+    """Find repeated source files and previously imported samples."""
     incoming = [
         (source_root / media_relative_path(path)).resolve() for path in source_paths
     ]
@@ -274,7 +276,29 @@ def find_duplicate_sources(
         else set()
     )
     candidates = set(incoming)
-    for record in index.imported_source_records():
+    duplicates.update(
+        find_matching_imported_sources(
+            index,
+            roots,
+            candidates,
+            deleted=deleted,
+            exclude_import_id=exclude_import_id,
+        ).keys()
+    )
+    return duplicates
+
+
+def find_matching_imported_sources(
+    index: "ProjectIndex",
+    roots: Mapping[UUID, Path],
+    candidates: set[Path],
+    *,
+    deleted: bool,
+    exclude_import_id: UUID | None = None,
+) -> dict[Path, list[MediaRecord]]:
+    """Map resolved source paths to imported records matching their deletion state."""
+    matches: dict[Path, list[MediaRecord]] = {}
+    for record in index.imported_source_records(deleted=deleted):
         try:
             import_id = UUID(record.import_id or "")
         except ValueError as exc:
@@ -288,11 +312,10 @@ def find_duplicate_sources(
             relative = linked_source_relative_path(record)
         else:
             rel_path = media_relative_path(record.rel_path)
-            if rel_path.parts[:4] != (
+            if rel_path.parts[:3] != (
                 "media",
                 "imports",
                 str(import_id),
-                ".visverity-samples",
             ):
                 continue
             logical = media_relative_path(record.logical_path)
@@ -301,5 +324,5 @@ def find_duplicate_sources(
             relative = Path(*logical.parts[1:])
         source = (root / mapped_source_relative(roots, import_id, relative)).resolve()
         if source in candidates:
-            duplicates.add(source)
-    return duplicates
+            matches.setdefault(source, []).append(record)
+    return matches

@@ -29,7 +29,7 @@ from visverity.projects.media_roots import (
     mapped_source_relative,
 )
 from visverity.projects.media_paths import (
-    is_namespaced_sample,
+    is_namespaced_import,
     linked_annotation_path,
     linked_source_relative_path,
     media_import_uuid,
@@ -586,7 +586,7 @@ class Project:
                 relative = linked_source_relative_path(record)
                 source_prefix = (
                     relative.parts[0]
-                    if not is_namespaced_sample(record) and len(relative.parts) > 1
+                    if not is_namespaced_import(record) and len(relative.parts) > 1
                     else None
                 )
                 selected_relative = (
@@ -929,7 +929,7 @@ class Project:
     def delete_image(
         self, image_path: Path | str | None, *, media_id: int | None = None
     ) -> None:
-        """Remove image media from the index and delete associated annotation files."""
+        """Mark media as deleted without changing its image or annotations."""
         self.require_editable()
         if image_path is None and media_id is None:
             raise ValueError("A media ID or image path is required.")
@@ -956,25 +956,41 @@ class Project:
                     raise ValueError(
                         f"Image path does not match project media ID: {media_id}"
                     )
-            if media is not None:
-                index.delete_media(media.id)
-            elif normalized_path is None or not normalized_path.is_relative_to(
-                self.path.resolve()
-            ):
+            if media is None:
                 raise ValueError(f"Unknown project media: {normalized_path}")
+            index.delete_media(media.id)
         finally:
             index.close()
 
-        if media is not None:
-            path = self.annotation_path_for_media(media)
-        else:
-            assert normalized_path is not None
-            path = self.annotation_path_for_image(normalized_path)
-
+    def restore_deleted_media(self, media_id: int) -> bool:
+        """Restore deleted media, returning whether its missing JSONL was recreated."""
+        self.require_editable()
+        index = self.get_index()
+        created = False
         try:
-            path.unlink(missing_ok=True)
-        except OSError:
-            pass
+            media = index.get_media(media_id, include_deleted=True)
+            if media is None or not media.is_deleted:
+                raise ValueError(f"Media {media_id} is not deleted.")
+            path = self.annotation_path_for_media(media)
+            if not path.exists():
+                path.parent.mkdir(parents=True, exist_ok=True)
+                with path.open("xb"):
+                    pass
+                created = True
+            with index.transaction():
+                if created:
+                    index.replace_media_class_counts(media_id, {})
+                index.undelete_media(media_id)
+        except Exception as exc:
+            if created:
+                self.set_access_mode(
+                    ProjectAccessMode.BLOCKED,
+                    reason=f"Media restore could not be completed: {exc}. Reopen the project.",
+                )
+            raise
+        finally:
+            index.close()
+        return created
 
     @classmethod
     def open(

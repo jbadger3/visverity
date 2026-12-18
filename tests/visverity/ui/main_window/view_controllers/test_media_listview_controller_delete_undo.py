@@ -5,7 +5,8 @@ from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
-from PySide6.QtWidgets import QApplication
+from PySide6.QtGui import QContextMenuEvent
+from PySide6.QtWidgets import QApplication, QMenu
 
 from visverity.dataset.domain import DatasetMediaItem
 from visverity.dataset.project_workspace_dataset_provider import (
@@ -18,8 +19,10 @@ from visverity.projects.project import Project
 from visverity.services.undo.undo_commands import DeleteProjectImageCommand
 from visverity.ui.main_window.view_controllers.media_listview_controller import (
     IMAGE_PATH_ROLE,
+    IS_DELETED_ROLE,
     MediaListViewController,
 )
+from visverity.ui.main_window.view_controllers import media_listview_controller
 
 
 def _ensure_app() -> None:
@@ -42,6 +45,57 @@ def test_unmapped_linked_media_remains_visible() -> None:
     assert "not mapped" in item.toolTip()
 
 
+def test_deleted_media_is_visible_only_when_requested_and_offers_restore(
+    tmp_path: Path, qtbot, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project = Project.create(tmp_path / "project")
+    image = project.media_dir / "deleted.png"
+    image.write_bytes(b"image")
+    index = project.get_index()
+    try:
+        media_id = index.upsert_media(rel_path="media/deleted.png")
+    finally:
+        index.close()
+    annotation = project.annotation_path_for_image(image)
+    annotation.write_bytes(b'{"caption":"kept"}\n')
+    project.delete_image(image)
+    view = WorkspaceDatasetView(
+        provider=ProjectWorkspaceDatasetProvider(project=project)
+    )
+    controller = MediaListViewController(workspace_dataset_view=view)
+    qtbot.addWidget(controller)
+    controller.set_project(project)
+    assert controller.model().rowCount() == 0
+
+    view.update_active_query(include_deleted=True)
+    assert controller.model().rowCount() == 1
+    item = controller.model().item(0)
+    assert item.text() == "deleted.png (deleted)"
+    assert item.data(IS_DELETED_ROLE) is True
+    restored = []
+    controller.restoreDeletedMedia.connect(restored.append)
+    controller.show()
+    qtbot.waitExposed(controller)
+    position = controller.visualRect(controller.model().index(0, 0)).center()
+
+    def menu_factory(parent):
+        menu = QMenu(parent)
+        monkeypatch.setattr(menu, "exec", lambda _position: menu.actions()[0])
+        return menu
+
+    monkeypatch.setattr(media_listview_controller, "QMenu", menu_factory)
+    controller.contextMenuEvent(
+        QContextMenuEvent(
+            QContextMenuEvent.Reason.Mouse, position, controller.mapToGlobal(position)
+        )
+    )
+    assert restored == [media_id]
+    assert annotation.read_bytes() == b'{"caption":"kept"}\n'
+    assert project.restore_deleted_media(media_id) is False
+    controller.refresh()
+    assert controller.model().item(0).text() == "deleted.png"
+
+
 def test_remove_image_path_removes_selected_row_and_keeps_neighbor_selected(
     tmp_path: Path,
 ) -> None:
@@ -57,6 +111,7 @@ def test_remove_image_path_removes_selected_row_and_keeps_neighbor_selected(
                     width=None,
                     height=None,
                     is_linked=False,
+                    is_deleted=False,
                     import_id=None,
                 ),
                 SimpleNamespace(
@@ -65,6 +120,7 @@ def test_remove_image_path_removes_selected_row_and_keeps_neighbor_selected(
                     width=None,
                     height=None,
                     is_linked=False,
+                    is_deleted=False,
                     import_id=None,
                 ),
                 SimpleNamespace(
@@ -73,6 +129,7 @@ def test_remove_image_path_removes_selected_row_and_keeps_neighbor_selected(
                     width=None,
                     height=None,
                     is_linked=False,
+                    is_deleted=False,
                     import_id=None,
                 ),
             ]
@@ -127,6 +184,7 @@ def test_restore_image_path_inserts_row_in_media_id_order(tmp_path: Path) -> Non
                     width=None,
                     height=None,
                     is_linked=False,
+                    is_deleted=False,
                     import_id=None,
                 ),
                 SimpleNamespace(
@@ -135,6 +193,7 @@ def test_restore_image_path_inserts_row_in_media_id_order(tmp_path: Path) -> Non
                     width=None,
                     height=None,
                     is_linked=False,
+                    is_deleted=False,
                     import_id=None,
                 ),
             ]
@@ -149,7 +208,11 @@ def test_restore_image_path_inserts_row_in_media_id_order(tmp_path: Path) -> Non
         def find_media_by_rel_path(self, rel_path: str):
             if rel_path == "image-b.png":
                 return SimpleNamespace(
-                    id=2, rel_path="image-b.png", import_id=None, is_linked=False
+                    id=2,
+                    rel_path="image-b.png",
+                    import_id=None,
+                    is_linked=False,
+                    is_deleted=False,
                 )
             return None
 

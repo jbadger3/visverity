@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from collections import Counter
-from pathlib import Path
 import polars as pl
 from typing import Sequence
 
@@ -72,7 +71,7 @@ class DiscardReconciler:
     def _reconcile_media(self, result: DiscardResult, index: ProjectIndex) -> bool:
         project = self._project
         media_path = project.path / result.rel_path
-        existing = index.find_media_including_deleted(result.rel_path)
+        existing = index.find_media_by_rel_path(result.rel_path, include_deleted=True)
         if existing is not None and existing.is_linked:
             return False
         if result.letter in ("A", "U"):
@@ -91,7 +90,7 @@ class DiscardReconciler:
             return False
 
         # D: the file is back on disk, so the row must be visible again.
-        record = index.find_media_including_deleted(result.rel_path)
+        record = index.find_media_by_rel_path(result.rel_path, include_deleted=True)
         size = QImageReader(str(media_path)).size()
         width = size.width() if size.isValid() else None
         height = size.height() if size.isValid() else None
@@ -115,17 +114,9 @@ class DiscardReconciler:
         if result.rel_path.startswith(prefix):
             import_id, separator, name = result.rel_path[len(prefix) :].partition("/")
             if separator and name.endswith(".jsonl"):
-                parts = Path(name).parts
-                if (
-                    len(parts) >= 3
-                    and parts[0] == ".visverity-samples"
-                    and parts[1].isdecimal()
-                ):
-                    linked = index.get_media(int(parts[1]))
-                else:
-                    linked = index.find_media_by_logical_path(
-                        name[: -len(".jsonl")], import_id=import_id
-                    )
+                linked = index.find_media_by_logical_path(
+                    name[: -len(".jsonl")], import_id=import_id
+                )
                 if (
                     linked is not None
                     and linked.is_linked

@@ -135,7 +135,22 @@ class Annotation:
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
-class BBoxAnnotation(Annotation):
+class ObjectAnnotation(Annotation):
+    """Common identity metadata for annotations describing objects.
+
+    Attributes:
+        instance_id: Optional identifier shared by annotations of the same
+            object within an image.
+        track_id: Optional identifier used to track an object across video
+            frames.
+    """
+
+    instance_id: int | str | None = None
+    track_id: int | str | None = None
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class BBoxAnnotation(ObjectAnnotation):
     """Axis-aligned bounding box object annotation.
 
     Attributes:
@@ -153,7 +168,7 @@ class BBoxAnnotation(Annotation):
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
-class MaskAnnotation(Annotation):
+class MaskAnnotation(ObjectAnnotation):
     """COCO run-length encoded object mask annotation.
 
     Attributes:
@@ -173,7 +188,7 @@ class MaskAnnotation(Annotation):
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
-class PolygonAnnotation(Annotation):
+class PolygonAnnotation(ObjectAnnotation):
     """One or more polygon object-segmentation annotations.
 
     Attributes:
@@ -194,7 +209,7 @@ class PolygonAnnotation(Annotation):
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
-class KeypointsAnnotation(Annotation):
+class KeypointsAnnotation(ObjectAnnotation):
     """Ordered object keypoints with optional COCO visibility and model scores.
 
     Attributes:

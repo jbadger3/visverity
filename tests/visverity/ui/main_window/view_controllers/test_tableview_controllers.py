@@ -49,6 +49,7 @@ def test_media_listview_controller_sets_project_and_updates_selection_state() ->
                     width=None,
                     height=None,
                     is_linked=False,
+                    is_deleted=False,
                     import_id=None,
                 ),
                 SimpleNamespace(
@@ -57,6 +58,7 @@ def test_media_listview_controller_sets_project_and_updates_selection_state() ->
                     width=None,
                     height=None,
                     is_linked=False,
+                    is_deleted=False,
                     import_id=None,
                 ),
             ]

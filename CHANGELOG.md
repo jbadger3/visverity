@@ -4,33 +4,26 @@
 
 ### Added
 
-- Import raw images and COCO datasets as linked media by default, or copy
-  images into the project. Import namespaces keep samples and annotations
-  separate; repeated source files require confirmation.
-- Relink a linked import on this machine from an image's context menu by
-  selecting a replacement image folder, including a renamed folder, while
-  preserving its nested paths.
-- Assign imported images to an optional train, test, or validation split.
-- Show a large unavailable-image placeholder and media-browser warnings for
-  encountered image-loading problems, distinguishing missing files from files
-  that cannot be opened. The placeholder displays the affected path across the
-  available view width.
+- Browse and restore deleted media. Reimport matching deleted images or skip
+  them; reimport replaces their annotations.
+- Import raw images and COCO datasets as linked or copied media, assign a
+  dataset split, and relink moved image folders.
+- Show an unavailable-image placeholder and warnings for missing or
+  unreadable images.
 
 ### Changed
 
-- Show duplicate import paths in a scrollable confirmation dialog.
-- Select one image folder for COCO imports, with explicit errors for
-  ambiguous image paths. COCO paths can use the
-  selected image folder's name as an anchor.
-- Use project UUIDs, import namespaces, and media IDs for independent sample
-  identity, annotation resolution, and recovery.
-  Earlier schema-3 indexes and archives are incompatible with this development
-  version.
-- Archive and restore classes without rewriting annotations or losing counts.
-- Replace pycocotools with the Rust-based Hotcoco package for COCO mask
-  operations and release packaging.
-- Track annotation counts by representation and shared class, including
-  classless captions.
+- Preserve images and annotations when deleting media; deleted media is excluded
+  from active counts and exports.
+- Improve import performance, duplicate warnings, and COCO image matching and
+  error reporting.
+- Support combined COCO segmentation and keypoints, uncompressed RLE masks,
+  and bounding boxes with empty segmentation.
+- Preserve compatible COCO keypoint definitions and reject ambiguous or
+  conflicting imports.
+- Earlier development projects using schema-3 indexes or archives, or the
+  previous per-sample import layout, are incompatible with this version.
+- Preserve annotation counts when archiving and restoring classes.
 - Show a shared status-bar indicator while inference models are preparing,
   loading, or running, with model-specific activity text.
 - Name release installers by version and target, such as
@@ -39,7 +32,6 @@
 
 ### Fixed
 
-- Import COCO masks with uncompressed RLE counts.
 - Skip COCO annotations for images that cannot be imported.
 - Treat missing annotation files as empty during project recovery and upgrades.
 - Preserve later class edits when undoing archive changes, and avoid unnecessary

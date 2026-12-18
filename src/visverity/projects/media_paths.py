@@ -43,38 +43,27 @@ def namespaced_linked_path(
     return (Path(split) / ".visverity-linked" / str(import_id) / relative).as_posix()
 
 
-def namespaced_sample_path(import_id: UUID, media_id: int, relative_path: str) -> str:
-    """Encode a sample identity and its path within a linked source folder."""
-    if media_id <= 0:
-        raise ValueError(f"Invalid media ID: {media_id}")
+def namespaced_import_path(import_id: UUID, relative_path: str) -> str:
+    """Encode an import identity and its path within a linked source folder."""
     relative = media_relative_path(relative_path)
-    return (
-        Path(".visverity-linked") / str(import_id) / str(media_id) / relative
-    ).as_posix()
+    return (Path(".visverity-linked") / str(import_id) / relative).as_posix()
 
 
-def is_namespaced_sample(record: MediaRecord) -> bool:
-    """Return whether a linked record uses a per-sample source path."""
+def is_namespaced_import(record: MediaRecord) -> bool:
+    """Return whether a linked record uses an import-namespaced source path."""
     relative = media_relative_path(record.rel_path)
     return (
-        len(relative.parts) >= 4
+        len(relative.parts) >= 3
         and relative.parts[0] == ".visverity-linked"
         and relative.parts[1] == str(media_import_uuid(record))
-        and relative.parts[2] == str(record.id)
     )
 
 
 def source_relative_path(import_id: UUID, rel_path: str | None) -> Path:
     """Return the physical source path, including for earlier linked imports."""
     relative = media_relative_path(rel_path)
-    if (
-        len(relative.parts) >= 4
-        and relative.parts[0] == ".visverity-linked"
-        and relative.parts[1] == str(import_id)
-        and relative.parts[2].isdecimal()
-        and int(relative.parts[2]) > 0
-    ):
-        return media_relative_path(Path(*relative.parts[3:]).as_posix())
+    if relative.parts[:2] == (".visverity-linked", str(import_id)):
+        return media_relative_path(Path(*relative.parts[2:]).as_posix())
     prefix = (".visverity-linked", str(import_id))
     if (
         relative.parts[:1] in (("train",), ("val",), ("test",))
@@ -88,11 +77,8 @@ def linked_source_relative_path(record: MediaRecord) -> Path:
     """Return the physical source path of a linked media record."""
     import_id = media_import_uuid(record)
     relative = media_relative_path(record.rel_path)
-    if relative.parts[:2] == (
-        ".visverity-linked",
-        str(import_id),
-    ) and not is_namespaced_sample(record):
-        raise ValueError(f"Invalid sample path for media {record.id}")
+    if relative.parts[0] == ".visverity-linked" and not is_namespaced_import(record):
+        raise ValueError(f"Invalid import path for media {record.id}")
     return source_relative_path(import_id, record.rel_path)
 
 
@@ -101,8 +87,6 @@ def linked_annotation_path(annotations_dir: Path, record: MediaRecord) -> Path:
     import_uuid = media_import_uuid(record)
     linked_source_relative_path(record)
     logical_path = media_relative_path(record.logical_path)
-    if is_namespaced_sample(record):
-        logical_path = Path(".visverity-samples") / str(record.id) / logical_path
     return (
         annotations_dir
         / "linked"

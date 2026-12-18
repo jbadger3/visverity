@@ -281,13 +281,13 @@ def test_image_delete_undo_is_blocked_after_access_changes(tmp_path) -> None:
     annotation.write_text("saved annotation")
     command = DeleteProjectImageCommand(project=project, image_path=image)
     command.redo()
-    assert not annotation.exists()
+    assert annotation.read_text() == "saved annotation"
     project.set_access_mode(ProjectAccessMode.HISTORICAL_READ_ONLY)
 
     with pytest.raises(ProjectAccessError, match="individual commit"):
         command.undo()
 
-    assert not annotation.exists()
+    assert annotation.read_text() == "saved annotation"
     index = project.get_index()
     try:
         media = index.get_media(media_id)

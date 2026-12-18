@@ -71,6 +71,8 @@ _INTEGER_COLUMNS["media_class_counts"] += " class_reference_id"
 _PRIMARY_KEYS = dict(index_v1._V1_PRIMARY_KEYS)
 _PRIMARY_KEYS["media_class_counts"] = ("media_id", "annotation_type", "class_id")
 _UNIQUE_COLUMNS: dict[str, set[tuple[str, ...]]] = dict(index_v1._V1_UNIQUE_COLUMNS)
+
+
 def archive_columns(table: str) -> frozenset[str]:
     """Return recognized CSV columns for a schema-3 table."""
     columns = set(_COLUMNS[table].split())

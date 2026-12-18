@@ -30,6 +30,7 @@ from visverity.annotation.types import (
     KeypointVisibility,
     KeypointsAnnotation,
     MaskAnnotation,
+    ObjectAnnotation,
     Point,
     Polygon,
     PolygonAnnotation,
@@ -192,6 +193,16 @@ def annotation_from_json(value: object) -> Annotation:
     }
     common_required = {"annotation_type", "id"}
     common = _common_from_json(payload)
+    if annotation_type in (
+        AnnotationType.BBOX,
+        AnnotationType.MASK,
+        AnnotationType.POLYGON,
+        AnnotationType.KEYPOINTS,
+    ):
+        common_allowed |= {"instance_id", "track_id"}
+        for field in ("instance_id", "track_id"):
+            if payload.get(field) is not None:
+                common[field] = _annotation_id(payload[field], field)
 
     if annotation_type == AnnotationType.BBOX:
         _check_fields(
@@ -320,6 +331,13 @@ def annotation_to_json(annotation: Annotation) -> dict[str, Any]:
         result["score"] = annotation.score
     if annotation.source_type is not None:
         result["source_type"] = annotation.source_type
+    if isinstance(annotation, ObjectAnnotation):
+        if annotation.instance_id is not None:
+            result["instance_id"] = _annotation_id(
+                annotation.instance_id, "instance_id"
+            )
+        if annotation.track_id is not None:
+            result["track_id"] = _annotation_id(annotation.track_id, "track_id")
 
     if isinstance(annotation, BBoxAnnotation):
         result.update(

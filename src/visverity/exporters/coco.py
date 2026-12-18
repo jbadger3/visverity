@@ -167,7 +167,7 @@ class CocoExportWorker(ExportWorkerBase):
             processed_media = 0
 
             try:
-                total_media = index.total_media()
+                total_media = index.summary_stats().total_active_media
                 categories = _normalize_classes(
                     [
                         {"id": record.id, "name": record.name, "color": record.color}
