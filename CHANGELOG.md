@@ -4,6 +4,14 @@
 
 ### Added
 
+### Changed
+
+### Fixed
+
+## 0.4.0
+
+### Added
+
 - Create and manage colored file tags from the Files tab or context menu,
   with searchable choices, automatic assignment saving, and undo/redo.
 - Open recently used datasets from the Open toolbar dropdown.
