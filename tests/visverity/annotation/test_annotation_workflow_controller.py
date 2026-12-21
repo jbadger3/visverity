@@ -39,8 +39,8 @@ from visverity.annotation.types import (
     PolygonAnnotation,
     RLEMask,
 )
-from visverity.projects.index_models import MediaRecord
-from visverity.projects.project import Project
+from visverity.dataset.index_models import MediaRecord
+from visverity.dataset.dataset import Dataset
 from visverity.sam.model_registry import MODEL_REGISTRY
 from visverity.state.sam_preview_masks import CroppedPreviewMasks
 from visverity.state.app_state import AppState, app_state
@@ -74,7 +74,7 @@ class _FakeWindow:
         self.overlay_clicks += 1
 
 
-def _typed_project_stub(path: Path) -> Project:
+def _typed_dataset_stub(path: Path) -> Dataset:
     return SimpleNamespace(path=path, write_block_reason=None)  # type: ignore[return-value]
 
 
@@ -465,7 +465,7 @@ def test_preview_render_uses_request_id_only_for_matching_masks(monkeypatch) -> 
 
     monkeypatch.setenv("VISVERITY_PERFORMANCE_TRACE", "1")
     state = AppState()
-    state.selection.selected_image_path = Path("/project/media/image.png")
+    state.selection.selected_image_path = Path("/dataset/media/image.png")
     masks = np.ones((1, 2, 2), dtype=np.uint8)
     state.sam.sam_current_masks = masks
     controller, services = _build_controller(state)
@@ -502,9 +502,9 @@ def test_annotation_table_update_trace_preserves_rows_and_load_context(
     monkeypatch.setenv("VISVERITY_PERFORMANCE_TRACE", "1")
     caplog.set_level(logging.INFO, logger="visverity.performance")
     state = AppState()
-    state.selection.selected_image_path = Path("/project/media/image.png")
+    state.selection.selected_image_path = Path("/dataset/media/image.png")
     annotation = BBoxAnnotation(id=1, class_id=1, bbox=(0.0, 0.0, 5.0, 5.0))
-    state.project.selected_image_annotations = [annotation]
+    state.dataset.selected_image_annotations = [annotation]
     controller, _services = _build_controller(state)
     monkeypatch.setattr(
         controller,
@@ -535,7 +535,7 @@ def test_sam_preview_overlays_crop_losslessly_and_preserve_review_state(
     )
 
     state = AppState()
-    state.selection.selected_image_path = Path("/project/media/image.png")
+    state.selection.selected_image_path = Path("/dataset/media/image.png")
     masks = np.zeros((4, 9, 11), dtype=np.uint8)
     masks[1, 1:3, 1:3] = 1
     masks[2, 2:7, 3:8] = 1
@@ -598,7 +598,7 @@ def test_sam_preview_overlays_crop_losslessly_and_preserve_review_state(
 
 def test_sam_preview_review_skips_empty_and_negative_only_masks(monkeypatch) -> None:
     state = AppState()
-    state.selection.selected_image_path = Path("/project/media/image.png")
+    state.selection.selected_image_path = Path("/dataset/media/image.png")
     masks = np.zeros((4, 3, 3), dtype=np.int16)
     masks[0, 0, 0] = -1
     masks[1, 1, 1] = 1
@@ -624,8 +624,8 @@ def test_compact_sam_preview_renders_and_commits_in_image_coordinates(
     from hotcoco import mask as coco_mask
 
     state = AppState()
-    state.selection.selected_image_path = Path("/project/media/image.png")
-    state.project.selected_image_info = _media_record(42)
+    state.selection.selected_image_path = Path("/dataset/media/image.png")
+    state.dataset.selected_image_info = _media_record(42)
     state.sam.sam_current_masks = CroppedPreviewMasks(
         (8, 10),
         (np.empty((0, 0), dtype=np.uint8), np.array([[1, 0], [1, 1]], dtype=np.uint8)),
@@ -658,7 +658,7 @@ def test_compact_sam_preview_renders_and_commits_in_image_coordinates(
 
 def test_render_sam_boxes_keeps_positive_and_negative_prompts(monkeypatch) -> None:
     state = AppState()
-    state.selection.selected_image_path = Path("/project/media/image.png")
+    state.selection.selected_image_path = Path("/dataset/media/image.png")
     controller, _services = _build_controller(state)
     monkeypatch.setattr(controller, "_ensure_annotation_cache", lambda **kwargs: [])
     state.sam.sam_box_prompts = [
@@ -695,10 +695,10 @@ def test_render_sam_boxes_keeps_positive_and_negative_prompts(monkeypatch) -> No
 
 def test_failed_annotation_patch_retries_complete_snapshot(monkeypatch) -> None:
     state = AppState()
-    state.project.current_project = SimpleNamespace(path=Path("/project"))
-    state.project.selected_image_info = SimpleNamespace(id=7)
-    state.selection.selected_image_path = Path("/project/media/a.png")
-    state.project.selected_image_annotations = [
+    state.dataset.current_dataset = SimpleNamespace(path=Path("/dataset"))
+    state.dataset.selected_image_info = SimpleNamespace(id=7)
+    state.selection.selected_image_path = Path("/dataset/media/a.png")
+    state.dataset.selected_image_annotations = [
         CaptionAnnotation(id=1, caption="first edit")
     ]
     view = _FakeWorkspaceDatasetView(
@@ -707,10 +707,10 @@ def test_failed_annotation_patch_retries_complete_snapshot(monkeypatch) -> None:
     controller, _services = _build_controller(state, workspace_dataset_view=view)
     notices, events = [], []
     controller.saveFailureStarted.connect(
-        lambda project: events.append(("start", project))
+        lambda dataset: events.append(("start", dataset))
     )
     controller.saveFailureResolved.connect(
-        lambda project: events.append(("resolved", project))
+        lambda dataset: events.append(("resolved", dataset))
     )
 
     def retry(_window, _title, text, buttons, default):
@@ -737,17 +737,17 @@ def test_failed_annotation_patch_retries_complete_snapshot(monkeypatch) -> None:
     )
     assert "disk full" in notices[0]
     assert events == [
-        ("start", state.project.current_project),
-        ("resolved", state.project.current_project),
+        ("start", state.dataset.current_dataset),
+        ("resolved", state.dataset.current_dataset),
     ]
 
 
-def test_failed_annotation_save_requests_project_close(monkeypatch) -> None:
+def test_failed_annotation_save_requests_dataset_close(monkeypatch) -> None:
     state = AppState()
-    project = SimpleNamespace(path=Path("/project"))
-    state.project.current_project = project
-    state.project.selected_image_info = SimpleNamespace(id=7)
-    state.project.selected_image_annotations = [
+    dataset = SimpleNamespace(path=Path("/dataset"))
+    state.dataset.current_dataset = dataset
+    state.dataset.selected_image_info = SimpleNamespace(id=7)
+    state.dataset.selected_image_annotations = [
         CaptionAnnotation(id=1, caption="unsaved")
     ]
     view = _FakeWorkspaceDatasetView(replace_ok=False, replace_error="disk full")
@@ -760,84 +760,84 @@ def test_failed_annotation_save_requests_project_close(monkeypatch) -> None:
         lambda *_args: workflow_module.QMessageBox.StandardButton.Close,
     )
     assert not controller._persist_annotations_replace(reason="Edit")
-    assert closed == [project]
+    assert closed == [dataset]
     assert len(view.replace_calls) == 1
 
 
 def test_failed_annotation_file_is_saved_when_retry_succeeds(
     monkeypatch, tmp_path
 ) -> None:
-    from visverity.dataset.project_workspace_dataset_provider import (
-        ProjectWorkspaceDatasetProvider,
+    from visverity.dataset.folder_dataset_provider import (
+        FolderDatasetProvider,
     )
-    from visverity.dataset.project_workspace_dataset_writer import (
-        ProjectWorkspaceDatasetWriter,
+    from visverity.dataset.folder_dataset_writer import (
+        FolderDatasetWriter,
     )
     from visverity.dataset.workspace_dataset_view import WorkspaceDatasetView
-    from visverity.projects.project import Project, SaveResult
+    from visverity.dataset.dataset import Dataset, SaveResult
 
-    project = Project(tmp_path)
-    index = project.get_index()
+    dataset = Dataset(tmp_path)
+    index = dataset.get_index()
     media_id = index.upsert_media(rel_path="media/a.png")
     info = index.get_media(media_id)
     index.close()
-    writer = ProjectWorkspaceDatasetWriter(project=project)
+    writer = FolderDatasetWriter(dataset=dataset)
     assert writer.replace_annotations(
         media_id=media_id,
         annotations=[CaptionAnnotation(id=1, caption="saved")],
         reason="Initial",
     ).ok
-    original_save = project.save_annotations
+    original_save = dataset.save_annotations
     monkeypatch.setattr(
-        project,
+        dataset,
         "save_annotations",
         lambda path, annotations: SaveResult(path, error="disk full"),
     )
     state = AppState()
-    state.project.current_project = project
-    state.project.selected_image_info = info
-    state.selection.selected_image_path = project.media_dir / "a.png"
-    state.project.selected_image_annotations = [
+    state.dataset.current_dataset = dataset
+    state.dataset.selected_image_info = info
+    state.selection.selected_image_path = dataset.media_dir / "a.png"
+    state.dataset.selected_image_annotations = [
         CaptionAnnotation(id=1, caption="unsaved")
     ]
     view = WorkspaceDatasetView(
-        provider=ProjectWorkspaceDatasetProvider(project=project), writer=writer
+        provider=FolderDatasetProvider(dataset=dataset), writer=writer
     )
     controller, services = _build_controller(state, workspace_dataset_view=view)
-    controller.saveFailureStarted.connect(lambda _project: view.set_suspended(True))
-    controller.saveFailureResolved.connect(lambda _project: view.set_suspended(False))
+    controller.saveFailureStarted.connect(lambda _dataset: view.set_suspended(True))
+    controller.saveFailureResolved.connect(lambda _dataset: view.set_suspended(False))
 
     def retry(*_args):
         assert view.suspended
-        assert project.load_annotations_for_image(
+        assert dataset.load_annotations_for_image(
             state.selection.selected_image_path
         ).annotations == [CaptionAnnotation(id=1, caption="saved")]
-        monkeypatch.setattr(project, "save_annotations", original_save)
+        monkeypatch.setattr(dataset, "save_annotations", original_save)
         return workflow_module.QMessageBox.StandardButton.Retry
 
     monkeypatch.setattr(workflow_module.QMessageBox, "critical", retry)
     assert controller._persist_annotations_replace(reason="Edit")
-    assert project.load_annotations_for_image(
+    assert dataset.load_annotations_for_image(
         state.selection.selected_image_path
     ).annotations == [CaptionAnnotation(id=1, caption="unsaved")]
     assert not view.suspended
 
 
 def test_retry_repairs_index_after_annotation_file_was_written(monkeypatch, tmp_path):
-    from visverity.dataset.project_workspace_dataset_provider import (
-        ProjectWorkspaceDatasetProvider,
+    from visverity.dataset.folder_dataset_provider import (
+        FolderDatasetProvider,
     )
-    from visverity.dataset.project_workspace_dataset_writer import (
-        ProjectWorkspaceDatasetWriter,
+    from visverity.dataset.folder_dataset_writer import (
+        FolderDatasetWriter,
     )
     from visverity.dataset.workspace_dataset_view import WorkspaceDatasetView
 
-    project = Project.create(tmp_path / "project")
-    index = project.get_index()
+    dataset = Dataset.create(tmp_path / "project")
+    index = dataset.get_index()
     media_id = index.upsert_media(rel_path="media/a.png")
     info = index.get_media(media_id)
     index.close()
-    writer = ProjectWorkspaceDatasetWriter(project=project)
+    writer = FolderDatasetWriter(dataset=dataset)
     sync_counts = writer._sync_index_counts
     attempts = []
 
@@ -849,12 +849,12 @@ def test_retry_repairs_index_after_annotation_file_was_written(monkeypatch, tmp_
 
     monkeypatch.setattr(writer, "_sync_index_counts", fail_first)
     state = AppState()
-    state.project.current_project = project
-    state.project.selected_image_info = info
-    state.selection.selected_image_path = project.media_dir / "a.png"
-    state.project.selected_image_annotations = [CaptionAnnotation(id=1, caption="new")]
+    state.dataset.current_dataset = dataset
+    state.dataset.selected_image_info = info
+    state.selection.selected_image_path = dataset.media_dir / "a.png"
+    state.dataset.selected_image_annotations = [CaptionAnnotation(id=1, caption="new")]
     view = WorkspaceDatasetView(
-        provider=ProjectWorkspaceDatasetProvider(project=project), writer=writer
+        provider=FolderDatasetProvider(dataset=dataset), writer=writer
     )
     controller, _services = _build_controller(state, workspace_dataset_view=view)
     monkeypatch.setattr(
@@ -865,10 +865,10 @@ def test_retry_repairs_index_after_annotation_file_was_written(monkeypatch, tmp_
 
     assert controller._persist_annotations_replace(reason="Edit")
     assert len(attempts) == 2
-    assert project.load_annotations_for_image(
-        project.media_dir / "a.png"
+    assert dataset.load_annotations_for_image(
+        dataset.media_dir / "a.png"
     ).annotations == [CaptionAnnotation(id=1, caption="new")]
-    index = project.get_index()
+    index = dataset.get_index()
     try:
         assert index.get_media(media_id).object_count == 1
     finally:
@@ -886,7 +886,7 @@ def test_change_class_returns_when_selection_key_invalid(monkeypatch) -> None:
 
 def test_change_class_shows_message_when_no_classes(monkeypatch) -> None:
     app_state.selection.selected_annotation_keys = ["id:1"]
-    app_state.project.classes = []
+    app_state.dataset.classes = []
     controller, services = _build_controller(app_state, selected_keys=["id:1"])
     info_calls: list[tuple[Any, str, str]] = []
 
@@ -923,7 +923,7 @@ def test_on_request_add_sam_point_ignored_for_sam3_model() -> None:
 
 def test_change_class_returns_when_selected_annotation_missing(monkeypatch) -> None:
     app_state.selection.selected_annotation_keys = ["id:1"]
-    app_state.project.classes = [{"id": 1, "name": "Cat"}]
+    app_state.dataset.classes = [{"id": 1, "name": "Cat"}]
     controller, services = _build_controller(app_state, selected_keys=["id:1"])
 
     controller.change_selected_annotation_class()
@@ -933,8 +933,8 @@ def test_change_class_returns_when_selected_annotation_missing(monkeypatch) -> N
 
 def test_change_class_returns_when_selected_key_not_found() -> None:
     app_state.selection.selected_annotation_keys = ["id:1"]
-    app_state.project.classes = [{"id": 1, "name": "Cat"}]
-    app_state.project.selected_image_annotations = [
+    app_state.dataset.classes = [{"id": 1, "name": "Cat"}]
+    app_state.dataset.selected_image_annotations = [
         ImageClassAnnotation(id=1, class_id=1)
     ]
     app_state.selection.selected_annotation_keys = ["id:2"]
@@ -947,8 +947,8 @@ def test_change_class_returns_when_selected_key_not_found() -> None:
 
 def test_change_class_returns_when_dialog_cancelled(monkeypatch) -> None:
     app_state.selection.selected_annotation_keys = ["id:1"]
-    app_state.project.classes = [{"id": 1, "name": "Cat"}, {"id": 2, "name": "Dog"}]
-    app_state.project.selected_image_annotations = [
+    app_state.dataset.classes = [{"id": 1, "name": "Cat"}, {"id": 2, "name": "Dog"}]
+    app_state.dataset.selected_image_annotations = [
         ImageClassAnnotation(id=1, class_id=1)
     ]
     controller, services = _build_controller(app_state, selected_keys=["id:1"])
@@ -966,8 +966,8 @@ def test_change_class_returns_when_dialog_cancelled(monkeypatch) -> None:
 
 def test_change_class_returns_when_same_class_selected(monkeypatch) -> None:
     app_state.selection.selected_annotation_keys = ["id:1"]
-    app_state.project.classes = [{"id": 1, "name": "Cat"}, {"id": 2, "name": "Dog"}]
-    app_state.project.selected_image_annotations = [
+    app_state.dataset.classes = [{"id": 1, "name": "Cat"}, {"id": 2, "name": "Dog"}]
+    app_state.dataset.selected_image_annotations = [
         ImageClassAnnotation(id=1, class_id=1)
     ]
     controller, services = _build_controller(app_state, selected_keys=["id:1"])
@@ -985,8 +985,8 @@ def test_change_class_returns_when_same_class_selected(monkeypatch) -> None:
 
 def test_change_class_pushes_replace_command_on_valid_selection(monkeypatch) -> None:
     app_state.selection.selected_annotation_keys = ["id:1"]
-    app_state.project.classes = [{"id": 1, "name": "Cat"}, {"id": 2, "name": "Dog"}]
-    app_state.project.selected_image_annotations = [
+    app_state.dataset.classes = [{"id": 1, "name": "Cat"}, {"id": 2, "name": "Dog"}]
+    app_state.dataset.selected_image_annotations = [
         ImageClassAnnotation(id=1, class_id=1)
     ]
     controller, services = _build_controller(app_state, selected_keys=["id:1"])
@@ -1014,18 +1014,18 @@ def test_change_class_pushes_replace_command_on_valid_selection(monkeypatch) -> 
 def test_undo_restores_existing_archived_annotation(
     monkeypatch, tmp_path: Path, operation: str, writer_mode: str
 ) -> None:
-    from visverity.dataset.project_workspace_dataset_provider import (
-        ProjectWorkspaceDatasetProvider,
+    from visverity.dataset.folder_dataset_provider import (
+        FolderDatasetProvider,
     )
-    from visverity.dataset.project_workspace_dataset_writer import (
-        ProjectWorkspaceDatasetWriter,
+    from visverity.dataset.folder_dataset_writer import (
+        FolderDatasetWriter,
     )
     from visverity.dataset.workspace_dataset_view import WorkspaceDatasetView
     from visverity.dataset.workspace_dataset_protocols import (
         WorkspaceDatasetWriteResult,
     )
 
-    class LegacyWriter(ProjectWorkspaceDatasetWriter):
+    class LegacyWriter(FolderDatasetWriter):
         fail_next = False
 
         def replace_annotations(self, *, media_id, annotations, reason):
@@ -1036,36 +1036,36 @@ def test_undo_restores_existing_archived_annotation(
                 media_id=media_id, annotations=annotations, reason=reason
             )
 
-    project = Project.create(tmp_path / "project")
-    project.save_classes([{"id": 1, "name": "Old"}, {"id": 2, "name": "New"}])
-    index = project.get_index()
+    dataset = Dataset.create(tmp_path / "project")
+    dataset.save_classes([{"id": 1, "name": "Old"}, {"id": 2, "name": "New"}])
+    index = dataset.get_index()
     media_id = index.upsert_media(rel_path="media/a.png")
     info = index.get_media(media_id)
     other_id = index.upsert_media(rel_path="media/b.png")
     other_info = index.get_media(other_id)
     index.close()
     writer = (
-        ProjectWorkspaceDatasetWriter(project=project)
+        FolderDatasetWriter(dataset=dataset)
         if writer_mode == "normal"
-        else LegacyWriter(project=project)
+        else LegacyWriter(dataset=dataset)
     )
     original = BBoxAnnotation(id=1, class_id=1, bbox=(0, 0, 3, 3))
     assert writer.replace_annotations(
         media_id=media_id, annotations=[original], reason="setup"
     ).ok
-    classes = project.load_classes()
+    classes = dataset.load_classes()
     classes[0]["is_archived"] = True
-    project.save_classes(classes)
+    dataset.save_classes(classes)
 
     state = AppState()
-    state.project.current_project = project
-    state.project.classes = project.load_classes()
-    state.project.selected_image_info = info
-    state.project.selected_image_annotations = [original]
-    state.selection.selected_image_path = project.media_dir / "a.png"
+    state.dataset.current_dataset = dataset
+    state.dataset.classes = dataset.load_classes()
+    state.dataset.selected_image_info = info
+    state.dataset.selected_image_annotations = [original]
+    state.selection.selected_image_path = dataset.media_dir / "a.png"
     state.selection.selected_annotation_keys = ["id:1"]
     view = WorkspaceDatasetView(
-        provider=ProjectWorkspaceDatasetProvider(project=project), writer=writer
+        provider=FolderDatasetProvider(dataset=dataset), writer=writer
     )
     controller, services = _build_controller(
         state, selected_keys=["id:1"], workspace_dataset_view=view
@@ -1092,10 +1092,10 @@ def test_undo_restores_existing_archived_annotation(
         assert choices == ["2: New"]
     command = services.undo_manager.commands[-1]
     assert command.media_id == media_id
-    assert command.image_path == project.media_dir / "a.png"
+    assert command.image_path == dataset.media_dir / "a.png"
     command.redo()
-    after_redo = project.load_annotations_for_image(
-        project.media_dir / "a.png"
+    after_redo = dataset.load_annotations_for_image(
+        dataset.media_dir / "a.png"
     ).annotations
     assert after_redo == (
         []
@@ -1103,9 +1103,9 @@ def test_undo_restores_existing_archived_annotation(
         else [BBoxAnnotation(id=1, class_id=2, bbox=(0, 0, 3, 3))]
     )
     if writer_mode == "other_media":
-        state.project.selected_image_info = other_info
-        state.selection.selected_image_path = project.media_dir / "b.png"
-        state.project.selected_image_annotations = []
+        state.dataset.selected_image_info = other_info
+        state.selection.selected_image_path = dataset.media_dir / "b.png"
+        state.dataset.selected_image_annotations = []
         failures = []
         monkeypatch.setattr(
             controller,
@@ -1114,11 +1114,11 @@ def test_undo_restores_existing_archived_annotation(
         )
         command.undo()
         assert failures and "archived class" in failures[0]
-        assert not project.annotation_path_for_image(
-            project.media_dir / "b.png"
+        assert not dataset.annotation_path_for_image(
+            dataset.media_dir / "b.png"
         ).exists()
         assert (
-            project.load_annotations_for_image(project.media_dir / "a.png").annotations
+            dataset.load_annotations_for_image(dataset.media_dir / "a.png").annotations
             == after_redo
         )
         return
@@ -1135,13 +1135,13 @@ def test_undo_restores_existing_archived_annotation(
 
         monkeypatch.setattr(workflow_module.QMessageBox, "critical", retry)
     command.undo()
-    assert project.load_annotations_for_image(
-        project.media_dir / "a.png"
+    assert dataset.load_annotations_for_image(
+        dataset.media_dir / "a.png"
     ).annotations == [original]
     command.redo()
     command.undo()
-    assert project.load_annotations_for_image(
-        project.media_dir / "a.png"
+    assert dataset.load_annotations_for_image(
+        dataset.media_dir / "a.png"
     ).annotations == [original]
 
 
@@ -1149,7 +1149,7 @@ def test_annotation_command_uses_provider_snapshot_without_image_info() -> None:
     from visverity.dataset.domain import DatasetAnnotationsSnapshot
 
     state = AppState()
-    image_path = Path("/project/media/a.png")
+    image_path = Path("/dataset/media/a.png")
     state.selection.selected_image_path = image_path
     view = _FakeWorkspaceDatasetView(
         selected_media_id=7,
@@ -1160,39 +1160,39 @@ def test_annotation_command_uses_provider_snapshot_without_image_info() -> None:
     controller, services = _build_controller(state, workspace_dataset_view=view)
     controller.replace_annotations([])
     assert services.undo_manager.commands[-1].media_id == 7
-    state.selection.selected_image_path = Path("/project/media/other.png")
+    state.selection.selected_image_path = Path("/dataset/media/other.png")
     assert state.selected_annotation_media_id() is None
 
 
 def test_redo_restores_assignment_archived_after_class_change(monkeypatch, tmp_path):
-    from visverity.dataset.project_workspace_dataset_provider import (
-        ProjectWorkspaceDatasetProvider,
+    from visverity.dataset.folder_dataset_provider import (
+        FolderDatasetProvider,
     )
-    from visverity.dataset.project_workspace_dataset_writer import (
-        ProjectWorkspaceDatasetWriter,
+    from visverity.dataset.folder_dataset_writer import (
+        FolderDatasetWriter,
     )
     from visverity.dataset.workspace_dataset_view import WorkspaceDatasetView
 
-    project = Project.create(tmp_path / "project")
-    project.save_classes([{"id": 1, "name": "Old"}, {"id": 2, "name": "New"}])
-    index = project.get_index()
+    dataset = Dataset.create(tmp_path / "project")
+    dataset.save_classes([{"id": 1, "name": "Old"}, {"id": 2, "name": "New"}])
+    index = dataset.get_index()
     media_id = index.upsert_media(rel_path="media/a.png")
     info = index.get_media(media_id)
     index.close()
-    writer = ProjectWorkspaceDatasetWriter(project=project)
+    writer = FolderDatasetWriter(dataset=dataset)
     original = BBoxAnnotation(id=1, class_id=1, bbox=(0, 0, 3, 3))
     assert writer.replace_annotations(
         media_id=media_id, annotations=[original], reason="setup"
     ).ok
     state = AppState()
-    state.project.current_project = project
-    state.project.classes = project.load_classes()
-    state.project.selected_image_info = info
-    state.project.selected_image_annotations = [original]
-    state.selection.selected_image_path = project.media_dir / "a.png"
+    state.dataset.current_dataset = dataset
+    state.dataset.classes = dataset.load_classes()
+    state.dataset.selected_image_info = info
+    state.dataset.selected_image_annotations = [original]
+    state.selection.selected_image_path = dataset.media_dir / "a.png"
     state.selection.selected_annotation_keys = ["id:1"]
     view = WorkspaceDatasetView(
-        provider=ProjectWorkspaceDatasetProvider(project=project), writer=writer
+        provider=FolderDatasetProvider(dataset=dataset), writer=writer
     )
     controller, services = _build_controller(
         state, selected_keys=["id:1"], workspace_dataset_view=view
@@ -1210,21 +1210,21 @@ def test_redo_restores_assignment_archived_after_class_change(monkeypatch, tmp_p
     controller.change_selected_annotation_class()
     command = services.undo_manager.commands[-1]
     command.redo()
-    classes = project.load_classes()
+    classes = dataset.load_classes()
     classes[1]["is_archived"] = True
-    project.save_classes(classes)
-    state.project.classes = project.load_classes()
+    dataset.save_classes(classes)
+    state.dataset.classes = dataset.load_classes()
     command.undo()
     command.redo()
-    assert project.load_annotations_for_image(
-        project.media_dir / "a.png"
+    assert dataset.load_annotations_for_image(
+        dataset.media_dir / "a.png"
     ).annotations == [BBoxAnnotation(id=1, class_id=2, bbox=(0, 0, 3, 3))]
 
 
 def test_change_class_uses_table_selection_when_state_key_missing(monkeypatch) -> None:
     app_state.selection.selected_annotation_keys = []
-    app_state.project.classes = [{"id": 1, "name": "Cat"}, {"id": 2, "name": "Dog"}]
-    app_state.project.selected_image_annotations = [
+    app_state.dataset.classes = [{"id": 1, "name": "Cat"}, {"id": 2, "name": "Dog"}]
+    app_state.dataset.selected_image_annotations = [
         ImageClassAnnotation(id=1, class_id=1)
     ]
     controller, services = _build_controller(app_state, selected_keys=["id:1"])
@@ -1266,8 +1266,8 @@ def test_on_request_add_bbox_shows_message_when_class_missing(monkeypatch) -> No
 def test_on_request_add_bbox_pushes_replace_command_for_valid_box() -> None:
     app_state.selection.selected_image_path = Path("/tmp/image.png")
     app_state.selection.selected_annotation_keys = ["id:1"]
-    app_state.project.selected_image_info = _media_record(99)
-    app_state.project.selected_image_annotations = [
+    app_state.dataset.selected_image_info = _media_record(99)
+    app_state.dataset.selected_image_annotations = [
         ImageClassAnnotation(id=1, class_id=1)
     ]
     controller, services = _build_controller(app_state, classes_selected_id=5)
@@ -1310,8 +1310,8 @@ def test_on_request_start_polygon_draw_returns_false_and_shows_message_when_clas
 def test_on_request_add_polygon_pushes_replace_command_for_valid_polygon() -> None:
     app_state.selection.selected_image_path = Path("/tmp/image.png")
     app_state.selection.selected_annotation_keys = ["id:1"]
-    app_state.project.selected_image_info = _media_record(7)
-    app_state.project.selected_image_annotations = [
+    app_state.dataset.selected_image_info = _media_record(7)
+    app_state.dataset.selected_image_annotations = [
         ImageClassAnnotation(id=1, class_id=1)
     ]
     controller, services = _build_controller(app_state, classes_selected_id=4)
@@ -1336,9 +1336,9 @@ def test_on_request_add_polygon_pushes_replace_command_for_valid_polygon() -> No
 def test_on_request_update_bbox_geometry_pushes_mergeable_command_with_context_token(
     tmp_path: Path,
 ) -> None:
-    project_path = tmp_path / "project.slproj"
+    dataset_path = tmp_path / "dataset.slproj"
     image_path = tmp_path / "image.png"
-    app_state.project.current_project = _typed_project_stub(project_path)
+    app_state.dataset.current_dataset = _typed_dataset_stub(dataset_path)
     app_state.selection.selected_image_path = image_path
     controller, services = _build_controller(app_state)
 
@@ -1351,15 +1351,15 @@ def test_on_request_update_bbox_geometry_pushes_mergeable_command_with_context_t
     assert len(services.undo_manager.commands) == 1
     command = services.undo_manager.commands[0]
     assert isinstance(command, UpdateAnnotationBBoxCommand)
-    assert command.merge_context == (str(project_path), str(image_path), "id:3")
+    assert command.merge_context == (str(dataset_path), str(image_path), "id:3")
 
 
 def test_on_request_update_polygon_geometry_pushes_mergeable_command_with_context_token(
     tmp_path: Path,
 ) -> None:
-    project_path = tmp_path / "project.slproj"
+    dataset_path = tmp_path / "dataset.slproj"
     image_path = tmp_path / "image.png"
-    app_state.project.current_project = _typed_project_stub(project_path)
+    app_state.dataset.current_dataset = _typed_dataset_stub(dataset_path)
     app_state.selection.selected_image_path = image_path
     controller, services = _build_controller(app_state)
 
@@ -1372,7 +1372,7 @@ def test_on_request_update_polygon_geometry_pushes_mergeable_command_with_contex
     assert len(services.undo_manager.commands) == 1
     command = services.undo_manager.commands[0]
     assert isinstance(command, UpdateAnnotationPolygonCommand)
-    assert command.merge_context == (str(project_path), str(image_path), "id:4")
+    assert command.merge_context == (str(dataset_path), str(image_path), "id:4")
 
 
 def test_on_request_apply_mask_erase_commits_when_selection_changed() -> None:
@@ -1530,8 +1530,8 @@ def test_unreadable_linked_image_clears_selection_and_reports_failure() -> None:
     assert results == [(image_path, "Unable to load image")]
     assert "relink" in annotation_view.unavailable_messages[0]
     assert workspace_dataset_view.select_calls == [None]
-    assert app_state.project.selected_image_info is None
-    assert app_state.project.selected_image_annotations == []
+    assert app_state.dataset.selected_image_info is None
+    assert app_state.dataset.selected_image_annotations == []
 
 
 def test_render_selected_image_clears_view_for_none_selection() -> None:
@@ -1559,7 +1559,7 @@ def test_render_selected_image_clears_view_for_none_selection() -> None:
 
 
 def test_load_selected_image_data_populates_state_from_workspace_snapshot() -> None:
-    app_state.project.current_project = _typed_project_stub(Path("/tmp/project.slproj"))
+    app_state.dataset.current_dataset = _typed_dataset_stub(Path("/tmp/dataset.slproj"))
     image_path = Path("/tmp/frame.png")
     workspace_dataset_view = _FakeWorkspaceDatasetView(
         resolved_media_by_path={
@@ -1587,17 +1587,17 @@ def test_load_selected_image_data_populates_state_from_workspace_snapshot() -> N
 
     assert workspace_dataset_view.resolve_calls == [(None, image_path)]
     assert workspace_dataset_view.select_calls == [42]
-    assert app_state.project.selected_annotation_path == Path("/tmp/frame.png.json")
-    assert app_state.project.selected_image_annotations == [
+    assert app_state.dataset.selected_annotation_path == Path("/tmp/frame.png.json")
+    assert app_state.dataset.selected_image_annotations == [
         ImageClassAnnotation(id=1, class_id=1),
         ImageClassAnnotation(id=2, class_id=1),
     ]
-    assert app_state.project.selected_image_info == _media_record(42)
+    assert app_state.dataset.selected_image_info == _media_record(42)
     assert window.status_messages == []
 
 
 def test_load_selected_image_data_prefers_workspace_snapshot_when_available() -> None:
-    app_state.project.current_project = _typed_project_stub(Path("/tmp/project.slproj"))
+    app_state.dataset.current_dataset = _typed_dataset_stub(Path("/tmp/dataset.slproj"))
     image_path = Path("/tmp/frame.png")
     workspace_dataset_view = _FakeWorkspaceDatasetView(
         resolved_media_by_path={
@@ -1623,16 +1623,16 @@ def test_load_selected_image_data_prefers_workspace_snapshot_when_available() ->
 
     assert workspace_dataset_view.resolve_calls == [(None, image_path)]
     assert workspace_dataset_view.select_calls == [55]
-    assert app_state.project.selected_annotation_path == Path("/tmp/frame.png.json")
-    assert app_state.project.selected_image_annotations == [
+    assert app_state.dataset.selected_annotation_path == Path("/tmp/frame.png.json")
+    assert app_state.dataset.selected_image_annotations == [
         ImageClassAnnotation(id=10, class_id=1),
         ImageClassAnnotation(id=11, class_id=1),
     ]
-    assert app_state.project.selected_image_info == _media_record(55)
+    assert app_state.dataset.selected_image_info == _media_record(55)
 
 
 def test_load_selected_image_data_returns_when_workspace_has_no_media_match() -> None:
-    app_state.project.current_project = _typed_project_stub(Path("/tmp/project.slproj"))
+    app_state.dataset.current_dataset = _typed_dataset_stub(Path("/tmp/dataset.slproj"))
     image_path = Path("/tmp/frame.png")
     workspace_dataset_view = _FakeWorkspaceDatasetView()
     controller, _ = _build_controller(
@@ -1644,15 +1644,15 @@ def test_load_selected_image_data_returns_when_workspace_has_no_media_match() ->
 
     assert workspace_dataset_view.resolve_calls == [(None, image_path)]
     assert workspace_dataset_view.select_calls == []
-    assert app_state.project.selected_annotation_path is None
-    assert app_state.project.selected_image_annotations == []
-    assert app_state.project.selected_image_info is None
+    assert app_state.dataset.selected_annotation_path is None
+    assert app_state.dataset.selected_image_annotations == []
+    assert app_state.dataset.selected_image_info is None
 
 
 def test_load_selected_image_data_with_no_workspace_snapshot_keeps_empty_state() -> (
     None
 ):
-    app_state.project.current_project = _typed_project_stub(Path("/tmp/project.slproj"))
+    app_state.dataset.current_dataset = _typed_dataset_stub(Path("/tmp/dataset.slproj"))
     workspace_dataset_view = _FakeWorkspaceDatasetView()
     window = _FakeWindow()
     controller, _ = _build_controller(
@@ -1665,38 +1665,38 @@ def test_load_selected_image_data_with_no_workspace_snapshot_keeps_empty_state()
 
     assert workspace_dataset_view.resolve_calls == [(None, Path("/tmp/broken.png"))]
     assert workspace_dataset_view.select_calls == []
-    assert app_state.project.selected_annotation_path is None
-    assert app_state.project.selected_image_annotations == []
-    assert app_state.project.selected_image_info is None
+    assert app_state.dataset.selected_annotation_path is None
+    assert app_state.dataset.selected_image_annotations == []
+    assert app_state.dataset.selected_image_info is None
     assert window.status_messages == []
 
 
-def test_load_selected_image_data_returns_early_without_selection_or_project() -> None:
-    app_state.project.selected_annotation_path = Path("/tmp/old.json")
-    app_state.project.selected_image_info = _media_record(9)
-    app_state.project.selected_image_annotations = [
+def test_load_selected_image_data_returns_early_without_selection_or_dataset() -> None:
+    app_state.dataset.selected_annotation_path = Path("/tmp/old.json")
+    app_state.dataset.selected_image_info = _media_record(9)
+    app_state.dataset.selected_image_annotations = [
         ImageClassAnnotation(id=9, class_id=1)
     ]
     controller, _ = _build_controller(app_state)
 
     controller.load_selected_image_data(None)
 
-    assert app_state.project.selected_annotation_path is None
-    assert app_state.project.selected_image_info is None
-    assert app_state.project.selected_image_annotations == []
+    assert app_state.dataset.selected_annotation_path is None
+    assert app_state.dataset.selected_image_info is None
+    assert app_state.dataset.selected_image_annotations == []
 
 
 def test_update_selected_image_resets_state_and_calls_render_refresh_load_and_queue() -> (
     None
 ):
-    app_state.project.current_project = _typed_project_stub(Path("/tmp/project.slproj"))
+    app_state.dataset.current_dataset = _typed_dataset_stub(Path("/tmp/dataset.slproj"))
     app_state.selection.selected_annotation_keys = ["id:old"]
-    app_state.project.selected_annotation_path = Path("/tmp/old.json")
-    app_state.project.selected_image_info = _media_record(99)
-    app_state.project.selected_image_annotations = [
+    app_state.dataset.selected_annotation_path = Path("/tmp/old.json")
+    app_state.dataset.selected_image_info = _media_record(99)
+    app_state.dataset.selected_image_annotations = [
         ImageClassAnnotation(id=9, class_id=1)
     ]
-    app_state.project.annotation_visibility = {"id:9": True}
+    app_state.dataset.annotation_visibility = {"id:9": True}
     app_state.sam.sam_point_prompts = [(1.0, 2.0, "pos")]
     app_state.sam.sam_box_prompt = (0.0, 0.0, 1.0, 1.0)
     app_state.sam.sam_current_masks = np.array([[[1]]], dtype=np.uint8)
@@ -1748,12 +1748,12 @@ def test_update_selected_image_resets_state_and_calls_render_refresh_load_and_qu
 
     assert app_state.selection.selected_image_path == image_path
     assert app_state.selection.selected_annotation_keys == []
-    assert app_state.project.selected_annotation_path == Path("/tmp/frame.png.json")
-    assert app_state.project.selected_image_info == _media_record(42)
-    assert app_state.project.selected_image_annotations == [
+    assert app_state.dataset.selected_annotation_path == Path("/tmp/frame.png.json")
+    assert app_state.dataset.selected_image_info == _media_record(42)
+    assert app_state.dataset.selected_image_annotations == [
         ImageClassAnnotation(id=1, class_id=1)
     ]
-    assert app_state.project.annotation_visibility == {}
+    assert app_state.dataset.annotation_visibility == {}
     assert workspace_dataset_view.load_media_calls == [(None, image_path)]
     assert workspace_dataset_view.resolve_calls == [(None, image_path)]
     assert workspace_dataset_view.select_calls == [42]
@@ -1808,8 +1808,8 @@ def test_apply_annotation_bbox_change_uses_workspace_dataset_view_update_writer(
     None
 ):
     app_state.selection.selected_image_path = Path("/tmp/frame.png")
-    app_state.project.selected_image_info = _media_record(42)
-    app_state.project.selected_image_annotations = [
+    app_state.dataset.selected_image_info = _media_record(42)
+    app_state.dataset.selected_image_annotations = [
         BBoxAnnotation(id=1, class_id=1, bbox=(0.0, 0.0, 10.0, 10.0))
     ]
     workspace_dataset_view = _FakeWorkspaceDatasetView()
@@ -1828,8 +1828,8 @@ def test_apply_annotation_bbox_change_uses_workspace_dataset_view_update_writer(
 
 def test_apply_annotation_bbox_change_uses_none_media_id_when_asset_missing() -> None:
     app_state.selection.selected_image_path = Path("/tmp/frame.png")
-    app_state.project.selected_image_info = None
-    app_state.project.selected_image_annotations = [
+    app_state.dataset.selected_image_info = None
+    app_state.dataset.selected_image_annotations = [
         BBoxAnnotation(id=1, class_id=1, bbox=(0.0, 0.0, 10.0, 10.0))
     ]
     workspace_dataset_view = _FakeWorkspaceDatasetView()
@@ -1850,8 +1850,8 @@ def test_apply_annotation_polygon_change_uses_workspace_dataset_view_update_writ
     None
 ):
     app_state.selection.selected_image_path = Path("/tmp/frame.png")
-    app_state.project.selected_image_info = _media_record(21)
-    app_state.project.selected_image_annotations = [
+    app_state.dataset.selected_image_info = _media_record(21)
+    app_state.dataset.selected_image_annotations = [
         PolygonAnnotation(
             id=1,
             class_id=1,
@@ -1892,8 +1892,8 @@ def test_apply_annotation_polygon_change_reports_workspace_write_error(
 ) -> None:
     messages = _close_on_save_failure(monkeypatch)
     app_state.selection.selected_image_path = Path("/tmp/frame.png")
-    app_state.project.selected_image_info = _media_record(21)
-    app_state.project.selected_image_annotations = [
+    app_state.dataset.selected_image_info = _media_record(21)
+    app_state.dataset.selected_image_annotations = [
         PolygonAnnotation(
             id=1,
             class_id=1,
@@ -1939,8 +1939,8 @@ def test_apply_annotation_mask_change_uses_workspace_dataset_view_update_writer(
     monkeypatch,
 ) -> None:
     app_state.selection.selected_image_path = Path("/tmp/frame.png")
-    app_state.project.selected_image_info = _media_record(64)
-    app_state.project.selected_image_annotations = [
+    app_state.dataset.selected_image_info = _media_record(64)
+    app_state.dataset.selected_image_annotations = [
         MaskAnnotation(
             id=1,
             class_id=1,
@@ -1988,8 +1988,8 @@ def test_apply_annotation_mask_change_reports_workspace_write_error(
 ) -> None:
     messages = _close_on_save_failure(monkeypatch)
     app_state.selection.selected_image_path = Path("/tmp/frame.png")
-    app_state.project.selected_image_info = _media_record(64)
-    app_state.project.selected_image_annotations = [
+    app_state.dataset.selected_image_info = _media_record(64)
+    app_state.dataset.selected_image_annotations = [
         MaskAnnotation(
             id=1,
             class_id=1,
@@ -2040,7 +2040,7 @@ def test_apply_annotation_mask_change_reports_workspace_write_error(
 
 def test_apply_annotations_snapshot_uses_none_media_id_when_asset_missing() -> None:
     app_state.selection.selected_image_path = Path("/tmp/frame.png")
-    app_state.project.selected_image_info = None
+    app_state.dataset.selected_image_info = None
     workspace_dataset_view = _FakeWorkspaceDatasetView()
     controller, _services = _build_controller(
         app_state,
@@ -2060,7 +2060,7 @@ def test_apply_annotations_snapshot_uses_none_media_id_when_asset_missing() -> N
 def test_apply_annotations_snapshot_reports_workspace_write_error(monkeypatch) -> None:
     messages = _close_on_save_failure(monkeypatch)
     app_state.selection.selected_image_path = Path("/tmp/frame.png")
-    app_state.project.selected_image_info = _media_record(5)
+    app_state.dataset.selected_image_info = _media_record(5)
     workspace_dataset_view = _FakeWorkspaceDatasetView(
         replace_ok=False,
         replace_error="disk full",
@@ -2088,7 +2088,7 @@ def test_apply_annotations_snapshot_reports_default_workspace_write_error_when_m
 ) -> None:
     messages = _close_on_save_failure(monkeypatch)
     app_state.selection.selected_image_path = Path("/tmp/frame.png")
-    app_state.project.selected_image_info = _media_record(5)
+    app_state.dataset.selected_image_info = _media_record(5)
     workspace_dataset_view = _FakeWorkspaceDatasetView(
         replace_ok=False,
     )
@@ -2112,8 +2112,8 @@ def test_apply_annotation_bbox_change_reports_workspace_write_error(
 ) -> None:
     messages = _close_on_save_failure(monkeypatch)
     app_state.selection.selected_image_path = Path("/tmp/frame.png")
-    app_state.project.selected_image_info = _media_record(42)
-    app_state.project.selected_image_annotations = [
+    app_state.dataset.selected_image_info = _media_record(42)
+    app_state.dataset.selected_image_annotations = [
         BBoxAnnotation(id=1, class_id=1, bbox=(0.0, 0.0, 10.0, 10.0))
     ]
     workspace_dataset_view = _FakeWorkspaceDatasetView(
@@ -2141,8 +2141,8 @@ def test_apply_annotation_bbox_change_reports_default_workspace_write_error_when
 ) -> None:
     messages = _close_on_save_failure(monkeypatch)
     app_state.selection.selected_image_path = Path("/tmp/frame.png")
-    app_state.project.selected_image_info = _media_record(42)
-    app_state.project.selected_image_annotations = [
+    app_state.dataset.selected_image_info = _media_record(42)
+    app_state.dataset.selected_image_annotations = [
         BBoxAnnotation(id=1, class_id=1, bbox=(0.0, 0.0, 10.0, 10.0))
     ]
     workspace_dataset_view = _FakeWorkspaceDatasetView(
@@ -2164,8 +2164,8 @@ def test_apply_annotation_bbox_change_reports_default_workspace_write_error_when
 def test_apply_deleted_annotations_reports_workspace_write_error(monkeypatch) -> None:
     messages = _close_on_save_failure(monkeypatch)
     app_state.selection.selected_image_path = Path("/tmp/frame.png")
-    app_state.project.selected_image_info = _media_record(7)
-    app_state.project.selected_image_annotations = [
+    app_state.dataset.selected_image_info = _media_record(7)
+    app_state.dataset.selected_image_annotations = [
         ImageClassAnnotation(id=1, class_id=1),
         ImageClassAnnotation(id=2, class_id=1),
     ]
@@ -2198,8 +2198,8 @@ def test_apply_deleted_annotations_reports_default_workspace_write_error_when_mi
 ) -> None:
     messages = _close_on_save_failure(monkeypatch)
     app_state.selection.selected_image_path = Path("/tmp/frame.png")
-    app_state.project.selected_image_info = _media_record(7)
-    app_state.project.selected_image_annotations = [
+    app_state.dataset.selected_image_info = _media_record(7)
+    app_state.dataset.selected_image_annotations = [
         ImageClassAnnotation(id=1, class_id=1),
         ImageClassAnnotation(id=2, class_id=1),
     ]
@@ -2272,10 +2272,10 @@ def test_commit_sam_preview_pushes_replace_command_and_resets_state(
     app_state.sam.sam_model_id = "sam2.1"
     app_state.sam.sam_variant_id = "small"
     app_state.selection.selected_annotation_keys = ["id:existing"]
-    app_state.project.selected_image_annotations = [
+    app_state.dataset.selected_image_annotations = [
         ImageClassAnnotation(id=7, class_id=1)
     ]
-    app_state.project.selected_image_info = _media_record(42)
+    app_state.dataset.selected_image_info = _media_record(42)
     app_state.sam.sam_current_masks = np.array([[[0, 1], [1, 1]]], dtype=np.uint8)
     app_state.sam.sam_current_scores = [0.75]
     app_state.sam.sam_review_selection = [True]
@@ -2329,7 +2329,7 @@ def test_commit_sam_preview_pushes_replace_command_and_resets_state(
 
 
 def test_commit_sam_preview_commits_all_selected_annotations(monkeypatch) -> None:
-    app_state.project.selected_image_annotations = [
+    app_state.dataset.selected_image_annotations = [
         ImageClassAnnotation(id=2, class_id=1)
     ]
     app_state.sam.sam_current_masks = np.array(
@@ -2358,7 +2358,7 @@ def test_commit_sam_preview_commits_all_selected_annotations(monkeypatch) -> Non
 
 
 def test_commit_sam_preview_handles_bbox_and_area_failures(monkeypatch) -> None:
-    app_state.project.selected_image_annotations = []
+    app_state.dataset.selected_image_annotations = []
     app_state.sam.sam_current_masks = np.array([[[0, 1], [1, 1]]], dtype=np.uint8)
     app_state.sam.sam_current_scores = [0.25]
     app_state.sam.sam_review_selection = [True]
@@ -2391,7 +2391,7 @@ def test_commit_sam_preview_handles_bbox_and_area_failures(monkeypatch) -> None:
 def test_commit_sam_preview_warns_and_aborts_when_selection_out_of_sync(
     monkeypatch,
 ) -> None:
-    app_state.project.selected_image_annotations = [
+    app_state.dataset.selected_image_annotations = [
         ImageClassAnnotation(id=2, class_id=1)
     ]
     app_state.sam.sam_current_masks = np.array(
@@ -2435,7 +2435,7 @@ def test_commit_sam_preview_warns_and_aborts_when_selection_out_of_sync(
 
 
 def test_delete_selected_annotations_returns_when_no_selected_keys(monkeypatch) -> None:
-    app_state.project.selected_image_annotations = [
+    app_state.dataset.selected_image_annotations = [
         ImageClassAnnotation(id=1, class_id=1),
         ImageClassAnnotation(id=2, class_id=1),
     ]
@@ -2447,7 +2447,7 @@ def test_delete_selected_annotations_returns_when_no_selected_keys(monkeypatch) 
 
 
 def test_delete_selected_annotations_returns_when_no_annotations(monkeypatch) -> None:
-    app_state.project.selected_image_annotations = []
+    app_state.dataset.selected_image_annotations = []
     controller, services = _build_controller(app_state, selected_keys=["id:1"])
 
     controller.delete_selected_annotations()
@@ -2458,7 +2458,7 @@ def test_delete_selected_annotations_returns_when_no_annotations(monkeypatch) ->
 def test_delete_selected_annotations_returns_when_selection_does_not_match(
     monkeypatch,
 ) -> None:
-    app_state.project.selected_image_annotations = [
+    app_state.dataset.selected_image_annotations = [
         ImageClassAnnotation(id=1, class_id=1),
         ImageClassAnnotation(id=2, class_id=1),
     ]
@@ -2473,7 +2473,7 @@ def test_delete_selected_annotations_returns_when_selection_does_not_match(
 def test_delete_selected_annotations_pushes_singular_command_and_clears_selection(
     monkeypatch,
 ) -> None:
-    app_state.project.selected_image_annotations = [
+    app_state.dataset.selected_image_annotations = [
         ImageClassAnnotation(id=1, class_id=1),
         ImageClassAnnotation(id=2, class_id=1),
     ]
@@ -2494,7 +2494,7 @@ def test_delete_selected_annotations_pushes_singular_command_and_clears_selectio
 def test_delete_selected_annotations_pushes_plural_command_and_preserves_selection(
     monkeypatch,
 ) -> None:
-    app_state.project.selected_image_annotations = [
+    app_state.dataset.selected_image_annotations = [
         ImageClassAnnotation(id=1, class_id=1),
         ImageClassAnnotation(id=2, class_id=1),
         ImageClassAnnotation(id=3, class_id=1),
@@ -2519,10 +2519,10 @@ def test_delete_selected_annotations_pushes_plural_command_and_preserves_selecti
 def test_bbox_undo_redo_cycle_uses_workspace_dataset_view_and_restores_geometry() -> (
     None
 ):
-    app_state.project.current_project = _typed_project_stub(Path("/tmp/project.slproj"))
+    app_state.dataset.current_dataset = _typed_dataset_stub(Path("/tmp/dataset.slproj"))
     app_state.selection.selected_image_path = Path("/tmp/image.png")
-    app_state.project.selected_image_info = _media_record(42)
-    app_state.project.selected_image_annotations = [
+    app_state.dataset.selected_image_info = _media_record(42)
+    app_state.dataset.selected_image_annotations = [
         BBoxAnnotation(id=1, class_id=1, bbox=(0.0, 0.0, 10.0, 10.0))
     ]
     controller, services = _build_controller(app_state)
@@ -2544,7 +2544,7 @@ def test_bbox_undo_redo_cycle_uses_workspace_dataset_view_and_restores_geometry(
         (42, "id:1", BBoxAnnotation(id=1, class_id=1, bbox=(1.0, 2.0, 9.0, 8.0))),
         (42, "id:1", BBoxAnnotation(id=1, class_id=1, bbox=(0.0, 0.0, 10.0, 10.0))),
     ]
-    assert app_state.project.selected_image_annotations == [
+    assert app_state.dataset.selected_image_annotations == [
         BBoxAnnotation(id=1, class_id=1, bbox=(0.0, 0.0, 10.0, 10.0))
     ]
 
@@ -2552,10 +2552,10 @@ def test_bbox_undo_redo_cycle_uses_workspace_dataset_view_and_restores_geometry(
 def test_polygon_undo_redo_cycle_uses_workspace_dataset_view_and_restores_geometry() -> (
     None
 ):
-    app_state.project.current_project = _typed_project_stub(Path("/tmp/project.slproj"))
+    app_state.dataset.current_dataset = _typed_dataset_stub(Path("/tmp/dataset.slproj"))
     app_state.selection.selected_image_path = Path("/tmp/image.png")
-    app_state.project.selected_image_info = _media_record(21)
-    app_state.project.selected_image_annotations = [
+    app_state.dataset.selected_image_info = _media_record(21)
+    app_state.dataset.selected_image_annotations = [
         PolygonAnnotation(
             id=1,
             class_id=1,
@@ -2603,7 +2603,7 @@ def test_polygon_undo_redo_cycle_uses_workspace_dataset_view_and_restores_geomet
             ),
         ),
     ]
-    assert app_state.project.selected_image_annotations == [
+    assert app_state.dataset.selected_image_annotations == [
         PolygonAnnotation(
             id=1,
             class_id=1,
@@ -2618,8 +2618,8 @@ def test_mask_undo_redo_cycle_uses_workspace_dataset_view_and_restores_segmentat
     monkeypatch,
 ) -> None:
     app_state.selection.selected_image_path = Path("/tmp/image.png")
-    app_state.project.selected_image_info = _media_record(64)
-    app_state.project.selected_image_annotations = [
+    app_state.dataset.selected_image_info = _media_record(64)
+    app_state.dataset.selected_image_annotations = [
         MaskAnnotation(
             id=1,
             class_id=1,
@@ -2703,7 +2703,7 @@ def test_mask_undo_redo_cycle_uses_workspace_dataset_view_and_restores_segmentat
             ),
         ),
     ]
-    assert app_state.project.selected_image_annotations == [
+    assert app_state.dataset.selected_image_annotations == [
         MaskAnnotation(
             id=1,
             class_id=1,
@@ -2718,10 +2718,10 @@ def test_change_class_command_redo_undo_restores_annotations_and_selection(
     monkeypatch,
 ) -> None:
     app_state.selection.selected_image_path = Path("/tmp/image.png")
-    app_state.project.selected_image_info = _media_record(11)
+    app_state.dataset.selected_image_info = _media_record(11)
     app_state.selection.selected_annotation_keys = ["id:1"]
-    app_state.project.classes = [{"id": 1, "name": "A"}, {"id": 2, "name": "B"}]
-    app_state.project.selected_image_annotations = [
+    app_state.dataset.classes = [{"id": 1, "name": "A"}, {"id": 2, "name": "B"}]
+    app_state.dataset.selected_image_annotations = [
         ImageClassAnnotation(id=1, class_id=1)
     ]
     controller, services = _build_controller(app_state, selected_keys=["id:1"])
@@ -2747,15 +2747,15 @@ def test_change_class_command_redo_undo_restores_annotations_and_selection(
         (11, [ImageClassAnnotation(id=1, class_id=1)], "Replace annotations"),
     ]
     assert app_state.selection.selected_annotation_keys == ["id:1"]
-    assert app_state.project.selected_image_annotations == [
+    assert app_state.dataset.selected_image_annotations == [
         ImageClassAnnotation(id=1, class_id=1)
     ]
 
 
 def test_delete_annotations_command_redo_undo_restores_selection_and_rows() -> None:
     app_state.selection.selected_image_path = Path("/tmp/image.png")
-    app_state.project.selected_image_info = _media_record(7)
-    app_state.project.selected_image_annotations = [
+    app_state.dataset.selected_image_info = _media_record(7)
+    app_state.dataset.selected_image_annotations = [
         ImageClassAnnotation(id=1, class_id=1),
         ImageClassAnnotation(id=2, class_id=1),
     ]
@@ -2770,7 +2770,7 @@ def test_delete_annotations_command_redo_undo_restores_selection_and_rows() -> N
 
     command.redo()
     assert app_state.selection.selected_annotation_keys == []
-    assert app_state.project.selected_image_annotations == [
+    assert app_state.dataset.selected_image_annotations == [
         ImageClassAnnotation(id=1, class_id=1)
     ]
 
@@ -2787,7 +2787,7 @@ def test_delete_annotations_command_redo_undo_restores_selection_and_rows() -> N
         ),
     ]
     assert app_state.selection.selected_annotation_keys == ["id:2"]
-    assert app_state.project.selected_image_annotations == [
+    assert app_state.dataset.selected_image_annotations == [
         ImageClassAnnotation(id=1, class_id=1),
         ImageClassAnnotation(id=2, class_id=1),
     ]
@@ -2795,9 +2795,9 @@ def test_delete_annotations_command_redo_undo_restores_selection_and_rows() -> N
 
 def test_sam_command_redo_undo_restores_selection_and_annotations(monkeypatch) -> None:
     app_state.selection.selected_image_path = Path("/tmp/image.png")
-    app_state.project.selected_image_info = _media_record(42)
+    app_state.dataset.selected_image_info = _media_record(42)
     app_state.selection.selected_annotation_keys = ["id:existing"]
-    app_state.project.selected_image_annotations = [
+    app_state.dataset.selected_image_annotations = [
         ImageClassAnnotation(id=7, class_id=1)
     ]
     app_state.sam.sam_current_masks = np.array([[[0, 1], [1, 1]]], dtype=np.uint8)
@@ -2817,7 +2817,7 @@ def test_sam_command_redo_undo_restores_selection_and_annotations(monkeypatch) -
 
     command.redo()
     assert app_state.selection.selected_annotation_keys == ["id:8"]
-    assert len(app_state.project.selected_image_annotations) == 2
+    assert len(app_state.dataset.selected_image_annotations) == 2
 
     command.undo()
     assert services.workspace_dataset_view.replace_calls == [
@@ -2825,6 +2825,6 @@ def test_sam_command_redo_undo_restores_selection_and_annotations(monkeypatch) -
         (42, [ImageClassAnnotation(id=7, class_id=1)], "Replace annotations"),
     ]
     assert app_state.selection.selected_annotation_keys == ["id:existing"]
-    assert app_state.project.selected_image_annotations == [
+    assert app_state.dataset.selected_image_annotations == [
         ImageClassAnnotation(id=7, class_id=1)
     ]

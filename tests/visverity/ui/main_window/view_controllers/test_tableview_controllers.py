@@ -7,8 +7,8 @@ from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import QAbstractItemView
 
-from visverity.dataset.project_workspace_dataset_provider import (
-    ProjectWorkspaceDatasetProvider,
+from visverity.dataset.folder_dataset_provider import (
+    FolderDatasetProvider,
 )
 from visverity.dataset.workspace_dataset_view import WorkspaceDatasetView
 from visverity.annotation.shared.class_colors import palette_colors
@@ -33,7 +33,7 @@ def _ensure_app() -> None:
         QApplication([])
 
 
-def test_media_listview_controller_sets_project_and_updates_selection_state() -> None:
+def test_media_listview_controller_sets_dataset_and_updates_selection_state() -> None:
     _ensure_app()
 
     class _FakeIndex:
@@ -76,7 +76,7 @@ def test_media_listview_controller_sets_project_and_updates_selection_state() ->
         def close(self) -> None:
             self.closed = True
 
-    class _FakeProject:
+    class _FakeDataset:
         def __init__(self) -> None:
             self.path = Path("/tmp")
             self._index = _FakeIndex()
@@ -87,12 +87,12 @@ def test_media_listview_controller_sets_project_and_updates_selection_state() ->
         def resolve_media_path(self, media, *, roots=None) -> Path:
             return self.path / media.rel_path
 
-    class _SynchronousProjectProvider(ProjectWorkspaceDatasetProvider):
+    class _SynchronousDatasetProvider(FolderDatasetProvider):
         pass
 
-    project = _FakeProject()
+    dataset = _FakeDataset()
     data_view = WorkspaceDatasetView(
-        provider=_SynchronousProjectProvider(project=project)
+        provider=_SynchronousDatasetProvider(dataset=dataset)
     )
     state = AppState()
     controller = MediaListViewController(workspace_dataset_view=data_view)
@@ -100,7 +100,7 @@ def test_media_listview_controller_sets_project_and_updates_selection_state() ->
         lambda path: setattr(state.selection, "selected_image_path", path)
     )
 
-    controller.set_project(project)
+    controller.set_dataset(dataset)
 
     assert controller._model.rowCount() == 2
     assert state.selection.selected_image_path == Path("/tmp/image-a.png")

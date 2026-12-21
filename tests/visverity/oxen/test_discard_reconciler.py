@@ -13,19 +13,19 @@ from visverity.oxen.discard_reconciler import (
     media_rel_path_for_annotation,
 )
 from visverity.oxen.oxen_manager import DiscardResult
-from visverity.projects.project import Project, ProjectAccessMode
+from visverity.dataset.dataset import Dataset, DatasetAccessMode
 
 
-def _project(tmp_path: Path) -> Project:
-    return Project.create(tmp_path / "demo.slproj")
+def _dataset(tmp_path: Path) -> Dataset:
+    return Dataset.create(tmp_path / "demo.slproj")
 
 
-def _reconciler(project: Project) -> DiscardReconciler:
-    return DiscardReconciler(project)
+def _reconciler(dataset: Dataset) -> DiscardReconciler:
+    return DiscardReconciler(dataset)
 
 
-def _add_media(project: Project, rel_path: str) -> int:
-    index = project.get_index()
+def _add_media(dataset: Dataset, rel_path: str) -> int:
+    index = dataset.get_index()
     try:
         return index.upsert_media(rel_path=rel_path)
     finally:
@@ -40,7 +40,7 @@ def test_classify_and_pair_paths() -> None:
 
 
 @pytest.mark.parametrize(
-    "mode", [ProjectAccessMode.HISTORICAL_READ_ONLY, ProjectAccessMode.BLOCKED]
+    "mode", [DatasetAccessMode.HISTORICAL_READ_ONLY, DatasetAccessMode.BLOCKED]
 )
 @pytest.mark.parametrize(
     "items",
@@ -49,13 +49,13 @@ def test_classify_and_pair_paths() -> None:
         [["media/a.png", "U"], ["annotations/a.png.jsonl", "M"]],
     ],
 )
-def test_discard_rejects_non_editable_project_before_oxen_request(
-    tmp_path: Path, mode: ProjectAccessMode, items: list[list[str]]
+def test_discard_rejects_non_editable_dataset_before_oxen_request(
+    tmp_path: Path, mode: DatasetAccessMode, items: list[list[str]]
 ) -> None:
-    project = _project(tmp_path)
-    _add_media(project, "media/a.png")
-    media = project.media_dir / "a.png"
-    annotation = project.annotations_dir / "a.png.jsonl"
+    dataset = _dataset(tmp_path)
+    _add_media(dataset, "media/a.png")
+    media = dataset.media_dir / "a.png"
+    annotation = dataset.annotations_dir / "a.png.jsonl"
     media.write_bytes(b"image")
     annotation.write_bytes(b"annotation")
 
@@ -63,35 +63,35 @@ def test_discard_rejects_non_editable_project_before_oxen_request(
         def request(self, *args, **kwargs):
             pytest.fail("A non-editable discard must not reach Oxen")
 
-    job = DiscardJob(Manager(), project, items)
+    job = DiscardJob(Manager(), dataset, items)
     failures, finished = [], []
     job.failed.connect(failures.append)
     job.finished.connect(finished.append)
     reason = "Checkout state could not be verified"
-    project.set_access_mode(
-        mode, reason=reason if mode is ProjectAccessMode.BLOCKED else None
+    dataset.set_access_mode(
+        mode, reason=reason if mode is DatasetAccessMode.BLOCKED else None
     )
-    index_before = project.index_path.read_bytes()
+    index_before = dataset.index_path.read_bytes()
 
     job.run()
 
     assert len(failures) == 1
-    assert project.write_block_reason in failures[0]
+    assert dataset.write_block_reason in failures[0]
     assert finished == []
     assert media.read_bytes() == b"image"
     assert annotation.read_bytes() == b"annotation"
-    assert project.index_path.read_bytes() == index_before
+    assert dataset.index_path.read_bytes() == index_before
 
 
-def test_discard_requests_oxen_for_editable_project(tmp_path: Path) -> None:
-    project = _project(tmp_path)
+def test_discard_requests_oxen_for_editable_dataset(tmp_path: Path) -> None:
+    dataset = _dataset(tmp_path)
     calls = []
 
     class Manager:
         def request(self, action, data, **kwargs):
             calls.append((action, data))
 
-    job = DiscardJob(Manager(), project, [["media/a.png", "U"]])
+    job = DiscardJob(Manager(), dataset, [["media/a.png", "U"]])
     failures = []
     job.failed.connect(failures.append)
 
@@ -105,17 +105,17 @@ def test_discard_requests_oxen_for_editable_project(tmp_path: Path) -> None:
 def test_discarding_uncommitted_media_purges_row_and_annotation_file(
     tmp_path: Path, letter: str
 ) -> None:
-    project = _project(tmp_path)
-    _add_media(project, "media/sub/a.png")
-    annotation_path = project.annotations_dir / "sub" / "a.png.jsonl"
+    dataset = _dataset(tmp_path)
+    _add_media(dataset, "media/sub/a.png")
+    annotation_path = dataset.annotations_dir / "sub" / "a.png.jsonl"
     annotation_path.parent.mkdir(parents=True)
     annotation_path.write_text('{"class_id": 0}\n', encoding="utf-8")
 
-    changed = _reconciler(project).reconcile(DiscardResult("media/sub/a.png", letter))
+    changed = _reconciler(dataset).reconcile(DiscardResult("media/sub/a.png", letter))
 
     assert changed is True
     assert not annotation_path.exists()
-    index = project.get_index()
+    index = dataset.get_index()
     try:
         assert (
             index.find_media_by_rel_path("media/sub/a.png", include_deleted=True)
@@ -126,14 +126,14 @@ def test_discarding_uncommitted_media_purges_row_and_annotation_file(
 
 
 def test_discarding_removed_media_undeletes_row(tmp_path: Path) -> None:
-    project = _project(tmp_path)
-    _add_media(project, "media/a.png")
-    project.delete_image(project.media_dir / "a.png")
+    dataset = _dataset(tmp_path)
+    _add_media(dataset, "media/a.png")
+    dataset.delete_image(dataset.media_dir / "a.png")
 
-    changed = _reconciler(project).reconcile(DiscardResult("media/a.png", "D"))
+    changed = _reconciler(dataset).reconcile(DiscardResult("media/a.png", "D"))
 
     assert changed is True
-    index = project.get_index()
+    index = dataset.get_index()
     try:
         assert index.find_media_by_rel_path("media/a.png") is not None
     finally:
@@ -141,18 +141,18 @@ def test_discarding_removed_media_undeletes_row(tmp_path: Path) -> None:
 
 
 def test_discarding_modified_media_is_not_a_media_set_change(tmp_path: Path) -> None:
-    project = _project(tmp_path)
-    _add_media(project, "media/a.png")
+    dataset = _dataset(tmp_path)
+    _add_media(dataset, "media/a.png")
 
-    assert _reconciler(project).reconcile(DiscardResult("media/a.png", "M")) is False
+    assert _reconciler(dataset).reconcile(DiscardResult("media/a.png", "M")) is False
 
 
 def test_discarding_uncommitted_annotation_resets_counts_and_status(
     tmp_path: Path,
 ) -> None:
-    project = _project(tmp_path)
-    media_id = _add_media(project, "media/a.png")
-    index = project.get_index()
+    dataset = _dataset(tmp_path)
+    media_id = _add_media(dataset, "media/a.png")
+    index = dataset.get_index()
     try:
         index.upsert_class(class_id=0, name="object", color=None)
         index.set_annotation_state(media_id, status="in_progress")
@@ -160,12 +160,12 @@ def test_discarding_uncommitted_annotation_resets_counts_and_status(
     finally:
         index.close()
 
-    changed = _reconciler(project).reconcile(
+    changed = _reconciler(dataset).reconcile(
         DiscardResult("annotations/a.png.jsonl", "U")
     )
 
     assert changed is False
-    index = project.get_index()
+    index = dataset.get_index()
     try:
         record = index.find_media_by_rel_path("media/a.png")
         assert record is not None
@@ -178,9 +178,9 @@ def test_discarding_uncommitted_annotation_resets_counts_and_status(
 def test_discard_reconciles_linked_annotation_without_a_source_mapping(
     tmp_path: Path,
 ) -> None:
-    project = _project(tmp_path)
+    dataset = _dataset(tmp_path)
     import_id = str(uuid4())
-    index = project.get_index()
+    index = dataset.get_index()
     try:
         media_id = index.upsert_media(rel_path="train/dog.jpg")
         index._get_connection().execute(
@@ -193,13 +193,13 @@ def test_discard_reconciles_linked_annotation_without_a_source_mapping(
     finally:
         index.close()
 
-    annotation = project.annotation_path_for_media(media)
+    annotation = dataset.annotation_path_for_media(media)
     annotation.parent.mkdir(parents=True)
     annotation.write_text('{"id": 1, "annotation_type": "caption", "caption": "dog"}\n')
-    relative = annotation.relative_to(project.path).as_posix()
-    assert _reconciler(project).reconcile(DiscardResult(relative, "M")) is False
+    relative = annotation.relative_to(dataset.path).as_posix()
+    assert _reconciler(dataset).reconcile(DiscardResult(relative, "M")) is False
 
-    index = project.get_index()
+    index = dataset.get_index()
     try:
         media = index.get_media(media_id)
         assert media is not None
@@ -210,8 +210,8 @@ def test_discard_reconciles_linked_annotation_without_a_source_mapping(
 
 
 def test_discard_reconciles_only_the_matching_linked_import(tmp_path: Path) -> None:
-    project = _project(tmp_path)
-    index = project.get_index()
+    dataset = _dataset(tmp_path)
+    index = dataset.get_index()
     try:
         records = [
             index.insert_imported_media(
@@ -226,13 +226,13 @@ def test_discard_reconciles_only_the_matching_linked_import(tmp_path: Path) -> N
             index.replace_media_class_counts(record.id, {("caption", -1): 2})
     finally:
         index.close()
-    annotation = project.annotation_path_for_media(records[1])
+    annotation = dataset.annotation_path_for_media(records[1])
     annotation.parent.mkdir(parents=True)
     annotation.write_text('{"id": 1, "annotation_type": "caption", "caption": "dog"}\n')
-    _reconciler(project).reconcile(
-        DiscardResult(annotation.relative_to(project.path).as_posix(), "M")
+    _reconciler(dataset).reconcile(
+        DiscardResult(annotation.relative_to(dataset.path).as_posix(), "M")
     )
-    index = project.get_index()
+    index = dataset.get_index()
     try:
         assert index.get_media(records[0].id).annotation_count == 2
         assert index.get_media(records[1].id).annotation_count == 1
@@ -240,11 +240,11 @@ def test_discard_reconciles_only_the_matching_linked_import(tmp_path: Path) -> N
         index.close()
 
 
-def test_discard_project_media_does_not_remove_linked_media_with_same_relative_path(
+def test_discard_dataset_media_does_not_remove_linked_media_with_same_relative_path(
     tmp_path: Path,
 ) -> None:
-    project = _project(tmp_path)
-    index = project.get_index()
+    dataset = _dataset(tmp_path)
+    index = dataset.get_index()
     try:
         media_id = index.upsert_media(rel_path="media/train/dog.jpg")
         index._get_connection().execute(
@@ -255,10 +255,10 @@ def test_discard_project_media_does_not_remove_linked_media_with_same_relative_p
         index.close()
 
     assert (
-        _reconciler(project).reconcile(DiscardResult("media/train/dog.jpg", "U"))
+        _reconciler(dataset).reconcile(DiscardResult("media/train/dog.jpg", "U"))
         is False
     )
-    index = project.get_index()
+    index = dataset.get_index()
     try:
         assert index.get_media(media_id) is not None
     finally:
@@ -289,24 +289,24 @@ def test_discarding_modified_annotation_restores_counts_and_committed_status(
     annotation_payload: dict[str, object],
     expected_class_counts: list[tuple[str, int, int]],
 ) -> None:
-    project = _project(tmp_path)
-    media_id = _add_media(project, "media/a.png")
-    index = project.get_index()
+    dataset = _dataset(tmp_path)
+    media_id = _add_media(dataset, "media/a.png")
+    index = dataset.get_index()
     try:
         index.upsert_class(class_id=0, name="object", color=None)
         index.set_annotation_state(media_id, status="review")
         index.replace_media_class_counts(media_id, {("bbox", 0): 1})
     finally:
         index.close()
-    project.archive_project_index()
+    dataset.archive_dataset_index()
 
-    index = project.get_index()
+    index = dataset.get_index()
     try:
         index.set_annotation_state(media_id, status="done")
         index.replace_media_class_counts(media_id, {("bbox", 0): 5})
     finally:
         index.close()
-    annotation_path = project.annotations_dir / "a.png.jsonl"
+    annotation_path = dataset.annotations_dir / "a.png.jsonl"
     annotation_path.write_bytes(
         orjson.dumps(
             {
@@ -318,9 +318,9 @@ def test_discarding_modified_annotation_restores_counts_and_committed_status(
         + b"\n"
     )
 
-    _reconciler(project).reconcile(DiscardResult("annotations/a.png.jsonl", "M"))
+    _reconciler(dataset).reconcile(DiscardResult("annotations/a.png.jsonl", "M"))
 
-    index = project.get_index()
+    index = dataset.get_index()
     try:
         record = index.find_media_by_rel_path("media/a.png")
         assert record is not None
@@ -343,10 +343,10 @@ def test_discarding_modified_annotation_restores_counts_and_committed_status(
 def test_reconcile_many_handles_a_batch_and_reads_the_committed_csv_once(
     tmp_path: Path, monkeypatch
 ) -> None:
-    project = _project(tmp_path)
+    dataset = _dataset(tmp_path)
     for name in ("a", "b", "c"):
-        _add_media(project, f"media/{name}.png")
-    index = project.get_index()
+        _add_media(dataset, f"media/{name}.png")
+    index = dataset.get_index()
     try:
         index.upsert_class(class_id=0, name="object", color=None)
         for name in ("a", "b"):
@@ -355,11 +355,11 @@ def test_reconcile_many_handles_a_batch_and_reads_the_committed_csv_once(
             index.replace_media_class_counts(record.id, {("bbox", 0): 3})
     finally:
         index.close()
-    uncommitted = project.annotations_dir / "c.png.jsonl"
+    uncommitted = dataset.annotations_dir / "c.png.jsonl"
     uncommitted.parent.mkdir(parents=True, exist_ok=True)
     uncommitted.write_text('{"class_id": 0}\n', encoding="utf-8")
 
-    reconciler = _reconciler(project)
+    reconciler = _reconciler(dataset)
     loads: list[int] = []
     original = reconciler._load_committed_states
     monkeypatch.setattr(
@@ -377,7 +377,7 @@ def test_reconcile_many_handles_a_batch_and_reads_the_committed_csv_once(
     assert changed is True
     assert loads == [1]
     assert not uncommitted.exists()
-    index = project.get_index()
+    index = dataset.get_index()
     try:
         assert (
             index.find_media_by_rel_path("media/a.png").annotation_status == "unstarted"

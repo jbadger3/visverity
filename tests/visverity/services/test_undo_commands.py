@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import re
 from typing import Any
 
 import pytest
@@ -8,7 +9,7 @@ import pytest
 from visverity.annotation.types import BBoxAnnotation, RLEMask
 from visverity.services.undo.undo_commands import (
     DeleteImageAnnotationsCommand,
-    DeleteProjectImageCommand,
+    DeleteDatasetImageCommand,
     ReplaceImageAnnotationsCommand,
     SetClassArchivedCommand,
     UpdateAnnotationBBoxCommand,
@@ -30,7 +31,7 @@ def test_bbox_command_merges_when_context_and_key_match() -> None:
         (0.0, 0.0, 10.0, 10.0),
         (1.0, 0.0, 10.0, 10.0),
         lambda key, bbox: apply_calls.append((key, bbox)) or True,
-        merge_context=("project-a", "image-1", "id:1"),
+        merge_context=("dataset-a", "image-1", "id:1"),
         media_id=1,
         image_path=Path("image-1"),
     )
@@ -39,7 +40,7 @@ def test_bbox_command_merges_when_context_and_key_match() -> None:
         (1.0, 0.0, 10.0, 10.0),
         (2.0, 0.0, 10.0, 10.0),
         lambda key, bbox: apply_calls.append((key, bbox)) or True,
-        merge_context=("project-a", "image-1", "id:1"),
+        merge_context=("dataset-a", "image-1", "id:1"),
         media_id=1,
         image_path=Path("image-1"),
     )
@@ -56,7 +57,7 @@ def test_bbox_command_does_not_merge_when_context_differs() -> None:
         (0.0, 0.0, 10.0, 10.0),
         (1.0, 0.0, 10.0, 10.0),
         lambda _key, _bbox: True,
-        merge_context=("project-a", "image-1", "id:1"),
+        merge_context=("dataset-a", "image-1", "id:1"),
         media_id=1,
         image_path=Path("image-1"),
     )
@@ -65,7 +66,7 @@ def test_bbox_command_does_not_merge_when_context_differs() -> None:
         (1.0, 0.0, 10.0, 10.0),
         (2.0, 0.0, 10.0, 10.0),
         lambda _key, _bbox: True,
-        merge_context=("project-a", "image-2", "id:1"),
+        merge_context=("dataset-a", "image-2", "id:1"),
         media_id=2,
         image_path=Path("image-2"),
     )
@@ -79,7 +80,7 @@ def test_polygon_command_does_not_merge_when_annotation_key_differs() -> None:
         [[(0.0, 0.0), (1.0, 0.0), (1.0, 1.0)]],
         [[(0.0, 0.0), (2.0, 0.0), (2.0, 1.0)]],
         lambda _key, _polygons: True,
-        merge_context=("project-a", "image-1", "id:1"),
+        merge_context=("dataset-a", "image-1", "id:1"),
         media_id=1,
         image_path=Path("image-1"),
     )
@@ -88,7 +89,7 @@ def test_polygon_command_does_not_merge_when_annotation_key_differs() -> None:
         [[(0.0, 0.0), (1.0, 0.0), (1.0, 1.0)]],
         [[(0.0, 0.0), (3.0, 0.0), (3.0, 1.0)]],
         lambda _key, _polygons: True,
-        merge_context=("project-a", "image-1", "id:1"),
+        merge_context=("dataset-a", "image-1", "id:1"),
         media_id=1,
         image_path=Path("image-1"),
     )
@@ -189,18 +190,24 @@ def test_annotation_undo_and_redo_require_original_image(kind: str) -> None:
     manager.push_command(command)
     assert len(calls) == 1
     for selected_media_id in (2, None):
-        with pytest.raises(AnnotationImageMismatchError, match="media/original.png"):
+        with pytest.raises(
+            AnnotationImageMismatchError, match=re.escape(str(kwargs["image_path"]))
+        ):
             manager.undo(selected_media_id=selected_media_id)
         assert manager.index() == 1
         assert len(calls) == 1
-    with pytest.raises(AnnotationImageMismatchError, match="media/original.png"):
+    with pytest.raises(
+        AnnotationImageMismatchError, match=re.escape(str(kwargs["image_path"]))
+    ):
         manager.undo(selected_media_id=1, selected_image_path=Path("media/other.png"))
     assert manager.index() == 1
     assert len(calls) == 1
     manager.undo(selected_media_id=1, selected_image_path=Path("media/original.png"))
     assert manager.index() == 0
     assert len(calls) == 2
-    with pytest.raises(AnnotationImageMismatchError, match="media/original.png"):
+    with pytest.raises(
+        AnnotationImageMismatchError, match=re.escape(str(kwargs["image_path"]))
+    ):
         manager.redo(selected_media_id=2)
     assert manager.index() == 0
     assert len(calls) == 2
@@ -236,7 +243,7 @@ def test_unidentified_image_cannot_be_undone(
 
 def test_class_and_annotation_commands_keep_chronological_history() -> None:
     state = AppState()
-    state.project.classes = [{"id": 1, "name": "Person"}]
+    state.dataset.classes = [{"id": 1, "name": "Person"}]
     archive_states = []
     command = ReplaceImageAnnotationsCommand(
         [], [], [], [], lambda *_args: True, media_id=1, image_path=Path("media/a.png")
@@ -263,32 +270,32 @@ def test_class_and_annotation_commands_keep_chronological_history() -> None:
 
 
 def test_image_delete_undo_is_blocked_after_access_changes(tmp_path) -> None:
-    from visverity.projects.project import (
-        Project,
-        ProjectAccessError,
-        ProjectAccessMode,
+    from visverity.dataset.dataset import (
+        Dataset,
+        DatasetAccessError,
+        DatasetAccessMode,
     )
 
-    project = Project.create(tmp_path / "project")
-    image = project.media_dir / "image.png"
+    dataset = Dataset.create(tmp_path / "project")
+    image = dataset.media_dir / "image.png"
     image.write_bytes(b"image")
-    index = project.get_index()
+    index = dataset.get_index()
     try:
         media_id = index.upsert_media(rel_path="media/image.png")
     finally:
         index.close()
-    annotation = project.annotation_path_for_image(image)
+    annotation = dataset.annotation_path_for_image(image)
     annotation.write_text("saved annotation")
-    command = DeleteProjectImageCommand(project=project, image_path=image)
+    command = DeleteDatasetImageCommand(dataset=dataset, image_path=image)
     command.redo()
     assert annotation.read_text() == "saved annotation"
-    project.set_access_mode(ProjectAccessMode.HISTORICAL_READ_ONLY)
+    dataset.set_access_mode(DatasetAccessMode.HISTORICAL_READ_ONLY)
 
-    with pytest.raises(ProjectAccessError, match="individual commit"):
+    with pytest.raises(DatasetAccessError, match="individual commit"):
         command.undo()
 
     assert annotation.read_text() == "saved annotation"
-    index = project.get_index()
+    index = dataset.get_index()
     try:
         media = index.get_media(media_id)
         assert media is None or media.is_deleted

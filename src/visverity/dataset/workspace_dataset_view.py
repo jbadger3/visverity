@@ -266,7 +266,7 @@ class WorkspaceDatasetView(QObject):
     ) -> ImageLoadResult:
         if self._suspended:
             raise RuntimeError(
-                "Project data is unavailable during a repository operation."
+                "Dataset data is unavailable during a repository operation."
             )
         return self._provider.load_media(media_id=media_id, media_path=media_path)
 
@@ -274,7 +274,7 @@ class WorkspaceDatasetView(QObject):
         """Load annotations snapshot for a media row without changing current selection."""
         if self._suspended:
             raise RuntimeError(
-                "Project data is unavailable during a repository operation."
+                "Dataset data is unavailable during a repository operation."
             )
         return self._provider.load_annotations_snapshot(media_id=int(media_id))
 

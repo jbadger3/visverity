@@ -46,7 +46,7 @@ def _worker_request(worker, output, action, data=None):
     return json.loads(output.getvalue())
 
 
-def test_complete_checkout_restores_only_missing_project_directories(tmp_path):
+def test_complete_checkout_restores_only_missing_dataset_directories(tmp_path):
     existing = tmp_path / "annotations"
     existing.mkdir()
     (existing / "keep.jsonl").write_text("unchanged")
@@ -171,10 +171,10 @@ def _commit_file(worker, root, filename, content, message):
 
 
 def test_native_staging_excludes_temporary_recovery_files(worker_session, tmp_path):
-    from visverity.projects.project import Project
+    from visverity.dataset.dataset import Dataset
 
-    project = Project.create(tmp_path / "project")
-    recovery = project.path / ".visverity-recovery"
+    dataset = Dataset.create(tmp_path / "project")
+    recovery = dataset.path / ".visverity-recovery"
     for relative in (
         "upgrade/index.sqlite",
         "archive-metadata/journal.json",
@@ -184,7 +184,7 @@ def test_native_staging_excludes_temporary_recovery_files(worker_session, tmp_pa
         path = recovery / relative
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(b"temporary")
-    worker_session("init", {"path": str(project.path)})
+    worker_session("init", {"path": str(dataset.path)})
     worker_session("stage_all")
 
     snapshot = worker_session("read_oxen_snapshot")["snapshot"]
@@ -192,46 +192,46 @@ def test_native_staging_excludes_temporary_recovery_files(worker_session, tmp_pa
     paths = [path for path, _status in snapshot["staged"] + snapshot["unstaged"]]
     assert any("manifest.jsonl" in path for path in paths)
     assert not any(path.startswith(".visverity-recovery") for path in paths)
-    assert not any(path.startswith("project_index.sqlite") for path in paths)
+    assert not any(path.startswith("dataset_index.sqlite") for path in paths)
 
 
-def test_native_checkout_initial_empty_project_rebuilds_index(worker_session, tmp_path):
-    from visverity.projects.project import Project
-    from visverity.projects.schema import TABLE_NAMES
+def test_native_checkout_initial_empty_dataset_rebuilds_index(worker_session, tmp_path):
+    from visverity.dataset.dataset import Dataset
+    from visverity.dataset.schema import TABLE_NAMES
 
-    project = Project.create(tmp_path / "project")
+    dataset = Dataset.create(tmp_path / "project")
     worker = worker_session
-    worker("init", {"path": str(project.path)})
+    worker("init", {"path": str(dataset.path)})
     for path in (
-        project.project_descriptor_path,
-        project.oxenignore_path,
-        project.metadata_dir,
-        project.annotations_dir,
-        project.media_dir,
+        dataset.dataset_descriptor_path,
+        dataset.oxenignore_path,
+        dataset.metadata_dir,
+        dataset.annotations_dir,
+        dataset.media_dir,
     ):
         worker("add", {"path": str(path)})
-    worker("commit", {"message": "Initial project commit."})
+    worker("commit", {"message": "Initial dataset commit."})
     initial = worker("log")["commits"][0]["id"]
 
-    (project.media_dir / "a.png").write_bytes(b"image")
-    index = project.get_index()
+    (dataset.media_dir / "a.png").write_bytes(b"image")
+    index = dataset.get_index()
     try:
         index.upsert_class(class_id=1, name="car", color="#ff0000")
         index.upsert_media(rel_path="media/a.png")
     finally:
         index.close()
-    project.archive_project_index()
+    dataset.archive_dataset_index()
     worker("stage_all")
     worker("commit", {"message": "Add media"})
 
     worker("checkout_commit", {"commit_id": initial})
 
-    assert not (project.media_dir / "a.png").exists()
-    assert {path.stem for path in project.metadata_dir.glob("*.csv")} == set(
+    assert not (dataset.media_dir / "a.png").exists()
+    assert {path.stem for path in dataset.metadata_dir.glob("*.csv")} == set(
         TABLE_NAMES
     )
-    project.rehydrate_project_index()
-    index = project.get_index()
+    dataset.rehydrate_dataset_index()
+    index = dataset.get_index()
     try:
         assert index.total_media() == 0
         assert index.list_classes() == []
@@ -351,29 +351,24 @@ def test_native_snapshot_identifies_commit_checkouts_after_reopen(
 
 
 def test_native_historical_rehydrate_round_trip_leaves_tracked_files_clean(
-    worker_session, tmp_path, legacy_archive
+    worker_session, tmp_path
 ):
-    from visverity.projects.project import Project
-    from visverity.projects.project_index import ProjectIndex
+    from visverity.dataset.dataset import Dataset
+    from visverity.dataset.dataset_index import DatasetIndex
 
-    project = Project.create(tmp_path / "project")
-    project.save_classes([{"id": 7, "name": "historical"}])
-    (project.media_dir / "sample.png").write_bytes(b"sample")
-    project.archive_project_index()
-    legacy_archive(project.metadata_dir, 1)
-    project.project_descriptor_path.write_bytes(b'{"version":1}\n')
-    project.oxenignore_path.write_bytes(
-        b"project_index.sqlite\nproject_index.sqlite-*\n"
-    )
+    dataset = Dataset.create(tmp_path / "project")
+    dataset.save_classes([{"id": 7, "name": "historical"}])
+    (dataset.media_dir / "sample.png").write_bytes(b"sample")
+    dataset.archive_dataset_index()
     worker = worker_session
-    worker("init", {"path": str(project.path)})
+    worker("init", {"path": str(dataset.path)})
     worker("stage_all")
-    worker("commit", {"message": "legacy"})
+    worker("commit", {"message": "historical"})
     historical_id = worker("log")["commits"][0]["id"]
 
-    current = Project.open(project.path, allow_upgrade=True)
+    current = Dataset.open(dataset.path)
     current.save_classes([{"id": 7, "name": "current"}])
-    current.archive_project_index()
+    current.archive_dataset_index()
     worker("stage_all")
     worker("commit", {"message": "current"})
 
@@ -386,22 +381,22 @@ def test_native_historical_rehydrate_round_trip_leaves_tracked_files_clean(
             {"commit_id" if detached else "name": target},
         )
         before = {
-            path.relative_to(project.path).as_posix(): path.read_bytes()
-            for path in project.path.rglob("*")
+            path.relative_to(dataset.path).as_posix(): path.read_bytes()
+            for path in dataset.path.rglob("*")
             if path.is_file()
-            and ".oxen" not in path.relative_to(project.path).parts
-            and not path.name.startswith(project.index_path.name)
+            and ".oxen" not in path.relative_to(dataset.path).parts
+            and not path.name.startswith(dataset.index_path.name)
         }
 
-        project.rehydrate_project_index(historical=True)
+        dataset.rehydrate_dataset_index(historical=True)
 
-        index = ProjectIndex(project.index_path)
+        index = DatasetIndex(dataset.index_path)
         try:
             assert index.list_classes()[0].name == expected
         finally:
             index.close()
         assert all(
-            (project.path / relative).read_bytes() == contents
+            (dataset.path / relative).read_bytes() == contents
             for relative, contents in before.items()
         )
         snapshot = worker("read_oxen_snapshot")["snapshot"]

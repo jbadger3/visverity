@@ -1,4 +1,4 @@
-"""Undoable project tag edits."""
+"""Undoable dataset tag edits."""
 
 from __future__ import annotations
 
@@ -9,11 +9,11 @@ from typing import TYPE_CHECKING
 from PySide6.QtCore import QObject, Signal
 from PySide6.QtGui import QUndoCommand
 
-from visverity.projects.index_models import TagRecord
+from visverity.dataset.index_models import TagRecord
 
 if TYPE_CHECKING:
-    from visverity.projects.project import Project
-    from visverity.projects.project_index import ProjectIndex
+    from visverity.dataset.dataset import Dataset
+    from visverity.dataset.dataset_index import DatasetIndex
 
 _logger = logging.getLogger(__name__)
 
@@ -21,8 +21,8 @@ _logger = logging.getLogger(__name__)
 class TagChangeNotifier(QObject):
     """Publish persisted tag changes and renamed/deleted filter values."""
 
-    assignmentsChanged = Signal(object, int, object)  # Project, media ID, saved IDs
-    definitionsChanged = Signal(object, object)  # Project, dict[str, str | None]
+    assignmentsChanged = Signal(object, int, object)  # Dataset, media ID, saved IDs
+    definitionsChanged = Signal(object, object)  # Dataset, dict[str, str | None]
 
 
 class TagCommandError(RuntimeError):
@@ -33,18 +33,18 @@ class TagCommand(QUndoCommand):
     """Persist tag changes without raising through Qt virtual callbacks."""
 
     def __init__(
-        self, description: str, project: Project, notifier: TagChangeNotifier
+        self, description: str, dataset: Dataset, notifier: TagChangeNotifier
     ) -> None:
         super().__init__(description)
-        self.project = project
+        self.dataset = dataset
         self.notifier = notifier
         self.error: Exception | None = None
 
     def _apply(self, undo: bool) -> None:
         self.error = None
         try:
-            self.project.require_editable()
-            index = self.project.get_index()
+            self.dataset.require_editable()
+            index = self.dataset.get_index()
             try:
                 with index.transaction():
                     renamed = self._write(index, undo)
@@ -57,9 +57,9 @@ class TagCommand(QUndoCommand):
             self._notify_changed(undo, renamed)
 
     def _notify_changed(self, undo: bool, renamed: dict[str, str | None]) -> None:
-        self.notifier.definitionsChanged.emit(self.project, renamed)
+        self.notifier.definitionsChanged.emit(self.dataset, renamed)
 
-    def _write(self, index: ProjectIndex, undo: bool) -> dict[str, str | None]:
+    def _write(self, index: DatasetIndex, undo: bool) -> dict[str, str | None]:
         raise NotImplementedError
 
     def redo(self) -> None:
@@ -75,13 +75,13 @@ class CreateTagCommand(TagCommand):
     """Create a tag and retain its ID when replaying creation."""
 
     def __init__(
-        self, project: Project, notifier: TagChangeNotifier, name: str
+        self, dataset: Dataset, notifier: TagChangeNotifier, name: str
     ) -> None:
-        super().__init__(f"Create Tag '{name}'", project, notifier)
+        super().__init__(f"Create Tag '{name}'", dataset, notifier)
         self.name = name.strip()
         self.tag: TagRecord | None = None
 
-    def _write(self, index: ProjectIndex, undo: bool) -> dict[str, str | None]:
+    def _write(self, index: DatasetIndex, undo: bool) -> dict[str, str | None]:
         if self.tag is None:
             if undo:
                 raise ValueError("Cannot undo a tag that was not created.")
@@ -99,24 +99,24 @@ class SetMediaTagsCommand(TagCommand):
 
     def __init__(
         self,
-        project: Project,
+        dataset: Dataset,
         notifier: TagChangeNotifier,
         media_id: int,
         before: frozenset[int],
         after: frozenset[int],
     ) -> None:
-        super().__init__("Change File Tags", project, notifier)
+        super().__init__("Change File Tags", dataset, notifier)
         self.media_id = media_id
         self.before = before
         self.after = after
 
-    def _write(self, index: ProjectIndex, undo: bool) -> dict[str, str | None]:
+    def _write(self, index: DatasetIndex, undo: bool) -> dict[str, str | None]:
         index.set_media_tags(self.media_id, self.before if undo else self.after)
         return {}
 
     def _notify_changed(self, undo: bool, renamed: dict[str, str | None]) -> None:
         self.notifier.assignmentsChanged.emit(
-            self.project, self.media_id, self.before if undo else self.after
+            self.dataset, self.media_id, self.before if undo else self.after
         )
 
 
@@ -125,16 +125,16 @@ class UpdateTagCommand(TagCommand):
 
     def __init__(
         self,
-        project: Project,
+        dataset: Dataset,
         notifier: TagChangeNotifier,
         before: TagRecord,
         after: TagRecord,
     ) -> None:
-        super().__init__(f"Edit Tag '{before.name}'", project, notifier)
+        super().__init__(f"Edit Tag '{before.name}'", dataset, notifier)
         self.before = before
         self.after = after
 
-    def _write(self, index: ProjectIndex, undo: bool) -> dict[str, str | None]:
+    def _write(self, index: DatasetIndex, undo: bool) -> dict[str, str | None]:
         source, target = (
             (self.after, self.before) if undo else (self.before, self.after)
         )
@@ -147,16 +147,16 @@ class DeleteTagCommand(TagCommand):
 
     def __init__(
         self,
-        project: Project,
+        dataset: Dataset,
         notifier: TagChangeNotifier,
         tag: TagRecord,
         media_ids: tuple[int, ...],
     ) -> None:
-        super().__init__(f"Delete Tag '{tag.name}'", project, notifier)
+        super().__init__(f"Delete Tag '{tag.name}'", dataset, notifier)
         self.tag = tag
         self.media_ids = media_ids
 
-    def _write(self, index: ProjectIndex, undo: bool) -> dict[str, str | None]:
+    def _write(self, index: DatasetIndex, undo: bool) -> dict[str, str | None]:
         if undo:
             index.restore_tag(self.tag, self.media_ids)
             return {}

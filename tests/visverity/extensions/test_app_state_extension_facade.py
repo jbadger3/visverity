@@ -97,20 +97,20 @@ class _FakeWorkspaceDatasetView:
         return self.delete_annotations_value
 
 
-def _build_fake_app_state(project_path: Path | None) -> Any:
-    project = None if project_path is None else SimpleNamespace(path=project_path)
+def _build_fake_app_state(dataset_path: Path | None) -> Any:
+    dataset = None if dataset_path is None else SimpleNamespace(path=dataset_path)
     workspace_dataset_view = _FakeWorkspaceDatasetView()
     return SimpleNamespace(
-        project=SimpleNamespace(current_project=project),
+        dataset=SimpleNamespace(current_dataset=dataset),
         selection=_FakeSelectionState(),
         workspace_dataset_view=workspace_dataset_view,
     )
 
 
 def _build_facade(
-    project_path: Path | None,
+    dataset_path: Path | None,
 ) -> tuple[AppStateExtensionFacade, _FakeWorkspaceDatasetView]:
-    state: Any = _build_fake_app_state(project_path)
+    state: Any = _build_fake_app_state(dataset_path)
     return AppStateExtensionFacade(state), state.workspace_dataset_view
 
 
@@ -118,20 +118,20 @@ def test_app_state_extension_facade_explicitly_inherits_protocol() -> None:
     assert ExtensionAppStateAPI in AppStateExtensionFacade.__mro__
 
 
-def test_get_project_root_returns_none_when_no_project_open() -> None:
+def test_get_dataset_root_returns_none_when_no_dataset_open() -> None:
     facade, _ = _build_facade(None)
 
-    assert facade.get_project_root() is None
+    assert facade.get_dataset_root() is None
 
 
-def test_get_project_root_returns_project_path_when_available(tmp_path: Path) -> None:
-    project_root = tmp_path / "example.slproj"
-    facade, _ = _build_facade(project_root)
+def test_get_dataset_root_returns_dataset_path_when_available(tmp_path: Path) -> None:
+    dataset_root = tmp_path / "example.slproj"
+    facade, _ = _build_facade(dataset_root)
 
-    assert facade.get_project_root() == project_root
+    assert facade.get_dataset_root() == dataset_root
 
 
-def test_get_annotations_dir_returns_none_without_project() -> None:
+def test_get_annotations_dir_returns_none_without_dataset() -> None:
     facade, _ = _build_facade(None)
 
     assert facade.get_annotations_dir() is None
@@ -140,9 +140,9 @@ def test_get_annotations_dir_returns_none_without_project() -> None:
 def test_get_annotations_dir_returns_none_when_annotations_missing(
     tmp_path: Path,
 ) -> None:
-    project_root = tmp_path / "example.slproj"
-    project_root.mkdir()
-    facade, _ = _build_facade(project_root)
+    dataset_root = tmp_path / "example.slproj"
+    dataset_root.mkdir()
+    facade, _ = _build_facade(dataset_root)
 
     assert facade.get_annotations_dir() is None
 
@@ -150,10 +150,10 @@ def test_get_annotations_dir_returns_none_when_annotations_missing(
 def test_get_annotations_dir_returns_path_when_annotations_exists(
     tmp_path: Path,
 ) -> None:
-    project_root = tmp_path / "example.slproj"
-    annotations_dir = project_root / "annotations"
+    dataset_root = tmp_path / "example.slproj"
+    annotations_dir = dataset_root / "annotations"
     annotations_dir.mkdir(parents=True)
-    facade, _ = _build_facade(project_root)
+    facade, _ = _build_facade(dataset_root)
 
     assert facade.get_annotations_dir() == annotations_dir
 

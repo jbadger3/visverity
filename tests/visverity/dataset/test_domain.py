@@ -13,7 +13,7 @@ from visverity.dataset.domain import (
     SortKey,
     SplitFilter,
 )
-from visverity.projects.index_models import MediaRecord
+from visverity.dataset.index_models import MediaRecord
 
 
 def test_dataset_media_item_uses_path_name_as_default_display_name() -> None:

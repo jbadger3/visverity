@@ -9,10 +9,29 @@ import pytest
 
 
 @pytest.fixture
+def advance_dataset_format(monkeypatch):
+    """Simulate a future format while exercising the current upgrade workflow."""
+    from visverity.dataset import dataset as dataset_module
+    from visverity.dataset import dataset_controller as dataset_controller
+    from visverity.dataset.format_versions import ComponentVersions, DATASET_FORMATS
+    from visverity.dataset.migrations import dataset as dataset_migrations
+
+    def advance() -> None:
+        monkeypatch.setitem(DATASET_FORMATS, 5, ComponentVersions(3, 1, (3,)))
+        monkeypatch.setitem(
+            dataset_migrations.DATASET_MIGRATIONS, 4, lambda _path: None
+        )
+        monkeypatch.setattr(dataset_module, "DATASET_FORMAT_VERSION", 5)
+        monkeypatch.setattr(dataset_controller, "DATASET_FORMAT_VERSION", 5)
+
+    return advance
+
+
+@pytest.fixture
 def legacy_archive():
     """Convert a current test archive to a genuine format-1 or format-2 archive."""
-    from visverity.projects.index_archive import file_record
-    from visverity.projects.versions import index_v1
+    from visverity.dataset.index_archive import file_record
+    from visverity.dataset.versions import index_v1
 
     def convert(metadata: Path, version: int) -> None:
         assert version in (1, 2)

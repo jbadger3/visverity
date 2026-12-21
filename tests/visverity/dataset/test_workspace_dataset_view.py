@@ -138,7 +138,7 @@ def test_workspace_dataset_view_defaults_to_unfiltered_query() -> None:
     assert view.active_query == DatasetQuery()
 
 
-def test_suspended_workspace_does_not_read_or_write_project_data() -> None:
+def test_suspended_workspace_does_not_read_or_write_dataset_data() -> None:
     provider = _RecordingProvider()
     writer = _RecordingWriter()
     view = WorkspaceDatasetView(provider=provider, writer=writer)

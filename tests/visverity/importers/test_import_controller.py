@@ -16,20 +16,20 @@ from visverity.importers import import_controller
 from visverity.importers.coco import CocoImportWorker
 from visverity.importers.import_controller import run_import_worker
 from visverity.importers.raw import RawImportWorker
-from visverity.projects.project import Project, ProjectAccessMode
+from visverity.dataset.dataset import Dataset, DatasetAccessMode
 
 
 @pytest.fixture(autouse=True)
 def isolate_media_roots(tmp_path, monkeypatch):
     monkeypatch.setattr(
-        "visverity.projects.media_roots.get_app_data_dir", lambda: tmp_path / "app-data"
+        "visverity.dataset.media_roots.get_app_data_dir", lambda: tmp_path / "app-data"
     )
 
 
-def _capture_import(monkeypatch, project, manager, worker):
+def _capture_import(monkeypatch, dataset, manager, worker):
     captured = {}
     services = SimpleNamespace(
-        app_state=SimpleNamespace(project=SimpleNamespace(current_project=project)),
+        app_state=SimpleNamespace(dataset=SimpleNamespace(current_dataset=dataset)),
         oxen_manager=manager,
     )
     window = SimpleNamespace(_require_services=lambda: services)
@@ -45,11 +45,11 @@ def _capture_import(monkeypatch, project, manager, worker):
 
 
 def test_repeated_import_does_not_prompt(tmp_path, monkeypatch, qtbot):
-    project = Project.create(tmp_path / "project")
+    dataset = Dataset.create(tmp_path / "project")
     source = tmp_path / "images"
     source.mkdir()
     (source / "sample.png").write_bytes(b"image")
-    first = RawImportWorker(project, source)
+    first = RawImportWorker(dataset, source)
     failures = []
     first.failed.connect(failures.append)
     first.run()
@@ -57,7 +57,7 @@ def test_repeated_import_does_not_prompt(tmp_path, monkeypatch, qtbot):
 
     window = QMainWindow()
     qtbot.addWidget(window)
-    job = import_controller._ImportJob(RawImportWorker(project, source), None, window)
+    job = import_controller._ImportJob(RawImportWorker(dataset, source), None, window)
     completed = []
     job.finished.connect(completed.append)
     job.failed.connect(failures.append)
@@ -74,7 +74,7 @@ def test_repeated_import_does_not_prompt(tmp_path, monkeypatch, qtbot):
 def test_coco_skipped_image_report_is_copyable_on_gui_thread(
     tmp_path, monkeypatch, qtbot, has_available_image
 ):
-    project = Project.create(tmp_path / "project")
+    dataset = Dataset.create(tmp_path / "project")
     images = tmp_path / "images"
     images.mkdir()
     records = [
@@ -89,7 +89,7 @@ def test_coco_skipped_image_report_is_copyable_on_gui_thread(
     coco.write_bytes(orjson.dumps({"images": records}))
     window = QMainWindow()
     qtbot.addWidget(window)
-    worker = CocoImportWorker(project, coco, images)
+    worker = CocoImportWorker(dataset, coco, images)
     job = import_controller._ImportJob(worker, None, window)
     reports, completed, failed = [], [], []
     job.finished.connect(completed.append)
@@ -131,7 +131,7 @@ def test_coco_skipped_image_report_is_copyable_on_gui_thread(
 
 
 def test_untracked_raw_import_does_not_archive_or_request_oxen(tmp_path, monkeypatch):
-    project = Project.create(tmp_path / "project")
+    dataset = Dataset.create(tmp_path / "project")
     source = tmp_path / "images"
     source.mkdir()
     (source / "sample.png").write_bytes(b"image")
@@ -139,10 +139,10 @@ def test_untracked_raw_import_does_not_archive_or_request_oxen(tmp_path, monkeyp
     def unexpected(*args, **kwargs):
         pytest.fail("Untracked import must not archive or contact Oxen")
 
-    monkeypatch.setattr(Project, "archive_project_index", unexpected)
+    monkeypatch.setattr(Dataset, "archive_dataset_index", unexpected)
     manager = SimpleNamespace(active_repo_path=None, request=unexpected)
-    worker = RawImportWorker(project, source)
-    job = _capture_import(monkeypatch, project, manager, worker)
+    worker = RawImportWorker(dataset, source)
+    job = _capture_import(monkeypatch, dataset, manager, worker)
     finished, failed, progress = [], [], []
     job.finished.connect(finished.append)
     job.failed.connect(failed.append)
@@ -158,12 +158,12 @@ def test_untracked_raw_import_does_not_archive_or_request_oxen(tmp_path, monkeyp
     assert finished[0]["imported_count"] == 1
     assert "oxen_staged" not in finished[0]
     assert "oxen_stage_paths" not in finished[0]
-    index = project.get_index()
+    index = dataset.get_index()
     try:
         record = index.find_media_by_logical_path("images/sample.png")
         assert record is not None
         assert record.is_linked
-        assert project.resolve_media_path(record) == source / "sample.png"
+        assert dataset.resolve_media_path(record) == source / "sample.png"
     finally:
         index.close()
     assert progress[-1] == (0, 0, "Import complete.")
@@ -171,7 +171,7 @@ def test_untracked_raw_import_does_not_archive_or_request_oxen(tmp_path, monkeyp
 
 @pytest.mark.parametrize("copy_media", [False, True])
 def test_coco_import_reports_preparation_and_write_phases(tmp_path, qtbot, copy_media):
-    project = Project.create(tmp_path / "project")
+    dataset = Dataset.create(tmp_path / "project")
     images = tmp_path / "images"
     images.mkdir()
     (images / "sample.png").write_bytes(b"image")
@@ -191,7 +191,7 @@ def test_coco_import_reports_preparation_and_write_phases(tmp_path, qtbot, copy_
             }
         )
     )
-    worker = CocoImportWorker(project, coco, images, copy_media=copy_media)
+    worker = CocoImportWorker(dataset, coco, images, copy_media=copy_media)
     job = import_controller._ImportJob(worker, None)
     progress, finished, failed = [], [], []
     job.progress.connect(lambda *args: progress.append(args))
@@ -237,7 +237,7 @@ def test_coco_import_reports_preparation_and_write_phases(tmp_path, qtbot, copy_
 
 
 def test_coco_image_matching_progress_is_throttled(tmp_path):
-    project = Project.create(tmp_path / "project")
+    dataset = Dataset.create(tmp_path / "project")
     images = tmp_path / "images"
     images.mkdir()
     (images / "sample.png").write_bytes(b"image")
@@ -253,7 +253,7 @@ def test_coco_image_matching_progress_is_throttled(tmp_path):
             }
         )
     )
-    worker = CocoImportWorker(project, coco, images)
+    worker = CocoImportWorker(dataset, coco, images)
     progress, finished, failed = [], [], []
     worker.progress.connect(lambda *args: progress.append(args))
     worker.finished.connect(finished.append)
@@ -272,12 +272,12 @@ def test_coco_image_matching_progress_is_throttled(tmp_path):
 def test_tracked_import_reports_unavailable_repository(
     tmp_path, monkeypatch, repository
 ):
-    project = Project.create(tmp_path / "project")
-    (project.path / ".oxen").mkdir()
+    dataset = Dataset.create(tmp_path / "project")
+    (dataset.path / ".oxen").mkdir()
     path = {
         "missing": None,
         "changed": tmp_path / "other",
-        "not_ready": project.path.resolve(),
+        "not_ready": dataset.path.resolve(),
     }[repository]
     requests = []
     manager = SimpleNamespace(
@@ -285,15 +285,15 @@ def test_tracked_import_reports_unavailable_repository(
         repository_ready=repository != "not_ready",
         request=lambda *args, **kwargs: requests.append((args, kwargs)),
     )
-    worker = RawImportWorker(project, tmp_path)
-    job = _capture_import(monkeypatch, project, manager, worker)
+    worker = RawImportWorker(dataset, tmp_path)
+    job = _capture_import(monkeypatch, dataset, manager, worker)
     finished, failed = [], []
     job.finished.connect(finished.append)
     job.failed.connect(failed.append)
     job._prepared(
         {
-            "project_path": str(project.path),
-            "oxen_stage_paths": [str(project.media_dir)],
+            "dataset_path": str(dataset.path),
+            "oxen_stage_paths": [str(dataset.media_dir)],
         }
     )
 
@@ -309,23 +309,23 @@ def test_tracked_import_reports_unavailable_repository(
 
 @pytest.mark.parametrize("succeed", [False, True])
 def test_tracked_import_stages_in_order(tmp_path, monkeypatch, succeed):
-    project = Project.create(tmp_path / "project")
-    (project.path / ".oxen").mkdir()
+    dataset = Dataset.create(tmp_path / "project")
+    (dataset.path / ".oxen").mkdir()
     requests = []
     manager = SimpleNamespace(
-        active_repo_path=project.path.resolve(),
+        active_repo_path=dataset.path.resolve(),
         repository_ready=True,
         request=lambda action, data, **callbacks: requests.append(
             (action, data, callbacks)
         ),
     )
-    worker = RawImportWorker(project, tmp_path)
-    job = _capture_import(monkeypatch, project, manager, worker)
+    worker = RawImportWorker(dataset, tmp_path)
+    job = _capture_import(monkeypatch, dataset, manager, worker)
     finished, failed = [], []
     job.finished.connect(finished.append)
     job.failed.connect(failed.append)
-    targets = [str(project.media_dir), str(project.metadata_dir)]
-    job._prepared({"project_path": str(project.path), "oxen_stage_paths": targets})
+    targets = [str(dataset.media_dir), str(dataset.metadata_dir)]
+    job._prepared({"dataset_path": str(dataset.path), "oxen_stage_paths": targets})
 
     assert requests[0][:2] == ("add", {"path": targets[0]})
     requests[0][2]["on_finished"]({})
@@ -333,7 +333,7 @@ def test_tracked_import_stages_in_order(tmp_path, monkeypatch, succeed):
     if succeed:
         requests[1][2]["on_finished"]({})
         assert failed == []
-        assert finished == [{"project_path": str(project.path), "oxen_staged": True}]
+        assert finished == [{"dataset_path": str(dataset.path), "oxen_staged": True}]
     else:
         requests[1][2]["on_failed"]("disk full")
         assert finished == []
@@ -343,33 +343,33 @@ def test_tracked_import_stages_in_order(tmp_path, monkeypatch, succeed):
 
 
 def test_tracked_raw_import_archives_and_stages(tmp_path, monkeypatch):
-    project = Project.create(tmp_path / "project")
-    (project.path / ".oxen").mkdir()
+    dataset = Dataset.create(tmp_path / "project")
+    (dataset.path / ".oxen").mkdir()
     source = tmp_path / "images"
     source.mkdir()
     (source / "sample.png").write_bytes(b"image")
     archives, requests, finished, failed = [], [], [], []
     monkeypatch.setattr(
-        Project,
-        "archive_project_index",
+        Dataset,
+        "archive_dataset_index",
         lambda self, **kwargs: archives.append(self.path),
     )
     manager = SimpleNamespace(
-        active_repo_path=project.path.resolve(),
+        active_repo_path=dataset.path.resolve(),
         repository_ready=True,
         request=lambda action, data, **callbacks: requests.append(
             (action, data, callbacks)
         ),
     )
-    worker = RawImportWorker(project, source)
-    job = _capture_import(monkeypatch, project, manager, worker)
+    worker = RawImportWorker(dataset, source)
+    job = _capture_import(monkeypatch, dataset, manager, worker)
     job.finished.connect(finished.append)
     job.failed.connect(failed.append)
     worker.finished.connect(job._prepared)
     worker.failed.connect(job.failed.emit)
     worker.run()
 
-    assert archives == [project.path]
+    assert archives == [dataset.path]
     index = 0
     while index < len(requests):
         requests[index][2]["on_finished"]({})
@@ -378,32 +378,32 @@ def test_tracked_raw_import_archives_and_stages(tmp_path, monkeypatch):
     assert len(finished) == 1
     assert finished[0]["oxen_staged"] is True
     assert all(
-        Path(request[1]["path"]).is_relative_to(project.path) for request in requests
+        Path(request[1]["path"]).is_relative_to(dataset.path) for request in requests
     )
-    assert requests[-1][1] == {"path": str(project.metadata_dir)}
+    assert requests[-1][1] == {"path": str(dataset.metadata_dir)}
 
 
 @pytest.mark.parametrize("kind", ["raw", "coco"])
 @pytest.mark.parametrize(
-    "mode", [ProjectAccessMode.HISTORICAL_READ_ONLY, ProjectAccessMode.BLOCKED]
+    "mode", [DatasetAccessMode.HISTORICAL_READ_ONLY, DatasetAccessMode.BLOCKED]
 )
 @pytest.mark.parametrize("change_after_schedule", [False, True])
-def test_import_rejects_non_editable_project_before_side_effects(
+def test_import_rejects_non_editable_dataset_before_side_effects(
     tmp_path, monkeypatch, kind, mode, change_after_schedule
 ):
-    project = Project.create(tmp_path / "project")
+    dataset = Dataset.create(tmp_path / "project")
     source = tmp_path / "images"
     source.mkdir()
     (source / "sample.png").write_bytes(b"image")
     coco = tmp_path / "coco.json"
     coco.write_text('{"images":[{"id":1,"file_name":"sample.png"}]}')
     worker = (
-        RawImportWorker(project, source)
+        RawImportWorker(dataset, source)
         if kind == "raw"
-        else CocoImportWorker(project, coco, source)
+        else CocoImportWorker(dataset, coco, source)
     )
     services = SimpleNamespace(
-        app_state=SimpleNamespace(project=SimpleNamespace(current_project=project)),
+        app_state=SimpleNamespace(dataset=SimpleNamespace(current_dataset=dataset)),
         oxen_manager=SimpleNamespace(),
     )
     window = SimpleNamespace(_require_services=lambda: services)
@@ -419,17 +419,17 @@ def test_import_rejects_non_editable_project_before_side_effects(
     reason = "Checkout state could not be verified"
 
     def set_blocked():
-        project.set_access_mode(
-            mode, reason=reason if mode is ProjectAccessMode.BLOCKED else None
+        dataset.set_access_mode(
+            mode, reason=reason if mode is DatasetAccessMode.BLOCKED else None
         )
 
     if not change_after_schedule:
         set_blocked()
-    before_index = project.index_path.read_bytes()
+    before_index = dataset.index_path.read_bytes()
     before_sources = {
-        path.relative_to(project.path): path.read_bytes()
-        for path in project.path.rglob("*")
-        if path.is_file() and not path.name.startswith(project.index_path.name)
+        path.relative_to(dataset.path): path.read_bytes()
+        for path in dataset.path.rglob("*")
+        if path.is_file() and not path.name.startswith(dataset.index_path.name)
     }
 
     run_import_worker(window, object(), worker, completed.append, failed.append)
@@ -441,24 +441,24 @@ def test_import_rejects_non_editable_project_before_side_effects(
     else:
         assert scheduled == []
     assert len(failed) == 1
-    assert project.write_block_reason in failed[0]
+    assert dataset.write_block_reason in failed[0]
     assert completed == []
-    assert project.index_path.read_bytes() == before_index
+    assert dataset.index_path.read_bytes() == before_index
     assert before_sources == {
-        path.relative_to(project.path): path.read_bytes()
-        for path in project.path.rglob("*")
-        if path.is_file() and not path.name.startswith(project.index_path.name)
+        path.relative_to(dataset.path): path.read_bytes()
+        for path in dataset.path.rglob("*")
+        if path.is_file() and not path.name.startswith(dataset.index_path.name)
     }
-    assert list(project.media_dir.iterdir()) == []
-    assert list(project.annotations_dir.iterdir()) == []
+    assert list(dataset.media_dir.iterdir()) == []
+    assert list(dataset.annotations_dir.iterdir()) == []
 
 
-def test_import_worker_for_previous_project_cannot_be_scheduled(tmp_path, monkeypatch):
-    previous = Project.create(tmp_path / "previous")
-    active = Project.create(tmp_path / "active")
+def test_import_worker_for_previous_dataset_cannot_be_scheduled(tmp_path, monkeypatch):
+    previous = Dataset.create(tmp_path / "previous")
+    active = Dataset.create(tmp_path / "active")
     worker = RawImportWorker(previous, tmp_path)
     services = SimpleNamespace(
-        app_state=SimpleNamespace(project=SimpleNamespace(current_project=active)),
+        app_state=SimpleNamespace(dataset=SimpleNamespace(current_dataset=active)),
         oxen_manager=SimpleNamespace(),
     )
     window = SimpleNamespace(_require_services=lambda: services)
@@ -469,4 +469,4 @@ def test_import_worker_for_previous_project_cannot_be_scheduled(tmp_path, monkey
     )
     failed = []
     run_import_worker(window, object(), worker, lambda payload: None, failed.append)
-    assert failed and "project" in failed[0].lower()
+    assert failed and "dataset" in failed[0].lower()

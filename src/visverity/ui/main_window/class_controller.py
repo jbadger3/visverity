@@ -143,17 +143,17 @@ class ClassController(QObject):
                 )
             normalized_classes.append(normalized)
 
-        project = self._app_state.project.current_project
-        if persist and project is not None:
-            normalized_classes = project.save_classes(normalized_classes)
+        dataset = self._app_state.dataset.current_dataset
+        if persist and dataset is not None:
+            normalized_classes = dataset.save_classes(normalized_classes)
 
         self._sync_class_state(normalized_classes, preserve_colors=persist)
 
     def _sync_class_state(
         self, classes: list[dict[str, Any]], *, preserve_colors: bool
     ) -> None:
-        existing_visibility = self._app_state.project.class_visibility or {}
-        existing_colors = self._app_state.project.class_colors or {}
+        existing_visibility = self._app_state.dataset.class_visibility or {}
+        existing_colors = self._app_state.dataset.class_colors or {}
         visibility: dict[int, bool] = {}
         colors: dict[int, str] = {}
         for class_def in classes:
@@ -166,9 +166,9 @@ class ClassController(QObject):
                 stored_color, class_id, self._app_state.viewport.color_palette
             )
 
-        self._app_state.project.classes = classes
-        self._app_state.project.class_visibility = visibility
-        self._app_state.project.class_colors = colors
+        self._app_state.dataset.classes = classes
+        self._app_state.dataset.class_visibility = visibility
+        self._app_state.dataset.class_colors = colors
 
         self._class_tableview_controller.set_classes(
             classes,
@@ -179,11 +179,11 @@ class ClassController(QObject):
         self._refresh_annotation_visibility()
 
     def map_classes_to_palette(self) -> None:
-        project = self._app_state.project.current_project
-        classes = self._app_state.project.classes or []
-        if project is None or not classes:
+        dataset = self._app_state.dataset.current_dataset
+        classes = self._app_state.dataset.classes or []
+        if dataset is None or not classes:
             return
-        project.require_editable()
+        dataset.require_editable()
 
         palette_name = self._app_state.viewport.color_palette
         remapped_classes: list[dict[str, Any]] = []
@@ -201,34 +201,34 @@ class ClassController(QObject):
 
         if (
             remapped_classes == classes
-            and colors == self._app_state.project.class_colors
+            and colors == self._app_state.dataset.class_colors
         ):
             return
 
-        project.save_class_colors(colors)
-        self._app_state.project.classes = remapped_classes
-        self._app_state.project.class_colors = colors
+        dataset.save_class_colors(colors)
+        self._app_state.dataset.classes = remapped_classes
+        self._app_state.dataset.class_colors = colors
         self._class_tableview_controller.update_class_colors(colors)
         self._require_services().annotation_sync.request_overlay_refresh()
 
     def _set_class_archived(self, class_id: int, archived: bool) -> None:
-        project = self._app_state.project.current_project
-        if project is None:
-            raise ValueError("No project is open")
-        classes = project.set_class_archived(class_id, archived)
+        dataset = self._app_state.dataset.current_dataset
+        if dataset is None:
+            raise ValueError("No dataset is open")
+        classes = dataset.set_class_archived(class_id, archived)
         self._sync_class_state(classes, preserve_colors=True)
 
     def on_class_visibility_changed(self, class_id: int, visible: bool) -> None:
-        visibility = self._app_state.project.class_visibility or {}
+        visibility = self._app_state.dataset.class_visibility or {}
         visibility[class_id] = visible
-        self._app_state.project.class_visibility = visibility
+        self._app_state.dataset.class_visibility = visibility
         self._refresh_annotation_visibility()
 
     def on_class_color_changed(self, class_id: int, color_hex: str) -> None:
         if self._save_class_field(class_id, "color", color_hex):
-            colors = dict(self._app_state.project.class_colors)
+            colors = dict(self._app_state.dataset.class_colors)
             colors[class_id] = color_hex
-            self._app_state.project.class_colors = colors
+            self._app_state.dataset.class_colors = colors
             self._refresh_annotation_visibility()
 
     def on_class_name_changed(self, class_id: int, name: str) -> None:
@@ -236,20 +236,20 @@ class ClassController(QObject):
             self._refresh_annotation_visibility()
 
     def _save_class_field(self, class_id: int, field: str, value: str) -> bool:
-        project = self._app_state.project.current_project
+        dataset = self._app_state.dataset.current_dataset
         updated_classes = [
-            dict(class_def) for class_def in self._app_state.project.classes
+            dict(class_def) for class_def in self._app_state.dataset.classes
         ]
         for class_def in updated_classes:
             if class_id_value(class_def) == class_id:
                 class_def["id"] = class_id
                 class_def[field] = value
-        if project is not None:
+        if dataset is not None:
             try:
-                updated_classes = project.save_classes(updated_classes)
+                updated_classes = dataset.save_classes(updated_classes)
             except (OSError, sqlite3.Error, ValueError, TypeError) as exc:
                 if field == "name":
-                    for class_def in self._app_state.project.classes:
+                    for class_def in self._app_state.dataset.classes:
                         if class_id_value(class_def) == class_id:
                             self._class_tableview_controller.update_class_name(
                                 class_id,
@@ -257,7 +257,7 @@ class ClassController(QObject):
                             )
                             break
                 else:
-                    color = self._app_state.project.class_colors.get(class_id)
+                    color = self._app_state.dataset.class_colors.get(class_id)
                     if color is not None:
                         self._class_tableview_controller.update_class_colors(
                             {class_id: color}
@@ -265,17 +265,17 @@ class ClassController(QObject):
                 QMessageBox.warning(self._window, "Class Save Failed", str(exc))
                 return False
 
-        self._app_state.project.classes = updated_classes
+        self._app_state.dataset.classes = updated_classes
         return True
 
     def add_class(self) -> None:
-        project = self._app_state.project.current_project
-        if project is None:
+        dataset = self._app_state.dataset.current_dataset
+        if dataset is None:
             QMessageBox.information(
-                self._window, "Classes", "Open or create a project first."
+                self._window, "Classes", "Open or create a dataset first."
             )
             return
-        project.require_editable()
+        dataset.require_editable()
 
         name, ok = QInputDialog.getText(self._window, "Add Class", "Class name:")
         if not ok:
@@ -284,7 +284,7 @@ class ClassController(QObject):
         clean_name = name.strip()
         classes = [
             dict(class_def)
-            for class_def in (self._app_state.project.classes or [])
+            for class_def in (self._app_state.dataset.classes or [])
             if isinstance(class_def, dict)
         ]
         new_id = _next_class_id(classes)
@@ -312,13 +312,13 @@ class ClassController(QObject):
         self._push_class_command(command)
 
     def remove_selected_class(self) -> None:
-        project = self._app_state.project.current_project
-        if project is None:
+        dataset = self._app_state.dataset.current_dataset
+        if dataset is None:
             QMessageBox.information(
-                self._window, "Classes", "Open or create a project first."
+                self._window, "Classes", "Open or create a dataset first."
             )
             return
-        project.require_editable()
+        dataset.require_editable()
 
         selected_id = self._class_tableview_controller.selected_class_id()
         if selected_id is None:
@@ -330,7 +330,7 @@ class ClassController(QObject):
         selected_class = next(
             (
                 class_def
-                for class_def in self._app_state.project.classes
+                for class_def in self._app_state.dataset.classes
                 if class_id_value(class_def) == selected_id
             ),
             None,
@@ -362,9 +362,9 @@ class ClassController(QObject):
         self._push_class_command(command)
 
     def refresh_editability(self) -> None:
-        """Synchronize class editing controls with the active project."""
-        project = self._app_state.project.current_project
-        editable = project is None or project.write_block_reason is None
+        """Synchronize class editing controls with the active dataset."""
+        dataset = self._app_state.dataset.current_dataset
+        editable = dataset is None or dataset.write_block_reason is None
         if self._add_class_button is not None:
             self._add_class_button.setEnabled(editable)
         self._class_tableview_controller.set_classes_editable(editable)
@@ -378,7 +378,7 @@ class ClassController(QObject):
         selected_class = next(
             (
                 class_def
-                for class_def in self._app_state.project.classes
+                for class_def in self._app_state.dataset.classes
                 if class_id_value(class_def) == selected_id
             ),
             None,
@@ -391,8 +391,8 @@ class ClassController(QObject):
         self._remove_class_button.setToolTip(
             "Restore the selected class" if archived else "Archive the selected class"
         )
-        project = self._app_state.project.current_project
-        editable = project is None or project.write_block_reason is None
+        dataset = self._app_state.dataset.current_dataset
+        editable = dataset is None or dataset.write_block_reason is None
         self._remove_class_button.setEnabled(selected_id is not None and editable)
 
 

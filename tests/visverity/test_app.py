@@ -263,17 +263,17 @@ class _FakeToolbarController:
 class _FakeAppServices:
     latest: "_FakeAppServices | None" = None
     class_wire_calls: list[tuple[Any, Any]] = []
-    project_controller_factory: Any = None
+    dataset_controller_factory: Any = None
 
     def __init__(
         self,
         window: Any,
         app_state: AppState,
-        recent_projects: Any,
+        recent_datasets: Any,
     ) -> None:
         self.window = window
         self.app_state = app_state
-        self.recent_projects = recent_projects
+        self.recent_datasets = recent_datasets
         self.dispatcher_instance: Any = None
         self.image_selection_callback: Any = None
         self.utility_functions: dict[str, Any] = {}
@@ -310,11 +310,11 @@ class _FakeAppServices:
         self._sam_manager = _FakeSAMManager()
         self._view_controller: Any = None
         self.workspace_dataset_view_initialized = 0
-        project_controller_factory = _FakeAppServices.project_controller_factory
-        if callable(project_controller_factory):
-            self._project_controller = project_controller_factory(self)
+        dataset_controller_factory = _FakeAppServices.dataset_controller_factory
+        if callable(dataset_controller_factory):
+            self._dataset_controller = dataset_controller_factory(self)
         else:
-            self._project_controller = SimpleNamespace(wire_actions=lambda _app: None)
+            self._dataset_controller = SimpleNamespace(wire_actions=lambda _app: None)
         self.class_controller = SimpleNamespace(
             bind_buttons=lambda **kwargs: _FakeAppServices.class_bind_calls.append(
                 kwargs
@@ -401,8 +401,8 @@ class _FakeAppServices:
         return self._sam_manager
 
     @property
-    def project_controller(self) -> Any:
-        return self._project_controller
+    def dataset_controller(self) -> Any:
+        return self._dataset_controller
 
     def shutdown_runtime_jobs(self) -> None:
         return None
@@ -457,7 +457,7 @@ def test_wire_application_initializes_services_and_bootstrap_wiring(
 
     monkeypatch.setattr(app_module, "setup_app", lambda: fake_app)
     monkeypatch.setattr(app_module, "MainWindowController", lambda _state: window)
-    monkeypatch.setattr(app_module, "RecentProjectsController", lambda: object())
+    monkeypatch.setattr(app_module, "RecentDatasetsController", lambda: object())
     monkeypatch.setattr(app_module, "AppServices", _FakeAppServices)
     monkeypatch.setattr(
         SettingsController,
@@ -487,7 +487,7 @@ def test_wire_application_initializes_extension_host(monkeypatch) -> None:
 
     monkeypatch.setattr(app_module, "setup_app", lambda: fake_app)
     monkeypatch.setattr(app_module, "MainWindowController", lambda _state: window)
-    monkeypatch.setattr(app_module, "RecentProjectsController", lambda: object())
+    monkeypatch.setattr(app_module, "RecentDatasetsController", lambda: object())
     monkeypatch.setattr(app_module, "AppServices", _FakeAppServices)
     monkeypatch.setattr(
         SettingsController,

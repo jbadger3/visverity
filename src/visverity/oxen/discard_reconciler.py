@@ -1,4 +1,4 @@
-"""Brings the project index and annotation files in line with a discarded Oxen change."""
+"""Brings the dataset index and annotation files in line with a discarded Oxen change."""
 
 from __future__ import annotations
 
@@ -11,9 +11,9 @@ from PySide6.QtGui import QImageReader
 from visverity.annotation.types import annotation_count_key
 from visverity.oxen.oxen_types import DiscardResult
 from visverity.services.runtime_jobs import BaseWorker, SignalWorker
-from visverity.projects.project import Project, ProjectAccessError
-from visverity.projects.project_index import ProjectIndex
-from visverity.projects.schema import VALID_STATUSES
+from visverity.dataset.dataset import Dataset, DatasetAccessError
+from visverity.dataset.dataset_index import DatasetIndex
+from visverity.dataset.schema import VALID_STATUSES
 
 _MEDIA_PREFIX = "media/"
 _ANNOTATION_PREFIXES = ("annotations/", "annotation/")
@@ -42,8 +42,8 @@ def media_rel_path_for_annotation(annotation_rel_path: str) -> str:
 class DiscardReconciler:
     """Updates the SQLite index after OxenManager.discard_changes has changed files on disk."""
 
-    def __init__(self, project: Project) -> None:
-        self._project = project
+    def __init__(self, dataset: Dataset) -> None:
+        self._dataset = dataset
         # rel_path -> (status, run id), or None when the committed value is unusable; loaded once per batch.
         self._committed_states: dict[str, tuple[str, int | None] | None] | None = None
 
@@ -53,7 +53,7 @@ class DiscardReconciler:
 
     def reconcile_many(self, results: Sequence[DiscardResult]) -> bool:
         """Reconcile a batch over one index connection and one read of the committed metadata CSV."""
-        index = self._project.get_index()
+        index = self._dataset.get_index()
         self._committed_states = None
         changed = False
         try:
@@ -68,16 +68,16 @@ class DiscardReconciler:
             index.close()
         return changed
 
-    def _reconcile_media(self, result: DiscardResult, index: ProjectIndex) -> bool:
-        project = self._project
-        media_path = project.path / result.rel_path
+    def _reconcile_media(self, result: DiscardResult, index: DatasetIndex) -> bool:
+        dataset = self._dataset
+        media_path = dataset.path / result.rel_path
         existing = index.find_media_by_rel_path(result.rel_path, include_deleted=True)
         if existing is not None and existing.is_linked:
             return False
         if result.letter in ("A", "U"):
             purged = index.purge_media_by_rel_path(result.rel_path)
             # An uncommitted media file's annotation file has no meaning without it.
-            project.annotation_path_for_image(media_path).unlink(missing_ok=True)
+            dataset.annotation_path_for_image(media_path).unlink(missing_ok=True)
             return purged
 
         if result.letter == "M":
@@ -105,7 +105,7 @@ class DiscardReconciler:
         self._apply_annotation_state(index, media_id, result.rel_path, restored=True)
         return record is None or record.is_deleted
 
-    def _reconcile_annotation(self, result: DiscardResult, index: ProjectIndex) -> None:
+    def _reconcile_annotation(self, result: DiscardResult, index: DatasetIndex) -> None:
         media_rel_path = media_rel_path_for_annotation(result.rel_path)
         record = index.find_media_by_rel_path(media_rel_path)
         if record is not None and record.is_linked:
@@ -121,8 +121,8 @@ class DiscardReconciler:
                     linked is not None
                     and linked.is_linked
                     and linked.import_id == import_id
-                    and self._project.annotation_path_for_media(linked)
-                    == self._project.path / result.rel_path
+                    and self._dataset.annotation_path_for_media(linked)
+                    == self._dataset.path / result.rel_path
                 ):
                     if record is not None and record.id != linked.id:
                         raise ValueError(
@@ -137,13 +137,13 @@ class DiscardReconciler:
         )
 
     def _apply_annotation_state(
-        self, index: ProjectIndex, media_id: int, media_rel_path: str, *, restored: bool
+        self, index: DatasetIndex, media_id: int, media_rel_path: str, *, restored: bool
     ) -> None:
         record = index.get_media(media_id)
         if record is None:
             raise ValueError(f"Unknown media_id during discard: {media_id}")
-        load = self._project.load_annotations(
-            self._project.annotation_path_for_media(record)
+        load = self._dataset.load_annotations(
+            self._dataset.annotation_path_for_media(record)
         )
         if not load.ok:
             raise ValueError(load.error)
@@ -174,7 +174,7 @@ class DiscardReconciler:
         return self._committed_states.get(media_rel_path)
 
     def _load_committed_states(self) -> dict[str, tuple[str, int | None] | None]:
-        csv_path = self._project.path / _MEDIA_CSV
+        csv_path = self._dataset.path / _MEDIA_CSV
         if not csv_path.exists():
             return {}
         frame = pl.read_csv(
@@ -197,28 +197,28 @@ class DiscardReconciler:
 
 
 class _ReconcileWorker(BaseWorker):
-    def __init__(self, project, results):
+    def __init__(self, dataset, results):
         super().__init__(cancelable=False)
-        self._project, self._results = project, results
+        self._dataset, self._results = dataset, results
 
     def run(self):
-        changed = DiscardReconciler(self._project).reconcile_many(self._results)
+        changed = DiscardReconciler(self._dataset).reconcile_many(self._results)
         self.finished.emit({"media_set_changed": changed})
 
 
 class DiscardJob(SignalWorker):
     """Keep repository discard and local index reconciliation in one tracked job."""
 
-    def __init__(self, manager, project, items):
+    def __init__(self, manager, dataset, items):
         super().__init__(cancelable=False)
-        self._manager, self._project, self._items = manager, project, items
+        self._manager, self._dataset, self._items = manager, dataset, items
         self._results = []
         self._changed_files = False
 
     def run(self):
         try:
-            self._project.require_editable()
-        except ProjectAccessError as exc:
+            self._dataset.require_editable()
+        except DatasetAccessError as exc:
             self.failed.emit(str(exc))
             return
         self._manager.request(
@@ -248,14 +248,14 @@ class DiscardJob(SignalWorker):
 
     def _reconcile(self, payload):
         self.run_local(
-            _ReconcileWorker(self._project, self._results),
+            _ReconcileWorker(self._dataset, self._results),
             on_finished=self.finished.emit,
             on_failed=self._fail,
         )
 
     def _fail(self, message):
         prefix = (
-            "Files changed, but project reconciliation did not finish.\n"
+            "Files changed, but dataset reconciliation did not finish.\n"
             if self._changed_files
             else "Discard may have partially changed files.\n"
         )

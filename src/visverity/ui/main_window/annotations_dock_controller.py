@@ -68,18 +68,18 @@ class AnnotationsDockController(QDockWidget):
                 tableview_controller is not None
                 and tableview_controller.selected_annotation_keys()
             )
-            project = (
-                self._app_state.project.current_project
+            dataset = (
+                self._app_state.dataset.current_dataset
                 if self._app_state is not None
                 else None
             )
             self._change_annotation_class_button.setEnabled(
                 has_selection
-                and (project is None or project.write_block_reason is None)
+                and (dataset is None or dataset.write_block_reason is None)
             )
 
     def refresh_editability(self) -> None:
-        """Refresh annotation edit controls after the project access changes."""
+        """Refresh annotation edit controls after the dataset access changes."""
         self._sync_change_annotation_class_button_state()
 
     def _refresh_annotation_visibility(self) -> None:
@@ -89,7 +89,7 @@ class AnnotationsDockController(QDockWidget):
     def _set_show_archived_annotations(self, show: bool) -> None:
         if self._app_state is None:
             return
-        self._app_state.project.show_archived_annotations = show
+        self._app_state.dataset.show_archived_annotations = show
         self._refresh_annotation_visibility()
 
     def _sync_archived_annotations_checkbox(self, classes: list[dict]) -> None:
@@ -99,7 +99,7 @@ class AnnotationsDockController(QDockWidget):
         self._show_archived_annotations_checkbox.setVisible(has_archived)
 
     def reset_archived_annotations(self) -> None:
-        """Hide archived annotations when switching projects."""
+        """Hide archived annotations when switching datasets."""
         self._show_archived_annotations_checkbox.setChecked(False)
 
     def closeEvent(self, event) -> None:
@@ -194,16 +194,16 @@ class AnnotationsDockController(QDockWidget):
                 self._set_show_archived_annotations,
             )
         )
-        app_state.project.classesChanged.connect(
+        app_state.dataset.classesChanged.connect(
             self._sync_archived_annotations_checkbox
         )
         self._signal_connections.append(
-            (app_state.project.classesChanged, self._sync_archived_annotations_checkbox)
+            (app_state.dataset.classesChanged, self._sync_archived_annotations_checkbox)
         )
         self._show_archived_annotations_checkbox.setChecked(
-            app_state.project.show_archived_annotations
+            app_state.dataset.show_archived_annotations
         )
-        self._sync_archived_annotations_checkbox(app_state.project.classes)
+        self._sync_archived_annotations_checkbox(app_state.dataset.classes)
 
         self.show_class_names_checkbox.stateChanged.connect(self._set_show_class_names)
         self._signal_connections.append(

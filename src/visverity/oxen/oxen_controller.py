@@ -43,10 +43,10 @@ from visverity.oxen.oxen_manager import (
     OxenStatusSnapshot,
 )
 from visverity.oxen.ui_oxen_widget import Ui_OxenController
-from visverity.projects.project import Project, ProjectAccessMode
-from visverity.projects.format_versions import PROJECT_FORMAT_VERSION
-from visverity.projects.index_archive_worker import ProjectIndexArchiveWorker
-from visverity.projects.project_index import ProjectIndex
+from visverity.dataset.dataset import Dataset, DatasetAccessMode
+from visverity.dataset.format_versions import DATASET_FORMAT_VERSION
+from visverity.dataset.index_archive_worker import DatasetIndexArchiveWorker
+from visverity.dataset.dataset_index import DatasetIndex
 from visverity.resources.icon_utils import load_themed_icon
 from visverity.services.app_services import AppServices
 from visverity.services.runtime_jobs import BaseWorker
@@ -117,10 +117,10 @@ class OxenController(QWidget):
         self._metadata_dirty = False
         self._metadata_status_error = False
         self._commit_in_flight = False
-        self._project_operation_active = False
+        self._dataset_operation_active = False
         self._operation_generation = 0
         self._pending_revision: (
-            tuple[Project, int, str, str | None, bool, bool] | None
+            tuple[Dataset, int, str, str | None, bool, bool] | None
         ) = None
         self._pending_snapshot: OxenStatusSnapshot | None = None
         self._refresh_job_id: int | None = None
@@ -143,7 +143,7 @@ class OxenController(QWidget):
         self._tracking_prompt = QWidget(self)
         prompt_layout = QVBoxLayout(self._tracking_prompt)
         prompt_layout.setContentsMargins(0, 0, 0, 0)
-        prompt_label = QLabel("This project is not tracked by Oxen.", self)
+        prompt_label = QLabel("This dataset is not tracked by Oxen.", self)
         prompt_label.setWordWrap(True)
         self._start_tracking_button = QPushButton("Start tracking with Oxen", self)
         prompt_layout.addWidget(prompt_label)
@@ -230,15 +230,15 @@ class OxenController(QWidget):
         self.ui.abortMergeButton.clicked.connect(self._on_abort_merge_clicked)
         self.ui.newBranchToolButton.clicked.connect(self._on_new_branch_clicked)
         services.oxen_manager.oxenSnapshotChanged.connect(self._on_snapshot_changed)
-        services.project_controller.activeProjectChanged.connect(
-            self._on_active_project_changed
+        services.dataset_controller.activeDatasetChanged.connect(
+            self._on_active_dataset_changed
         )
-        services.project_controller.oxenTrackingChanged.connect(
+        services.dataset_controller.oxenTrackingChanged.connect(
             self._on_oxen_tracking_changed
         )
         self._start_tracking_button.clicked.connect(self._on_start_tracking_clicked)
         self._wired = True
-        self._on_active_project_changed(app_state.project.current_project)
+        self._on_active_dataset_changed(app_state.dataset.current_dataset)
 
     def showEvent(self, event):
         super().showEvent(event)
@@ -257,22 +257,22 @@ class OxenController(QWidget):
         self._request_refresh(include_history=self._history_stale)
 
     @staticmethod
-    def _is_tracked(project: Project) -> bool:
-        return (project.path / ".oxen").is_dir()
+    def _is_tracked(dataset: Dataset) -> bool:
+        return (dataset.path / ".oxen").is_dir()
 
-    def _repository_ready(self, project: Project) -> bool:
+    def _repository_ready(self, dataset: Dataset) -> bool:
         manager = self._require_services().oxen_manager
         return (
             manager.repository_ready
             and manager.active_repo_path is not None
-            and manager.active_repo_path == project.path.resolve()
+            and manager.active_repo_path == dataset.path.resolve()
         )
 
-    def _set_tracking_ui(self, project: Project | None) -> None:
-        untracked = project is not None and not self._is_tracked(project)
+    def _set_tracking_ui(self, dataset: Dataset | None) -> None:
+        untracked = dataset is not None and not self._is_tracked(dataset)
         self._tracking_prompt.setVisible(untracked)
         self._start_tracking_button.setEnabled(
-            untracked and not self._project_operation_active and not self._closing
+            untracked and not self._dataset_operation_active and not self._closing
         )
         for widget in (
             self.ui.messageLineEdit,
@@ -283,38 +283,38 @@ class OxenController(QWidget):
             widget.setVisible(not untracked)
 
     def _on_start_tracking_clicked(self) -> None:
-        if self._closing or self._project_operation_active or self._app_state is None:
+        if self._closing or self._dataset_operation_active or self._app_state is None:
             return
-        project = self._app_state.project.current_project
-        if project is not None and not self._is_tracked(project):
-            self._require_services().project_controller.start_oxen_tracking()
+        dataset = self._app_state.dataset.current_dataset
+        if dataset is not None and not self._is_tracked(dataset):
+            self._require_services().dataset_controller.start_oxen_tracking()
 
-    def _on_oxen_tracking_changed(self, project: Project) -> None:
+    def _on_oxen_tracking_changed(self, dataset: Dataset) -> None:
         if (
             not self._closing
             and self._app_state is not None
-            and self._app_state.project.current_project is project
+            and self._app_state.dataset.current_dataset is dataset
         ):
-            self._on_active_project_changed(project)
+            self._on_active_dataset_changed(dataset)
 
     def _request_refresh(self, *, include_history: bool) -> None:
         if self._closing:
             return
         if self._services is None or self._app_state is None:
             return
-        project = self._app_state.project.current_project
+        dataset = self._app_state.dataset.current_dataset
         if (
-            project is not None
-            and not self._is_tracked(project)
+            dataset is not None
+            and not self._is_tracked(dataset)
             and self._tracking_prompt.isHidden()
         ):
-            self._on_active_project_changed(project)
+            self._on_active_dataset_changed(dataset)
             return
-        if project is None or not self._is_tracked(project):
+        if dataset is None or not self._is_tracked(dataset):
             self._refresh_pending = False
             self._refresh_pending_history = False
             self._refresh_retry.stop()
-            self._set_tracking_ui(project)
+            self._set_tracking_ui(dataset)
             self._set_refresh_busy(False)
             return
         self._set_refresh_busy(True)
@@ -328,10 +328,10 @@ class OxenController(QWidget):
             for job in jobs.active_jobs()
             if job.category == "import" or job.category.startswith("oxen_")
         ]
-        if self._project_operation_active or conflicts:
+        if self._dataset_operation_active or conflicts:
             self._refresh_retry.start()
             return
-        if not self._repository_ready(project):
+        if not self._repository_ready(dataset):
             self._refresh_pending = False
             self._refresh_pending_history = False
             self._set_refresh_busy(False)
@@ -347,28 +347,28 @@ class OxenController(QWidget):
                 "refresh",
                 {"include_history": include_history},
                 on_finished=lambda payload: self._refresh_finished(
-                    project, generation, payload
+                    dataset, generation, payload
                 ),
                 on_failed=lambda message: self._refresh_failed(
-                    project, generation, message
+                    dataset, generation, message
                 ),
             )
         except Exception as exc:
-            self._refresh_failed(project, generation, str(exc))
+            self._refresh_failed(dataset, generation, str(exc))
 
     def _run_pending_refresh(self) -> None:
         if self._refresh_pending:
             self._request_refresh(include_history=self._refresh_pending_history)
 
     def _refresh_finished(
-        self, project: Project, generation: int, payload: dict[str, Any]
+        self, dataset: Dataset, generation: int, payload: dict[str, Any]
     ) -> None:
         if (
             self._app_state is not None
-            and self._app_state.project.current_project is project
+            and self._app_state.dataset.current_dataset is dataset
             and generation == self._refresh_generation
-            and self._is_tracked(project)
-            and self._repository_ready(project)
+            and self._is_tracked(dataset)
+            and self._repository_ready(dataset)
             and not self._closing
         ):
             snapshot = payload["snapshot"]
@@ -387,14 +387,14 @@ class OxenController(QWidget):
         if self._refresh_pending:
             self._refresh_retry.start(0)
 
-    def _refresh_failed(self, project: Project, generation: int, message: str) -> None:
+    def _refresh_failed(self, dataset: Dataset, generation: int, message: str) -> None:
         self._refresh_job_id = None
         self._set_refresh_busy(self._refresh_pending)
         if (
             self._app_state is not None
-            and self._app_state.project.current_project is project
+            and self._app_state.dataset.current_dataset is dataset
             and generation == self._refresh_generation
-            and self._is_tracked(project)
+            and self._is_tracked(dataset)
             and not self._closing
         ):
             self._refresh_message.setText(
@@ -405,12 +405,12 @@ class OxenController(QWidget):
             self._refresh_retry.start(0)
 
     def _on_working_tree_changed(self) -> None:
-        project = (
-            self._app_state.project.current_project
+        dataset = (
+            self._app_state.dataset.current_dataset
             if self._app_state is not None
             else None
         )
-        if project is None:
+        if dataset is None:
             self._refresh_retry.stop()
             self._set_refresh_busy(False)
             return
@@ -420,7 +420,7 @@ class OxenController(QWidget):
             return
         self._refresh_snapshot()
 
-    def _on_active_project_changed(self, project: Project | None) -> None:
+    def _on_active_dataset_changed(self, dataset: Dataset | None) -> None:
         self._cancel_status_render()
         self._refresh_retry.stop()
         self._refresh_generation += 1
@@ -436,7 +436,7 @@ class OxenController(QWidget):
         self.ui.mergeBanner.hide()
         self._refresh_message.hide()
         self.ui.messageLineEdit.clear()
-        self._set_tracking_ui(project)
+        self._set_tracking_ui(dataset)
         self._set_refresh_busy(False)
         for tree in (
             self.ui.statusTreeView,
@@ -450,20 +450,20 @@ class OxenController(QWidget):
         self._refresh_pending = False
         self._refresh_pending_history = False
         self._update_commit_enabled()
-        if project is None:
+        if dataset is None:
             return
         self._refresh_snapshot()
 
     def _on_commit_clicked(self) -> None:
-        if self._project_operation_active:
+        if self._dataset_operation_active:
             return
         app_state = self._require_app_state()
-        project = app_state.project.current_project
+        dataset = app_state.dataset.current_dataset
         message = self.ui.messageLineEdit.text().strip()
-        if not message or project is None:
+        if not message or dataset is None:
             return
-        if project.write_block_reason is not None:
-            QMessageBox.warning(self, "Commit", project.write_block_reason)
+        if dataset.write_block_reason is not None:
+            QMessageBox.warning(self, "Commit", dataset.write_block_reason)
             return
         if self._last_snapshot is None or not (
             self._last_snapshot.staged
@@ -485,8 +485,8 @@ class OxenController(QWidget):
         )
         has_message = bool(self.ui.messageLineEdit.text().strip())
         merging = snapshot is not None and snapshot.merge_in_progress
-        project = (
-            self._app_state.project.current_project
+        dataset = (
+            self._app_state.dataset.current_dataset
             if self._app_state is not None
             else None
         )
@@ -496,11 +496,11 @@ class OxenController(QWidget):
             and not merging
             and not self._metadata_status_error
             and not self._commit_in_flight
-            and not self._project_operation_active
-            and (project is None or project.write_block_reason is None)
+            and not self._dataset_operation_active
+            and (dataset is None or dataset.write_block_reason is None)
         )
         if self._metadata_status_error:
-            tip = "Refresh project metadata status before committing"
+            tip = "Refresh dataset metadata status before committing"
         elif not has_changes:
             tip = "No changes to commit"
         elif not has_message:
@@ -513,14 +513,14 @@ class OxenController(QWidget):
         if self._closing:
             return
         if self._app_state is not None:
-            project = self._app_state.project.current_project
+            dataset = self._app_state.dataset.current_dataset
             if (
-                project is None
-                or not self._is_tracked(project)
-                or not self._repository_ready(project)
+                dataset is None
+                or not self._is_tracked(dataset)
+                or not self._repository_ready(dataset)
             ):
                 return
-        if self._project_operation_active:
+        if self._dataset_operation_active:
             self._pending_snapshot = snapshot
             return
         self._cancel_status_render()
@@ -579,16 +579,16 @@ class OxenController(QWidget):
         self._last_snapshot = snapshot
         self._metadata_dirty = False
         self._metadata_status_error = False
-        project = (
-            self._app_state.project.current_project
+        dataset = (
+            self._app_state.dataset.current_dataset
             if self._app_state is not None
             else None
         )
         if (
-            isinstance(project, Project)
-            and project.access_mode is ProjectAccessMode.EDITABLE
+            isinstance(dataset, Dataset)
+            and dataset.access_mode is DatasetAccessMode.EDITABLE
         ):
-            index = ProjectIndex(project.index_path)
+            index = DatasetIndex(dataset.index_path)
             try:
                 self._metadata_dirty = index.archive_needs_refresh()
             except (OSError, sqlite3.Error, ValueError) as exc:
@@ -723,7 +723,7 @@ class OxenController(QWidget):
     def _start_commit(self, message: str) -> None:
         message = message.strip()
         if (
-            self._project_operation_active
+            self._dataset_operation_active
             or self._pending_revision is not None
             or not message
         ):
@@ -733,14 +733,14 @@ class OxenController(QWidget):
             QMessageBox.warning(
                 self,
                 "Repository Unavailable",
-                "Reopen the project before committing. Inspect history before retrying an interrupted commit.",
+                "Reopen the dataset before committing. Inspect history before retrying an interrupted commit.",
             )
             return
-        project = self._require_app_state().project.current_project
-        if project is None:
+        dataset = self._require_app_state().dataset.current_dataset
+        if dataset is None:
             return
-        if project.write_block_reason is not None:
-            QMessageBox.warning(self, "Commit", project.write_block_reason)
+        if dataset.write_block_reason is not None:
+            QMessageBox.warning(self, "Commit", dataset.write_block_reason)
             return
         if services.runtime_jobs.active_jobs():
             QMessageBox.information(
@@ -749,11 +749,11 @@ class OxenController(QWidget):
                 "Wait for the current background tasks to finish before committing.",
             )
             return
-        self._request_revision_preparation(project, "commit", message)
+        self._request_revision_preparation(dataset, "commit", message)
 
     def _request_revision_preparation(
         self,
-        project: Project,
+        dataset: Dataset,
         kind: str,
         target: str | None,
         detached: bool = False,
@@ -762,7 +762,7 @@ class OxenController(QWidget):
         self._operation_generation += 1
         generation = self._operation_generation
         self._pending_revision = (
-            project,
+            dataset,
             generation,
             kind,
             target,
@@ -774,34 +774,34 @@ class OxenController(QWidget):
             "discard": "Discard Changes",
             "checkout": "Switch Revision",
         }[kind]
-        self.operationPreparationRequested.emit(project, generation, title)
+        self.operationPreparationRequested.emit(dataset, generation, title)
 
     @Slot(object, int, bool)
     def _operation_prepared(
-        self, project: Project, generation: int, ready: bool
+        self, dataset: Dataset, generation: int, ready: bool
     ) -> None:
         pending = self._pending_revision
-        if pending is None or pending[0] is not project or pending[1] != generation:
+        if pending is None or pending[0] is not dataset or pending[1] != generation:
             return
         self._pending_revision = None
         if not ready:
             return
-        if self._require_app_state().project.current_project is not project:
-            self.operationActiveRequested.emit(project, generation, False)
+        if self._require_app_state().dataset.current_dataset is not dataset:
+            self.operationActiveRequested.emit(dataset, generation, False)
             return
         _, _, kind, target, detached, create_branch = pending
         if kind == "commit":
             assert target is not None
             self._set_commit_in_flight(True)
-            self._submit_commit(project, generation, target)
+            self._submit_commit(dataset, generation, target)
         elif kind == "discard":
-            self._submit_checkout(project, None, False, generation, discard_only=True)
+            self._submit_checkout(dataset, None, False, generation, discard_only=True)
         else:
             self._submit_checkout(
-                project, target, detached, generation, create_branch=create_branch
+                dataset, target, detached, generation, create_branch=create_branch
             )
 
-    def _submit_commit(self, project: Project, generation: int, message: str) -> None:
+    def _submit_commit(self, dataset: Dataset, generation: int, message: str) -> None:
         services = self._require_services()
         state = {
             "phase": "preflight",
@@ -815,14 +815,14 @@ class OxenController(QWidget):
                 category="oxen_commit",
                 title="Commit",
                 on_finished=lambda payload: self._commit_finished(
-                    project, generation, payload
+                    dataset, generation, payload
                 ),
                 on_failed=lambda error: self._commit_failed(
-                    project, generation, state, error
+                    dataset, generation, state, error
                 ),
             )
         except Exception as exc:
-            self._commit_failed(project, generation, state, str(exc))
+            self._commit_failed(dataset, generation, state, str(exc))
             return
 
         def fail(error):
@@ -894,7 +894,7 @@ class OxenController(QWidget):
         def stage_metadata(_payload):
             services.oxen_manager.request(
                 "add",
-                {"path": str(project.metadata_dir)},
+                {"path": str(dataset.metadata_dir)},
                 on_finished=metadata_staged,
                 on_failed=fail,
                 on_output=lambda text: operation.output.emit("stderr", text),
@@ -903,7 +903,7 @@ class OxenController(QWidget):
         def stage_ignore(_payload):
             services.oxen_manager.request(
                 "add",
-                {"path": str(project.oxenignore_path)},
+                {"path": str(dataset.oxenignore_path)},
                 on_finished=stage_metadata,
                 on_failed=fail,
             )
@@ -911,10 +911,10 @@ class OxenController(QWidget):
         def exported(payload):
             state["phase"] = "staging"
             state["staging_started"] = True
-            operation.progress.emit(0, 0, "Staging project metadata...")
+            operation.progress.emit(0, 0, "Staging dataset metadata...")
             services.oxen_manager.request(
                 "add",
-                {"path": str(project.project_descriptor_path)},
+                {"path": str(dataset.dataset_descriptor_path)},
                 on_finished=stage_ignore,
                 on_failed=fail,
                 on_output=lambda text: operation.output.emit("stderr", text),
@@ -922,9 +922,9 @@ class OxenController(QWidget):
 
         def checked(payload):
             state["phase"] = "export"
-            operation.progress.emit(0, 0, "Exporting project index...")
+            operation.progress.emit(0, 0, "Exporting dataset index...")
             operation.run_local(
-                ProjectIndexArchiveWorker(project), on_finished=exported, on_failed=fail
+                DatasetIndexArchiveWorker(dataset), on_finished=exported, on_failed=fail
             )
 
         operation.progress.emit(0, 0, "Checking repository...")
@@ -936,22 +936,22 @@ class OxenController(QWidget):
         )
 
     def _commit_finished(
-        self, project: Project, generation: int, payload: dict[str, Any]
+        self, dataset: Dataset, generation: int, payload: dict[str, Any]
     ) -> None:
         if generation != self._operation_generation:
             return
         if (
-            self._require_app_state().project.current_project is project
+            self._require_app_state().dataset.current_dataset is dataset
             and not payload.get("no_changes")
         ):
             self.ui.messageLineEdit.clear()
         self._set_commit_in_flight(False)
-        self.operationActiveRequested.emit(project, generation, False)
-        if self._require_app_state().project.current_project is not project:
+        self.operationActiveRequested.emit(dataset, generation, False)
+        if self._require_app_state().dataset.current_dataset is not dataset:
             return
         if payload.get("no_changes"):
             self.statusMessageRequested.emit(
-                "No changes to commit; project metadata is already up to date.", 7000
+                "No changes to commit; dataset metadata is already up to date.", 7000
             )
             return
         message = str(payload.get("message", ""))
@@ -964,20 +964,20 @@ class OxenController(QWidget):
             )
 
     def _commit_failed(
-        self, project: Project, generation: int, state: dict, message: str
+        self, dataset: Dataset, generation: int, state: dict, message: str
     ) -> None:
         if generation != self._operation_generation:
             return
         self._set_commit_in_flight(False)
-        self.operationActiveRequested.emit(project, generation, False)
-        if self._require_app_state().project.current_project is not project:
+        self.operationActiveRequested.emit(dataset, generation, False)
+        if self._require_app_state().dataset.current_dataset is not dataset:
             return
         if state["commit_started"]:
             prefix = "The commit did not report success. Verify repository history before retrying; exported metadata and staged changes were retained."
         elif state["staging_started"]:
             prefix = "Commit not performed. Staging metadata failed; some files may already be staged."
         elif state["phase"] == "export":
-            prefix = "Commit not performed. Project index export failed."
+            prefix = "Commit not performed. Dataset index export failed."
         else:
             prefix = "Commit not performed. Repository checks failed."
         QMessageBox.warning(self, "Commit Failed", f"{prefix}\n\n{message}")
@@ -988,18 +988,18 @@ class OxenController(QWidget):
     def _start_checkout(
         self, target: str | None, detached: bool = False, *, create_branch: bool = False
     ) -> None:
-        if self._project_operation_active or self._pending_revision is not None:
+        if self._dataset_operation_active or self._pending_revision is not None:
             return
         services = self._require_services()
         if not services.oxen_manager.repository_ready:
             QMessageBox.warning(
                 self,
                 "Repository Unavailable",
-                "Reopen the project before switching revisions.",
+                "Reopen the dataset before switching revisions.",
             )
             return
-        project = self._require_app_state().project.current_project
-        if project is None:
+        dataset = self._require_app_state().dataset.current_dataset
+        if dataset is None:
             return
         if services.runtime_jobs.active_jobs():
             QMessageBox.information(
@@ -1009,12 +1009,12 @@ class OxenController(QWidget):
             )
             return
         self._request_revision_preparation(
-            project, "checkout", target, detached, create_branch
+            dataset, "checkout", target, detached, create_branch
         )
 
     def _submit_checkout(
         self,
-        project: Project,
+        dataset: Dataset,
         target: str | None,
         detached: bool,
         generation: int,
@@ -1035,21 +1035,21 @@ class OxenController(QWidget):
             "canceled": False,
             "terminal": False,
         }
-        source_mode = project.access_mode
+        source_mode = dataset.access_mode
         try:
             operation = services.runtime_jobs.begin_operation(
                 window=services.window,
                 category="oxen_checkout",
                 title="Discard Changes" if discard_only else "Switch Revision",
                 on_finished=lambda payload: self._checkout_finished(
-                    project, generation
+                    dataset, generation
                 ),
                 on_failed=lambda message: self._checkout_failed(
-                    project, generation, state, message
+                    dataset, generation, state, message
                 ),
             )
         except Exception as exc:
-            self._checkout_failed(project, generation, state, str(exc))
+            self._checkout_failed(dataset, generation, state, str(exc))
             return
 
         def report(value: int, total: int, message: str) -> None:
@@ -1077,7 +1077,7 @@ class OxenController(QWidget):
             fail(message)
 
         def rebuild(payload):
-            state["failure_step"] = "Rebuilding the project index"
+            state["failure_step"] = "Rebuilding the dataset index"
             is_detached = payload.get("value")
             if type(is_detached) is not bool:
                 fail("Oxen returned an invalid checkout state.")
@@ -1087,11 +1087,11 @@ class OxenController(QWidget):
                     "stdout",
                     f"Oxen revision file restoration completed in {perf_counter() - checkout_started:.1f}s.\n",
                 )
-            report(0, 0, "Rebuilding project index from metadata CSVs...")
+            report(0, 0, "Rebuilding dataset index from metadata CSVs...")
             try:
-                version = project.validate_project_descriptor()
+                version = dataset.validate_dataset_descriptor()
                 needs_upgrade = not is_detached and (
-                    version < PROJECT_FORMAT_VERSION or project.upgrade_pending
+                    version < DATASET_FORMAT_VERSION or dataset.upgrade_pending
                 )
             except ValueError as exc:
                 fail(str(exc))
@@ -1101,8 +1101,8 @@ class OxenController(QWidget):
                 needs_upgrade
                 and QMessageBox.question(
                     self,
-                    "Update Project",
-                    "VisVerity needs to update this project to enable editing. Older "
+                    "Update Dataset",
+                    "VisVerity needs to update this dataset to enable editing. Older "
                     "versions of VisVerity won't be able to open it afterward. Update now?"
                     "\n\nChoose No to view it read-only.",
                     QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
@@ -1116,42 +1116,42 @@ class OxenController(QWidget):
 
             def rehydrate(progress):
                 rebuild_started = perf_counter()
-                project.rehydrate_project_index(progress=report, historical=read_only)
+                dataset.rehydrate_dataset_index(progress=report, historical=read_only)
                 if not read_only:
                     if needs_upgrade:
-                        project.upgrade(progress=report)
-                    project.annotations_dir.mkdir(exist_ok=True)
-                    project.media_dir.mkdir(exist_ok=True)
+                        dataset.upgrade(progress=report)
+                    dataset.annotations_dir.mkdir(exist_ok=True)
+                    dataset.media_dir.mkdir(exist_ok=True)
                 report(
                     0,
                     0,
-                    f"Project index rebuilt in {perf_counter() - rebuild_started:.1f}s. Reloading project views...",
+                    f"Dataset index rebuilt in {perf_counter() - rebuild_started:.1f}s. Reloading dataset views...",
                 )
                 return {"upgraded": needs_upgrade}
 
             def rebuilt(result):
-                project.set_access_mode(
-                    ProjectAccessMode.HISTORICAL_READ_ONLY
+                dataset.set_access_mode(
+                    DatasetAccessMode.HISTORICAL_READ_ONLY
                     if is_detached
-                    else ProjectAccessMode.UPGRADE_REQUIRED
+                    else DatasetAccessMode.UPGRADE_REQUIRED
                     if defer_upgrade
-                    else ProjectAccessMode.EDITABLE
+                    else DatasetAccessMode.EDITABLE
                 )
-                notice = project.recovered_class_notice
+                notice = dataset.recovered_class_notice
                 if notice:
                     QMessageBox.warning(self, "Recovered Classes", notice)
                 if result.get("upgraded"):
                     QMessageBox.information(
                         self,
-                        "Project Updated",
-                        "Commit the project update changes to Oxen before switching revisions.",
+                        "Dataset Updated",
+                        "Commit the dataset update changes to Oxen before switching revisions.",
                     )
                 complete(result)
 
             # Normal rehydration and upgrades require editable access, but the
-            # project remains locked until the worker and view reload finish.
+            # dataset remains locked until the worker and view reload finish.
             if not read_only:
-                project.set_access_mode(ProjectAccessMode.EDITABLE)
+                dataset.set_access_mode(DatasetAccessMode.EDITABLE)
             operation.run_local(
                 BaseWorker(cancelable=False, task=rehydrate),
                 on_finished=rebuilt,
@@ -1169,7 +1169,7 @@ class OxenController(QWidget):
             state["failure_step"] = "Checking the restored revision"
             services.oxen_manager.request(
                 "ensure_clean",
-                {"action": "rebuilding the project index"},
+                {"action": "rebuilding the dataset index"},
                 on_finished=inspect_checkout,
                 on_failed=fail,
             )
@@ -1226,11 +1226,11 @@ class OxenController(QWidget):
             dialog = QMessageBox(
                 QMessageBox.Icon.Critical,
                 "Discard All Repository Changes",
-                "Permanently discard all uncommitted project metadata and repository changes, "
+                "Permanently discard all uncommitted dataset metadata and repository changes, "
                 "including staged changes, untracked files and files outside VisVerity's "
                 "media and annotations?\n\n"
-                "Committed files will be restored and the project index rebuilt. "
-                "This may take a while for large projects.\n\n"
+                "Committed files will be restored and the dataset index rebuilt. "
+                "This may take a while for large datasets.\n\n"
                 "This cannot be undone.",
                 QMessageBox.StandardButton.Discard | QMessageBox.StandardButton.Cancel,
                 self,
@@ -1285,7 +1285,7 @@ class OxenController(QWidget):
             dialog = QMessageBox(
                 QMessageBox.Icon.Warning,
                 "Uncommitted Changes",
-                "Resolve all project and repository changes before switching revisions.",
+                "Resolve all dataset and repository changes before switching revisions.",
                 parent=self,
             )
             commit = dialog.addButton(
@@ -1297,7 +1297,7 @@ class OxenController(QWidget):
             cancel_button = dialog.addButton(QMessageBox.StandardButton.Cancel)
             dialog.setDefaultButton(cancel_button)
             dialog.setEscapeButton(cancel_button)
-            commit.setEnabled(source_mode is ProjectAccessMode.EDITABLE)
+            commit.setEnabled(source_mode is DatasetAccessMode.EDITABLE)
             for button in (commit, discard, cancel_button):
                 button.setMinimumWidth(button.sizeHint().width())
             dialog.exec()
@@ -1343,7 +1343,7 @@ class OxenController(QWidget):
                 )
 
             operation.run_local(
-                ProjectIndexArchiveWorker(project),
+                DatasetIndexArchiveWorker(dataset),
                 on_finished=archived_for_commit,
                 on_failed=fail,
             )
@@ -1356,22 +1356,22 @@ class OxenController(QWidget):
         def initial_snapshot(payload):
             snapshot = payload["snapshot"]
             if snapshot.is_detached != (
-                source_mode is ProjectAccessMode.HISTORICAL_READ_ONLY
+                source_mode is DatasetAccessMode.HISTORICAL_READ_ONLY
             ):
                 state["requires_recovery"] = True
                 state["rebuild_permitted"] = False
                 fail("The repository checkout changed outside the application.")
                 return
-            if source_mode is ProjectAccessMode.EDITABLE:
+            if source_mode is DatasetAccessMode.EDITABLE:
                 report(0, 0, "Archiving index-only changes before checkout...")
                 operation.run_local(
-                    ProjectIndexArchiveWorker(project),
+                    DatasetIndexArchiveWorker(dataset),
                     on_finished=archived_for_checkout,
                     on_failed=fail,
                 )
                 return
-            if source_mode is ProjectAccessMode.UPGRADE_REQUIRED:
-                index = ProjectIndex(project.index_path)
+            if source_mode is DatasetAccessMode.UPGRADE_REQUIRED:
+                index = DatasetIndex(dataset.index_path)
                 try:
                     unexported = index.archive_needs_refresh()
                 except (OSError, sqlite3.Error, ValueError) as exc:
@@ -1381,8 +1381,8 @@ class OxenController(QWidget):
                     index.close()
                 if unexported:
                     fail(
-                        "The project index has changes that have not been exported. "
-                        "Update the project and commit its changes before switching revisions."
+                        "The dataset index has changes that have not been exported. "
+                        "Update the dataset and commit its changes before switching revisions."
                     )
                     return
             resolve_changes(payload)
@@ -1397,8 +1397,8 @@ class OxenController(QWidget):
                 discard_changes(snapshot)
 
         if discard_only:
-            if source_mode is not ProjectAccessMode.EDITABLE:
-                fail("The project must be editable to discard changes.")
+            if source_mode is not DatasetAccessMode.EDITABLE:
+                fail("The dataset must be editable to discard changes.")
             else:
                 services.oxen_manager.request(
                     "read_oxen_snapshot",
@@ -1409,44 +1409,44 @@ class OxenController(QWidget):
         elif target is None:
             services.oxen_manager.request(
                 "ensure_clean",
-                {"action": "rebuilding the project index"},
+                {"action": "rebuilding the dataset index"},
                 on_finished=inspect_checkout,
                 on_failed=fail,
             )
-        elif source_mode is ProjectAccessMode.BLOCKED:
-            fail("The project must be recovered before switching revisions.")
+        elif source_mode is DatasetAccessMode.BLOCKED:
+            fail("The dataset must be recovered before switching revisions.")
         else:
             services.oxen_manager.request(
                 "read_oxen_snapshot", {}, on_finished=initial_snapshot, on_failed=fail
             )
 
-    def _checkout_finished(self, project: Project, generation: int) -> None:
+    def _checkout_finished(self, dataset: Dataset, generation: int) -> None:
         if generation != self._operation_generation:
             return
-        if self._require_app_state().project.current_project is not project:
-            self.operationActiveRequested.emit(project, generation, False)
+        if self._require_app_state().dataset.current_dataset is not dataset:
+            self.operationActiveRequested.emit(dataset, generation, False)
             return
-        self.checkoutCompleted.emit(project, generation)
+        self.checkoutCompleted.emit(dataset, generation)
         self._request_refresh(include_history=True)
 
     @Slot(object, int)
-    def _retry_checkout_rebuild(self, project: Project, generation: int) -> None:
+    def _retry_checkout_rebuild(self, dataset: Dataset, generation: int) -> None:
         if (
             generation == self._operation_generation
-            and self._require_app_state().project.current_project is project
+            and self._require_app_state().dataset.current_dataset is dataset
         ):
-            self._submit_checkout(project, None, False, generation)
+            self._submit_checkout(dataset, None, False, generation)
 
     def _checkout_failed(
-        self, project: Project, generation: int, state: dict, message: str
+        self, dataset: Dataset, generation: int, state: dict, message: str
     ) -> None:
         if generation != self._operation_generation:
             return
-        if self._require_app_state().project.current_project is not project:
-            self.operationActiveRequested.emit(project, generation, False)
+        if self._require_app_state().dataset.current_dataset is not dataset:
+            self.operationActiveRequested.emit(dataset, generation, False)
             return
         if not state["requires_recovery"]:
-            self.operationActiveRequested.emit(project, generation, False)
+            self.operationActiveRequested.emit(dataset, generation, False)
             if not state.get("canceled", False):
                 QMessageBox.warning(
                     self,
@@ -1456,9 +1456,9 @@ class OxenController(QWidget):
                     message,
                 )
             return
-        project.set_access_mode(
-            ProjectAccessMode.BLOCKED,
-            reason="The revision or project index needs recovery.",
+        dataset.set_access_mode(
+            DatasetAccessMode.BLOCKED,
+            reason="The revision or dataset index needs recovery.",
         )
         if state.get("discard_confirmed", False):
             QMessageBox.critical(
@@ -1467,35 +1467,35 @@ class OxenController(QWidget):
                 if state.get("discard_only")
                 else "Revision Switch Failed",
                 f"{state['failure_step']} failed:\n{message}\n\n"
-                "The project files and index may be out of sync. Use Oxen to restore "
-                "a known-good commit on a named branch. The project index must be "
+                "The dataset files and index may be out of sync. Use Oxen to restore "
+                "a known-good commit on a named branch. The dataset index must be "
                 "rebuilt before editing.\n\n"
                 "The Rebuild Index action is not available yet. Do not reopen this "
-                "project for editing until it is available.",
+                "dataset for editing until it is available.",
             )
-            self.operationActiveRequested.emit(project, generation, False)
+            self.operationActiveRequested.emit(dataset, generation, False)
             try:
-                self._require_services().project_controller.close_active_project()
+                self._require_services().dataset_controller.close_active_dataset()
             except Exception as exc:
-                self.operationActiveRequested.emit(project, generation, True)
+                self.operationActiveRequested.emit(dataset, generation, True)
                 QMessageBox.critical(
                     self,
-                    "Unable to Close Project",
-                    f"The project remains blocked because it could not be closed:\n{exc}",
+                    "Unable to Close Dataset",
+                    f"The dataset remains blocked because it could not be closed:\n{exc}",
                 )
             return
         prefix = (
-            "The revision switched, but its project index could not be rebuilt."
+            "The revision switched, but its dataset index could not be rebuilt."
             if state["checkout_completed"]
             else "Checkout did not complete. The working tree may have changed."
         )
         if not state.get("rebuild_permitted", True):
             message += (
-                "\n\nThe local index may contain unexported work. Close the project "
+                "\n\nThe local index may contain unexported work. Close the dataset "
                 "and preserve its files before attempting recovery."
             )
         self._show_checkout_recovery(
-            project,
+            dataset,
             generation,
             f"{prefix}\n\n{message}",
             allow_retry=state.get("rebuild_permitted", True),
@@ -1503,14 +1503,14 @@ class OxenController(QWidget):
 
     def _show_checkout_recovery(
         self,
-        project: Project,
+        dataset: Dataset,
         generation: int,
         message: str,
         *,
         allow_retry: bool = True,
     ) -> None:
         dialog = QMessageBox(
-            QMessageBox.Icon.Warning, "Project Recovery Required", message, parent=self
+            QMessageBox.Icon.Warning, "Dataset Recovery Required", message, parent=self
         )
         retry = (
             dialog.addButton("Retry Rebuild", QMessageBox.ButtonRole.AcceptRole)
@@ -1518,32 +1518,32 @@ class OxenController(QWidget):
             else None
         )
         close = dialog.addButton(
-            "Close Project", QMessageBox.ButtonRole.DestructiveRole
+            "Close Dataset", QMessageBox.ButtonRole.DestructiveRole
         )
         dialog.setEscapeButton(close)
         dialog.exec()
         if retry is not None and dialog.clickedButton() is retry:
-            self._submit_checkout(project, None, False, generation)
+            self._submit_checkout(dataset, None, False, generation)
         else:
-            self.operationActiveRequested.emit(project, generation, False)
-            self._require_services().project_controller.close_active_project()
+            self.operationActiveRequested.emit(dataset, generation, False)
+            self._require_services().dataset_controller.close_active_dataset()
 
     def _run_manager_action(
         self, action: str, data: dict | None = None, *, reload=False
     ) -> None:
         if not self._working_tree_mutation_available():
             return
-        project_state = self._require_app_state().project
-        project_state.operation_active = True
+        dataset_state = self._require_app_state().dataset
+        dataset_state.operation_active = True
 
         def finish(payload):
-            project_state.operation_active = False
+            dataset_state.operation_active = False
             if reload:
                 self.branchChanged.emit()
             self._refresh_snapshot()
 
         def fail(message):
-            project_state.operation_active = False
+            dataset_state.operation_active = False
             QMessageBox.warning(self, "Repository Operation Failed", message)
             self._refresh_snapshot()
 
@@ -1615,7 +1615,7 @@ class OxenController(QWidget):
     def _working_tree_mutation_available(
         self, *, allow_historical: bool = False
     ) -> bool:
-        if self._project_operation_active or self._refresh_job_id is not None:
+        if self._dataset_operation_active or self._refresh_job_id is not None:
             return False
         manager = self._require_services().oxen_manager
         if not manager.repository_ready or manager.busy:
@@ -1628,20 +1628,20 @@ class OxenController(QWidget):
                 "Wait for background tasks to finish before changing the working tree.",
             )
             return False
-        project = self._require_app_state().project.current_project
+        dataset = self._require_app_state().dataset.current_dataset
         if (
-            project is not None
-            and project.write_block_reason is not None
+            dataset is not None
+            and dataset.write_block_reason is not None
             and not (
                 allow_historical
-                and project.access_mode
+                and dataset.access_mode
                 in (
-                    ProjectAccessMode.HISTORICAL_READ_ONLY,
-                    ProjectAccessMode.UPGRADE_REQUIRED,
+                    DatasetAccessMode.HISTORICAL_READ_ONLY,
+                    DatasetAccessMode.UPGRADE_REQUIRED,
                 )
             )
         ):
-            QMessageBox.warning(self, "Read-only Project", project.write_block_reason)
+            QMessageBox.warning(self, "Read-only Dataset", dataset.write_block_reason)
             return False
         return True
 
@@ -1748,7 +1748,7 @@ class OxenController(QWidget):
             icon = ":/icons/push-pin.svg"
         menu = QMenu(tree)
         action = menu.addAction(self._themed_icon(icon), label)
-        action.setEnabled(enabled and not self._project_operation_active)
+        action.setEnabled(enabled and not self._dataset_operation_active)
         if menu.exec(tree.viewport().mapToGlobal(pos)) is not action:
             return
         if not branches:
@@ -1770,7 +1770,7 @@ class OxenController(QWidget):
             self._on_checkout_clicked(name)
 
     def _on_checkout_commit_requested(self, commit_id: str) -> None:
-        if not self._project_operation_active:
+        if not self._dataset_operation_active:
             self.checkoutRequested.emit(commit_id, True)
 
     def _on_branches_context_menu(self, pos: QPoint) -> None:
@@ -1887,11 +1887,11 @@ class OxenController(QWidget):
             self.createBranchRequested.emit(name.strip())
 
     def _on_checkout_clicked(self, name: str) -> None:
-        if not self._project_operation_active:
+        if not self._dataset_operation_active:
             self.checkoutRequested.emit(name, False)
 
-    def set_project_operation_active(self, active: bool) -> None:
-        self._project_operation_active = active
+    def set_dataset_operation_active(self, active: bool) -> None:
+        self._dataset_operation_active = active
         self._start_tracking_button.setEnabled(
             not active and not self._closing and not self._tracking_prompt.isHidden()
         )
@@ -1945,28 +1945,28 @@ class OxenController(QWidget):
         return widths
 
     def _on_discard_all_clicked(self) -> None:
-        if self._refresh_job_id is not None or self._project_operation_active:
+        if self._refresh_job_id is not None or self._dataset_operation_active:
             return
         services = self._require_services()
-        project = self._require_app_state().project.current_project
-        if project is None or self._last_snapshot is None:
+        dataset = self._require_app_state().dataset.current_dataset
+        if dataset is None or self._last_snapshot is None:
             return
         if not services.oxen_manager.repository_ready:
             QMessageBox.warning(
                 self,
                 "Repository Unavailable",
-                "Reopen the project before discarding changes.",
+                "Reopen the dataset before discarding changes.",
             )
             return
-        if project.write_block_reason is not None:
-            QMessageBox.warning(self, "Read-only Project", project.write_block_reason)
+        if dataset.write_block_reason is not None:
+            QMessageBox.warning(self, "Read-only Dataset", dataset.write_block_reason)
             return
         if services.runtime_jobs.active_jobs():
             QMessageBox.information(
                 self, "Discard Changes", "Wait for background tasks to finish."
             )
             return
-        self._request_revision_preparation(project, "discard", None)
+        self._request_revision_preparation(dataset, "discard", None)
 
     def prepare_shutdown(self) -> None:
         self._closing = True

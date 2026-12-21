@@ -12,7 +12,7 @@ from visverity.dataset.empty_workspace_dataset_writer import EmptyWorkspaceDatas
 from visverity.dataset.workspace_dataset_view import WorkspaceDatasetView
 
 from visverity.state import (
-    ProjectState,
+    DatasetState,
     SAMState,
     SelectionState,
     ToolState,
@@ -23,7 +23,7 @@ from visverity.state import (
 class AppState(QObject):
     """A singleton for the runtime state of the application."""
 
-    project: ProjectState
+    dataset: DatasetState
     tool: ToolState
     sam: SAMState
     selection: SelectionState
@@ -33,7 +33,7 @@ class AppState(QObject):
 
     def __init__(self):
         super().__init__()
-        self.project = ProjectState()
+        self.dataset = DatasetState()
         self.tool = ToolState()
         self.sam = SAMState()
         self.selection = SelectionState()
@@ -45,7 +45,7 @@ class AppState(QObject):
 
     def selected_annotation_media_id(self) -> int | None:
         """Return the selected annotation media ID, including provider snapshots."""
-        selected_image = self.project.selected_image_info
+        selected_image = self.dataset.selected_image_info
         if selected_image is not None:
             return selected_image.id
         snapshot = self.workspace_dataset_view.annotations_snapshot

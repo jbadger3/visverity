@@ -32,7 +32,7 @@ VisVerity currently imports image folders and COCO datasets, and exports COCO.
   include a bounding box and area.
 - Combined segmentation and keypoints become separate annotations linked to
   the same instance; their bounding box is retained as geometry.
-- Keypoint names and skeletons are preserved when compatible with the project's
+- Keypoint names and skeletons are preserved when compatible with the dataset's
   classes. Conflicting definitions are rejected. Unnamed keypoints can only be
   added to a class with no existing keypoints or keypoint definition.
 
@@ -49,7 +49,7 @@ VisVerity currently imports image folders and COCO datasets, and exports COCO.
 
 - Choose one task per export: bounding boxes, segmentation, keypoints, or
   captions. Other annotation types are not included.
-- Export all active project images or the entire current filtered view,
+- Export all active dataset images or the entire current filtered view,
   across all pages. Deleted images and archived-class annotations are excluded.
   Images without annotations for the chosen task are included unless you
   choose to omit them.
@@ -76,7 +76,7 @@ the output location. **Cancellation or failure may leave partial export files.**
   Captions have no class and cannot satisfy a class/type pair.
 - Filters select **images, not individual annotations**. Matching images
   contribute all non-archived annotations for the chosen export task.
-- Filtered export is available only for project views, not extension-provided
+- Filtered export is available only for dataset views, not extension-provided
   views. Deleted-only views have no exportable images.
 
 ## Data that does not round-trip

@@ -15,8 +15,8 @@ from visverity.importers.base import (
 )
 from visverity.importers.coco_source import CocoSource
 from visverity.importers.source import ImportImage
-from visverity.projects.media_paths import media_relative_path
-from visverity.projects.project import Project
+from visverity.dataset.media_paths import media_relative_path
+from visverity.dataset.dataset import Dataset
 
 _logger = logging.getLogger(__name__)
 
@@ -33,7 +33,7 @@ class CocoImportWorker(ImportWorkerBase):
 
     def __init__(
         self,
-        project: Project,
+        dataset: Dataset,
         coco_json_path: Path,
         images_root: Path,
         *,
@@ -41,7 +41,7 @@ class CocoImportWorker(ImportWorkerBase):
         copy_media: bool = False,
         split: DatasetSplit | None = None,
     ) -> None:
-        super().__init__(project)
+        super().__init__(dataset)
         self._coco_json_path = Path(coco_json_path)
         self._images_root = Path(images_root)
         self._split_root = (
@@ -67,8 +67,8 @@ class CocoImportWorker(ImportWorkerBase):
                 )
 
         try:
-            project = self.project
-            project.require_editable()
+            dataset = self.dataset
+            dataset.require_editable()
             self.progress.emit(0, 0, "Reading and parsing COCO JSON...")
             data = CocoSource(self._coco_json_path)
             images = data.images
@@ -217,7 +217,7 @@ class CocoImportWorker(ImportWorkerBase):
 
             report_skipped_images()
             self._complete_import(
-                project,
+                dataset,
                 {
                     "kind": "coco",
                     "canceled": False,
@@ -236,7 +236,7 @@ class CocoImportWorker(ImportWorkerBase):
                 {
                     "kind": "coco",
                     "canceled": True,
-                    "project_path": str(self.project.path),
+                    "dataset_path": str(self.dataset.path),
                 }
             )
         except Exception as exc:

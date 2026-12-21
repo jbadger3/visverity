@@ -39,7 +39,7 @@ independent of the global debug toggle.
 Choose **Export Diagnostics** and select a destination. Export runs in the
 background and does not upload anything. The ZIP contains recent sanitized logs,
 application/OS/Python/Qt/package versions, loaded ONNX execution providers, and
-approved extension metadata. It does not collect project files, images,
+approved extension metadata. It does not collect dataset files, images,
 annotations, prompts, environment variables, or machine/user names.
 
 Native crash traces are excluded by default. Selecting **Include sanitized native
@@ -105,6 +105,6 @@ Other fields are omitted. Registrations are limited to 32 providers and exported
 contributions to 256 KB total. Unregister providers/sinks with their returned
 cleanup functions when no longer needed. No automatic upload is implemented.
 
-Do not log project contents, prompts, images, masks, credentials, or identifying
+Do not log dataset contents, prompts, images, masks, credentials, or identifying
 paths. Baseline redaction is defense in depth, not a guarantee that arbitrary
 user text is safe. Pro sinks must not upload logs without explicit user consent.

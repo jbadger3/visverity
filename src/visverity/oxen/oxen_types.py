@@ -64,8 +64,8 @@ class OxenStatusSnapshot:
     """Immutable repository status returned by the Oxen worker.
 
     Checkout identity describes the selected revision, not permission to edit.
-    In particular, a non-detached checkout does not establish that the project
-    format is compatible or that project preparation has succeeded.
+    In particular, a non-detached checkout does not establish that the dataset
+    format is compatible or that dataset preparation has succeeded.
 
     Attributes:
         branch_name: SDK-reported branch name, a commit-ID-shaped name for a
@@ -84,7 +84,7 @@ class OxenStatusSnapshot:
             files inside untracked directories.
         is_repo_clean: Whether Oxen reports no staged changes, unstaged changes,
             untracked files, or merge in progress. This does not account for
-            unexported metadata in the local project index.
+            unexported metadata in the local dataset index.
         merge_in_progress: Whether the repository has an active merge marker.
         staged: Repository-relative paths paired with staged status letters:
             A (added), M (modified), or D (deleted).

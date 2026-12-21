@@ -1,33 +1,33 @@
-# Project persistence, metadata export, and recovery
+# Dataset persistence, metadata export, and recovery
 
 Status: agreed policy, not a guarantee of recovery from every failure.
 
-See [Project migrations](PROJECT_MIGRATIONS.md) for historical reading and
-[Project index](PROJECT_INDEX_SPEC.md) for current archive/index mechanisms.
+See [Dataset migrations](DATASET_MIGRATIONS.md) for historical reading and
+[Dataset index](DATASET_INDEX_SPEC.md) for current archive/index mechanisms.
 
 ## What is saved, versioned, and backed up
 
-- **Current work:** JSONL holds annotations; SQLite holds authoritative project
+- **Current work:** JSONL holds annotations; SQLite holds authoritative dataset
   metadata and derived annotation counts/search information.
 - **Oxen revisions:** metadata CSVs and their manifest allow the index to be
   reconstructed alongside the matching descriptor/schema and annotation/media
   changes.
-- **Backups:** users manage full-project backups, including the SQLite index.
-  VisVerity does not provide automatic project checkpoints or scheduled backups.
+- **Backups:** users manage full-dataset backups, including the SQLite index.
+  VisVerity does not provide automatic dataset checkpoints or scheduled backups.
 
 CSVs may be stale even after an orderly close. They are neither a continuously
 synchronized database nor a complete backup. Losing SQLite can therefore lose
 unexported metadata even when current annotations survive.
 
-## Saving and closing projects
+## Saving and closing datasets
 
 Save annotations by safely replacing their JSONL, then updating SQLite
 transactionally. On an interactive save failure, offer **Retry** or **Close
-Project** immediately. Retry writes the complete current snapshot; closing
+Dataset** immediately. Retry writes the complete current snapshot; closing
 accepts loss of the unsaved edit. Do not queue unsaved snapshots.
 
-Before closing, switching projects, or exiting, finish active brush edits and
-save the editable project. This applies with or without Oxen. Closing alone
+Before closing, switching datasets, or exiting, finish active brush edits and
+save the editable dataset. This applies with or without Oxen. Closing alone
 does **not** export CSVs or create a commit.
 
 There is no atomic transaction across annotations, the index, exports, Oxen, and
@@ -54,7 +54,7 @@ to annotation counts and subsequent edits must still be tracked.
   then refresh views and clear undo history.
 - **Checkout:** if changes remain, offer **Save and commit**, **Discard
   changes**, or **Cancel**. Never commit or discard automatically. Proceed only
-  after changes are resolved successfully; a clean project needs no new commit.
+  after changes are resolved successfully; a clean dataset needs no new commit.
   Rebuild or validate the selected revision's index and refresh UI/cache/undo
   state before allowing interaction.
 
@@ -66,7 +66,7 @@ safe, and version history is not an off-device backup.
 ### Failure boundaries and known gaps
 
 Discard and reconstruction are not atomic. After a failure following discard
-consent, block editing, report the outcome, and close the project. Recovery
+consent, block editing, report the outcome, and close the dataset. Recovery
 requires restoring a known-good commit on a named branch and rebuilding the
 index before editing. Without discard consent, do not instruct users to discard
 their work.
@@ -89,7 +89,7 @@ Preserve committed metadata. Current-schema archives provide representation
 counts without scanning JSONL. Older archives require a read-only scan: missing
 files count as empty, while invalid or unreadable files fail reconstruction.
 Discard the local historical view when leaving. Editing an older revision
-requires the consent/branch workflow in [Project migrations](PROJECT_MIGRATIONS.md).
+requires the consent/branch workflow in [Dataset migrations](DATASET_MIGRATIONS.md).
 
 ## Errors and recovery
 
@@ -98,7 +98,7 @@ annotation loads. If storage state is uncertain, block mutations, including
 imports and undo/redo, so stale UI snapshots cannot overwrite changed files.
 
 An existing JSONL that cannot be read or parsed during normal loading blocks
-project editing and clears undo history. Ask the user to repair or restore the
+dataset editing and clears undo history. Ask the user to repair or restore the
 file before reopening. A missing JSONL instead means no annotations, even if
 archived counts are nonzero; preserve workflow status and run metadata.
 
@@ -111,13 +111,13 @@ Recovery depends on what remains available:
 | Oxen history or a user backup | Restore matching prior files with explicit consent; recent work may be lost. |
 
 Rebuilding SQLite does not roll back annotations, and JSONL cannot reconstruct
-all project metadata. Report unresolved class references and other
+all dataset metadata. Report unresolved class references and other
 inconsistencies rather than silently remapping or discarding data. Preserve
 failed source data where practical; an export failure is not grounds to replace
 a usable index with stale CSVs.
 
 After validated recovery, reload fresh UI/cache state and clear undo history.
-If a usable project cannot be validated, explain why and keep unsafe writes
+If a usable dataset cannot be validated, explain why and keep unsafe writes
 blocked.
 
 ## Scale and safeguards
@@ -130,4 +130,4 @@ duration as well as background execution.
 
 Not every missed update or silent corruption can be detected. An unclean session
 must not trigger an automatic destructive reset. Targeted migration backups
-remain separate safeguards, not a general project-backup service.
+remain separate safeguards, not a general dataset-backup service.

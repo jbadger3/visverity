@@ -29,14 +29,14 @@ class AppStateExtensionFacade(ExtensionAppStateAPI):
 
     _app_state: AppState
 
-    # Project related
-    def get_project_root(self) -> Path | None:
-        project = self._app_state.project.current_project
-        return project.path if project else None
+    # Dataset related
+    def get_dataset_root(self) -> Path | None:
+        dataset = self._app_state.dataset.current_dataset
+        return dataset.path if dataset else None
 
     def get_annotations_dir(self) -> Path | None:
-        project = self._app_state.project.current_project
-        annotations = project.path / "annotations" if project else None
+        dataset = self._app_state.dataset.current_dataset
+        annotations = dataset.path / "annotations" if dataset else None
         return annotations if annotations and annotations.exists() else None
 
     def get_current_image_path(self) -> Path | None:

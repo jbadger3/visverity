@@ -101,7 +101,7 @@ def test_modality_helpers_match_facade_behavior() -> None:
 
 
 def test_class_color_helpers_match_facade_behavior() -> None:
-    app_state.project.class_colors = {3: "#12AB34"}
+    app_state.dataset.class_colors = {3: "#12AB34"}
 
     default_hex = class_colors.default_class_color(3).name().upper()
     normalized_hex = class_colors.normalize_class_color([255, 0, 0], 3)

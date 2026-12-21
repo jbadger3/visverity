@@ -38,7 +38,7 @@ class WorkingTreeMonitor(QObject):
         self._requested.connect(self._arm)
 
     def notify(self) -> None:
-        """Record that project files may have changed."""
+        """Record that dataset files may have changed."""
         with self._lock:
             if self._request_queued:
                 return

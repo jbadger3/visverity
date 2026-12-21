@@ -19,11 +19,11 @@ from visverity.dataset.empty_workspace_dataset_provider import (
     EmptyWorkspaceDatasetProvider,
 )
 from visverity.dataset.workspace_dataset_view import WorkspaceDatasetView
-from visverity.dataset.project_workspace_dataset_provider import (
-    ProjectWorkspaceDatasetProvider,
+from visverity.dataset.folder_dataset_provider import (
+    FolderDatasetProvider,
 )
-from visverity.projects.project import Project
-from visverity.state.project_state import ProjectState
+from visverity.dataset.dataset import Dataset
+from visverity.state.dataset_state import DatasetState
 from visverity.ui.main_window.view_controllers.media_filter_row import FilterField
 from visverity.ui.main_window.view_controllers.media_view_widget_controller import (
     MediaViewWidgetController,
@@ -66,7 +66,7 @@ def test_search_text_filters_rows_and_clearing_restores_them(tmp_path: Path) -> 
     view = WorkspaceDatasetView(provider=_SearchProvider())
     widget = MediaViewWidgetController()
     widget.set_workspace_dataset_view(view)
-    widget.set_project(Project.create(tmp_path / "project"))
+    widget.set_dataset(Dataset.create(tmp_path / "project"))
     model = widget.media_list_view.model()
     assert model.rowCount() == 2
 
@@ -97,9 +97,9 @@ def test_media_state_filter_updates_query(qtbot) -> None:
 def test_footer_counts_entire_slice_and_updates_with_filters(
     tmp_path: Path, qtbot
 ) -> None:
-    project = Project.create(tmp_path / "project")
-    project.save_classes([{"id": 1, "name": "fish"}, {"id": 2, "name": "dog"}])
-    index = project.get_index()
+    dataset = Dataset.create(tmp_path / "project")
+    dataset.save_classes([{"id": 1, "name": "fish"}, {"id": 2, "name": "dog"}])
+    index = dataset.get_index()
     try:
         for name, class_id in (("fish-1", 1), ("fish-2", 1), ("dog", 2)):
             media_id = index.upsert_media(rel_path=f"media/{name}.png")
@@ -109,14 +109,12 @@ def test_footer_counts_entire_slice_and_updates_with_filters(
         index.delete_media(deleted)
     finally:
         index.close()
-    view = WorkspaceDatasetView(
-        provider=ProjectWorkspaceDatasetProvider(project=project)
-    )
+    view = WorkspaceDatasetView(provider=FolderDatasetProvider(dataset=dataset))
     widget = MediaViewWidgetController()
     qtbot.addWidget(widget)
     widget.media_list_view._page_size = 1
     widget.set_workspace_dataset_view(view)
-    widget.set_project(project)
+    widget.set_dataset(dataset)
     label = widget.ui.mediaCountLabel
     qtbot.waitUntil(lambda: label.text() == "Files: 3 of 3")
     assert widget.media_list_view.model().rowCount() == 1
@@ -150,33 +148,31 @@ def test_footer_counts_entire_slice_and_updates_with_filters(
 def test_footer_reports_count_failure_and_recovers(
     tmp_path: Path, qtbot, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    project = Project.create(tmp_path / "project")
-    view = WorkspaceDatasetView(
-        provider=ProjectWorkspaceDatasetProvider(project=project)
-    )
+    dataset = Dataset.create(tmp_path / "project")
+    view = WorkspaceDatasetView(provider=FolderDatasetProvider(dataset=dataset))
     widget = MediaViewWidgetController()
     qtbot.addWidget(widget)
     widget.set_workspace_dataset_view(view)
-    original = ProjectWorkspaceDatasetProvider.count_media
+    original = FolderDatasetProvider.count_media
     failures = []
     widget.media_list_view.loadFailed.connect(failures.append)
 
     def fail(_provider, *, query):
         raise ValueError("count query failed")
 
-    monkeypatch.setattr(ProjectWorkspaceDatasetProvider, "count_media", fail)
-    widget.set_project(project)
+    monkeypatch.setattr(FolderDatasetProvider, "count_media", fail)
+    widget.set_dataset(dataset)
     qtbot.waitUntil(
         lambda: widget.ui.mediaCountLabel.text() == "Media count unavailable"
     )
     assert failures == ["count query failed"]
-    monkeypatch.setattr(ProjectWorkspaceDatasetProvider, "count_media", original)
+    monkeypatch.setattr(FolderDatasetProvider, "count_media", original)
     widget.media_list_view.refresh()
     assert widget.ui.mediaCountLabel.text() == "Counting media..."
     qtbot.waitUntil(lambda: widget.ui.mediaCountLabel.text() == "Files: 0 of 0")
 
 
-def test_custom_provider_publishes_queries_without_project(qtbot) -> None:
+def test_custom_provider_publishes_queries_without_dataset(qtbot) -> None:
     view = WorkspaceDatasetView(provider=_SearchProvider())
     widget = MediaViewWidgetController()
     qtbot.addWidget(widget)
@@ -192,9 +188,9 @@ def test_custom_provider_publishes_queries_without_project(qtbot) -> None:
 def test_filter_panel_combines_choices_and_tracks_archived_classes(
     tmp_path: Path, qtbot
 ) -> None:
-    project = Project.create(tmp_path / "project")
-    classes = project.save_classes([{"id": 1, "name": "dog"}, {"id": 2, "name": "car"}])
-    index = project.get_index()
+    dataset = Dataset.create(tmp_path / "project")
+    classes = dataset.save_classes([{"id": 1, "name": "dog"}, {"id": 2, "name": "car"}])
+    index = dataset.get_index()
     try:
         same = index.upsert_media(rel_path="media/same.png")
         separate = index.upsert_media(rel_path="media/separate.png")
@@ -207,15 +203,13 @@ def test_filter_panel_combines_choices_and_tracks_archived_classes(
         conn.execute("INSERT INTO media_tags VALUES (?, ?)", (separate, tag_id))
     finally:
         index.close()
-    view = WorkspaceDatasetView(
-        provider=ProjectWorkspaceDatasetProvider(project=project)
-    )
-    state = ProjectState(current_project=project, classes=classes)
+    view = WorkspaceDatasetView(provider=FolderDatasetProvider(dataset=dataset))
+    state = DatasetState(current_dataset=dataset, classes=classes)
     widget = MediaViewWidgetController()
     qtbot.addWidget(widget)
     widget.set_workspace_dataset_view(view)
-    widget.set_project_state(state)
-    widget.set_project(project)
+    widget.set_dataset_state(state)
+    widget.set_dataset(dataset)
     notices = []
     widget.filterNotice.connect(notices.append)
 
@@ -246,20 +240,20 @@ def test_filter_panel_combines_choices_and_tracks_archived_classes(
     assert not any(row.field is FilterField.MEDIA for row in widget._rows)
     assert any(row.value_combo.currentText() == "dog" for row in widget._rows)
 
-    renamed = project.save_classes(
+    renamed = dataset.save_classes(
         [{"id": 1, "name": "puppy"}, {"id": 2, "name": "car"}]
     )
     state.classes = renamed
     assert view.active_query.class_ids == (1,)
     assert any(row.value_combo.currentText() == "puppy" for row in widget._rows)
-    state.classes = project.set_class_archived(1, True)
+    state.classes = dataset.set_class_archived(1, True)
     assert view.active_query.class_ids == ()
     assert not any(
         row.field is FilterField.CLASS and row.value == 1 for row in widget._rows
     )
     assert all(value != 1 for _, value in widget._options()[FilterField.CLASS])
     assert notices and "broaden" in notices[0]
-    state.classes = project.set_class_archived(1, False)
+    state.classes = dataset.set_class_archived(1, False)
     assert any(value == 1 for _, value in widget._options()[FilterField.CLASS])
     assert view.active_query.class_ids == ()
 
@@ -267,8 +261,8 @@ def test_filter_panel_combines_choices_and_tracks_archived_classes(
 def test_split_selector_filters_search_and_tracks_query_changes(
     tmp_path: Path, qtbot
 ) -> None:
-    project = Project.create(tmp_path / "project")
-    index = project.get_index()
+    dataset = Dataset.create(tmp_path / "project")
+    index = dataset.get_index()
     try:
         train = index.upsert_media(rel_path="media/dog.png")
         val = index.upsert_media(rel_path="media/cat.png")
@@ -277,13 +271,11 @@ def test_split_selector_filters_search_and_tracks_query_changes(
         index.assign_media_split(val, "val")
     finally:
         index.close()
-    view = WorkspaceDatasetView(
-        provider=ProjectWorkspaceDatasetProvider(project=project)
-    )
+    view = WorkspaceDatasetView(provider=FolderDatasetProvider(dataset=dataset))
     widget = MediaViewWidgetController()
     qtbot.addWidget(widget)
     widget.set_workspace_dataset_view(view)
-    widget.set_project(project)
+    widget.set_dataset(dataset)
     model = widget.media_list_view.model()
     qtbot.waitUntil(lambda: model.rowCount() == 3)
 
@@ -310,7 +302,7 @@ def test_split_selector_filters_search_and_tracks_query_changes(
         assert model.rowCount() == 0
     assert widget.ui.unassignedSplitButton.isChecked()
     qtbot.waitUntil(lambda: model.rowCount() == 1)
-    widget.set_project(project)
+    widget.set_dataset(dataset)
     assert widget.ui.unassignedSplitButton.isChecked()
     widget.clear()
     assert widget.ui.allSplitButton.isChecked()
@@ -320,8 +312,8 @@ def test_split_selector_filters_search_and_tracks_query_changes(
 def test_rows_combine_split_values_and_synchronize_shortcut(
     tmp_path: Path, qtbot
 ) -> None:
-    project = Project.create(tmp_path / "project")
-    index = project.get_index()
+    dataset = Dataset.create(tmp_path / "project")
+    index = dataset.get_index()
     try:
         train = index.upsert_media(rel_path="media/train.png")
         val = index.upsert_media(rel_path="media/val.png")
@@ -330,13 +322,11 @@ def test_rows_combine_split_values_and_synchronize_shortcut(
         index.assign_media_split(val, "val")
     finally:
         index.close()
-    view = WorkspaceDatasetView(
-        provider=ProjectWorkspaceDatasetProvider(project=project)
-    )
+    view = WorkspaceDatasetView(provider=FolderDatasetProvider(dataset=dataset))
     widget = MediaViewWidgetController()
     qtbot.addWidget(widget)
     widget.set_workspace_dataset_view(view)
-    widget.set_project(project)
+    widget.set_dataset(dataset)
 
     _add_filter(widget, FilterField.SPLIT, "train")
     _add_filter(widget, FilterField.SPLIT, "unassigned")
@@ -388,21 +378,19 @@ def test_incomplete_rows_survive_search_and_override_restore(qtbot) -> None:
 
 
 def test_media_state_rows_use_and(tmp_path: Path, qtbot) -> None:
-    project = Project.create(tmp_path / "project")
-    index = project.get_index()
+    dataset = Dataset.create(tmp_path / "project")
+    index = dataset.get_index()
     try:
         index.upsert_media(rel_path="media/active.png")
         deleted_id = index.upsert_media(rel_path="media/deleted.png")
         index.delete_media(deleted_id)
     finally:
         index.close()
-    view = WorkspaceDatasetView(
-        provider=ProjectWorkspaceDatasetProvider(project=project)
-    )
+    view = WorkspaceDatasetView(provider=FolderDatasetProvider(dataset=dataset))
     widget = MediaViewWidgetController()
     qtbot.addWidget(widget)
     widget.set_workspace_dataset_view(view)
-    widget.set_project(project)
+    widget.set_dataset(dataset)
     model = widget.media_list_view.model()
     active = _add_filter(widget, FilterField.MEDIA, "active")
     all_row = _add_filter(widget, FilterField.MEDIA, "all")
@@ -549,7 +537,7 @@ def test_filter_group_stays_compact_and_leaves_extra_space_for_media(qtbot) -> N
 def test_filter_rows_wrap_and_dropdowns_fit_selection_not_longest_option(qtbot) -> None:
     widget = MediaViewWidgetController()
     qtbot.addWidget(widget)
-    long_name = "A much longer class name than dog " * 2
+    long_name = "A much longer class name than dog with extra words"
     widget._classes = [{"id": 1, "name": "dog"}, {"id": 2, "name": long_name}]
     widget.resize(700, 600)
     widget.show()
@@ -702,14 +690,14 @@ def test_selected_class_and_tag_outlines_follow_colors(
     try:
         qapp.setStyleSheet(qdarktheme.load_stylesheet(theme))
         qapp.setPalette(qdarktheme.load_palette(theme))
-        project = Project.create(tmp_path / "project")
-        classes = project.save_classes(
+        dataset = Dataset.create(tmp_path / "project")
+        classes = dataset.save_classes(
             [
                 {"id": 1, "name": "dog", "color": "#c02040"},
                 {"id": 2, "name": "cat", "color": "#208040"},
             ]
         )
-        index = project.get_index()
+        index = dataset.get_index()
         try:
             index._get_connection().executemany(
                 "INSERT INTO tags(name, color) VALUES (?, ?)",
@@ -717,11 +705,11 @@ def test_selected_class_and_tag_outlines_follow_colors(
             )
         finally:
             index.close()
-        state = ProjectState(current_project=project, classes=classes)
+        state = DatasetState(current_dataset=dataset, classes=classes)
         widget = MediaViewWidgetController()
         qtbot.addWidget(widget)
-        widget.set_project_state(state)
-        widget.set_project(project)
+        widget.set_dataset_state(state)
+        widget.set_dataset(dataset)
         widget.resize(600, 600)
         widget.show()
 
@@ -738,7 +726,7 @@ def test_selected_class_and_tag_outlines_follow_colors(
         assert_outline(row.value_combo, "#c02040")
         row.value_combo.setCurrentIndex(row.value_combo.findData(2))
         assert_outline(row.value_combo, "#208040")
-        state.classes = project.save_classes(
+        state.classes = dataset.save_classes(
             [
                 {"id": 1, "name": "dog", "color": "#c02040"},
                 {"id": 2, "name": "cat", "color": "#8030c0"},
@@ -811,17 +799,15 @@ def test_filter_action_colors_match_standard_buttons(qapp, qtbot, theme) -> None
 def test_archived_class_is_removed_when_overridden_query_is_restored(
     tmp_path: Path, qtbot
 ) -> None:
-    project = Project.create(tmp_path / "project")
-    classes = project.save_classes([{"id": 1, "name": "dog"}])
-    state = ProjectState(current_project=project, classes=classes)
-    view = WorkspaceDatasetView(
-        provider=ProjectWorkspaceDatasetProvider(project=project)
-    )
+    dataset = Dataset.create(tmp_path / "project")
+    classes = dataset.save_classes([{"id": 1, "name": "dog"}])
+    state = DatasetState(current_dataset=dataset, classes=classes)
+    view = WorkspaceDatasetView(provider=FolderDatasetProvider(dataset=dataset))
     widget = MediaViewWidgetController()
     qtbot.addWidget(widget)
     widget.set_workspace_dataset_view(view)
-    widget.set_project_state(state)
-    widget.set_project(project)
+    widget.set_dataset_state(state)
+    widget.set_dataset(dataset)
     notices = []
     widget.filterNotice.connect(notices.append)
     _add_filter(widget, FilterField.CLASS, 1)
@@ -831,7 +817,7 @@ def test_archived_class_is_removed_when_overridden_query_is_restored(
         pending.field_combo.findData(FilterField.TAG.value)
     )
     with view.override(active_query=DatasetQuery(split=SplitFilter.TRAIN)):
-        state.classes = project.set_class_archived(1, True)
+        state.classes = dataset.set_class_archived(1, True)
     assert view.active_query.class_ids == ()
     assert [(row.field, row.value) for row in widget._rows] == [(FilterField.TAG, None)]
     assert notices and "broaden" in notices[-1]

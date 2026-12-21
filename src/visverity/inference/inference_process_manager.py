@@ -45,6 +45,9 @@ from visverity.app_support import performance_trace as perf
 
 _logger = logging.getLogger(__name__)
 
+_CLEANUP_RETRY_INTERVAL_MS = 100
+_CLEANUP_MAX_ATTEMPTS = 30
+
 
 class InferenceProcessManager(QObject):
     """Qt-owned supervisor for one model process and its shared output leases."""
@@ -87,6 +90,7 @@ class InferenceProcessManager(QObject):
         self._unload_requires_restart = False
         self._pending_inference_request: InferRequest | None = None
         self._session_directory: tempfile.TemporaryDirectory | None = None
+        self._cleanup_pending = False
         self._buffer = bytearray()
         self._stderr = ""
         self._state = "idle"
@@ -110,11 +114,16 @@ class InferenceProcessManager(QObject):
         return self._state
 
     def can_select_model(self) -> bool:
-        return not self._shutting_down and self._state in (
-            "idle",
-            "ready",
-            "busy",
-            "failed",
+        return (
+            not self._shutting_down
+            and not self._cleanup_pending
+            and self._state
+            in (
+                "idle",
+                "ready",
+                "busy",
+                "failed",
+            )
         )
 
     @property
@@ -724,6 +733,8 @@ class InferenceProcessManager(QObject):
         self._fail_pending_inference("Session closed before execution")
         if isinstance(self._active, InferRequest):
             self.cancel(self._active.id)
+        if self._cleanup_pending:
+            return
         if self._process is None:
             self._set_state("idle")
             return
@@ -771,8 +782,9 @@ class InferenceProcessManager(QObject):
 
     def _finished(self, exit_code: int, exit_status: QProcess.ExitStatus) -> None:
         process = self._process
-        if process is None:
+        if process is None or self._cleanup_pending:
             return
+        self._cleanup_pending = True
         self._read_stdout()
         self._read_stderr()
         expected = self._state in ("stopping", "failed")
@@ -794,17 +806,73 @@ class InferenceProcessManager(QObject):
                 discarded=self._active_discarded,
                 expected=expected,
             )
-        self._process = None
-        process.deleteLater()
         active = self._active
         active_discarded = self._active_discarded
         self._clear_active()
         self._worker_model_spec = None
         self._inference_token = None
-        if self._session_directory is not None:
-            self._session_directory.cleanup()
-            self._session_directory = None
         if not expected:
+            self._set_state("stopping")
+        self._cleanup_finished_process(
+            process, exit_code, expected, active, active_discarded, 1
+        )
+
+    def _cleanup_finished_process(
+        self,
+        process: QProcess,
+        exit_code: int,
+        expected: bool,
+        active: LoadModelRequest | UnloadModelRequest | InferRequest | None,
+        active_discarded: bool,
+        attempt: int,
+    ) -> None:
+        cleanup_error: str | None = None
+        if self._session_directory is not None:
+            try:
+                self._session_directory.cleanup()
+            except PermissionError as exc:
+                if attempt < _CLEANUP_MAX_ATTEMPTS:
+                    if attempt == 1:
+                        _logger.warning(
+                            "Inference output cleanup is blocked for %s; retrying: %s",
+                            self._session_directory.name,
+                            exc,
+                        )
+                    QTimer.singleShot(
+                        _CLEANUP_RETRY_INTERVAL_MS,
+                        self,
+                        lambda: self._cleanup_finished_process(
+                            process,
+                            exit_code,
+                            expected,
+                            active,
+                            active_discarded,
+                            attempt + 1,
+                        ),
+                    )
+                    return
+                cleanup_error = (
+                    f"Inference output cleanup failed for "
+                    f"{self._session_directory.name}: {exc}"
+                )
+                _logger.error(
+                    "Inference output cleanup failed for %s",
+                    self._session_directory.name,
+                    exc_info=True,
+                )
+            self._session_directory = None
+        self._process = None
+        process.deleteLater()
+        self._cleanup_pending = False
+        if cleanup_error is not None:
+            self._faulted = True
+            self._desired_model_spec = None
+            self._fail_pending_inference(cleanup_error)
+            if isinstance(active, InferRequest) and not active_discarded:
+                self.requestFailed.emit(active.id, cleanup_error)
+            self._set_state("failed")
+            self.sessionFailed.emit(cleanup_error)
+        elif not expected:
             self._desired_model_spec = None
             self._fail_pending_inference("Inference worker exited before execution")
             if isinstance(active, InferRequest) and not active_discarded:

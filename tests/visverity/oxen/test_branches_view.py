@@ -97,7 +97,7 @@ def _refresh_controller(tmp_path):
     from types import SimpleNamespace
 
     controller = OxenController()
-    project = SimpleNamespace(path=tmp_path)
+    dataset = SimpleNamespace(path=tmp_path)
     (tmp_path / ".oxen").mkdir()
     submissions = []
     jobs = SimpleNamespace(active_jobs=lambda: [])
@@ -114,15 +114,15 @@ def _refresh_controller(tmp_path):
         ),
     )
     controller._app_state = SimpleNamespace(
-        project=SimpleNamespace(current_project=project)
+        dataset=SimpleNamespace(current_dataset=dataset)
     )
-    return controller, project, submissions
+    return controller, dataset, submissions
 
 
 def test_refresh_is_silent_and_coalesces_requests(tmp_path):
     from visverity.oxen.oxen_manager import HistoryView, OxenStatusSnapshot
 
-    controller, project, submissions = _refresh_controller(tmp_path)
+    controller, dataset, submissions = _refresh_controller(tmp_path)
     busy = []
     controller.refreshBusyChanged.connect(busy.append)
     controller._request_refresh(include_history=True)
@@ -149,7 +149,7 @@ def test_refresh_is_silent_and_coalesces_requests(tmp_path):
 def test_status_refresh_preserves_old_view_and_skips_unneeded_history(tmp_path):
     from visverity.oxen.oxen_manager import OxenStatusSnapshot
 
-    controller, project, submissions = _refresh_controller(tmp_path)
+    controller, dataset, submissions = _refresh_controller(tmp_path)
     controller._history_stale = False
     controller._history_commit_id = "head"
     controller._on_snapshot_changed(
@@ -167,7 +167,7 @@ def test_status_refresh_preserves_old_view_and_skips_unneeded_history(tmp_path):
 def test_refresh_waits_for_repository_mutation_but_not_unrelated_jobs(tmp_path):
     from types import SimpleNamespace
 
-    controller, project, submissions = _refresh_controller(tmp_path)
+    controller, dataset, submissions = _refresh_controller(tmp_path)
     controller._services.runtime_jobs.active_jobs = lambda: [
         SimpleNamespace(category="oxen_commit")
     ]
@@ -181,22 +181,22 @@ def test_refresh_waits_for_repository_mutation_but_not_unrelated_jobs(tmp_path):
     assert len(submissions) == 1
 
 
-def test_refresh_result_from_previous_project_is_ignored(tmp_path):
+def test_refresh_result_from_previous_dataset_is_ignored(tmp_path):
     from visverity.oxen.oxen_manager import OxenStatusSnapshot
 
-    controller, project, submissions = _refresh_controller(tmp_path)
+    controller, dataset, submissions = _refresh_controller(tmp_path)
     controller._request_refresh(include_history=True)
-    controller._app_state.project.current_project = object()
+    controller._app_state.dataset.current_dataset = object()
     submissions[0]["on_finished"]({"snapshot": OxenStatusSnapshot(commit_id="stale")})
     assert controller._last_snapshot is None
     assert not controller.refresh_busy
 
 
-def test_untracked_project_prompts_without_refresh_and_starts_tracking(tmp_path):
+def test_untracked_dataset_prompts_without_refresh_and_starts_tracking(tmp_path):
     from PySide6.QtCore import QObject, Signal
 
-    class ProjectController(QObject):
-        activeProjectChanged = Signal(object)
+    class DatasetController(QObject):
+        activeDatasetChanged = Signal(object)
         oxenTrackingChanged = Signal(object)
 
         def __init__(self):
@@ -212,17 +212,17 @@ def test_untracked_project_prompts_without_refresh_and_starts_tracking(tmp_path)
         active_repo_path = None
 
         def request(self, *args, **kwargs):
-            pytest.fail("untracked project must not request repository status")
+            pytest.fail("untracked dataset must not request repository status")
 
     class Monitor(QObject):
         workingTreeChanged = Signal()
 
     controller = OxenController()
-    project = SimpleNamespace(path=tmp_path)
-    state = SimpleNamespace(project=SimpleNamespace(current_project=project))
-    project_controller = ProjectController()
+    dataset = SimpleNamespace(path=tmp_path)
+    state = SimpleNamespace(dataset=SimpleNamespace(current_dataset=dataset))
+    dataset_controller = DatasetController()
     services = SimpleNamespace(
-        project_controller=project_controller,
+        dataset_controller=dataset_controller,
         oxen_manager=Manager(),
         working_tree_monitor=Monitor(),
         runtime_jobs=SimpleNamespace(active_jobs=lambda: []),
@@ -234,12 +234,12 @@ def test_untracked_project_prompts_without_refresh_and_starts_tracking(tmp_path)
     controller._request_refresh(include_history=True)
     controller._on_working_tree_changed()
     controller._start_tracking_button.click()
-    assert project_controller.starts == 1
-    controller.set_project_operation_active(True)
+    assert dataset_controller.starts == 1
+    controller.set_dataset_operation_active(True)
     assert not controller._start_tracking_button.isEnabled()
     controller._on_start_tracking_clicked()
-    assert project_controller.starts == 1
-    controller.set_project_operation_active(False)
+    assert dataset_controller.starts == 1
+    controller.set_dataset_operation_active(False)
     assert controller._start_tracking_button.isEnabled()
     controller.prepare_shutdown()
     assert not controller._start_tracking_button.isEnabled()
@@ -248,15 +248,15 @@ def test_untracked_project_prompts_without_refresh_and_starts_tracking(tmp_path)
 def test_tracking_activation_refreshes_only_current_ready_repository(tmp_path):
     from visverity.oxen.oxen_manager import OxenStatusSnapshot
 
-    controller, project, submissions = _refresh_controller(tmp_path)
+    controller, dataset, submissions = _refresh_controller(tmp_path)
     (tmp_path / ".oxen").rmdir()
-    controller._on_active_project_changed(project)
+    controller._on_active_dataset_changed(dataset)
     assert not controller._tracking_prompt.isHidden()
     controller._on_oxen_tracking_changed(SimpleNamespace(path=tmp_path))
     assert not submissions
     (tmp_path / ".oxen").mkdir()
     controller._services.oxen_manager.repository_ready = False
-    controller._on_oxen_tracking_changed(project)
+    controller._on_oxen_tracking_changed(dataset)
     assert controller._tracking_prompt.isHidden()
     assert not submissions and not controller.refresh_busy
     controller._services.oxen_manager.repository_ready = True
@@ -264,7 +264,7 @@ def test_tracking_activation_refreshes_only_current_ready_repository(tmp_path):
     controller._request_refresh(include_history=True)
     assert not submissions
     controller._services.oxen_manager.active_repo_path = tmp_path.resolve()
-    controller._on_oxen_tracking_changed(project)
+    controller._on_oxen_tracking_changed(dataset)
     assert len(submissions) == 1
     submissions[0]["on_finished"]({"snapshot": OxenStatusSnapshot()})
     assert controller._last_snapshot is not None
@@ -273,15 +273,15 @@ def test_tracking_activation_refreshes_only_current_ready_repository(tmp_path):
 def test_switch_to_untracked_clears_state_and_ignores_old_refresh(tmp_path):
     from visverity.oxen.oxen_manager import OxenStatusSnapshot
 
-    controller, project, submissions = _refresh_controller(tmp_path)
+    controller, dataset, submissions = _refresh_controller(tmp_path)
     controller._on_snapshot_changed(
         OxenStatusSnapshot(staged=(("media/old.png", "A"),), merge_in_progress=True)
     )
     controller.ui.messageLineEdit.setText("old message")
     controller._request_refresh(include_history=False)
     untracked = SimpleNamespace(path=tmp_path / "untracked")
-    controller._app_state.project.current_project = untracked
-    controller._on_active_project_changed(untracked)
+    controller._app_state.dataset.current_dataset = untracked
+    controller._on_active_dataset_changed(untracked)
     assert controller._last_snapshot is None
     assert controller.ui.statusTreeView.model() is None
     assert controller.ui.mergeBanner.isHidden()
@@ -297,7 +297,7 @@ def test_switch_to_untracked_clears_state_and_ignores_old_refresh(tmp_path):
 def test_repository_removal_and_close_clear_pending_refresh_and_ui(tmp_path):
     from visverity.oxen.oxen_manager import OxenStatusSnapshot
 
-    controller, project, submissions = _refresh_controller(tmp_path)
+    controller, dataset, submissions = _refresh_controller(tmp_path)
     controller._on_snapshot_changed(OxenStatusSnapshot(staged=(("old.png", "A"),)))
     controller._request_refresh(include_history=True)
     controller._request_refresh(include_history=True)
@@ -308,8 +308,8 @@ def test_repository_removal_and_close_clear_pending_refresh_and_ui(tmp_path):
     assert not controller._refresh_pending and not controller.refresh_busy
     submissions[0]["on_failed"]("stale failure")
     assert controller._refresh_message.isHidden()
-    controller._app_state.project.current_project = None
-    controller._on_active_project_changed(None)
+    controller._app_state.dataset.current_dataset = None
+    controller._on_active_dataset_changed(None)
     assert controller._tracking_prompt.isHidden()
     assert not controller.refresh_busy
     assert len(submissions) == 1
@@ -500,20 +500,20 @@ def test_checkout_emits_requests_instead_of_running_repository_work() -> None:
     )
     controller._on_checkout_clicked("feature")
     controller._on_checkout_commit_requested("commit")
-    controller.set_project_operation_active(True)
+    controller.set_dataset_operation_active(True)
     controller._on_checkout_clicked("blocked")
     assert requests == [("feature", False), ("commit", True)]
 
 
 def test_historical_branch_creation_uses_coordinated_checkout(monkeypatch) -> None:
     from PySide6.QtWidgets import QInputDialog
-    from visverity.projects.project import ProjectAccessMode
+    from visverity.dataset.dataset import DatasetAccessMode
 
     controller, calls, _button_class = _status_controller()
     controller._app_state = SimpleNamespace(
-        project=SimpleNamespace(
-            current_project=SimpleNamespace(
-                access_mode=ProjectAccessMode.HISTORICAL_READ_ONLY,
+        dataset=SimpleNamespace(
+            current_dataset=SimpleNamespace(
+                access_mode=DatasetAccessMode.HISTORICAL_READ_ONLY,
                 write_block_reason="Read-only",
             )
         )
@@ -561,7 +561,7 @@ def _checkout_from_history(
         for name in branch_names
     ]
     controller._apply_history(HistoryView(commits, head_id, detached), branches, None)
-    controller.set_project_operation_active(busy)
+    controller.set_dataset_operation_active(busy)
     controller.ui.historyToggleToolButton.setChecked(True)
     controller.resize(600, 800)
     controller.show()
@@ -640,7 +640,7 @@ def test_history_non_tip_still_uses_commit_checkout(monkeypatch, already_selecte
     assert requests == ([] if already_selected else [("a" * 32, True)])
 
 
-def test_history_branch_checkout_is_disabled_during_project_operation(monkeypatch):
+def test_history_branch_checkout_is_disabled_during_dataset_operation(monkeypatch):
     controller, requests, actions = _checkout_from_history(monkeypatch, busy=True)
     assert actions == [("Switch to main", False)]
     assert requests == []
@@ -685,7 +685,7 @@ def _delete_controller(monkeypatch, *, merged: bool, answer):
     controller = OxenController()
     controller._services = SimpleNamespace(oxen_manager=manager)
     controller._app_state = SimpleNamespace(
-        project=SimpleNamespace(current_project=None)
+        dataset=SimpleNamespace(current_dataset=None)
     )
     monkeypatch.setattr(
         QMessageBox, "warning", lambda *args: calls["warnings"].append(args[2])
@@ -739,7 +739,7 @@ def test_merge_banner_follows_the_snapshot_and_abort_asks_first(monkeypatch) -> 
     controller = OxenController()
     controller._require_app_state = lambda: (
         controller._app_state
-        or SimpleNamespace(project=SimpleNamespace(current_project=None))
+        or SimpleNamespace(dataset=SimpleNamespace(current_dataset=None))
     )
     controller._services = SimpleNamespace(
         oxen_manager=SimpleNamespace(abort_merge=lambda: aborted.append(True))
@@ -783,7 +783,7 @@ def _status_controller():
     controller._services = SimpleNamespace(oxen_manager=manager)
     controller._require_app_state = lambda: (
         controller._app_state
-        or SimpleNamespace(project=SimpleNamespace(current_project=None))
+        or SimpleNamespace(dataset=SimpleNamespace(current_dataset=None))
     )
     controller._refresh_history = lambda: None  # type: ignore[method-assign]
     return controller, calls, QToolButton
@@ -833,19 +833,19 @@ def test_metadata_changes_are_grouped_in_one_row(path) -> None:
 @pytest.mark.parametrize("edited", [False, True])
 def test_rebuilt_index_shows_metadata_only_after_edits(tmp_path, edited) -> None:
     from visverity.oxen.oxen_manager import OxenStatusSnapshot
-    from visverity.projects.project import Project
+    from visverity.dataset.dataset import Dataset
 
-    project = Project.create(tmp_path / "project")
-    (project.path / ".oxen").mkdir()
-    project.rehydrate_project_index()
+    dataset = Dataset.create(tmp_path / "project")
+    (dataset.path / ".oxen").mkdir()
+    dataset.rehydrate_dataset_index()
     controller, _calls, _button_class = _status_controller()
     controller._app_state = SimpleNamespace(
-        project=SimpleNamespace(current_project=project)
+        dataset=SimpleNamespace(current_dataset=dataset)
     )
     controller._services.oxen_manager.repository_ready = True
-    controller._services.oxen_manager.active_repo_path = project.path.resolve()
+    controller._services.oxen_manager.active_repo_path = dataset.path.resolve()
     if edited:
-        index = project.get_index()
+        index = dataset.get_index()
         index.upsert_class(class_id=1, name="Cat", color=None)
         index.close()
 
@@ -968,8 +968,8 @@ def test_commit_emits_a_request_without_running_repository_work(tmp_path) -> Non
     controller, calls, button_class = _status_controller()
     (tmp_path / ".oxen").mkdir()
     controller._app_state = SimpleNamespace(
-        project=SimpleNamespace(
-            current_project=SimpleNamespace(path=tmp_path, write_block_reason=None)
+        dataset=SimpleNamespace(
+            current_dataset=SimpleNamespace(path=tmp_path, write_block_reason=None)
         )
     )
     controller._services.oxen_manager.repository_ready = True
@@ -980,20 +980,20 @@ def test_commit_emits_a_request_without_running_repository_work(tmp_path) -> Non
     controller.commitRequested.connect(requests.append)
 
     controller._on_commit_clicked()
-    controller.set_project_operation_active(True)
+    controller.set_dataset_operation_active(True)
     controller._on_commit_clicked()
 
     assert requests == ["Save changes"]
     assert calls == []
 
 
-def _monitor_controller(monkeypatch, *, visible: bool, project=object()):
+def _monitor_controller(monkeypatch, *, visible: bool, dataset=object()):
     from types import SimpleNamespace
 
     QApplication.instance() or QApplication([])
     controller = OxenController()
     controller._app_state = SimpleNamespace(
-        project=SimpleNamespace(current_project=project)
+        dataset=SimpleNamespace(current_dataset=dataset)
     )
     refreshes: list[bool] = []
     controller._refresh_snapshot = lambda: refreshes.append(True)  # type: ignore[method-assign]
@@ -1028,8 +1028,8 @@ def test_working_tree_change_waits_for_a_running_commit(monkeypatch) -> None:
     assert controller._stale
 
 
-def test_working_tree_change_without_a_project_does_nothing(monkeypatch) -> None:
-    controller, refreshes = _monitor_controller(monkeypatch, visible=True, project=None)
+def test_working_tree_change_without_a_dataset_does_nothing(monkeypatch) -> None:
+    controller, refreshes = _monitor_controller(monkeypatch, visible=True, dataset=None)
 
     controller._on_working_tree_changed()
 
@@ -1048,25 +1048,25 @@ def test_refresh_button_exists_in_the_top_row_next_to_the_message_box() -> None:
     assert ui.verticalLayout.indexOf(layout) == 0
 
 
-def test_discard_all_requests_project_preparation() -> None:
+def test_discard_all_requests_dataset_preparation() -> None:
     from visverity.oxen.oxen_manager import OxenStatusSnapshot
 
     controller, _calls, _button_class = _status_controller()
-    project = SimpleNamespace(write_block_reason=None)
+    dataset = SimpleNamespace(write_block_reason=None)
     controller._app_state = SimpleNamespace(
-        project=SimpleNamespace(current_project=project)
+        dataset=SimpleNamespace(current_dataset=dataset)
     )
     controller._services.oxen_manager.repository_ready = True
     controller._services.runtime_jobs = SimpleNamespace(active_jobs=lambda: [])
     controller._last_snapshot = OxenStatusSnapshot(unstaged=(("notes.txt", "U"),))
     requests = []
     controller.operationPreparationRequested.connect(
-        lambda project, generation, title: requests.append((project, title))
+        lambda dataset, generation, title: requests.append((dataset, title))
     )
 
     controller._on_discard_all_clicked()
 
-    assert requests == [(project, "Discard Changes")]
+    assert requests == [(dataset, "Discard Changes")]
 
 
 def test_view_settings_round_trip_sections_and_column_widths() -> None:

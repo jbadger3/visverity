@@ -12,6 +12,7 @@ import pytest
 from PySide6.QtCore import QEventLoop, QTimer
 from PySide6.QtWidgets import QApplication
 
+from visverity.inference import inference_process_manager
 from visverity.inference.inference_process_manager import InferenceProcessManager
 from visverity.inference.inference_service import InferenceService
 from visverity.inference.protocol import (
@@ -777,6 +778,72 @@ def test_hard_stop_waits_for_exit_before_buffer_cleanup(
     manager.stop()
     wait_until(lambda: not manager.worker_running)
     assert not output_directory.exists()
+
+
+def test_stopped_worker_retries_temporarily_locked_output_directory(
+    manager_factory, session, media, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    manager = manager_factory(echo_script("sys.stdin.read()"))
+    select_model(manager, session)
+    wait_until(lambda: manager.state == "ready")
+    manager.predict(media, {})
+    wait_until(lambda: manager.state == "busy")
+    directory = manager._session_directory
+    assert directory is not None
+    cleanup = directory.cleanup
+    attempts = 0
+
+    def temporarily_locked() -> None:
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            assert manager.worker_running
+            assert not manager.can_select_model()
+            manager.stop()
+            assert not manager._stop_timer.isActive()
+            raise PermissionError("output file is still in use")
+        cleanup()
+
+    monkeypatch.setattr(directory, "cleanup", temporarily_locked)
+    manager.stop()
+    wait_until(lambda: not manager.worker_running)
+
+    assert attempts == 2
+    assert manager.state == "idle"
+    assert not Path(directory.name).exists()
+
+
+def test_stopped_worker_reports_persistent_output_cleanup_failure(
+    manager_factory, session, media, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(inference_process_manager, "_CLEANUP_MAX_ATTEMPTS", 2)
+    manager = manager_factory(echo_script("sys.stdin.read()"))
+    failures: list[str] = []
+    manager.sessionFailed.connect(failures.append)
+    select_model(manager, session)
+    wait_until(lambda: manager.state == "ready")
+    manager.predict(media, {})
+    wait_until(lambda: manager.state == "busy")
+    directory = manager._session_directory
+    assert directory is not None
+    cleanup = directory.cleanup
+    attempts = 0
+
+    def locked() -> None:
+        nonlocal attempts
+        attempts += 1
+        raise PermissionError("output file remains in use")
+
+    monkeypatch.setattr(directory, "cleanup", locked)
+    manager.stop()
+    wait_until(lambda: not manager.worker_running)
+
+    assert attempts == 2
+    assert manager.state == "failed"
+    assert len(failures) == 1
+    assert directory.name in failures[0]
+    assert Path(directory.name).exists()
+    cleanup()
 
 
 def test_running_cancellation_discards_result_without_restarting(

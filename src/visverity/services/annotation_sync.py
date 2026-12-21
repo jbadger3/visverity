@@ -20,7 +20,7 @@ from visverity.services.runtime_jobs import (
     BaseWorker,
     RuntimeJobsService,
 )
-from visverity.state.project_state import ProjectState
+from visverity.state.dataset_state import DatasetState
 from visverity.app_support import performance_trace as perf
 
 _logger = logging.getLogger(__name__)
@@ -98,12 +98,12 @@ class AnnotationSyncService:
         self,
         *,
         parent: QObject,
-        project_state: ProjectState,
+        dataset_state: DatasetState,
         runtime_cache: AnnotationCacheRuntime,
         runtime_jobs: RuntimeJobsService | None = None,
     ) -> None:
         self._parent = parent
-        self._project_state = project_state
+        self._dataset_state = dataset_state
         self._runtime_cache = runtime_cache
         self._runtime_jobs = runtime_jobs or RuntimeJobsService()
         self._render_annotation_visibility_callback: Callable[[], None] | None = None
@@ -156,7 +156,7 @@ class AnnotationSyncService:
         current_request_id = runtime_cache.request_id
         annotation_load_id = perf.current_annotation_load_id()
 
-        annotations = list(self._project_state.selected_image_annotations or [])
+        annotations = list(self._dataset_state.selected_image_annotations or [])
         perf.event(
             "annotation_cache.queued",
             cache_generation=current_request_id,
@@ -244,18 +244,18 @@ class AnnotationSyncService:
         runtime_cache.cache_job_id = None
 
     def set_annotation_visibility(self, annotation_key: str, visible: bool) -> None:
-        annotation_visibility = self._project_state.annotation_visibility or {}
+        annotation_visibility = self._dataset_state.annotation_visibility or {}
         annotation_visibility[annotation_key] = visible
-        self._project_state.annotation_visibility = annotation_visibility
+        self._dataset_state.annotation_visibility = annotation_visibility
         self.refresh_annotation_visibility()
 
     def set_all_annotations_visibility(self, visible: bool) -> None:
-        annotations = list(self._project_state.selected_image_annotations or [])
-        annotation_visibility = self._project_state.annotation_visibility or {}
+        annotations = list(self._dataset_state.selected_image_annotations or [])
+        annotation_visibility = self._dataset_state.annotation_visibility or {}
         for index, annotation in enumerate(annotations, start=1):
             annotation_key = annotation_visibility_key(annotation, index)
             annotation_visibility[annotation_key] = visible
-        self._project_state.annotation_visibility = annotation_visibility
+        self._dataset_state.annotation_visibility = annotation_visibility
         self.refresh_annotation_visibility()
 
     def refresh_annotation_visibility(self) -> None:

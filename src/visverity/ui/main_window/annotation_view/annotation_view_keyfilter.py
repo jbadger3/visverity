@@ -6,7 +6,7 @@ from PySide6.QtCore import QEvent, QObject, QTimer, Qt
 from PySide6.QtGui import QKeyEvent
 from PySide6.QtWidgets import QApplication, QLineEdit, QTextEdit, QWidget
 
-from visverity.state.project_state import ProjectState
+from visverity.state.dataset_state import DatasetState
 
 
 CLASS_HOTKEY_SEQUENCE_TIMEOUT_MS = 2000
@@ -16,20 +16,20 @@ class AnnotationViewKeyFilter(QObject):
     def __init__(
         self,
         workflow_controller: Any,
-        project_state: ProjectState,
+        dataset_state: DatasetState,
         parent: QObject | None = None,
     ) -> None:
         super().__init__(parent)
         self.workflow_controller = workflow_controller
-        self.project_state = project_state
+        self.dataset_state = dataset_state
         self._digit_buffer = ""
         self._available_ids_by_text: dict[str, int] = {}
         self._annotation_view_target: QWidget | None = None
         self._timer = QTimer(self)
         self._timer.setSingleShot(True)
         self._timer.timeout.connect(self._clear_buffer)
-        self.project_state.classesChanged.connect(self.on_classes_changed)
-        self.on_classes_changed(self.project_state.classes)
+        self.dataset_state.classesChanged.connect(self.on_classes_changed)
+        self.on_classes_changed(self.dataset_state.classes)
 
     def eventFilter(self, watched: QObject, event: QEvent) -> bool:
         if isinstance(watched, QWidget):

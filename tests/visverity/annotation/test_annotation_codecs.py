@@ -22,9 +22,9 @@ from visverity.exporters.coco import (
 from visverity.dataset.domain import DatasetQuery
 from visverity.importers.raw import RawImportWorker
 from visverity.importers.coco_annotations import annotation_from_coco
-from visverity.projects.index_archive import recovery_dir
-from visverity.projects.media_roots import MediaRoots
-from visverity.projects.project import Project, ProjectAccessMode
+from visverity.dataset.index_archive import recovery_dir
+from visverity.dataset.media_roots import MediaRoots
+from visverity.dataset.dataset import Dataset, DatasetAccessMode
 from visverity.annotation.types import (
     AnnotationOrigin,
     BBoxAnnotation,
@@ -68,16 +68,16 @@ def test_coco_export_assigns_annotation_and_image_ids(
         ),
         close=lambda: None,
     )
-    project = SimpleNamespace(
+    dataset = SimpleNamespace(
         classes=[{"id": 3, "name": "object"}],
         path=tmp_path / "project",
-        name="test project",
+        name="test dataset",
         write_block_reason=None,
         get_index=lambda: index,
         annotation_path_for_media=lambda _media: annotation_path,
     )
     worker = CocoExportWorker(
-        project, tmp_path, "export", "annotations", False, task=CocoExportTask.BOXES
+        dataset, tmp_path, "export", "annotations", False, task=CocoExportTask.BOXES
     )
     failures: list[str] = []
     worker.failed.connect(failures.append)
@@ -93,9 +93,9 @@ def test_coco_export_assigns_annotation_and_image_ids(
 def test_coco_export_excludes_archived_annotations_and_keeps_images(
     tmp_path: Path,
 ) -> None:
-    project = Project.create(tmp_path / "project")
-    project.save_classes([{"id": 1, "name": "active"}, {"id": 2, "name": "archived"}])
-    index = project.get_index()
+    dataset = Dataset.create(tmp_path / "project")
+    dataset.save_classes([{"id": 1, "name": "active"}, {"id": 2, "name": "archived"}])
+    index = dataset.get_index()
     try:
         for name in ("mixed.png", "archived.png"):
             index.upsert_media(rel_path=f"media/{name}", width=10, height=10)
@@ -111,17 +111,17 @@ def test_coco_export_excludes_archived_annotations_and_keeps_images(
     }
     original = {}
     for name, items in records.items():
-        image = project.media_dir / name
+        image = dataset.media_dir / name
         image.write_bytes(name.encode())
-        path = project.annotation_path_for_image(image)
+        path = dataset.annotation_path_for_image(image)
         path.write_bytes(
             b"".join(orjson.dumps(annotation_to_json(item)) + b"\n" for item in items)
         )
         original[path] = path.read_bytes()
-    project.set_class_archived(2, True)
-    classes_before = project.load_classes()
+    dataset.set_class_archived(2, True)
+    classes_before = dataset.load_classes()
     worker = CocoExportWorker(
-        project,
+        dataset,
         tmp_path,
         "export",
         "annotations",
@@ -152,15 +152,15 @@ def test_coco_export_excludes_archived_annotations_and_keeps_images(
         tmp_path / "export/images/media/archived.png"
     ).read_bytes() == b"archived.png"
     assert {path: path.read_bytes() for path in original} == original
-    assert project.load_classes() == classes_before
+    assert dataset.load_classes() == classes_before
 
 
 @pytest.mark.parametrize("exclude_empty", [False, True])
 def test_box_task_exports_standalone_and_mask_boxes(
     tmp_path: Path, exclude_empty: bool
 ) -> None:
-    project = Project.create(tmp_path / "project")
-    project.save_classes(
+    dataset = Dataset.create(tmp_path / "project")
+    dataset.save_classes(
         [
             {
                 "id": 1,
@@ -173,7 +173,7 @@ def test_box_task_exports_standalone_and_mask_boxes(
             {"id": 2, "name": "archived"},
         ]
     )
-    index = project.get_index()
+    index = dataset.get_index()
     try:
         for name in ("mixed.png", "empty.png"):
             index.upsert_media(rel_path=f"media/{name}")
@@ -192,21 +192,21 @@ def test_box_task_exports_standalone_and_mask_boxes(
         CaptionAnnotation(id=4, caption="unselected"),
         ImageClassAnnotation(id=5, class_id=1),
     ]
-    annotation_path = project.annotation_path_for_image(project.media_dir / "mixed.png")
+    annotation_path = dataset.annotation_path_for_image(dataset.media_dir / "mixed.png")
     annotation_path.write_bytes(
         b"".join(orjson.dumps(annotation_to_json(item)) + b"\n" for item in items)
     )
-    empty_path = project.annotation_path_for_image(project.media_dir / "empty.png")
+    empty_path = dataset.annotation_path_for_image(dataset.media_dir / "empty.png")
     empty_path.write_bytes(
         orjson.dumps(
             annotation_to_json(BBoxAnnotation(id=6, class_id=2, bbox=(0, 0, 1, 1)))
         )
         + b"\n"
     )
-    project.set_class_archived(2, True)
+    dataset.set_class_archived(2, True)
     original = annotation_path.read_bytes(), empty_path.read_bytes()
     worker = CocoExportWorker(
-        project,
+        dataset,
         tmp_path,
         "export",
         "annotations",
@@ -244,9 +244,9 @@ def test_box_task_exports_standalone_and_mask_boxes(
 
 
 def test_segmentation_task_does_not_export_standalone_boxes(tmp_path: Path) -> None:
-    project = Project.create(tmp_path / "project")
-    project.save_classes([{"id": 1, "name": "object"}])
-    index = project.get_index()
+    dataset = Dataset.create(tmp_path / "project")
+    dataset.save_classes([{"id": 1, "name": "object"}])
+    index = dataset.get_index()
     try:
         index.upsert_media(rel_path="media/image.png")
     finally:
@@ -256,11 +256,11 @@ def test_segmentation_task_does_not_export_standalone_boxes(tmp_path: Path) -> N
         MaskAnnotation(id=2, class_id=1, segmentation=_sample_mask_rle()),
         CaptionAnnotation(id=3, caption="unselected"),
     ]
-    project.annotation_path_for_image(project.media_dir / "image.png").write_bytes(
+    dataset.annotation_path_for_image(dataset.media_dir / "image.png").write_bytes(
         b"".join(orjson.dumps(annotation_to_json(item)) + b"\n" for item in items)
     )
     worker = CocoExportWorker(
-        project,
+        dataset,
         tmp_path,
         "export",
         "annotations",
@@ -279,9 +279,9 @@ def test_segmentation_task_does_not_export_standalone_boxes(tmp_path: Path) -> N
 
 
 def test_caption_task_exports_only_captions_without_categories(tmp_path: Path) -> None:
-    project = Project.create(tmp_path / "project")
-    project.save_classes([{"id": 1, "name": "object"}])
-    index = project.get_index()
+    dataset = Dataset.create(tmp_path / "project")
+    dataset.save_classes([{"id": 1, "name": "object"}])
+    index = dataset.get_index()
     try:
         index.upsert_media(rel_path="media/image.png")
     finally:
@@ -291,11 +291,11 @@ def test_caption_task_exports_only_captions_without_categories(tmp_path: Path) -
         ImageClassAnnotation(id=2, class_id=1),
         BBoxAnnotation(id=3, class_id=1, bbox=(0, 0, 2, 2)),
     ]
-    project.annotation_path_for_image(project.media_dir / "image.png").write_bytes(
+    dataset.annotation_path_for_image(dataset.media_dir / "image.png").write_bytes(
         b"".join(orjson.dumps(annotation_to_json(item)) + b"\n" for item in items)
     )
     worker = CocoExportWorker(
-        project, tmp_path, "export", "annotations", False, task=CocoExportTask.CAPTIONS
+        dataset, tmp_path, "export", "annotations", False, task=CocoExportTask.CAPTIONS
     )
     failures = []
     worker.failed.connect(failures.append)
@@ -312,14 +312,14 @@ def test_caption_task_exports_only_captions_without_categories(tmp_path: Path) -
 def test_coco_export_rejects_invalid_active_annotations(
     tmp_path: Path, kind: str
 ) -> None:
-    project = Project.create(tmp_path / "project")
-    project.save_classes([{"id": 1, "name": "active"}])
-    index = project.get_index()
+    dataset = Dataset.create(tmp_path / "project")
+    dataset.save_classes([{"id": 1, "name": "active"}])
+    index = dataset.get_index()
     try:
         index.upsert_media(rel_path="media/image.png")
     finally:
         index.close()
-    image = project.media_dir / "image.png"
+    image = dataset.media_dir / "image.png"
     annotation = (
         BBoxAnnotation(id=1, class_id=99, bbox=(0, 0, 2, 2))
         if kind == "missing-class"
@@ -335,11 +335,11 @@ def test_coco_export_rejects_invalid_active_annotations(
             ),
         )
     )
-    project.annotation_path_for_image(image).write_bytes(
+    dataset.annotation_path_for_image(image).write_bytes(
         orjson.dumps(annotation_to_json(annotation)) + b"\n"
     )
     worker = CocoExportWorker(
-        project,
+        dataset,
         tmp_path,
         "export",
         "annotations",
@@ -363,9 +363,9 @@ def test_coco_export_rejects_invalid_active_annotations(
 def test_coco_export_cancel_before_preparation_does_not_write_output(
     tmp_path: Path,
 ) -> None:
-    project = Project.create(tmp_path / "project")
+    dataset = Dataset.create(tmp_path / "project")
     worker = CocoExportWorker(
-        project, tmp_path, "export", "annotations", True, task=CocoExportTask.BOXES
+        dataset, tmp_path, "export", "annotations", True, task=CocoExportTask.BOXES
     )
     completed = []
     worker.finished.connect(completed.append)
@@ -379,14 +379,14 @@ def test_coco_export_cancel_before_preparation_does_not_write_output(
 
 
 def test_coco_export_rejects_missing_image_when_copying(tmp_path: Path) -> None:
-    project = Project.create(tmp_path / "project")
-    index = project.get_index()
+    dataset = Dataset.create(tmp_path / "project")
+    index = dataset.get_index()
     try:
         index.upsert_media(rel_path="media/missing.png")
     finally:
         index.close()
     worker = CocoExportWorker(
-        project, tmp_path, "export", "annotations", True, task=CocoExportTask.BOXES
+        dataset, tmp_path, "export", "annotations", True, task=CocoExportTask.BOXES
     )
     failures = []
     worker.failed.connect(failures.append)
@@ -401,15 +401,15 @@ def test_coco_export_rejects_missing_image_when_copying(tmp_path: Path) -> None:
 def test_coco_export_cancel_during_copy_reports_partial_output(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    project = Project.create(tmp_path / "project")
-    index = project.get_index()
+    dataset = Dataset.create(tmp_path / "project")
+    index = dataset.get_index()
     try:
         index.upsert_media(rel_path="media/image.png")
     finally:
         index.close()
-    (project.media_dir / "image.png").write_bytes(b"image")
+    (dataset.media_dir / "image.png").write_bytes(b"image")
     worker = CocoExportWorker(
-        project, tmp_path, "export", "annotations", True, task=CocoExportTask.BOXES
+        dataset, tmp_path, "export", "annotations", True, task=CocoExportTask.BOXES
     )
     completed = []
     worker.finished.connect(completed.append)
@@ -430,15 +430,15 @@ def test_coco_export_cancel_during_copy_reports_partial_output(
 def test_coco_export_reports_progress_for_each_phase(
     tmp_path: Path, include_images: bool
 ) -> None:
-    project = Project.create(tmp_path / "project")
-    index = project.get_index()
+    dataset = Dataset.create(tmp_path / "project")
+    index = dataset.get_index()
     try:
         index.upsert_media(rel_path="media/image.png")
     finally:
         index.close()
-    (project.media_dir / "image.png").write_bytes(b"image")
+    (dataset.media_dir / "image.png").write_bytes(b"image")
     worker = CocoExportWorker(
-        project,
+        dataset,
         tmp_path,
         "export",
         "annotations",
@@ -468,9 +468,9 @@ def test_coco_export_reports_progress_for_each_phase(
 def test_coco_export_cancel_before_writing_does_not_create_output(
     tmp_path: Path,
 ) -> None:
-    project = Project.create(tmp_path / "project")
+    dataset = Dataset.create(tmp_path / "project")
     worker = CocoExportWorker(
-        project, tmp_path, "export", "annotations", False, task=CocoExportTask.BOXES
+        dataset, tmp_path, "export", "annotations", False, task=CocoExportTask.BOXES
     )
     completed = []
     worker.finished.connect(completed.append)
@@ -487,15 +487,15 @@ def test_coco_export_cancel_before_writing_does_not_create_output(
 def test_coco_export_copy_failure_reports_partial_output(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    project = Project.create(tmp_path / "project")
-    index = project.get_index()
+    dataset = Dataset.create(tmp_path / "project")
+    index = dataset.get_index()
     try:
         index.upsert_media(rel_path="media/image.png")
     finally:
         index.close()
-    (project.media_dir / "image.png").write_bytes(b"image")
+    (dataset.media_dir / "image.png").write_bytes(b"image")
     worker = CocoExportWorker(
-        project, tmp_path, "export", "annotations", True, task=CocoExportTask.BOXES
+        dataset, tmp_path, "export", "annotations", True, task=CocoExportTask.BOXES
     )
     failures, completed = [], []
     worker.failed.connect(failures.append)
@@ -512,14 +512,14 @@ def test_coco_export_copy_failure_reports_partial_output(
 
 
 @pytest.fixture
-def linked_export_project(
+def linked_export_dataset(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> tuple[Project, list[Path]]:
+) -> tuple[Dataset, list[Path]]:
     monkeypatch.setattr(
-        "visverity.projects.media_roots.get_app_data_dir", lambda: tmp_path / "app-data"
+        "visverity.dataset.media_roots.get_app_data_dir", lambda: tmp_path / "app-data"
     )
-    project = Project.create(tmp_path / "project")
-    project.save_classes([{"id": 1, "name": "object"}])
+    dataset = Dataset.create(tmp_path / "project")
+    dataset.save_classes([{"id": 1, "name": "object"}])
     sources = []
     for folder, contents in (("first", b"first"), ("second", b"second")):
         root = tmp_path / folder / "photos"
@@ -527,48 +527,48 @@ def linked_export_project(
         source = root / "dog.jpg"
         source.write_bytes(contents)
         sources.append(source)
-        importer = RawImportWorker(project, root)
+        importer = RawImportWorker(dataset, root)
         failures = []
         importer.failed.connect(failures.append)
         importer.run()
         assert failures == []
-    index = project.get_index()
+    index = dataset.get_index()
     try:
         records = index.query_media(DatasetQuery())
     finally:
         index.close()
     assert len(records) == 2
     for record in records:
-        number = sources.index(project.resolve_media_path(record)) + 1
+        number = sources.index(dataset.resolve_media_path(record)) + 1
         annotation = BBoxAnnotation(id=number, class_id=1, bbox=(number, 0, 2, 2))
-        project.annotation_path_for_media(record).write_bytes(
+        dataset.annotation_path_for_media(record).write_bytes(
             orjson.dumps(annotation_to_json(annotation)) + b"\n"
         )
-    return project, sources
+    return dataset, sources
 
 
 @pytest.mark.parametrize("include_images", [False, True])
 def test_coco_export_linked_media(
     tmp_path: Path,
-    linked_export_project: tuple[Project, list[Path]],
+    linked_export_dataset: tuple[Dataset, list[Path]],
     include_images: bool,
 ) -> None:
-    project, sources = linked_export_project
-    copied_source = project.media_dir / "copied.jpg"
+    dataset, sources = linked_export_dataset
+    copied_source = dataset.media_dir / "copied.jpg"
     copied_source.write_bytes(b"copied")
-    index = project.get_index()
+    index = dataset.get_index()
     try:
         index.upsert_media(rel_path="media/copied.jpg")
     finally:
         index.close()
-    project.annotation_path_for_image(copied_source).write_bytes(
+    dataset.annotation_path_for_image(copied_source).write_bytes(
         orjson.dumps(
             annotation_to_json(BBoxAnnotation(id=3, class_id=1, bbox=(3, 0, 2, 2)))
         )
         + b"\n"
     )
     worker = CocoExportWorker(
-        project,
+        dataset,
         tmp_path,
         "export",
         "annotations",
@@ -605,23 +605,23 @@ def test_coco_export_linked_media(
 @pytest.mark.parametrize("unmapped", [False, True])
 def test_coco_export_offline_linked_media(
     tmp_path: Path,
-    linked_export_project: tuple[Project, list[Path]],
+    linked_export_dataset: tuple[Dataset, list[Path]],
     unmapped: bool,
 ) -> None:
-    project, sources = linked_export_project
+    dataset, sources = linked_export_dataset
     if unmapped:
-        index = project.get_index()
+        index = dataset.get_index()
         try:
             record = next(
                 item
                 for item in index.query_media(DatasetQuery())
-                if project.resolve_media_path(item) == sources[0]
+                if dataset.resolve_media_path(item) == sources[0]
             )
         finally:
             index.close()
 
         assert record.import_id is not None
-        MediaRoots(project.uuid).remove(
+        MediaRoots(dataset.uuid).remove(
             UUID(record.import_id), expected_root=sources[0].parent
         )
     else:
@@ -629,7 +629,7 @@ def test_coco_export_offline_linked_media(
     failures = []
     for include_images in (False, True):
         worker = CocoExportWorker(
-            project,
+            dataset,
             tmp_path,
             f"export-{include_images}",
             "annotations",
@@ -646,28 +646,28 @@ def test_coco_export_offline_linked_media(
 
 @pytest.mark.parametrize("unmapped", [False, True])
 def test_coco_export_excludes_offline_unannotated_linked_media(
-    tmp_path: Path, linked_export_project: tuple[Project, list[Path]], unmapped: bool
+    tmp_path: Path, linked_export_dataset: tuple[Dataset, list[Path]], unmapped: bool
 ) -> None:
-    project, sources = linked_export_project
-    index = project.get_index()
+    dataset, sources = linked_export_dataset
+    index = dataset.get_index()
     try:
         record = next(
             item
             for item in index.query_media(DatasetQuery())
-            if project.resolve_media_path(item) == sources[0]
+            if dataset.resolve_media_path(item) == sources[0]
         )
     finally:
         index.close()
-    project.annotation_path_for_media(record).write_bytes(b"")
+    dataset.annotation_path_for_media(record).write_bytes(b"")
     if unmapped:
         assert record.import_id is not None
-        MediaRoots(project.uuid).remove(
+        MediaRoots(dataset.uuid).remove(
             UUID(record.import_id), expected_root=sources[0].parent
         )
     else:
         sources[0].unlink()
     worker = CocoExportWorker(
-        project,
+        dataset,
         tmp_path,
         "export",
         "annotations",
@@ -684,23 +684,23 @@ def test_coco_export_excludes_offline_unannotated_linked_media(
 
 
 def test_coco_export_does_not_overwrite_linked_sources(
-    tmp_path: Path, linked_export_project: tuple[Project, list[Path]]
+    tmp_path: Path, linked_export_dataset: tuple[Dataset, list[Path]]
 ) -> None:
-    project, sources = linked_export_project
+    dataset, sources = linked_export_dataset
     # Arrange a linked source at the export destination of the other record.
     destination = tmp_path / "export/images/photos/dog.jpg"
     destination.parent.mkdir(parents=True)
     destination.write_bytes(b"protected")
-    index = project.get_index()
+    index = dataset.get_index()
     try:
         record = index.query_media(DatasetQuery())[0]
     finally:
         index.close()
     assert record.import_id is not None
-    MediaRoots(project.uuid).set(UUID(record.import_id), destination.parent)
-    project.annotation_path_for_media(record).write_bytes(b"")
+    MediaRoots(dataset.uuid).set(UUID(record.import_id), destination.parent)
+    dataset.annotation_path_for_media(record).write_bytes(b"")
     worker = CocoExportWorker(
-        project,
+        dataset,
         tmp_path,
         "export",
         "annotations",
@@ -732,11 +732,11 @@ def test_coco_export_closes_index_when_initial_read_fails(
         list_classes=fail if failing_read == "list_classes" else lambda: [],
         close=lambda: closed.append(True),
     )
-    project = SimpleNamespace(
+    dataset = SimpleNamespace(
         path=tmp_path / "project", write_block_reason=None, get_index=lambda: index
     )
     worker = CocoExportWorker(
-        project, tmp_path, "dataset", "annotations", False, task=CocoExportTask.BOXES
+        dataset, tmp_path, "dataset", "annotations", False, task=CocoExportTask.BOXES
     )
     failures: list[str] = []
     worker.failed.connect(failures.append)
@@ -751,18 +751,18 @@ def test_coco_export_closes_index_when_initial_read_fails(
 def test_coco_export_excludes_deleted_media_and_counts_only_active(
     tmp_path: Path,
 ) -> None:
-    project = Project.create(tmp_path / "project")
-    index = project.get_index()
+    dataset = Dataset.create(tmp_path / "project")
+    index = dataset.get_index()
     try:
         index.upsert_media(rel_path="media/active.png")
         deleted_id = index.upsert_media(rel_path="media/deleted.png")
     finally:
         index.close()
-    (project.media_dir / "active.png").write_bytes(b"active")
-    (project.media_dir / "deleted.png").write_bytes(b"deleted")
-    project.delete_image(project.media_dir / "deleted.png", media_id=deleted_id)
+    (dataset.media_dir / "active.png").write_bytes(b"active")
+    (dataset.media_dir / "deleted.png").write_bytes(b"deleted")
+    dataset.delete_image(dataset.media_dir / "deleted.png", media_id=deleted_id)
     worker = CocoExportWorker(
-        project, tmp_path, "export", "annotations", True, task=CocoExportTask.BOXES
+        dataset, tmp_path, "export", "annotations", True, task=CocoExportTask.BOXES
     )
     failures: list[str] = []
     progress: list[tuple[int, int]] = []
@@ -782,39 +782,35 @@ def test_coco_export_excludes_deleted_media_and_counts_only_active(
     assert len(payload["images"]) == 1
     assert payload["images"][0]["file_name"].endswith("active.png")
     assert progress == [(1, 1)]
-    assert (project.media_dir / "deleted.png").read_bytes() == b"deleted"
+    assert (dataset.media_dir / "deleted.png").read_bytes() == b"deleted"
 
 
-@pytest.mark.parametrize("version", [1, 2])
 def test_historical_coco_export_preserves_sources_and_pending_recovery(
-    tmp_path: Path, version: int
+    tmp_path: Path,
 ) -> None:
-    project = Project.create(tmp_path / "project")
-    project.save_classes([{"id": 3, "name": "object"}])
-    index = project.get_index()
+    dataset = Dataset.create(tmp_path / "project")
+    dataset.save_classes([{"id": 3, "name": "object"}])
+    index = dataset.get_index()
     try:
         media_id = index.upsert_media(rel_path="media/image.png", width=12, height=10)
     finally:
         index.close()
-    (project.media_dir / "image.png").write_bytes(b"image")
+    (dataset.media_dir / "image.png").write_bytes(b"image")
     annotation = BBoxAnnotation(id=99, image_id=media_id, class_id=3, bbox=(1, 2, 4, 5))
-    project.annotation_path_for_image(project.media_dir / "image.png").write_bytes(
+    dataset.annotation_path_for_image(dataset.media_dir / "image.png").write_bytes(
         orjson.dumps(annotation_to_json(annotation)) + b"\n"
     )
-    project.project_descriptor_path.write_bytes(orjson.dumps({"version": version}))
-    if version == 1:
-        (project.metadata_dir / "manifest.jsonl").unlink()
-    journal = recovery_dir(project.metadata_dir) / "journal.json"
+    journal = recovery_dir(dataset.metadata_dir) / "journal.json"
     journal.parent.mkdir(parents=True)
     journal.write_bytes(b"pending rollback must not be read")
-    project.set_access_mode(ProjectAccessMode.HISTORICAL_READ_ONLY)
+    dataset.set_access_mode(DatasetAccessMode.HISTORICAL_READ_ONLY)
     before = {
-        path.relative_to(project.path): (path.read_bytes(), path.stat().st_mtime_ns)
-        for path in project.path.rglob("*")
-        if path.is_file() and not path.name.startswith(project.index_path.name)
+        path.relative_to(dataset.path): (path.read_bytes(), path.stat().st_mtime_ns)
+        for path in dataset.path.rglob("*")
+        if path.is_file() and not path.name.startswith(dataset.index_path.name)
     }
     worker = CocoExportWorker(
-        project,
+        dataset,
         tmp_path / "out",
         "dataset",
         "annotations",
@@ -834,18 +830,18 @@ def test_historical_coco_export_preserves_sources_and_pending_recovery(
     assert payload["annotations"][0]["category_id"] == 3
     assert (tmp_path / "out/dataset/images/media/image.png").read_bytes() == b"image"
     assert before == {
-        path.relative_to(project.path): (path.read_bytes(), path.stat().st_mtime_ns)
-        for path in project.path.rglob("*")
-        if path.is_file() and not path.name.startswith(project.index_path.name)
+        path.relative_to(dataset.path): (path.read_bytes(), path.stat().st_mtime_ns)
+        for path in dataset.path.rglob("*")
+        if path.is_file() and not path.name.startswith(dataset.index_path.name)
     }
 
 
 @pytest.mark.parametrize(
     "mode",
     [
-        ProjectAccessMode.EDITABLE,
-        ProjectAccessMode.HISTORICAL_READ_ONLY,
-        ProjectAccessMode.BLOCKED,
+        DatasetAccessMode.EDITABLE,
+        DatasetAccessMode.HISTORICAL_READ_ONLY,
+        DatasetAccessMode.BLOCKED,
     ],
 )
 @pytest.mark.parametrize(
@@ -860,38 +856,38 @@ def test_historical_coco_export_preserves_sources_and_pending_recovery(
     ],
 )
 def test_coco_export_rejects_unsafe_destinations(
-    tmp_path: Path, mode: ProjectAccessMode, destination: str
+    tmp_path: Path, mode: DatasetAccessMode, destination: str
 ) -> None:
-    project = Project.create(tmp_path / "project")
-    index = project.get_index()
+    dataset = Dataset.create(tmp_path / "project")
+    index = dataset.get_index()
     try:
         index.upsert_media(rel_path="media/image.png")
     finally:
         index.close()
-    (project.media_dir / "image.png").write_bytes(b"original image")
-    project.set_access_mode(
-        mode, reason="Project blocked" if mode is ProjectAccessMode.BLOCKED else None
+    (dataset.media_dir / "image.png").write_bytes(b"original image")
+    dataset.set_access_mode(
+        mode, reason="Dataset blocked" if mode is DatasetAccessMode.BLOCKED else None
     )
     root = tmp_path / "outside"
     root.mkdir()
     if destination == "inside":
-        root = project.path
+        root = dataset.path
     elif destination == "symlink":
-        root = tmp_path / "project-link"
+        root = tmp_path / "dataset-link"
         try:
-            root.symlink_to(project.path, target_is_directory=True)
+            root.symlink_to(dataset.path, target_is_directory=True)
         except OSError as exc:
             pytest.skip(f"Symlinks unavailable: {exc}")
     elif destination == "annotation_symlink":
         (root / "dataset").mkdir()
         try:
             (root / "dataset" / "annotations.json").symlink_to(
-                project.path / "protected.json"
+                dataset.path / "protected.json"
             )
         except OSError as exc:
             pytest.skip(f"Symlinks unavailable: {exc}")
     elif destination == "annotation_hardlink":
-        protected = project.path / "protected.json"
+        protected = dataset.path / "protected.json"
         protected.write_bytes(b"protected")
         (root / "dataset").mkdir()
         try:
@@ -904,12 +900,12 @@ def test_coco_export_rejects_unsafe_destinations(
         if destination == "image_symlink":
             try:
                 (images / "media").symlink_to(
-                    project.media_dir, target_is_directory=True
+                    dataset.media_dir, target_is_directory=True
                 )
             except OSError as exc:
                 pytest.skip(f"Symlinks unavailable: {exc}")
         else:
-            protected = project.path / "protected.png"
+            protected = dataset.path / "protected.png"
             protected.write_bytes(b"protected")
             (images / "media").mkdir()
             try:
@@ -917,12 +913,12 @@ def test_coco_export_rejects_unsafe_destinations(
             except OSError as exc:
                 pytest.skip(f"Hard links unavailable: {exc}")
     before = {
-        path.relative_to(project.path): path.read_bytes()
-        for path in project.path.rglob("*")
-        if path.is_file() and not path.name.startswith(project.index_path.name)
+        path.relative_to(dataset.path): path.read_bytes()
+        for path in dataset.path.rglob("*")
+        if path.is_file() and not path.name.startswith(dataset.index_path.name)
     }
     worker = CocoExportWorker(
-        project, root, "dataset", "annotations", True, task=CocoExportTask.BOXES
+        dataset, root, "dataset", "annotations", True, task=CocoExportTask.BOXES
     )
     failures, completed = [], []
     worker.failed.connect(failures.append)
@@ -934,9 +930,9 @@ def test_coco_export_rejects_unsafe_destinations(
     assert ("hard-linked" if "hardlink" in destination else "outside") in failures[0]
     assert completed == []
     assert before == {
-        path.relative_to(project.path): path.read_bytes()
-        for path in project.path.rglob("*")
-        if path.is_file() and not path.name.startswith(project.index_path.name)
+        path.relative_to(dataset.path): path.read_bytes()
+        for path in dataset.path.rglob("*")
+        if path.is_file() and not path.name.startswith(dataset.index_path.name)
     }
 
 
@@ -1015,10 +1011,10 @@ def test_native_json_object_ids_are_optional() -> None:
     assert "track_id" not in annotation_to_json(annotation)
 
 
-def test_project_saves_and_loads_object_ids(tmp_path: Path) -> None:
-    project = Project.create(tmp_path / "project")
-    project.save_classes([{"id": 2, "name": "person"}])
-    path = project.annotations_dir / "image.jpg.jsonl"
+def test_dataset_saves_and_loads_object_ids(tmp_path: Path) -> None:
+    dataset = Dataset.create(tmp_path / "project")
+    dataset.save_classes([{"id": 2, "name": "person"}])
+    path = dataset.annotations_dir / "image.jpg.jsonl"
     annotations = [
         BBoxAnnotation(
             id=1, class_id=2, bbox=(0, 0, 1, 1), instance_id="person-1", track_id=7
@@ -1032,8 +1028,8 @@ def test_project_saves_and_loads_object_ids(tmp_path: Path) -> None:
         ),
     ]
 
-    assert project.save_annotations(path, annotations).ok
-    result = project.load_annotations(path)
+    assert dataset.save_annotations(path, annotations).ok
+    result = dataset.load_annotations(path)
 
     assert result.ok
     assert result.annotations == annotations

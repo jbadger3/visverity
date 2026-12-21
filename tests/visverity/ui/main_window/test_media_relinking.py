@@ -6,15 +6,15 @@ import pytest
 from PySide6.QtGui import QContextMenuEvent
 from PySide6.QtWidgets import QMenu, QMessageBox
 
-from visverity.dataset.project_workspace_dataset_provider import (
-    ProjectWorkspaceDatasetProvider,
+from visverity.dataset.folder_dataset_provider import (
+    FolderDatasetProvider,
 )
 from visverity.dataset.workspace_dataset_view import WorkspaceDatasetView
 from visverity.importers.coco import CocoImportWorker
 from visverity.importers.raw import RawImportWorker
-from visverity.projects import media_roots
-from visverity.projects.media_roots import MediaRootMappingUncertain, MediaRoots
-from visverity.projects.project import Project, ProjectAccessMode
+from visverity.dataset import media_roots
+from visverity.dataset.media_roots import MediaRootMappingUncertain, MediaRoots
+from visverity.dataset.dataset import Dataset, DatasetAccessMode
 from visverity.state.app_state import AppState
 from visverity.ui.main_window import main_window_controller as main_module
 from visverity.ui.main_window.main_window_controller import MainWindowController
@@ -27,9 +27,9 @@ from visverity.ui.main_window.view_controllers.media_listview_controller import 
 @pytest.fixture
 def relink_window(tmp_path, monkeypatch, qtbot):
     monkeypatch.setattr(media_roots, "get_app_data_dir", lambda: tmp_path / "settings")
-    project = Project.create(tmp_path / "project")
+    dataset = Dataset.create(tmp_path / "project")
     import_id = uuid4()
-    index = project.get_index()
+    index = dataset.get_index()
     try:
         first = index.insert_imported_media(
             import_id=import_id, logical_path="train/dog.jpg", is_linked=True
@@ -48,9 +48,9 @@ def relink_window(tmp_path, monkeypatch, qtbot):
     (new_root / "train/cat.jpg").write_bytes(b"cat")
     state = AppState()
     state.workspace_dataset_view = WorkspaceDatasetView(
-        provider=ProjectWorkspaceDatasetProvider(project=project)
+        provider=FolderDatasetProvider(dataset=dataset)
     )
-    state.project.current_project = project
+    state.dataset.current_dataset = dataset
     window = MainWindowController(state)
     qtbot.addWidget(window)
     clears = []
@@ -59,13 +59,13 @@ def relink_window(tmp_path, monkeypatch, qtbot):
     )
     view = window.ui.mediaDockWidget.media_list_view
     view.set_workspace_dataset_view(state.workspace_dataset_view)
-    view.set_project(project)
+    view.set_dataset(dataset)
     qtbot.waitUntil(lambda: not view._is_loading)
     window.resize(800, 600)
     window.show()
     qtbot.waitExposed(window)
     return SimpleNamespace(
-        project=project,
+        dataset=dataset,
         import_id=import_id,
         first=first,
         second=second,
@@ -91,7 +91,7 @@ def test_relink_selects_original_import_folder(
     tmp_path, monkeypatch, qtbot, kind, split
 ) -> None:
     monkeypatch.setattr(media_roots, "get_app_data_dir", lambda: tmp_path / "settings")
-    project = Project.create(tmp_path / "project")
+    dataset = Dataset.create(tmp_path / "project")
     folder_name = "photos" if split else "train2017"
     logical_prefix = split or folder_name
     original = tmp_path / "original" / folder_name
@@ -101,7 +101,7 @@ def test_relink_selects_original_import_folder(
         (folder / "one.jpg").write_bytes(b"one")
         (folder / "nested" / "two.jpg").write_bytes(b"two")
     if kind == "raw":
-        worker = RawImportWorker(project, original, split=split)
+        worker = RawImportWorker(dataset, original, split=split)
     else:
         annotations = tmp_path / "annotations.json"
         annotations.write_bytes(
@@ -114,12 +114,12 @@ def test_relink_selects_original_import_folder(
                 }
             )
         )
-        worker = CocoImportWorker(project, annotations, original, split=split)
+        worker = CocoImportWorker(dataset, annotations, original, split=split)
     failures = []
     worker.failed.connect(failures.append)
     worker.run()
     assert failures == []
-    index = project.get_index()
+    index = dataset.get_index()
     try:
         first = index.find_media_by_logical_path(f"{logical_prefix}/one.jpg")
         second = index.find_media_by_logical_path(f"{logical_prefix}/nested/two.jpg")
@@ -128,16 +128,16 @@ def test_relink_selects_original_import_folder(
         index.close()
 
     state = AppState()
-    state.project.current_project = project
+    state.dataset.current_dataset = dataset
     state.workspace_dataset_view = WorkspaceDatasetView(
-        provider=ProjectWorkspaceDatasetProvider(project=project)
+        provider=FolderDatasetProvider(dataset=dataset)
     )
     window = MainWindowController(state)
     qtbot.addWidget(window)
     window._services = SimpleNamespace(undo_manager=SimpleNamespace(clear=lambda: None))
     view = window.ui.mediaDockWidget.media_list_view
     view.set_workspace_dataset_view(state.workspace_dataset_view)
-    view.set_project(project)
+    view.set_dataset(dataset)
     qtbot.waitUntil(lambda: not view._is_loading)
     warnings = []
     monkeypatch.setattr(
@@ -147,9 +147,9 @@ def test_relink_selects_original_import_folder(
     window._relink_media_source(first.id)
 
     assert warnings == []
-    assert project.resolve_media_path(first) == replacement / "one.jpg"
-    assert project.resolve_media_path(second) == replacement / "nested/two.jpg"
-    assert project.find_media_by_path(replacement / "nested/two.jpg").id == second.id
+    assert dataset.resolve_media_path(first) == replacement / "one.jpg"
+    assert dataset.resolve_media_path(second) == replacement / "nested/two.jpg"
+    assert dataset.find_media_by_path(replacement / "nested/two.jpg").id == second.id
     assert {
         view.model().index(row, 0).data(IMAGE_PATH_ROLE)
         for row in range(view.model().rowCount())
@@ -165,7 +165,7 @@ def test_context_menu_relinks_unmapped_source_and_preserves_selection(
     assert data.view.model().index(0, 0).data().startswith("dog.jpg (")
     assert data.view.model().index(0, 0).data().endswith(" ⚠️")
     assert data.view.model().index(1, 0).data() == "cat.jpg ⚠️"
-    annotation = data.project.annotation_path_for_media(data.second)
+    annotation = data.dataset.annotation_path_for_media(data.second)
     annotation.parent.mkdir(parents=True)
     annotation.write_bytes(b"keep")
     _choose_folder(monkeypatch, data.new_root / "train")
@@ -197,11 +197,11 @@ def test_context_menu_relinks_unmapped_source_and_preserves_selection(
     assert data.view.model().index(0, 0).data().startswith("dog.jpg (")
     assert data.view.model().index(1, 0).data() == "cat.jpg"
     assert data.view.model().index(2, 0).data(IMAGE_PATH_ROLE) == str(
-        data.project.path / data.copied.rel_path
+        data.dataset.path / data.copied.rel_path
     )
     assert annotation.read_bytes() == b"keep"
     assert (
-        MediaRoots(data.project.uuid).load()[data.import_id] == data.new_root / "train"
+        MediaRoots(data.dataset.uuid).load()[data.import_id] == data.new_root / "train"
     )
 
 
@@ -223,12 +223,12 @@ def test_relink_rejects_wrong_source_folder(
 
     if renamed:
         assert warnings == []
-        assert MediaRoots(data.project.uuid).load()[data.import_id] == folder
+        assert MediaRoots(data.dataset.uuid).load()[data.import_id] == folder
         assert data.clears == [True]
     else:
         assert len(warnings) == 1
         assert str(folder / "dog.jpg") in warnings[0]
-        assert data.import_id not in MediaRoots(data.project.uuid).load()
+        assert data.import_id not in MediaRoots(data.dataset.uuid).load()
         assert data.clears == []
 
 
@@ -238,7 +238,7 @@ def test_relink_confirmation_displays_selected_folder(
 ) -> None:
     data = relink_window
     if same_mapping:
-        MediaRoots(data.project.uuid).set(data.import_id, data.new_root)
+        MediaRoots(data.dataset.uuid).set(data.import_id, data.new_root)
     folder = data.new_root / "train"
     _choose_folder(monkeypatch, folder)
     messages = []
@@ -261,7 +261,7 @@ def test_relink_handles_cancel_error_and_concurrent_mapping_change(
     relink_window, monkeypatch, tmp_path, outcome
 ) -> None:
     data = relink_window
-    roots = MediaRoots(data.project.uuid)
+    roots = MediaRoots(data.dataset.uuid)
     old = tmp_path / "old"
     roots.set(data.import_id, old)
     warnings = []
@@ -278,7 +278,7 @@ def test_relink_handles_cancel_error_and_concurrent_mapping_change(
         _choose_folder(monkeypatch, "")
     else:
         _choose_folder(monkeypatch, data.new_root / "train")
-        monkeypatch.setattr(data.window, "_refresh_project_access_ui", lambda: None)
+        monkeypatch.setattr(data.window, "_refresh_dataset_access_ui", lambda: None)
 
         def change_during_dialog(*args):
             roots.set(data.import_id, tmp_path / "other")
@@ -294,14 +294,14 @@ def test_relink_handles_cancel_error_and_concurrent_mapping_change(
     assert data.clears == ([True] if outcome == "stale" else [])
     assert bool(warnings) == (outcome in {"wrong", "stale"})
     if outcome == "stale":
-        assert data.project.access_mode is ProjectAccessMode.BLOCKED
+        assert data.dataset.access_mode is DatasetAccessMode.BLOCKED
 
 
 def test_same_mapping_reloads_current_image_without_clearing_undo(
     relink_window, monkeypatch
 ) -> None:
     data = relink_window
-    MediaRoots(data.project.uuid).set(data.import_id, data.new_root)
+    MediaRoots(data.dataset.uuid).set(data.import_id, data.new_root)
     data.view.refresh_linked_source(data.import_id)
     calls = []
     monkeypatch.setattr(
@@ -329,9 +329,9 @@ def test_uncertain_mapping_blocks_editing(relink_window, monkeypatch) -> None:
     monkeypatch.setattr(
         main_module.QMessageBox, "warning", lambda *args: warnings.append(args[2])
     )
-    monkeypatch.setattr(data.window, "_refresh_project_access_ui", lambda: None)
+    monkeypatch.setattr(data.window, "_refresh_dataset_access_ui", lambda: None)
     data.window._relink_media_source(data.first.id)
-    assert data.project.access_mode is ProjectAccessMode.BLOCKED
+    assert data.dataset.access_mode is DatasetAccessMode.BLOCKED
     assert data.state.selection.selected_image_path is None
     assert data.clears == [True]
     assert warnings and "could not be restored" in warnings[0]

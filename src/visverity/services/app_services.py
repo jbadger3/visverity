@@ -8,7 +8,7 @@ from visverity.inference.inference_service import InferenceService
 from visverity.oxen.oxen_manager import OxenManager
 from visverity.services.extension_signal_hub import ExtensionSignalHub
 from visverity.state.app_state import AppState
-from visverity.projects.recent_projects_controller import RecentProjectsController
+from visverity.dataset.recent_datasets_controller import RecentDatasetsController
 from visverity.sam import SAMManager
 from visverity.services.settings.settings_controller import SettingsController
 from visverity.services.annotation_sync import AnnotationSyncService, UIRuntimeState
@@ -22,7 +22,7 @@ from visverity.services.working_tree_monitor import WorkingTreeMonitor
 
 
 if TYPE_CHECKING:
-    from visverity.projects.project_controller import ProjectController
+    from visverity.dataset.dataset_controller import DatasetController
     from visverity.sam.sam_controller import SamController
 
 
@@ -34,7 +34,7 @@ class AppServices:
 
     window: QMainWindow
     app_state: AppState
-    recent_projects: RecentProjectsController
+    recent_datasets: RecentDatasetsController
     _undo_manager: UndoManager | None = None
     _sam_manager: SAMManager | None = None
     _oxen_manager: OxenManager | None = None
@@ -43,7 +43,7 @@ class AppServices:
     _settings_controller: SettingsController = SettingsController()
     _annotation_sync: AnnotationSyncService | None = None
     _runtime_jobs: RuntimeJobsService | None = None
-    _project_controller: ProjectController | None = None
+    _dataset_controller: DatasetController | None = None
     _extension_signal_hub: ExtensionSignalHub | None = (
         None  # Placeholder for the extension signal hub
     )
@@ -57,7 +57,7 @@ class AppServices:
         self,
         window: QMainWindow | None = None,
         app_state: AppState | None = None,
-        recent_projects: RecentProjectsController | None = None,
+        recent_datasets: RecentDatasetsController | None = None,
         *,
         undo_manager: UndoManager | None = None,
         sam_manager: SAMManager | None = None,
@@ -66,25 +66,25 @@ class AppServices:
         if type(self)._initialized:
             return
 
-        if window is None or app_state is None or recent_projects is None:
+        if window is None or app_state is None or recent_datasets is None:
             raise RuntimeError(
                 "AppServices singleton is not initialized. "
-                "First construction must provide window, app_state, and recent_projects."
+                "First construction must provide window, app_state, and recent_datasets."
             )
 
         self.window = window
         self.app_state = app_state
-        self.recent_projects = recent_projects
+        self.recent_datasets = recent_datasets
 
         self._runtime = RuntimeDependencies()
         self._settings_controller = SettingsController()
-        self._project_controller = None
+        self._dataset_controller = None
         self._extension_signal_hub = ExtensionSignalHub()
         self._runtime_jobs = RuntimeJobsService()
 
         self._annotation_sync = AnnotationSyncService(
             parent=self.window,
-            project_state=self.app_state.project,
+            dataset_state=self.app_state.dataset,
             runtime_cache=self._runtime.cache,
             runtime_jobs=self.runtime_jobs,
         )
@@ -103,9 +103,9 @@ class AppServices:
         self._oxen_manager = oxen_manager or OxenManager()
         self._working_tree_monitor = WorkingTreeMonitor()
 
-        from visverity.projects.project_controller import ProjectController
+        from visverity.dataset.dataset_controller import DatasetController
 
-        self._project_controller = ProjectController(self)
+        self._dataset_controller = DatasetController(self)
         type(self)._initialized = True
 
     @property
@@ -189,10 +189,10 @@ class AppServices:
         self.annotation_sync.set_all_annotations_visibility(False)
 
     @property
-    def project_controller(self) -> ProjectController:
-        controller = self._project_controller
+    def dataset_controller(self) -> DatasetController:
+        controller = self._dataset_controller
         if controller is None:
-            raise RuntimeError("Project controller is not initialized")
+            raise RuntimeError("Dataset controller is not initialized")
         return controller
 
     @property

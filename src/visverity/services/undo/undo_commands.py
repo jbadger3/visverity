@@ -14,8 +14,8 @@ from PySide6.QtGui import QUndoCommand
 if TYPE_CHECKING:
     from visverity.annotation.types import Annotation, RLEMask
     from visverity.state.app_state import AppState
-    from visverity.projects.project import Project
-    from visverity.projects.project_index import MediaRecord
+    from visverity.dataset.dataset import Dataset
+    from visverity.dataset.dataset_index import MediaRecord
 
 _logger = logging.getLogger(__name__)
 
@@ -351,7 +351,7 @@ class AddClassCommand(ClassCommand):
         self.class_def = class_def
         self.on_apply = on_apply
         # Store the state before this command
-        self.old_classes = [dict(c) for c in (app_state.project.classes or [])]
+        self.old_classes = [dict(c) for c in (app_state.dataset.classes or [])]
 
     def redo(self) -> None:
         """Add the class."""
@@ -384,7 +384,7 @@ class SetClassArchivedCommand(ClassCommand):
         """
         # Find class name for better description
         selected_class: dict[str, Any] | None = None
-        for cls_def in app_state.project.classes or []:
+        for cls_def in app_state.dataset.classes or []:
             if isinstance(cls_def, dict) and cls_def.get("id") == class_id:
                 selected_class = cls_def
                 break
@@ -493,13 +493,13 @@ class DeleteImageAnnotationsCommand(AnnotationCommand):
         )
 
 
-class DeleteProjectImageCommand(VisverityCommand):
-    """Undoable soft deletion of project media."""
+class DeleteDatasetImageCommand(VisverityCommand):
+    """Undoable soft deletion of dataset media."""
 
     def __init__(
         self,
         *,
-        project: Project,
+        dataset: Dataset,
         image_path: Path | str | None,
         media_id: int | None = None,
         on_after_apply: Callable[[Literal["redo", "undo"], bool], None] | None = None,
@@ -510,7 +510,7 @@ class DeleteProjectImageCommand(VisverityCommand):
         super().__init__(
             f"Delete Image '{target_path.name if target_path is not None else media_id}'"
         )
-        self._project = project
+        self._dataset = dataset
         self._on_after_apply = on_after_apply
         self._image_path = self._normalize_path(target_path) if target_path else None
         self._media_id = media_id
@@ -523,17 +523,17 @@ class DeleteProjectImageCommand(VisverityCommand):
         return Path(os.path.abspath(path))
 
     def _capture_snapshot(self) -> None:
-        index = self._project.get_index()
+        index = self._dataset.get_index()
         try:
             if self._media_id is not None:
                 media = index.get_media(self._media_id)
             else:
                 assert self._image_path is not None
-                media = self._project.find_media_by_path(self._image_path, index=index)
+                media = self._dataset.find_media_by_path(self._image_path, index=index)
             if self._media_id is not None and media is None:
-                raise ValueError(f"Unknown project media ID: {self._media_id}")
+                raise ValueError(f"Unknown dataset media ID: {self._media_id}")
             if media is None:
-                raise ValueError(f"Unknown project media: {self._image_path}")
+                raise ValueError(f"Unknown dataset media: {self._image_path}")
             self._media_snapshot = media
         finally:
             index.close()
@@ -545,40 +545,40 @@ class DeleteProjectImageCommand(VisverityCommand):
             self._on_after_apply(phase, recreated_annotations)
 
     def redo(self) -> None:
-        self._project.delete_image(self._image_path, media_id=self._media_id)
+        self._dataset.delete_image(self._image_path, media_id=self._media_id)
         self._after_apply("redo")
 
     def undo(self) -> None:
         media = self._media_snapshot
         if media is None:
             raise RuntimeError("Deleted media snapshot is unavailable.")
-        recreated_annotations = self._project.restore_deleted_media(media.id)
+        recreated_annotations = self._dataset.restore_deleted_media(media.id)
         self._after_apply("undo", recreated_annotations)
 
 
-class RestoreProjectImageCommand(VisverityCommand):
+class RestoreDatasetImageCommand(VisverityCommand):
     """Undoable restoration of a soft-deleted media item."""
 
     def __init__(
-        self, *, project: Project, media_id: int, on_after_apply: Callable[[bool], None]
+        self, *, dataset: Dataset, media_id: int, on_after_apply: Callable[[bool], None]
     ) -> None:
         super().__init__("Restore Image")
-        self._project = project
+        self._dataset = dataset
         self._media_id = media_id
         self._on_after_apply = on_after_apply
 
     def redo(self) -> None:
-        recreated_annotations = self._project.restore_deleted_media(self._media_id)
+        recreated_annotations = self._dataset.restore_deleted_media(self._media_id)
         self._on_after_apply(recreated_annotations)
 
     def undo(self) -> None:
-        index = self._project.get_index()
+        index = self._dataset.get_index()
         try:
             media = index.get_media(self._media_id)
             if media is None:
-                raise ValueError(f"Unknown project media ID: {self._media_id}")
-            path = self._project.resolve_media_path(media)
+                raise ValueError(f"Unknown dataset media ID: {self._media_id}")
+            path = self._dataset.resolve_media_path(media)
         finally:
             index.close()
-        self._project.delete_image(path, media_id=self._media_id)
+        self._dataset.delete_image(path, media_id=self._media_id)
         self._on_after_apply(False)

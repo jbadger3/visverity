@@ -43,22 +43,22 @@ from visverity.ui.main_window.view_controllers.media_listview_controller import 
     IMAGE_PATH_ROLE,
     MEDIA_ID_ROLE,
 )
-from visverity.projects.media_paths import (
+from visverity.dataset.media_paths import (
     is_namespaced_import,
     linked_source_relative_path,
     media_import_uuid,
 )
-from visverity.projects.media_roots import (
+from visverity.dataset.media_roots import (
     MediaRootMappingChanged,
     MediaRootMappingUncertain,
     MediaRoots,
 )
-from visverity.projects.project import Project, ProjectAccessMode
+from visverity.dataset.dataset import Dataset, DatasetAccessMode
 from visverity.state.app_state import AppState
 from visverity.services.undo.undo_commands import (
     ClassCommandError,
-    DeleteProjectImageCommand,
-    RestoreProjectImageCommand,
+    DeleteDatasetImageCommand,
+    RestoreDatasetImageCommand,
 )
 from visverity.services.undo.undo_manager import AnnotationImageMismatchError
 from visverity.services.undo.tag_commands import TagCommandError
@@ -77,7 +77,7 @@ from visverity.ui.main_window.view_controllers.annotation_tableview_controller i
 )
 
 if TYPE_CHECKING:
-    from visverity.projects.project_controller import ProjectSaveRequest
+    from visverity.dataset.dataset_controller import DatasetSaveRequest
     from visverity.services.app_services import AppServices
 
 _logger = logging.getLogger(__name__)
@@ -179,26 +179,26 @@ class MainWindowController(QMainWindow):
         self._annotation_workflow_controller: AnnotationWorkflowController | None = None
         self._annotation_view_key_filter: AnnotationViewKeyFilter | None = None
         self._operation_generation = 0
-        self._revision_operation_project: Project | None = None
+        self._revision_operation_dataset: Dataset | None = None
         self._revision_operation_locked = False
-        self._annotation_save_failure_project: Project | None = None
+        self._annotation_save_failure_dataset: Dataset | None = None
         self._annotation_save_failure_owns_lock = False
         self._annotation_save_close_pending = False
         self._locked_widgets: list[tuple[QWidget, bool]] = []
         self._locked_actions: list[tuple[QAction, bool]] = []
         self._annotation_delete_shortcuts: list[QShortcut] = []
         self._read_only_indicator = QFrame(self.ui.centralwidget)
-        self._read_only_indicator.setObjectName("projectReadOnlyIndicator")
+        self._read_only_indicator.setObjectName("datasetReadOnlyIndicator")
         self._read_only_indicator.setStyleSheet(
-            "QFrame#projectReadOnlyIndicator { background-color: #ffe08a; "
+            "QFrame#datasetReadOnlyIndicator { background-color: #ffe08a; "
             "border-radius: 4px; } "
             "QLabel { color: #332600; } "
-            "QPushButton#upgradeProjectButton { background-color: #332600; "
+            "QPushButton#upgradeDatasetButton { background-color: #332600; "
             "color: #ffe08a; border: none; border-radius: 4px; "
             "padding: 6px 14px; font-weight: bold; } "
-            "QPushButton#upgradeProjectButton:hover { background-color: #4d3a00; } "
-            "QPushButton#upgradeProjectButton:pressed { background-color: #1f1700; } "
-            "QPushButton#upgradeProjectButton:disabled { background-color: #8c7a4d; "
+            "QPushButton#upgradeDatasetButton:hover { background-color: #4d3a00; } "
+            "QPushButton#upgradeDatasetButton:pressed { background-color: #1f1700; } "
+            "QPushButton#upgradeDatasetButton:disabled { background-color: #8c7a4d; "
             "color: #f2e2b3; }"
         )
         banner_layout = QHBoxLayout(self._read_only_indicator)
@@ -211,13 +211,13 @@ class MainWindowController(QMainWindow):
         banner_font.setPointSizeF(banner_font.pointSizeF() + 2)
         self._read_only_label.setFont(banner_font)
         banner_layout.addWidget(self._read_only_label, 1)
-        self._upgrade_project_button = QPushButton(
-            "Update Project…", self._read_only_indicator
+        self._upgrade_dataset_button = QPushButton(
+            "Update Dataset…", self._read_only_indicator
         )
-        self._upgrade_project_button.setObjectName("upgradeProjectButton")
-        self._upgrade_project_button.clicked.connect(self._on_upgrade_project_clicked)
-        self._upgrade_project_button.hide()
-        banner_layout.addWidget(self._upgrade_project_button)
+        self._upgrade_dataset_button.setObjectName("upgradeDatasetButton")
+        self._upgrade_dataset_button.clicked.connect(self._on_upgrade_dataset_clicked)
+        self._upgrade_dataset_button.hide()
+        banner_layout.addWidget(self._upgrade_dataset_button)
         self._read_only_indicator.hide()
         self.ui.verticalLayout.insertWidget(0, self._read_only_indicator)
 
@@ -272,21 +272,21 @@ class MainWindowController(QMainWindow):
         return self._wired
 
     @property
-    def project_operation_active(self) -> bool:
-        return self._app_state.project.operation_active
+    def dataset_operation_active(self) -> bool:
+        return self._app_state.dataset.operation_active
 
     @property
-    def _project_operation_active(self) -> bool:
-        return self._app_state.project.operation_active
+    def _dataset_operation_active(self) -> bool:
+        return self._app_state.dataset.operation_active
 
     def _wire_menu_actions(self) -> None:
         # File menu
         menu_file = self.ui.menuFile
         self.ui.actionNew.triggered.connect(
-            self._require_services().project_controller.create_new_project
+            self._require_services().dataset_controller.create_new_dataset
         )
         self.ui.actionOpen.triggered.connect(
-            self._require_services().project_controller.open_project
+            self._require_services().dataset_controller.open_dataset
         )
         open_recent_placeholder = self.ui.actionOpen_Recent
         menu_open_recent = QMenu("Open Recent", self)
@@ -294,7 +294,7 @@ class MainWindowController(QMainWindow):
         menu_file.removeAction(open_recent_placeholder)
         menu_open_recent.aboutToShow.connect(
             lambda: (
-                self._require_services().project_controller.populate_open_recent_menu(
+                self._require_services().dataset_controller.populate_open_recent_menu(
                     menu_open_recent
                 )
             )
@@ -304,8 +304,8 @@ class MainWindowController(QMainWindow):
             raise RuntimeError("The Open toolbar action must have a tool button")
         open_button.setMenu(menu_open_recent)
         open_button.setPopupMode(QToolButton.ToolButtonPopupMode.MenuButtonPopup)
-        self.ui.actionClose_project.triggered.connect(
-            self._require_services().project_controller.close_active_project
+        self.ui.actionClose_dataset.triggered.connect(
+            self._require_services().dataset_controller.close_active_dataset
         )
         self.ui.actionImport.triggered.connect(self.show_import_wizard_dialog)
         self.ui.actionSettings.triggered.connect(self.show_settings_dialog)
@@ -328,7 +328,7 @@ class MainWindowController(QMainWindow):
         self.ui.actionUndo.triggered.connect(self._undo)
         self.ui.actionRedo.triggered.connect(self._redo)
 
-        # Update enabled states based on undo stack and project access.
+        # Update enabled states based on undo stack and dataset access.
         self._require_services().undo_manager.undo_stack.canUndoChanged.connect(
             self._update_undo_action
         )
@@ -401,9 +401,9 @@ class MainWindowController(QMainWindow):
             settings_controller=self._require_services().settings_controller,
             runtime_jobs=self._require_services().runtime_jobs,
             can_map_classes=(
-                self._app_state.project.current_project is not None
-                and self._app_state.project.current_project.write_block_reason is None
-                and bool(self._app_state.project.classes)
+                self._app_state.dataset.current_dataset is not None
+                and self._app_state.dataset.current_dataset.write_block_reason is None
+                and bool(self._app_state.dataset.classes)
             ),
             parent=self,
         )
@@ -600,11 +600,11 @@ class MainWindowController(QMainWindow):
             self._handle_selected_image_path_changed
         )
 
-        self._require_services().project_controller.activeProjectChanged.connect(
-            self._handle_active_project_changed
+        self._require_services().dataset_controller.activeDatasetChanged.connect(
+            self._handle_active_dataset_changed
         )
-        self._require_services().project_controller.projectSaveRequested.connect(
-            self._prepare_project_save
+        self._require_services().dataset_controller.datasetSaveRequested.connect(
+            self._prepare_dataset_save
         )
         oxen = self.ui.mediaDockWidget.oxen_controller
         oxen.branchChanged.connect(lambda: oxen._start_checkout(None))
@@ -628,13 +628,13 @@ class MainWindowController(QMainWindow):
         self._wire_annotation_view_controller()
         self._wire_annotation_overlay_refresh_triggering_signals()
         self._wire_application_shutdown()
-        self._app_state.project.operationActiveChanged.connect(
-            self._apply_project_operation_state
+        self._app_state.dataset.operationActiveChanged.connect(
+            self._apply_dataset_operation_state
         )
         self._wired = True
-        if self._app_state.project.operation_active:
-            self._apply_project_operation_state(True)
-        self._refresh_project_access_ui()
+        if self._app_state.dataset.operation_active:
+            self._apply_dataset_operation_state(True)
+        self._refresh_dataset_access_ui()
 
     def bind_and_wire(self, services: AppServices) -> None:
         self._services = services
@@ -659,7 +659,7 @@ class MainWindowController(QMainWindow):
         media_list.loadFailed.connect(self._media_load_failed)
         media_filters = self.ui.mediaDockWidget.media_view_widget_controller
         media_filters.set_workspace_dataset_view(self._app_state.workspace_dataset_view)
-        media_filters.set_project_state(self._app_state.project)
+        media_filters.set_dataset_state(self._app_state.dataset)
         media_filters.set_color_palette(self._app_state.viewport.color_palette)
         media_filters.set_undo_manager(services.undo_manager)
         self._app_state.viewport.colorPaletteChanged.connect(
@@ -718,12 +718,12 @@ class MainWindowController(QMainWindow):
 
     def _wire_working_tree_monitor(self, services: AppServices) -> None:
         monitor = services.working_tree_monitor
-        # Undo, redo and every command push (annotation edits, image deletes) change project files.
+        # Undo, redo and every command push (annotation edits, image deletes) change dataset files.
         services.undo_manager.undo_stack.indexChanged.connect(
             lambda _index: monitor.notify()
         )
         self._app_state.workspace_dataset_view.writeCompleted.connect(monitor.notify)
-        self._app_state.project.classesChanged.connect(
+        self._app_state.dataset.classesChanged.connect(
             lambda _classes: monitor.notify()
         )
 
@@ -754,75 +754,75 @@ class MainWindowController(QMainWindow):
         return not self._annotation_save_close_pending
 
     @Slot(object)
-    def _prepare_project_save(self, request: ProjectSaveRequest) -> None:
+    def _prepare_dataset_save(self, request: DatasetSaveRequest) -> None:
         request.approved = (
-            self._app_state.project.current_project is request.project
+            self._app_state.dataset.current_dataset is request.dataset
             and self._confirm_close_with_unsaved_changes()
-            and self._app_state.project.current_project is request.project
-            and not self._app_state.project.operation_active
+            and self._app_state.dataset.current_dataset is request.dataset
+            and not self._app_state.dataset.operation_active
         )
 
     @Slot(object, str)
-    def _annotation_load_failed(self, project: Project, error: str) -> None:
-        if self._app_state.project.current_project is not project:
+    def _annotation_load_failed(self, dataset: Dataset, error: str) -> None:
+        if self._app_state.dataset.current_dataset is not dataset:
             return
-        self._refresh_project_access_ui()
+        self._refresh_dataset_access_ui()
 
         def clear_history() -> None:
-            if self._app_state.project.current_project is project:
+            if self._app_state.dataset.current_dataset is dataset:
                 self._require_services().undo_manager.clear()
 
         QMessageBox.critical(
             self,
             "Unable to Load Annotations",
             f"{error}\n\nEditing is disabled. Repair or restore the annotation file, "
-            "then reopen the project.",
+            "then reopen the dataset.",
         )
         QTimer.singleShot(0, clear_history)
 
     @Slot(object)
-    def _annotation_save_failure_started(self, project: Project | None) -> None:
-        if project is None or self._app_state.project.current_project is not project:
+    def _annotation_save_failure_started(self, dataset: Dataset | None) -> None:
+        if dataset is None or self._app_state.dataset.current_dataset is not dataset:
             return
-        self._annotation_save_failure_project = project
-        self._annotation_save_failure_owns_lock = not self._project_operation_active
+        self._annotation_save_failure_dataset = dataset
+        self._annotation_save_failure_owns_lock = not self._dataset_operation_active
         if self._annotation_save_failure_owns_lock:
-            self._app_state.project.operation_active = True
+            self._app_state.dataset.operation_active = True
 
     @Slot(object)
-    def _annotation_save_failure_resolved(self, project: Project | None) -> None:
-        if project is not self._annotation_save_failure_project:
+    def _annotation_save_failure_resolved(self, dataset: Dataset | None) -> None:
+        if dataset is not self._annotation_save_failure_dataset:
             return
-        self._annotation_save_failure_project = None
+        self._annotation_save_failure_dataset = None
         if self._annotation_save_failure_owns_lock:
             self._annotation_save_failure_owns_lock = False
-            self._app_state.project.operation_active = False
+            self._app_state.dataset.operation_active = False
 
     @Slot(object)
-    def _annotation_save_close_requested(self, project: Project | None) -> None:
-        if project is None or self._app_state.project.current_project is not project:
-            self._annotation_save_failure_resolved(project)
+    def _annotation_save_close_requested(self, dataset: Dataset | None) -> None:
+        if dataset is None or self._app_state.dataset.current_dataset is not dataset:
+            self._annotation_save_failure_resolved(dataset)
             return
-        project.set_access_mode(
-            ProjectAccessMode.BLOCKED,
-            reason="The project is closing after an annotation save failure.",
+        dataset.set_access_mode(
+            DatasetAccessMode.BLOCKED,
+            reason="The dataset is closing after an annotation save failure.",
         )
         self._annotation_save_close_pending = True
         QTimer.singleShot(0, self._close_after_annotation_save_failure)
 
     def _close_after_annotation_save_failure(self) -> None:
-        project = self._annotation_save_failure_project
+        dataset = self._annotation_save_failure_dataset
         self._annotation_save_close_pending = False
-        self._annotation_save_failure_resolved(project)
-        if project is None or self._app_state.project.current_project is not project:
+        self._annotation_save_failure_resolved(dataset)
+        if dataset is None or self._app_state.dataset.current_dataset is not dataset:
             return
         try:
-            self._require_services().project_controller.close_active_project()
+            self._require_services().dataset_controller.close_active_dataset()
         except Exception as exc:
             QMessageBox.critical(
                 self,
-                "Unable to Close Project",
-                f"The project remains read-only because it could not be closed:\n{exc}",
+                "Unable to Close Dataset",
+                f"The dataset remains read-only because it could not be closed:\n{exc}",
             )
 
     def _wire_application_shutdown(self) -> None:
@@ -983,7 +983,7 @@ class MainWindowController(QMainWindow):
             return
         key_filter = AnnotationViewKeyFilter(
             workflow_controller=workflow_controller,
-            project_state=self._app_state.project,
+            dataset_state=self._app_state.dataset,
             parent=self,
         )
         self.ui.annotationView.installEventFilter(key_filter)
@@ -1010,47 +1010,47 @@ class MainWindowController(QMainWindow):
             raise RuntimeError("MainWindowController services are not initialized")
         return services
 
-    def _handle_active_project_changed(self, project: Project | None) -> None:
+    def _handle_active_dataset_changed(self, dataset: Dataset | None) -> None:
         if self._wired:
             self.ui.annotationsDockController.reset_archived_annotations()
-        if project is not None:
+        if dataset is not None:
             self.classes_dock_controller.set_classes_in_state(
-                project.load_classes(), persist=False
+                dataset.load_classes(), persist=False
             )
             self.annotations_tableview_controller.clear()
         else:
             self.classes_dock_controller.set_classes_in_state([], persist=False)
             self.annotations_tableview_controller.clear()
             self.ui.mediaDockWidget.media_view_widget_controller.clear()
-        self.ui.mediaDockWidget.media_view_widget_controller.set_project(project)
-        self._refresh_project_access_ui()
+        self.ui.mediaDockWidget.media_view_widget_controller.set_dataset(dataset)
+        self._refresh_dataset_access_ui()
 
-    def _on_upgrade_project_clicked(self) -> None:
+    def _on_upgrade_dataset_clicked(self) -> None:
         try:
-            self._require_services().project_controller.upgrade_active_project()
+            self._require_services().dataset_controller.upgrade_active_dataset()
         except RuntimeError as exc:
-            QMessageBox.information(self, "Update Project", str(exc))
+            QMessageBox.information(self, "Update Dataset", str(exc))
 
     def _annotation_edits_allowed(self) -> bool:
-        project = self._app_state.project.current_project
-        return not self._project_operation_active and (
-            project is None or project.write_block_reason is None
+        dataset = self._app_state.dataset.current_dataset
+        return not self._dataset_operation_active and (
+            dataset is None or dataset.write_block_reason is None
         )
 
-    def _refresh_project_access_ui(self) -> None:
-        """Sync the read-only indicator and editing controls with project access.
+    def _refresh_dataset_access_ui(self) -> None:
+        """Sync the read-only indicator and editing controls with dataset access.
 
-        Called after wiring, when the active project changes, and when a project
+        Called after wiring, when the active dataset changes, and when a dataset
         operation starts or ends. Call explicitly after changing the active
-        project's access mode in place.
+        dataset's access mode in place.
         """
-        project = self._app_state.project.current_project
-        reason = project.write_block_reason if project is not None else None
+        dataset = self._app_state.dataset.current_dataset
+        reason = dataset.write_block_reason if dataset is not None else None
         editable = self._annotation_edits_allowed()
-        if project is not None and reason is not None:
+        if dataset is not None and reason is not None:
             title = (
                 "Editing blocked"
-                if project.access_mode is ProjectAccessMode.BLOCKED
+                if dataset.access_mode is DatasetAccessMode.BLOCKED
                 else "Read-only"
             )
             self._read_only_label.setText(f"🔒 {title}: {reason}")
@@ -1059,12 +1059,12 @@ class MainWindowController(QMainWindow):
         self._read_only_indicator.setVisible(reason is not None)
         self._read_only_indicator.setToolTip(reason or "")
         upgrade_available = (
-            project is not None
-            and project.access_mode is ProjectAccessMode.UPGRADE_REQUIRED
+            dataset is not None
+            and dataset.access_mode is DatasetAccessMode.UPGRADE_REQUIRED
         )
-        self._upgrade_project_button.setVisible(upgrade_available)
-        self._upgrade_project_button.setEnabled(
-            upgrade_available and not self._app_state.project.operation_active
+        self._upgrade_dataset_button.setVisible(upgrade_available)
+        self._upgrade_dataset_button.setEnabled(
+            upgrade_available and not self._app_state.dataset.operation_active
         )
 
         if reason is not None and self._app_state.tool.current_tool_mode not in {
@@ -1169,7 +1169,7 @@ class MainWindowController(QMainWindow):
         _logger.debug("_on_annotation_selected end")
 
     @Slot(bool)
-    def _apply_project_operation_state(self, active: bool) -> None:
+    def _apply_dataset_operation_state(self, active: bool) -> None:
         services = self._require_services()
         self._app_state.workspace_dataset_view.set_suspended(active)
         if active:
@@ -1198,114 +1198,114 @@ class MainWindowController(QMainWindow):
                 widget.setEnabled(enabled)
             self._locked_widgets = []
             services.working_tree_monitor.release()
-        self.ui.mediaDockWidget.oxen_controller.set_project_operation_active(active)
+        self.ui.mediaDockWidget.oxen_controller.set_dataset_operation_active(active)
         if self._wired:
-            self._refresh_project_access_ui()
+            self._refresh_dataset_access_ui()
 
     @Slot(object, int, str)
     def _prepare_oxen_operation(
-        self, project: Project, generation: int, title: str
+        self, dataset: Dataset, generation: int, title: str
     ) -> None:
         if (
-            self._project_operation_active
-            or self._app_state.project.current_project is not project
+            self._dataset_operation_active
+            or self._app_state.dataset.current_dataset is not dataset
         ):
-            self.operationPreparationCompleted.emit(project, generation, False)
+            self.operationPreparationCompleted.emit(dataset, generation, False)
             return
         try:
             self.annotation_view_controller.flush_brush_session()
         except Exception as exc:
             QMessageBox.warning(self, title, f"Unable to finish editing:\n{exc}")
-            self.operationPreparationCompleted.emit(project, generation, False)
+            self.operationPreparationCompleted.emit(dataset, generation, False)
             return
         if (
-            self._project_operation_active
+            self._dataset_operation_active
             or self._annotation_save_close_pending
-            or self._app_state.project.current_project is not project
+            or self._app_state.dataset.current_dataset is not dataset
         ):
-            self.operationPreparationCompleted.emit(project, generation, False)
+            self.operationPreparationCompleted.emit(dataset, generation, False)
             return
         self._require_services().ui_state.image_update_generation += 1
         self._operation_generation = generation
-        self._revision_operation_project = project
+        self._revision_operation_dataset = dataset
         self._revision_operation_locked = True
-        self._app_state.project.operation_active = True
-        self.operationPreparationCompleted.emit(project, generation, True)
+        self._app_state.dataset.operation_active = True
+        self.operationPreparationCompleted.emit(dataset, generation, True)
 
     @Slot(object, int, bool)
     def _set_oxen_operation_active(
-        self, project: Project, generation: int, active: bool
+        self, dataset: Dataset, generation: int, active: bool
     ) -> None:
         if (
             generation != self._operation_generation
-            or project is not self._revision_operation_project
+            or dataset is not self._revision_operation_dataset
             or active == self._revision_operation_locked
         ):
             return
-        if active and self._project_operation_active:
+        if active and self._dataset_operation_active:
             return
         self._revision_operation_locked = active
-        self._app_state.project.operation_active = active
+        self._app_state.dataset.operation_active = active
 
     @Slot(object, int)
-    def _checkout_finished(self, project: Project, generation: int) -> None:
+    def _checkout_finished(self, dataset: Dataset, generation: int) -> None:
         if (
             generation != self._operation_generation
-            or project is not self._revision_operation_project
+            or dataset is not self._revision_operation_dataset
             or not self._revision_operation_locked
         ):
             return
-        self._set_oxen_operation_active(project, generation, False)
-        if self._app_state.project.current_project is not project:
+        self._set_oxen_operation_active(dataset, generation, False)
+        if self._app_state.dataset.current_dataset is not dataset:
             return
         try:
             self._reload_after_branch_change()
             self.statusBar().showMessage(
-                "Project index rebuilt and views refreshed.", 7000
+                "Dataset index rebuilt and views refreshed.", 7000
             )
         except Exception as exc:
-            project.set_access_mode(
-                ProjectAccessMode.BLOCKED,
-                reason="The revision or project views need recovery.",
+            dataset.set_access_mode(
+                DatasetAccessMode.BLOCKED,
+                reason="The revision or dataset views need recovery.",
             )
-            self._set_oxen_operation_active(project, generation, True)
+            self._set_oxen_operation_active(dataset, generation, True)
             self._show_view_reload_recovery(
-                project,
+                dataset,
                 generation,
                 f"The revision changed, but the views could not be reloaded:\n{exc}",
             )
 
     def _show_view_reload_recovery(
-        self, project: Project, generation: int, message: str
+        self, dataset: Dataset, generation: int, message: str
     ) -> None:
         dialog = QMessageBox(
-            QMessageBox.Icon.Warning, "Project Recovery Required", message, parent=self
+            QMessageBox.Icon.Warning, "Dataset Recovery Required", message, parent=self
         )
         retry = dialog.addButton("Retry Rebuild", QMessageBox.ButtonRole.AcceptRole)
         close = dialog.addButton(
-            "Close Project", QMessageBox.ButtonRole.DestructiveRole
+            "Close Dataset", QMessageBox.ButtonRole.DestructiveRole
         )
         dialog.setEscapeButton(close)
         dialog.exec()
         if dialog.clickedButton() is retry:
-            self.retryCheckoutRebuildRequested.emit(project, generation)
+            self.retryCheckoutRebuildRequested.emit(dataset, generation)
         else:
-            self._set_oxen_operation_active(project, generation, False)
-            self._require_services().project_controller.close_active_project()
+            self._set_oxen_operation_active(dataset, generation, False)
+            self._require_services().dataset_controller.close_active_dataset()
 
     def _reload_after_branch_change(self) -> None:
         services = self._require_services()
         services.undo_manager.clear()
         services.annotation_sync.annotation_cache.clear()
-        project = self._app_state.project.current_project
-        if project is None:
+        dataset = self._app_state.dataset.current_dataset
+        if dataset is None:
             return
         selection = self._app_state.selection
         previous_image_path = selection.selected_image_path
         self.classes_dock_controller.set_classes_in_state(
-            project.load_classes(), persist=False
+            dataset.load_classes(), persist=False
         )
-        self.ui.mediaDockWidget.media_view_widget_controller.set_project(project)
+        self.ui.mediaDockWidget.media_view_widget_controller.set_dataset(dataset)
         # The path setter emits only on change, so an unchanged selection would keep the old branch's annotations.
         if (
             previous_image_path is not None
@@ -1351,13 +1351,13 @@ class MainWindowController(QMainWindow):
         unmapped_media_id: int | None = None,
         media_id: int | None = None,
     ) -> None:
-        if image_path is not None and getattr(self, "_project_operation_active", False):
+        if image_path is not None and getattr(self, "_dataset_operation_active", False):
             return
         services = self._require_services()
         if media_id is None and image_path is not None:
             media_id = getattr(self, "_media_selection_id", None)
-        selected_project = (
-            self._app_state.project.current_project
+        selected_dataset = (
+            self._app_state.dataset.current_dataset
             if unmapped_media_id is not None
             else None
         )
@@ -1390,7 +1390,7 @@ class MainWindowController(QMainWindow):
                 )
                 return
             if unmapped_media_id is not None and (
-                self._app_state.project.current_project is not selected_project
+                self._app_state.dataset.current_dataset is not selected_dataset
                 or not self.ui.mediaDockWidget.media_list_view.is_unmapped_media_selected(
                     unmapped_media_id
                 )
@@ -1441,10 +1441,10 @@ class MainWindowController(QMainWindow):
         return import_wizard
 
     def show_import_wizard_dialog(self) -> None:
-        project = self._app_state.project.current_project
-        if project is not None and project.write_block_reason is not None:
+        dataset = self._app_state.dataset.current_dataset
+        if dataset is not None and dataset.write_block_reason is not None:
             self.statusBar().showMessage(
-                f"Cannot import: {project.write_block_reason}", 5000
+                f"Cannot import: {dataset.write_block_reason}", 5000
             )
             return
         self._require_import_wizard().run_import_wizard()
@@ -1453,10 +1453,10 @@ class MainWindowController(QMainWindow):
         QMessageBox.critical(self, "Import", message)
 
     def _handle_import_payload(self, payload: dict[str, Any]) -> None:
-        project = self._app_state.project.current_project
-        if project is None or (
-            payload.get("project_path")
-            and Path(payload["project_path"]) != project.path
+        dataset = self._app_state.dataset.current_dataset
+        if dataset is None or (
+            payload.get("dataset_path")
+            and Path(payload["dataset_path"]) != dataset.path
         ):
             return
         import_type = payload.get("import_type")
@@ -1498,16 +1498,16 @@ class MainWindowController(QMainWindow):
             12000,
         )
 
-        self.ui.mediaDockWidget.media_view_widget_controller.set_project(project)
+        self.ui.mediaDockWidget.media_view_widget_controller.set_dataset(dataset)
         self._require_services().annotation_sync.refresh_annotation_visibility()
 
     @Slot(int)
     def _relink_media_source(self, media_id: int) -> None:
-        project = self._app_state.project.current_project
-        if project is None or self._project_operation_active:
+        dataset = self._app_state.dataset.current_dataset
+        if dataset is None or self._dataset_operation_active:
             return
         try:
-            index = project.get_index()
+            index = dataset.get_index()
             try:
                 record = index.get_media(media_id)
             finally:
@@ -1516,7 +1516,7 @@ class MainWindowController(QMainWindow):
                 raise ValueError("The selected image is not active linked media.")
             import_id = media_import_uuid(record)
             relative = linked_source_relative_path(record)
-            roots = MediaRoots(project.uuid).load()
+            roots = MediaRoots(dataset.uuid).load()
             old_root = roots.get(import_id)
             source_name = (
                 relative.parts[0]
@@ -1570,26 +1570,26 @@ class MainWindowController(QMainWindow):
             ):
                 return
             if (
-                self._app_state.project.current_project is not project
-                or self._project_operation_active
+                self._app_state.dataset.current_dataset is not dataset
+                or self._dataset_operation_active
                 or not self._confirm_close_with_unsaved_changes()
             ):
                 return
             if (
-                self._app_state.project.current_project is not project
-                or self._project_operation_active
+                self._app_state.dataset.current_dataset is not dataset
+                or self._dataset_operation_active
             ):
                 return
-            relinked_id, changed = project.relink_media_source(
+            relinked_id, changed = dataset.relink_media_source(
                 media_id, root, expected_root=old_root, expected_roots=roots
             )
         except (MediaRootMappingChanged, MediaRootMappingUncertain) as exc:
             _logger.exception("Media source mapping changed or is uncertain")
             self._block_after_relink_failure(
-                project, "The media source mapping changed or could not be verified."
+                dataset, "The media source mapping changed or could not be verified."
             )
             QMessageBox.warning(
-                self, "Relink Image Source", f"{exc}\n\nReopen the project."
+                self, "Relink Image Source", f"{exc}\n\nReopen the dataset."
             )
             return
         except (OSError, RuntimeError, ValueError, sqlite3.Error) as exc:
@@ -1604,24 +1604,24 @@ class MainWindowController(QMainWindow):
         except (OSError, RuntimeError, ValueError, sqlite3.Error) as exc:
             _logger.exception("Could not refresh relinked media")
             self._block_after_relink_failure(
-                project, "The relinked media list could not be refreshed."
+                dataset, "The relinked media list could not be refreshed."
             )
             QMessageBox.warning(
                 self,
                 "Relink Image Source",
                 f"The source was relinked, but the media list could not be refreshed. "
-                f"Reopen the project to refresh it.\n\n{exc}",
+                f"Reopen the dataset to refresh it.\n\n{exc}",
             )
             return
         self.statusBar().showMessage("Image source relinked on this machine.", 8000)
 
-    def _block_after_relink_failure(self, project: Project, reason: str) -> None:
+    def _block_after_relink_failure(self, dataset: Dataset, reason: str) -> None:
         self._require_services().undo_manager.clear()
         self._app_state.selection.selected_image_path = None
-        project.set_access_mode(
-            ProjectAccessMode.BLOCKED, reason=f"{reason} Reopen the project."
+        dataset.set_access_mode(
+            DatasetAccessMode.BLOCKED, reason=f"{reason} Reopen the dataset."
         )
-        self._refresh_project_access_ui()
+        self._refresh_dataset_access_ui()
 
     def _on_delete_selected_media(self, media_id: int) -> None:
         index = self.ui.mediaDockWidget.media_list_view.currentIndex()
@@ -1632,12 +1632,12 @@ class MainWindowController(QMainWindow):
     def on_deleteSelectedImage(
         self, path: str | None, *, media_id: int | None = None
     ) -> None:
-        project = self._app_state.project.current_project
-        if project is None:
+        dataset = self._app_state.dataset.current_dataset
+        if dataset is None:
             return
-        if project.write_block_reason is not None:
+        if dataset.write_block_reason is not None:
             self.statusBar().showMessage(
-                f"Cannot delete media: {project.write_block_reason}", 5000
+                f"Cannot delete media: {dataset.write_block_reason}", 5000
             )
             return
 
@@ -1677,7 +1677,7 @@ class MainWindowController(QMainWindow):
 
                 if changed_selection:
                     self._app_state.selection.selected_annotation_keys = []
-                    self._app_state.project.selected_image_annotations = []
+                    self._app_state.dataset.selected_image_annotations = []
                 return
 
             if media_id is not None:
@@ -1686,8 +1686,8 @@ class MainWindowController(QMainWindow):
                 assert path is not None
                 view.restore_image_path(path)
 
-        command = DeleteProjectImageCommand(
-            project=project,
+        command = DeleteDatasetImageCommand(
+            dataset=dataset,
             image_path=path,
             media_id=media_id,
             on_after_apply=_refresh_after_delete,
@@ -1695,12 +1695,12 @@ class MainWindowController(QMainWindow):
         self._require_services().undo_manager.push_command(command)
 
     def _restore_deleted_media(self, media_id: int) -> None:
-        project = self._app_state.project.current_project
-        if project is None:
+        dataset = self._app_state.dataset.current_dataset
+        if dataset is None:
             return
-        if project.write_block_reason is not None:
+        if dataset.write_block_reason is not None:
             self.statusBar().showMessage(
-                f"Cannot restore media: {project.write_block_reason}", 5000
+                f"Cannot restore media: {dataset.write_block_reason}", 5000
             )
             return
 
@@ -1709,8 +1709,8 @@ class MainWindowController(QMainWindow):
             if recreated_annotations:
                 self._warn_missing_restored_annotations()
 
-        command = RestoreProjectImageCommand(
-            project=project,
+        command = RestoreDatasetImageCommand(
+            dataset=dataset,
             media_id=media_id,
             on_after_apply=_refresh_after_restore,
         )

@@ -1,4 +1,4 @@
-"""Compact single-file tag editing and project tag management."""
+"""Compact single-file tag editing and dataset tag management."""
 
 from __future__ import annotations
 
@@ -29,12 +29,12 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from visverity.dataset.project_workspace_dataset_provider import (
-    ProjectWorkspaceDatasetProvider,
+from visverity.dataset.folder_dataset_provider import (
+    FolderDatasetProvider,
 )
 from visverity.dataset.workspace_dataset_view import WorkspaceDatasetView
-from visverity.projects.index_models import TagRecord
-from visverity.projects.project import Project
+from visverity.dataset.index_models import TagRecord
+from visverity.dataset.dataset import Dataset
 from visverity.resources.icon_utils import load_themed_icon
 from visverity.services.undo.tag_commands import (
     CreateTagCommand,
@@ -46,7 +46,7 @@ from visverity.services.undo.tag_commands import (
     UpdateTagCommand,
 )
 from visverity.services.undo.undo_manager import UndoManager
-from visverity.state.project_state import ProjectState
+from visverity.state.dataset_state import DatasetState
 from visverity.ui.main_window.view_controllers.media_listview_controller import (
     IS_DELETED_ROLE,
     MEDIA_ID_ROLE,
@@ -305,9 +305,9 @@ class MediaTagsController(QObject):
         self.button = button
         self.media_list = media_list
         self._parent_widget = parent
-        self._project: Project | None = None
+        self._dataset: Dataset | None = None
         self._view: WorkspaceDatasetView | None = None
-        self._project_state: ProjectState | None = None
+        self._dataset_state: DatasetState | None = None
         self._undo_manager: UndoManager | None = None
         self._media_loading = False
         self._refreshing_tags = False
@@ -324,12 +324,12 @@ class MediaTagsController(QObject):
         self.media_list.loadingChanged.connect(self._loading_changed)
         self._dialog: ManageTagsDialog | None = None
 
-    def set_project(self, project: Project | None) -> None:
-        """Bind the project and close any popup for the old project."""
+    def set_dataset(self, dataset: Dataset | None) -> None:
+        """Bind the dataset and close any popup for the old dataset."""
         self.popup.hide()
         if self._dialog is not None:
             self._dialog.reject()
-        self._project = project
+        self._dataset = dataset
         self.refresh_editability()
 
     def set_workspace_view(self, view: WorkspaceDatasetView) -> None:
@@ -340,13 +340,13 @@ class MediaTagsController(QObject):
         view.suspendedChanged.connect(self.refresh_editability)
         self.refresh_editability()
 
-    def set_project_state(self, state: ProjectState) -> None:
-        """Disable edits during project-wide operations."""
-        if self._project_state is not None:
-            self._project_state.operationActiveChanged.disconnect(
+    def set_dataset_state(self, state: DatasetState) -> None:
+        """Disable edits during dataset-wide operations."""
+        if self._dataset_state is not None:
+            self._dataset_state.operationActiveChanged.disconnect(
                 self.refresh_editability
             )
-        self._project_state = state
+        self._dataset_state = state
         state.operationActiveChanged.connect(self.refresh_editability)
 
     def set_undo_manager(self, manager: UndoManager) -> None:
@@ -356,14 +356,14 @@ class MediaTagsController(QObject):
 
     def _can_edit(self) -> bool:
         return (
-            self._project is not None
-            and self._project.write_block_reason is None
+            self._dataset is not None
+            and self._dataset.write_block_reason is None
             and self._undo_manager is not None
             and self._view is not None
             and not self._view.suspended
-            and isinstance(self._view.provider, ProjectWorkspaceDatasetProvider)
-            and self._view.provider.project is self._project
-            and not (self._project_state and self._project_state.operation_active)
+            and isinstance(self._view.provider, FolderDatasetProvider)
+            and self._view.provider.dataset is self._dataset
+            and not (self._dataset_state and self._dataset_state.operation_active)
         )
 
     def refresh_editability(self) -> None:
@@ -374,11 +374,11 @@ class MediaTagsController(QObject):
         )
         self.button.setEnabled(enabled)
         self.button.setToolTip(
-            self._project.write_block_reason
-            if self._project is not None and self._project.write_block_reason
+            self._dataset.write_block_reason
+            if self._dataset is not None and self._dataset.write_block_reason
             else "Edit tags for the selected file"
             if enabled
-            else "Select an editable project file to tag"
+            else "Select an editable dataset file to tag"
         )
         self.media_list.set_tag_editing_enabled(self._can_edit())
         if not self._can_edit():
@@ -392,9 +392,9 @@ class MediaTagsController(QObject):
         self.button.setText("Tags")
         self.refresh_editability()
         current = self.media_list.currentIndex()
-        if self.button.isEnabled() and self._project is not None:
+        if self.button.isEnabled() and self._dataset is not None:
             try:
-                index = self._project.get_index()
+                index = self._dataset.get_index()
                 try:
                     count = len(index.media_tag_ids(current.data(MEDIA_ID_ROLE)))
                 finally:
@@ -417,8 +417,8 @@ class MediaTagsController(QObject):
     def open_for_media(self, media_id: int) -> None:
         """Open an editor pinned to the requested active media ID."""
         try:
-            project = self._require_project()
-            index = project.get_index()
+            dataset = self._require_dataset()
+            index = dataset.get_index()
             try:
                 media = index.get_media(media_id)
                 if media is None:
@@ -458,11 +458,11 @@ class MediaTagsController(QObject):
         except (OSError, sqlite3.Error, ValueError) as exc:
             self._report(exc)
 
-    def _require_project(self) -> Project:
-        if not self._can_edit() or self._project is None:
+    def _require_dataset(self) -> Dataset:
+        if not self._can_edit() or self._dataset is None:
             raise ValueError("Tag editing is unavailable for this view.")
-        self._project.require_editable()
-        return self._project
+        self._dataset.require_editable()
+        return self._dataset
 
     def _push(self, command: TagCommand) -> None:
         if self._undo_manager is None:
@@ -471,15 +471,15 @@ class MediaTagsController(QObject):
 
     def _apply(self, media_id: int, after: frozenset[int]) -> None:
         try:
-            project = self._require_project()
-            index = project.get_index()
+            dataset = self._require_dataset()
+            index = dataset.get_index()
             try:
                 before = index.media_tag_ids(media_id)
             finally:
                 index.close()
             if before != after:
                 self._push(
-                    SetMediaTagsCommand(project, self.notifier, media_id, before, after)
+                    SetMediaTagsCommand(dataset, self.notifier, media_id, before, after)
                 )
         except (OSError, sqlite3.Error, ValueError, TagCommandError) as exc:
             self.popup.hide()
@@ -487,14 +487,14 @@ class MediaTagsController(QObject):
 
     def _create(self, name: str) -> None:
         try:
-            project = self._require_project()
+            dataset = self._require_dataset()
             assigned = self.popup.checked_ids()
-            index = project.get_index()
+            index = dataset.get_index()
             try:
                 name = index.validate_tag(name, None)
             finally:
                 index.close()
-            command = CreateTagCommand(project, self.notifier, name)
+            command = CreateTagCommand(dataset, self.notifier, name)
             self._push(command)
             tag = command.tag
             assert tag is not None
@@ -504,19 +504,19 @@ class MediaTagsController(QObject):
                 chosen = QColorDialog.getColor(
                     QColor(), self._parent_widget, "Tag Color"
                 )
-                if self._require_project() is not project:
-                    raise ValueError("The project changed while choosing a tag color.")
+                if self._require_dataset() is not dataset:
+                    raise ValueError("The dataset changed while choosing a tag color.")
                 if chosen.isValid():
                     self._push(
                         UpdateTagCommand(
-                            project,
+                            dataset,
                             self.notifier,
                             tag,
                             TagRecord(tag.id, tag.name, chosen.name()),
                         )
                     )
             finally:
-                if was_visible and project is self._project and self._can_edit():
+                if was_visible and dataset is self._dataset and self._can_edit():
                     self.popup.show()
                     self.popup.search_edit.setFocus()
             if self.popup.media_id is not None:
@@ -540,8 +540,8 @@ class MediaTagsController(QObject):
             dialog.deleteLater()
 
     def _reload_dialog(self, selected_id: int | None = None) -> None:
-        project = self._require_project()
-        index = project.get_index()
+        dataset = self._require_dataset()
+        index = dataset.get_index()
         try:
             tags = index.list_tag_records()
         finally:
@@ -551,8 +551,8 @@ class MediaTagsController(QObject):
 
     def _save_definition(self, tag_id: int, name: str, color: str | None) -> None:
         try:
-            project = self._require_project()
-            index = project.get_index()
+            dataset = self._require_dataset()
+            index = dataset.get_index()
             try:
                 before = index.get_tag(tag_id)
                 if before is None:
@@ -562,15 +562,15 @@ class MediaTagsController(QObject):
                 index.close()
             after = TagRecord(tag_id, name, color)
             if before != after:
-                self._push(UpdateTagCommand(project, self.notifier, before, after))
+                self._push(UpdateTagCommand(dataset, self.notifier, before, after))
             self._reload_dialog(tag_id)
         except (OSError, sqlite3.Error, ValueError, TagCommandError) as exc:
             self._report(exc)
 
     def _delete_definition(self, tag_id: int) -> None:
         try:
-            project = self._require_project()
-            index = project.get_index()
+            dataset = self._require_dataset()
+            index = dataset.get_index()
             try:
                 tag = index.get_tag(tag_id)
                 if tag is None:
@@ -589,7 +589,7 @@ class MediaTagsController(QObject):
                 != QMessageBox.StandardButton.Yes
             ):
                 return
-            self._push(DeleteTagCommand(project, self.notifier, tag, media_ids))
+            self._push(DeleteTagCommand(dataset, self.notifier, tag, media_ids))
             self._reload_dialog()
         except (OSError, sqlite3.Error, ValueError, TagCommandError) as exc:
             self._report(exc)
@@ -607,9 +607,9 @@ class MediaTagsController(QObject):
                 self._refreshing_tags = False
 
     def _assignments_changed(
-        self, project: Project, media_id: int, assigned: frozenset[int]
+        self, dataset: Dataset, media_id: int, assigned: frozenset[int]
     ) -> None:
-        if project is self._project:
+        if dataset is self._dataset:
             with self._tag_change():
                 self.assignmentsChanged.emit(media_id)
                 if self.media_list.currentIndex().data(MEDIA_ID_ROLE) == media_id:
@@ -619,9 +619,9 @@ class MediaTagsController(QObject):
                     self._refresh_popup(assigned)
 
     def _definitions_changed(
-        self, project: Project, renamed: dict[str, str | None]
+        self, dataset: Dataset, renamed: dict[str, str | None]
     ) -> None:
-        if project is self._project:
+        if dataset is self._dataset:
             with self._tag_change():
                 self.optionsChanged.emit()
                 self.definitionsChanged.emit(renamed)
@@ -637,11 +637,11 @@ class MediaTagsController(QObject):
             self.popup.hide()
             return
         try:
-            project = self._require_project()
+            dataset = self._require_dataset()
             if assigned is not None and not query.tags and not query.search_text:
                 self.popup.set_checked_ids(assigned)
                 return
-            index = project.get_index()
+            index = dataset.get_index()
             try:
                 if index.count_media(
                     replace(query, media_ids=(media_id,)), active_only=True

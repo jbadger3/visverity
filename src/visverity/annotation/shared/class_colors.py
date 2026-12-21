@@ -58,7 +58,7 @@ def normalize_class_color(
 
 def class_color_from_state(app_state: AppState, class_id: int | None) -> QColor:
     if class_id is not None:
-        color_map = app_state.project.class_colors or {}
+        color_map = app_state.dataset.class_colors or {}
         raw_color = color_map.get(class_id)
         if isinstance(raw_color, str):
             parsed = QColor(raw_color)

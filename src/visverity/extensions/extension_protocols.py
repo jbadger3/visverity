@@ -50,12 +50,12 @@ class UIExtensionAPI(Protocol):
 class ExtensionAppStateAPI(Protocol):
     """Scoped, read-oriented access to application state."""
 
-    def get_project_root(self) -> Path | None:
-        """Return the root path of the current project, or None if no project is open."""
+    def get_dataset_root(self) -> Path | None:
+        """Return the root path of the current dataset, or None if no dataset is open."""
         ...
 
     def get_annotations_dir(self) -> Path | None:
-        """Return the path to the annotations directory of the current project, or None if no project is open."""
+        """Return the path to the annotations directory of the current dataset, or None if no dataset is open."""
         ...
 
     def get_current_image_path(self) -> Path | None:
@@ -77,7 +77,7 @@ class ExtensionAppStateAPI(Protocol):
         ...
 
     def get_current_annotations_snapshot(self) -> DatasetAnnotationsSnapshot | None:
-        """Return the current annotations snapshot, or None if no project is open."""
+        """Return the current annotations snapshot, or None if no dataset is open."""
         ...
 
     def get_annotations_snapshot(self, *, media_id: int) -> DatasetAnnotationsSnapshot:
