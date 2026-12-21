@@ -27,8 +27,6 @@ def _raw_import_result_payload(
     total_media: int,
     counts: dict[str, int],
     oxen_paths: list[str],
-    reimported_count: int = 0,
-    skipped_deleted_count: int = 0,
 ) -> dict[str, Any]:
     return {
         "kind": "raw_images",
@@ -38,8 +36,6 @@ def _raw_import_result_payload(
         "total_media": total_media,
         "counts": counts,
         "oxen_paths": oxen_paths,
-        "reimported_count": reimported_count,
-        "skipped_deleted_count": skipped_deleted_count,
     }
 
 
@@ -65,7 +61,6 @@ class RawImportWorker(ImportWorkerBase):
         self._source_root = Path(source_root)
         self._copy_media = copy_media
         self._split: DatasetSplit | None = split
-        self.reimport_overwrites_annotations = True
 
     @Slot()
     def run(self) -> None:
@@ -118,8 +113,6 @@ class RawImportWorker(ImportWorkerBase):
                     total_media=result.total_media,
                     counts=result.counts,
                     oxen_paths=result.oxen_paths,
-                    reimported_count=result.reimported_count,
-                    skipped_deleted_count=result.skipped_deleted_count,
                 ),
             )
         except InterruptedError:

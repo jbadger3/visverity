@@ -25,7 +25,6 @@ from visverity.projects.media_roots import (
     MediaRootMappingChanged,
     MediaRoots,
     SourceRoots,
-    find_duplicate_sources,
     mapped_source_relative,
 )
 from visverity.projects.media_paths import (
@@ -89,6 +88,10 @@ class ProjectAccessError(PermissionError):
     """A project mutation was rejected by the current access policy."""
 
 
+class AnnotationLoadError(ValueError):
+    """An existing annotation file could not be read or parsed."""
+
+
 @dataclass(slots=True)
 class AnnotationLoadResult:
     annotation_path: Path
@@ -133,6 +136,7 @@ class Project:
     recovered_missing_classes: list[tuple[int, str]] = field(
         default_factory=list, init=False
     )
+    annotation_load_error: str | None = field(default=None, init=False)
     _undo_annotation_assignments: ContextVar[
         tuple[Path, tuple[Annotation, ...]] | None
     ] = field(
@@ -615,30 +619,6 @@ class Project:
                 )
                 if root == previous_folder:
                     return import_id, False
-                if root != expected_root:
-                    source_paths = index.linked_source_paths(import_id)
-                    if source_prefix is not None:
-                        prefix_mapping = SourceRoots(
-                            prefixes={import_id: source_prefix}
-                        )
-                        source_paths = [
-                            mapped_source_relative(
-                                prefix_mapping, import_id, Path(path)
-                            ).as_posix()
-                            for path in source_paths
-                        ]
-                    conflicts = find_duplicate_sources(
-                        index,
-                        existing_roots,
-                        root,
-                        source_paths,
-                        exclude_import_id=import_id,
-                        include_repeated=False,
-                    )
-                    if conflicts:
-                        raise ValueError(
-                            f"Cannot relink: image already belongs to another import: {min(conflicts)}"
-                        )
                 changed = mappings.replace_if_unchanged(
                     import_id,
                     root,
@@ -799,9 +779,6 @@ class Project:
 
     def load_annotations(self, annotation_path: Path) -> AnnotationLoadResult:
         """Load annotations from a project-owned JSONL path."""
-        if not annotation_path.exists():
-            return AnnotationLoadResult(annotation_path=annotation_path, annotations=[])
-
         try:
             annotations: list[Annotation] = []
             with open(annotation_path, "r", encoding="utf-8") as handle:
@@ -810,12 +787,24 @@ class Project:
                     if not stripped:
                         continue
                     annotations.append(annotation_from_json(orjson.loads(stripped)))
+        except FileNotFoundError:
+            return AnnotationLoadResult(annotation_path=annotation_path, annotations=[])
         except Exception as exc:
             _logger.exception("Annotation load failed")
+            error = f"Unable to load annotations: {annotation_path} ({exc})"
+            self.annotation_load_error = error
+            if self.access_mode is not ProjectAccessMode.BLOCKED:
+                self.set_access_mode(
+                    ProjectAccessMode.BLOCKED,
+                    reason=(
+                        f"Unable to load annotations: {annotation_path}. "
+                        "Repair or restore the file, then reopen the project."
+                    ),
+                )
             return AnnotationLoadResult(
                 annotation_path=annotation_path,
                 annotations=[],
-                error=f"Unable to load annotations: {annotation_path} ({exc})",
+                error=error,
             )
 
         return AnnotationLoadResult(

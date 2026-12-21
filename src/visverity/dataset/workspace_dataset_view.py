@@ -27,6 +27,8 @@ class WorkspaceDatasetView(QObject):
     activeQueryChanged = Signal(object)  # DatasetQuery
     selectedMediaIdChanged = Signal(object)  # int | None
     mediaPageChanged = Signal(object)  # list[DatasetMediaItem]
+    mediaPageRefreshRequested = Signal()
+    suspendedChanged = Signal(bool)
     annotationsSnapshotChanged = Signal(object)  # DatasetAnnotationsSnapshot | None
     changed = Signal(str)
     writeCompleted = Signal()  # an annotation write succeeded and files on disk changed
@@ -48,9 +50,28 @@ class WorkspaceDatasetView(QObject):
         self._default_page_limit = max(1, int(default_page_limit))
         self._history: list[dict[str, Any]] = []
         self._suspended = False
+        self._media_page_refresh_managed = False
+
+    def set_media_page_refresh_managed(self, managed: bool) -> None:
+        """Delegate automatic first-page refreshes to the media list."""
+        self._media_page_refresh_managed = managed
+
+    def _refresh_automatic_media_page(self) -> None:
+        if self._media_page_refresh_managed:
+            self.mediaPageRefreshRequested.emit()
+        else:
+            self.refresh_media_page(limit=self._default_page_limit, offset=0)
+
+    def publish_media_page(self, page: list[DatasetMediaItem]) -> None:
+        """Publish a successfully retrieved first page on the owning thread."""
+        self.mediaPageChanged.emit(page)
+        self.changed.emit("media_page")
 
     def set_suspended(self, suspended: bool) -> None:
-        self._suspended = bool(suspended)
+        suspended = bool(suspended)
+        if self._suspended != suspended:
+            self._suspended = suspended
+            self.suspendedChanged.emit(suspended)
 
     @property
     def suspended(self) -> bool:
@@ -59,6 +80,11 @@ class WorkspaceDatasetView(QObject):
     @property
     def active_query(self) -> DatasetQuery:
         return self._active_query
+
+    @property
+    def provider(self) -> WorkspaceDatasetProvider:
+        """Return the current workspace data provider."""
+        return self._provider
 
     @property
     def selected_media_id(self) -> int | None:
@@ -108,7 +134,7 @@ class WorkspaceDatasetView(QObject):
             self.annotationsSnapshotChanged.emit(None)
             self.changed.emit("annotations_snapshot")
 
-            self.refresh_media_page(limit=self._default_page_limit, offset=0)
+            self._refresh_automatic_media_page()
             yield self
         finally:
             previous = self._history.pop()
@@ -127,7 +153,7 @@ class WorkspaceDatasetView(QObject):
             self.changed.emit("selected_media_id")
             self.annotationsSnapshotChanged.emit(self._annotations_snapshot)
             self.changed.emit("annotations_snapshot")
-            self.refresh_media_page(limit=self._default_page_limit, offset=0)
+            self._refresh_automatic_media_page()
 
     def set_provider(self, provider: WorkspaceDatasetProvider) -> None:
 
@@ -143,7 +169,7 @@ class WorkspaceDatasetView(QObject):
             self.changed.emit("annotations_snapshot")
 
         self.changed.emit("provider")
-        self.refresh_media_page(limit=self._default_page_limit, offset=0)
+        self._refresh_automatic_media_page()
 
     def set_writer(self, writer: WorkspaceDatasetWriter) -> None:
         if writer is self._writer:
@@ -157,7 +183,7 @@ class WorkspaceDatasetView(QObject):
         self._active_query = active_query
         self.activeQueryChanged.emit(active_query)
         self.changed.emit("active_query")
-        self.refresh_media_page(limit=self._default_page_limit, offset=0)
+        self._refresh_automatic_media_page()
 
     def update_active_query(self, **changes: Any) -> None:
         self.set_active_query(self._active_query.with_changes(**changes))
@@ -194,8 +220,7 @@ class WorkspaceDatasetView(QObject):
         page = self.get_media_page(
             limit=limit or self._default_page_limit, offset=offset
         )
-        self.mediaPageChanged.emit(page)
-        self.changed.emit("media_page")
+        self.publish_media_page(page)
         return page
 
     def select_media(
@@ -219,9 +244,15 @@ class WorkspaceDatasetView(QObject):
             self.changed.emit("annotations_snapshot")
             return None
 
-        snapshot = self._provider.load_annotations_snapshot(
-            media_id=normalized_media_id
-        )
+        try:
+            snapshot = self._provider.load_annotations_snapshot(
+                media_id=normalized_media_id
+            )
+        except Exception:
+            self._annotations_snapshot = None
+            self.annotationsSnapshotChanged.emit(None)
+            self.changed.emit("annotations_snapshot")
+            raise
         self._annotations_snapshot = snapshot
         self.annotationsSnapshotChanged.emit(snapshot)
         self.changed.emit("annotations_snapshot")

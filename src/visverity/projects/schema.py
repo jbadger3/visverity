@@ -20,7 +20,16 @@ TABLE_NAMES = tuple(
 )
 
 
-SCHEMA = """
+FTS_INSERT_SELECT_SQL = """
+    INSERT INTO media_fts(rowid, media_id, rel_path, filename, tags_concat, classes_concat)
+    SELECT m.id, m.id, m.rel_path || ' ' || m.logical_path,
+        replace(m.rel_path, rtrim(m.rel_path, replace(m.rel_path, '/', '')), ''),
+        (SELECT COALESCE(GROUP_CONCAT(t.name, ' '), '') FROM media_tags mt JOIN tags t ON mt.tag_id = t.id WHERE mt.media_id = m.id),
+        (SELECT COALESCE(GROUP_CONCAT(c.name, ' '), '') FROM media_class_counts cc JOIN classes c ON c.id = cc.class_reference_id WHERE cc.media_id = m.id AND cc.count > 0 AND c.is_archived = 0)
+"""
+FTS_REBUILD_SQL = FTS_INSERT_SELECT_SQL + " FROM media m WHERE m.is_deleted = 0"
+
+SCHEMA = f"""
     PRAGMA foreign_keys = ON;
 
     CREATE TABLE IF NOT EXISTS users (
@@ -155,7 +164,7 @@ SCHEMA = """
                 SELECT COALESCE(GROUP_CONCAT(c.name, ' '), '')
                 FROM media_class_counts cc
                 JOIN classes c ON c.id = cc.class_reference_id
-                WHERE cc.media_id = NEW.id AND cc.count > 0
+                WHERE cc.media_id = NEW.id AND cc.count > 0 AND c.is_archived = 0
             )
         );
     END;
@@ -176,7 +185,7 @@ SCHEMA = """
             NEW.rel_path || ' ' || NEW.logical_path,
             replace(NEW.rel_path, rtrim(NEW.rel_path, replace(NEW.rel_path, '/', '')), ''),
             (SELECT COALESCE(GROUP_CONCAT(t.name, ' '), '') FROM media_tags mt JOIN tags t ON mt.tag_id = t.id WHERE mt.media_id = NEW.id),
-            (SELECT COALESCE(GROUP_CONCAT(c.name, ' '), '') FROM media_class_counts cc JOIN classes c ON c.id = cc.class_reference_id WHERE cc.media_id = NEW.id AND cc.count > 0)
+            (SELECT COALESCE(GROUP_CONCAT(c.name, ' '), '') FROM media_class_counts cc JOIN classes c ON c.id = cc.class_reference_id WHERE cc.media_id = NEW.id AND cc.count > 0 AND c.is_archived = 0)
         WHERE NEW.is_deleted = 0;
     END;
 
@@ -214,6 +223,17 @@ SCHEMA = """
         WHERE id = OLD.media_id AND is_deleted = 0;
     END;
 
+    CREATE TRIGGER IF NOT EXISTS trg_tags_after_name_update
+    AFTER UPDATE OF name ON tags
+    FOR EACH ROW
+    WHEN OLD.name IS NOT NEW.name
+    BEGIN
+        UPDATE media SET updated_at = updated_at
+        WHERE is_deleted = 0 AND id IN (
+            SELECT media_id FROM media_tags WHERE tag_id = NEW.id
+        );
+    END;
+
     -- ============================================================================
     -- CLASS TRIGGERS: REFRESH FTS WHEN CLASS COUNTS OR CLASS NAMES CHANGE
     -- ============================================================================
@@ -247,6 +267,19 @@ SCHEMA = """
         WHERE is_deleted = 0 AND id IN (SELECT media_id FROM media_class_counts WHERE class_reference_id = NEW.id);
     END;
 
+    CREATE TRIGGER IF NOT EXISTS trg_classes_after_archive_update
+    AFTER UPDATE OF is_archived ON classes
+    FOR EACH ROW
+    WHEN OLD.is_archived IS NOT NEW.is_archived
+    BEGIN
+        DELETE FROM media_fts
+        WHERE rowid IN (SELECT media_id FROM media_class_counts WHERE class_reference_id = NEW.id);
+        {FTS_INSERT_SELECT_SQL}
+        FROM media m
+        WHERE m.is_deleted = 0 AND m.id IN
+            (SELECT media_id FROM media_class_counts WHERE class_reference_id = NEW.id);
+    END;
+
     -- ============================================================================
     -- INDEXES
     -- ============================================================================
@@ -256,18 +289,13 @@ SCHEMA = """
     CREATE UNIQUE INDEX IF NOT EXISTS idx_active_run ON annotation_runs(status) WHERE status = 'active';
     CREATE INDEX IF NOT EXISTS idx_media_status ON media(annotation_status, current_run_id);
     CREATE INDEX IF NOT EXISTS idx_media_active_grid ON media(is_deleted, annotation_status);
+    CREATE INDEX IF NOT EXISTS idx_media_deleted_id ON media(is_deleted, id);
     CREATE INDEX IF NOT EXISTS idx_class_counts_lookup ON media_class_counts(class_reference_id, annotation_type, media_id);
+    CREATE INDEX IF NOT EXISTS idx_class_counts_class_media ON media_class_counts(class_reference_id, media_id, annotation_type, count);
+    CREATE INDEX IF NOT EXISTS idx_media_tags_tag_media ON media_tags(tag_id, media_id);
     CREATE INDEX IF NOT EXISTS idx_splits_split ON dataset_splits(split);
+    CREATE INDEX IF NOT EXISTS idx_splits_split_media ON dataset_splits(split, media_id);
 """
-
-FTS_INSERT_SELECT_SQL = """
-    INSERT INTO media_fts(rowid, media_id, rel_path, filename, tags_concat, classes_concat)
-    SELECT m.id, m.id, m.rel_path || ' ' || m.logical_path,
-        replace(m.rel_path, rtrim(m.rel_path, replace(m.rel_path, '/', '')), ''),
-        (SELECT COALESCE(GROUP_CONCAT(t.name, ' '), '') FROM media_tags mt JOIN tags t ON mt.tag_id = t.id WHERE mt.media_id = m.id),
-        (SELECT COALESCE(GROUP_CONCAT(c.name, ' '), '') FROM media_class_counts cc JOIN classes c ON c.id = cc.class_reference_id WHERE cc.media_id = m.id AND cc.count > 0)
-"""
-FTS_REBUILD_SQL = FTS_INSERT_SELECT_SQL + " FROM media m WHERE m.is_deleted = 0"
 
 _STATUS_COUNT_COLUMNS = {
     "unstarted": "unstarted_count",

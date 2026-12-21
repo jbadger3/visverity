@@ -1,192 +1,133 @@
 # Project persistence, metadata export, and recovery
 
-Status: agreed policy. This replaces the earlier complete-checkpoint recovery
-proposal and the per-operation recovery approach in PR #47. The filename is
-retained so existing links continue to resolve.
+Status: agreed policy, not a guarantee of recovery from every failure.
 
 See [Project migrations](PROJECT_MIGRATIONS.md) for historical reading and
 [Project index](PROJECT_INDEX_SPEC.md) for current archive/index mechanisms.
 
-## Separate responsibilities
+## What is saved, versioned, and backed up
 
-1. **Save current work:** JSONL stores annotation content; SQLite stores
-   authoritative project metadata and derived annotation/query information.
-2. **Make Oxen revisions reconstructible:** export the index metadata to CSVs
-   and commit it with the corresponding tracked project changes.
-3. **Back up against data loss:** users manage their backup strategy. VisVerity
-   does not provide automatic full-project backups or universal recovery.
+- **Current work:** JSONL holds annotations; SQLite holds authoritative project
+  metadata and derived annotation counts/search information.
+- **Oxen revisions:** metadata CSVs and their manifest allow the index to be
+  reconstructed alongside the matching descriptor/schema and annotation/media
+  changes.
+- **Backups:** users manage full-project backups, including the SQLite index.
+  VisVerity does not provide automatic project checkpoints or scheduled backups.
 
-CSV exports primarily support index rehydration from an Oxen revision. They may
-be stale between exports, including after an orderly close, and are not a
-continuously synchronized second database or an implicit backup service.
+CSVs may be stale even after an orderly close. They are neither a continuously
+synchronized database nor a complete backup. Losing SQLite can therefore lose
+unexported metadata even when current annotations survive.
 
-## Normal saves and integrity boundaries
+## Saving and closing projects
 
-Replace each changed JSONL safely using a complete sibling temporary file,
-then update SQLite in an ordinary transaction. If an interactive annotation
-save fails, show the error and offer Retry or Close Project immediately; do not
-keep a queue of unsaved annotation snapshots. Retrying writes the complete
-current snapshot. Closing accepts losing the unsaved edit. The file may already
-have been replaced if the subsequent index update failed.
+Save annotations by safely replacing their JSONL, then updating SQLite
+transactionally. On an interactive save failure, offer **Retry** or **Close
+Project** immediately. Retry writes the complete current snapshot; closing
+accepts loss of the unsaved edit. Do not queue unsaved snapshots.
 
-There is no single atomic transaction across JSONL, SQLite, CSV exports, Oxen,
-UI state, and undo history. Replacing the official file is sometimes called
-"publication"; it does not mean uploading or sharing anything. A failure after
-replacement does not mean the file remains unchanged.
+Before closing, switching projects, or exiting, finish active brush edits and
+save the editable project. This applies with or without Oxen. Closing alone
+does **not** export CSVs or create a commit.
 
-Retain explicit errors, safe individual file replacement, SQLite transactions,
-and protection against stale UI writes. Do not require per-operation recovery
-journals, automatic completion/reversal of every interrupted operation, or
-preservation of undo history through uncertain storage outcomes.
+There is no atomic transaction across annotations, the index, exports, Oxen, and
+UI/undo state. A reported failure may occur after a file was replaced. Preserve
+safe file writes and explicit errors, but do not promise automatic rollback,
+completion of interrupted operations, or retention of undo history when storage
+outcomes are uncertain.
 
-## Non-Oxen projects
+## Oxen commits, discard, and checkout
 
-- Save annotations and metadata normally during editing.
-- On orderly project close, project switch, or application exit, finish active
-  brush edits and save them before releasing the editable project. Annotation
-  save failures require Retry or an explicit choice to close and discard the
-  unsaved edit.
-- Do not export metadata CSVs merely because a project is closing or switching.
-- Leave backup copies, historical retention, and disaster recovery to the user.
-  A complete project backup must include the SQLite index.
+Account for SQLite-only metadata changes as well as repository changes. Dirty
+markers indicate that an export may be needed, not necessarily a user edit.
+Local index reconstruction or migration alone is not a user edit; actual repairs
+to annotation counts and subsequent edits must still be tracked.
 
-No automatic JSONL copies, rotating project checkpoints, scheduled database
-backups, or periodic dataset-wide CSV exports are required. There is no timer,
-edit-count threshold, or checkpoint-retention policy to configure.
+- **Commit:** flush edits, export metadata, and stage all reported repository
+  changes, including untracked user files but excluding ignored files. Coordinate
+  mutations so annotations and metadata describe the same state; a partially
+  staged subset is insufficient. Report when there is nothing to commit.
+- **Discard All:** require an existing committed revision and explicit
+  destructive confirmation, defaulting to Cancel. Discard staged, unstaged,
+  untracked, and database-only changes. Restore committed metadata instead of
+  exporting the current index, rebuild from the restored archive and JSONL,
+  then refresh views and clear undo history.
+- **Checkout:** if changes remain, offer **Save and commit**, **Discard
+  changes**, or **Cancel**. Never commit or discard automatically. Proceed only
+  after changes are resolved successfully; a clean project needs no new commit.
+  Rebuild or validate the selected revision's index and refresh UI/cache/undo
+  state before allowing interaction.
 
-A metadata CSV archive alone is not a whole-project backup. If the index is
-lost, recovery from stale CSVs and current JSONL can lose newer index-only
-metadata or fail on unresolved references.
+Export failure is not permission to discard work. Failed save, export, commit,
+or discard must not lead into an unsafe checkout. App-managed coordination does
+not protect against concurrent external edits or make arbitrary Oxen commands
+safe, and version history is not an off-device backup.
 
-## Oxen projects
+### Failure boundaries and known gaps
 
-Orderly close also finishes saves for an editable tracked project, but does not
-export metadata or create an automatic commit. SQLite-only metadata changes
-remain in the local index until an operation requiring an export.
+Discard and reconstruction are not atomic. After a failure following discard
+consent, block editing, report the outcome, and close the project. Recovery
+requires restoring a known-good commit on a named branch and rebuilding the
+index before editing. Without discard consent, do not instruct users to discard
+their work.
 
-The Oxen changes view combines staged and unstaged paths. It displays user
-files, including untracked files, and one Index metadata row when archive
-tables are dirty or managed metadata files have repository changes. Dirty
-markers indicate a possible export, not necessarily a user edit. Descriptor and
-`.oxenignore` changes are included in that row rather than shown separately.
-Rebuilding from validated, current-schema canonical CSVs establishes a clean
-baseline before annotation reconciliation. Actual count repairs and subsequent
-edits still mark the affected tables dirty; legacy schema conversion and imports
-from alternate archive locations retain conservative dirty markers.
+Two recovery/interaction gaps remain:
 
-An app-managed commit flushes edits, exports the current index, and stages all
-reported repository changes before committing. It includes other user files,
-including untracked files, rather than allowing a partial annotation/metadata
-commit. Files excluded by Oxen's ignore rules are not included. Changes made
-outside the application are not protected from concurrent modification.
-If export and staging leave no staged or unstaged repository changes, report
-that there is nothing to commit rather than requesting an empty Oxen commit.
+- Checkout currently unlocks before view refresh and the queued selected-image
+  reload finish. Interaction should remain blocked until refresh succeeds, with
+  reload failures reported.
+- There is no manual rebuild action, and reopening does not enforce the required
+  rebuild after a failed discard.
 
-Discard All requires a committed revision and explicit destructive
-confirmation. It removes staged and unstaged repository changes, including
-untracked files, restores the committed metadata rather than exporting the
-current index, and rebuilds the index from the restored archive and JSONL.
-It then reloads views and clears undo history. Discard and rebuild are not one
-transaction: a failure after confirmation blocks editing and closes the project
-with recovery instructions.
+## Read-only history
 
-Before branch or commit checkout:
+Opening, closing, or leaving a historical revision must not flush editable state,
+rewrite the descriptor, or export upgraded CSVs. Only the rebuildable local index
+may be created or migrated; tracked source files stay unchanged.
 
-1. Account for user changes, including SQLite-only metadata changes that Oxen
-   cannot see until exported. Local index reconstruction/migration alone is
-   not a user edit.
-2. If there are unresolved changes, offer **Save and commit**, **Discard
-   changes**, or **Cancel**. Do not commit or discard automatically.
-3. For Save and commit, flush active brush edits, export metadata, and commit
-   a consistent set of corresponding project changes. Keep mutations
-   coordinated while preparing that state. An arbitrary partially staged
-   subset is not sufficient merely because an export or commit succeeded.
-4. For Discard, explicitly abandon the current working changes, including
-   database-only metadata, using the supported discard/checkout boundary.
-   The critical confirmation includes untracked repository files and defaults
-   to Cancel. Export failure is not permission to silently discard work.
-5. Verify the current work is resolved before checkout. A clean project needs
-   no new commit. Failed save, export, commit, or discard must not continue
-   into an unsafe checkout.
-6. After checkout, rebuild or validate the local index for the selected revision
-   and refresh UI/cache/undo state before exposing it.
+Preserve committed metadata. Current-schema archives provide representation
+counts without scanning JSONL. Older archives require a read-only scan: missing
+files count as empty, while invalid or unreadable files fail reconstruction.
+Discard the local historical view when leaving. Editing an older revision
+requires the consent/branch workflow in [Project migrations](PROJECT_MIGRATIONS.md).
 
-Current limitation: checkout unlocks before refreshing project views, and the
-selected-image reload is queued for a later event-loop turn. Controls may be
-available before that reload finishes. A future change should keep user
-interaction blocked until refresh completes, while allowing the internal reads
-needed for refresh and reporting reload failures.
+## Errors and recovery
 
-If an operation fails after the user confirms discarding changes, report the
-failure and close the project. The user must restore a known-good commit on a
-named branch with Oxen and rebuild the index before editing. A manual rebuild
-action is not yet available; reopening does not enforce this recovery step.
-Failures without discard consent must not direct the user to discard their work.
+Report the affected path and actual outcome, rejecting partial or malformed
+annotation loads. If storage state is uncertain, block mutations, including
+imports and undo/redo, so stale UI snapshots cannot overwrite changed files.
 
-Tracked revisions intended for index rehydration must include matching
-descriptor/schema information, metadata CSVs/manifest, and corresponding
-annotation/media changes. This policy concerns app-managed operations; it does
-not make arbitrary external Oxen commands safe or provide an off-device backup.
+An existing JSONL that cannot be read or parsed during normal loading blocks
+project editing and clears undo history. Ask the user to repair or restore the
+file before reopening. A missing JSONL instead means no annotations, even if
+archived counts are nonzero; preserve workflow status and run metadata.
 
-## Read-only historical views
+Recovery depends on what remains available:
 
-Never flush editable state, export upgraded CSVs, or rewrite the descriptor
-merely because a supported historical revision was opened or closed. The same
-exception applies before leaving that view for another revision.
+| Available source | Recovery and limits |
+|---|---|
+| Usable SQLite | Preserve authoritative metadata; rebuild derived counts/search from current JSONL as needed. |
+| CSVs and JSONL, without usable SQLite | Restore the index with confirmation. Newer classes, tags, workflow status, deletion state, and other unexported metadata may be lost. |
+| Oxen history or a user backup | Restore matching prior files with explicit consent; recent work may be lost. |
 
-Build/migrate the local index as necessary, but leave tracked source files
-unchanged. Discard the rebuildable local view when leaving. Preparing an older
-revision for editing requires the consent/branch workflow in
-[Project migrations](PROJECT_MIGRATIONS.md).
+Rebuilding SQLite does not roll back annotations, and JSONL cannot reconstruct
+all project metadata. Report unresolved class references and other
+inconsistencies rather than silently remapping or discarding data. Preserve
+failed source data where practical; an export failure is not grounds to replace
+a usable index with stale CSVs.
 
-Historical reconstruction preserves committed metadata. Current-schema
-archives supply representation counts without a JSONL scan. Older archives
-need a read-only JSONL scan to derive those counts. Missing per-image JSONL
-counts as empty; invalid or unreadable annotation files fail reconstruction
-without changing tracked files.
+After validated recovery, reload fresh UI/cache state and clear undo history.
+If a usable project cannot be validated, explain why and keep unsafe writes
+blocked.
 
-## Errors and available recovery
+## Scale and safeguards
 
-On reported save/load/synchronization errors, show the affected path and actual
-outcome. Reject partial or malformed annotation loads. If files may have changed
-but state is uncertain, block further mutations, including imports and undo/redo.
-Do not let stale editable snapshots overwrite changed files.
+Support tens of thousands to millions of images without dataset-wide copying
+for routine saves or closing. Keep normal startup and archive checks lightweight;
+reserve full scans/checksums for necessary rebuilds, recovery, and upgrades.
+Export only changed metadata tables off the UI thread, accounting for writer-lock
+duration as well as background execution.
 
-Recovery depends on the available sources:
-
-- If SQLite remains usable, preserve its project metadata and rebuild derived
-  annotation counts/search information from current JSONL as appropriate.
-- If SQLite is unavailable, attempt confirmed index restoration from available
-  CSV metadata and current JSONL. Newer class definitions, workflow status,
-  tags, deletion state, or other unexported metadata may be lost.
-- Unknown class references, invalid or unreadable JSONL, and other unresolved
-  inconsistencies must be reported, not silently mapped, emptied, or discarded.
-- Missing per-image JSONL is treated as empty, including when archived counts
-  are nonzero. Workflow status and run metadata are preserved.
-- Oxen history or a user-managed backup may provide matching prior project
-  files. Restoration can lose recent work and requires explicit consent.
-
-Rebuilding SQLite does not roll back annotations. JSONL cannot reconstruct
-class definitions and all other metadata. Neither a successful CSV export nor
-index reconstruction promises recovery from every failure.
-
-Keep failed source data where practical, and do not replace a usable live index
-with stale CSVs merely because an export failed. After successful recovery,
-reload fresh UI/cache state and clear undo history. If recovery cannot validate
-a usable project, explain the limitation and keep unsafe writes blocked.
-
-## Scale and validation
-
-Design for tens of thousands to millions of media items. Do not copy all JSONL
-or media files to support routine saving or orderly close.
-
-Normal startup and archive checks stay lightweight. Full scans/checksums are
-appropriate for required rebuilds, recovery, and upgrades, not every open/edit.
-Use existing dirty-table tracking to avoid regenerating unchanged CSV tables.
-Export off the UI thread, but account for writer-lock duration: background work
-alone does not guarantee responsive editing or a cheap export of a large table.
-
-This policy does not promise detection of every missed file/index update or
-silent corruption; a possible unclean session must not trigger an automatic
-destructive reset. Existing targeted migration backups remain a separate
-safeguard, not an automatic project-backup service.
+Not every missed update or silent corruption can be detected. An unclean session
+must not trigger an automatic destructive reset. Targeted migration backups
+remain separate safeguards, not a general project-backup service.

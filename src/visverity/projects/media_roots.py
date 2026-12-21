@@ -2,11 +2,10 @@
 
 from __future__ import annotations
 
-from collections import Counter
 from contextlib import contextmanager
 from pathlib import Path
 from threading import RLock
-from typing import TYPE_CHECKING, Iterator, Mapping
+from typing import Iterator, Mapping
 from uuid import UUID
 
 import orjson
@@ -14,14 +13,7 @@ from PySide6.QtCore import QLockFile
 
 from visverity.app_support.paths import get_app_data_dir
 from visverity.projects.index_archive import write_json
-from visverity.projects.media_paths import (
-    linked_source_relative_path,
-    media_relative_path,
-)
-
-if TYPE_CHECKING:
-    from visverity.projects.index_models import MediaRecord
-    from visverity.projects.project_index import ProjectIndex
+from visverity.projects.media_paths import media_relative_path
 
 _lock = RLock()
 
@@ -254,75 +246,3 @@ class MediaRoots:
             return roots
         except (orjson.JSONDecodeError, ValueError) as exc:
             raise ValueError(f"Invalid media roots file {self._path}: {exc}") from exc
-
-
-def find_duplicate_sources(
-    index: "ProjectIndex",
-    roots: Mapping[UUID, Path],
-    source_root: Path,
-    source_paths: list[str],
-    *,
-    exclude_import_id: UUID | None = None,
-    include_repeated: bool = True,
-    deleted: bool = False,
-) -> set[Path]:
-    """Find repeated source files and previously imported samples."""
-    incoming = [
-        (source_root / media_relative_path(path)).resolve() for path in source_paths
-    ]
-    duplicates = (
-        {path for path, count in Counter(incoming).items() if count > 1}
-        if include_repeated
-        else set()
-    )
-    candidates = set(incoming)
-    duplicates.update(
-        find_matching_imported_sources(
-            index,
-            roots,
-            candidates,
-            deleted=deleted,
-            exclude_import_id=exclude_import_id,
-        ).keys()
-    )
-    return duplicates
-
-
-def find_matching_imported_sources(
-    index: "ProjectIndex",
-    roots: Mapping[UUID, Path],
-    candidates: set[Path],
-    *,
-    deleted: bool,
-    exclude_import_id: UUID | None = None,
-) -> dict[Path, list[MediaRecord]]:
-    """Map resolved source paths to imported records matching their deletion state."""
-    matches: dict[Path, list[MediaRecord]] = {}
-    for record in index.imported_source_records(deleted=deleted):
-        try:
-            import_id = UUID(record.import_id or "")
-        except ValueError as exc:
-            raise ValueError(f"Invalid import ID for media {record.id}") from exc
-        if import_id == exclude_import_id:
-            continue
-        root = roots.get(import_id)
-        if root is None:
-            continue
-        if record.is_linked:
-            relative = linked_source_relative_path(record)
-        else:
-            rel_path = media_relative_path(record.rel_path)
-            if rel_path.parts[:3] != (
-                "media",
-                "imports",
-                str(import_id),
-            ):
-                continue
-            logical = media_relative_path(record.logical_path)
-            if len(logical.parts) < 2:
-                raise ValueError(f"Invalid imported logical path for media {record.id}")
-            relative = Path(*logical.parts[1:])
-        source = (root / mapped_source_relative(roots, import_id, relative)).resolve()
-        if source in candidates:
-            matches.setdefault(source, []).append(record)
-    return matches

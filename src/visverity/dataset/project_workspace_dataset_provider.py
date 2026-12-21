@@ -11,7 +11,7 @@ from visverity.dataset.domain import (
     DatasetMediaItem,
     DatasetQuery,
 )
-from visverity.projects.project import Project
+from visverity.projects.project import AnnotationLoadError, Project
 from visverity.projects.project_index import MediaRecord
 from visverity.projects.media_roots import MediaRoots
 
@@ -25,6 +25,11 @@ class ProjectWorkspaceDatasetProvider:
         project: Project,
     ) -> None:
         self._project = project
+
+    @property
+    def project(self) -> Project:
+        """Return the project backing this provider."""
+        return self._project
 
     def get_media_page(
         self,
@@ -108,7 +113,7 @@ class ProjectWorkspaceDatasetProvider:
             self._project.annotation_path_for_media(record)
         )
         if not annotation_result.ok:
-            raise ValueError(annotation_result.error)
+            raise AnnotationLoadError(annotation_result.error)
 
         image_info = record
         if (

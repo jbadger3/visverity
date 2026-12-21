@@ -16,6 +16,11 @@
         <file alias="refresh.svg">icons/arrow-clockwise-light.svg</file>
         <file alias="hand.svg">icons/hand-light.svg</file>
         <file alias="files.svg">icons/files-light.svg</file>
+        <file alias="search.svg">icons/magnifying-glass-light.svg</file>
+        <file alias="filter.svg">icons/funnel-light.svg</file>
+        <file alias="plus.svg">icons/plus-light.svg</file>
+        <file alias="x.svg">icons/x-light.svg</file>
+        <file alias="tag.svg">icons/tag-light.svg</file>
         <file alias="brush.svg">icons/paint-brush-light.svg</file>
         <file alias="polygon.svg">icons/polygon-light.svg</file>
         <file alias="sam.svg">icons/sam.svg</file>

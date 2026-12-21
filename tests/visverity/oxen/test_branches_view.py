@@ -327,6 +327,8 @@ def test_tab_spinner_has_stable_size_and_animates():
     bar.addTab("Files")
     bar.addTab("Oxen")
     dock._apply_tab_icons(bar)
+    assert bar.font().pointSize() > 11
+    assert bar.font().bold()
     badge = bar.tabButton(OXEN_TAB_INDEX, QTabBar.ButtonPosition.RightSide)
     size = badge.size()
     dock._oxen_spinner.set_busy(True)

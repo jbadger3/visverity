@@ -6,6 +6,7 @@ from .domain import (
     DatasetQuery,
     SortDirection,
     SortKey,
+    SplitFilter,
 )
 from visverity.dataset.empty_workspace_dataset_provider import (
     EmptyWorkspaceDatasetProvider,
@@ -30,6 +31,7 @@ __all__ = [
     "DatasetQuery",
     "SortDirection",
     "SortKey",
+    "SplitFilter",
     "EmptyWorkspaceDatasetProvider",
     "EmptyWorkspaceDatasetWriter",
     "ProjectWorkspaceDatasetProvider",

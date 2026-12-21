@@ -37,6 +37,7 @@ class ProjectState(QObject):
         self.selected_image_info = selected_image_info
         self.selected_image_annotations = list(selected_image_annotations or [])
         self.annotation_visibility = dict(annotation_visibility or {})
+        self.show_archived_annotations = False
         self._classes: list[dict[str, Any]] = []
         self.classes = list(classes or [])
         self.class_visibility = dict(class_visibility or {})

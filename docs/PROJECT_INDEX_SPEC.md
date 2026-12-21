@@ -126,6 +126,19 @@ and legacy relink prefixes; they are not archived with the project.
 | `media_fts` | Contentless FTS5 trigram search table over path, filename, tags and classes. Only active media have search rows; it is kept in sync by triggers and is not archived. | `media_id`, `rel_path`, `filename`, `tags_concat`, `classes_concat` | `media` via triggers |
 | `archive_dirty_tables` | Local-only archive freshness markers; not archived. | `table_name` (primary key) | Maintained by triggers on archived tables |
 
+## Media filter indexes
+
+The schema retains the existing indexes and adds these filter access paths:
+
+| Index | Table and columns | Purpose |
+|---|---|---|
+| `idx_class_counts_class_media` | `media_class_counts(class_reference_id, media_id, annotation_type, count)` | Class/media existence checks, optionally constrained by annotation type. |
+| `idx_media_deleted_id` | `media(is_deleted, id)` | Active or deleted media in ID order. |
+| `idx_media_tags_tag_media` | `media_tags(tag_id, media_id)` | Tag-driven media lookups. |
+| `idx_splits_split_media` | `dataset_splits(split, media_id)` | Covering split-driven media lookups. |
+
+`ProjectIndex.initialize()` creates these with `CREATE INDEX IF NOT EXISTS`.
+
 ## Allowed values
 
 - `media_type`: `image`, `video`
@@ -141,7 +154,23 @@ and legacy relink prefixes; they are not archived with the project.
 - Media insert, status/deletion updates and hard deletion adjust the summary.
   Count-row insert, update and delete adjust its total annotations.
 - Insert or delete on `media_tags` touches `media.updated_at`, which fires the update trigger and refreshes `tags_concat`.
-- Insert, update or delete on `media_class_counts`, and updates to a class name, refresh `classes_concat` through media update triggers.
+- Renaming a tag refreshes FTS rows for its active media. Tag assignment edits
+  are transactional and retain unrelated memberships. Deleting a tag cascades
+  its memberships; undo restores both its ID and all memberships, including
+  those on deleted media. Tag content stays in these index tables and metadata
+  archives, not annotation JSONL.
+  Creation, its optional color choice, and assignment are separate undo steps;
+  replaying creation restores the same tag ID. Definitions are validated before
+  pushing an edit, so invalid names or colors leave undo/redo history intact.
+  Assignment notifications carry the saved media/tag IDs separately from
+  definition changes, so checkbox edits and their undo/redo do not reload the
+  tag catalog or filter choices. Only tag-dependent media views need requerying.
+- Insert, update or delete on `media_class_counts`, and class-name updates,
+  refresh `classes_concat` through media update triggers. Archive changes
+  refresh affected FTS rows directly without changing media records.
+  Archived class names are excluded; paths and tags can still match
+  independently. Older local FTS indexes are rebuilt from index tables when
+  upgraded, without scanning annotation JSONL.
 
 ## Summary stats
 

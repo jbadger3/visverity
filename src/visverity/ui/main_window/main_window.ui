@@ -147,6 +147,16 @@
          </widget>
         </item>
         <item>
+         <widget class="QCheckBox" name="showArchivedAnnotationsCheckBox">
+          <property name="visible">
+           <bool>false</bool>
+          </property>
+          <property name="text">
+           <string>Show archived annotations</string>
+          </property>
+         </widget>
+        </item>
+        <item>
          <widget class="QCheckBox" name="showClassNamesCheckBox">
           <property name="text">
            <string>Show class names</string>

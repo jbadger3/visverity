@@ -25,7 +25,7 @@ from visverity.ui.main_window.view_controllers.media_view_widget_controller impo
 FILES_TAB_INDEX = 0
 OXEN_TAB_INDEX = 1
 TAB_ICON_SIZE = 20
-TAB_FONT_POINT_SIZE = 11
+TAB_FONT_POINT_SIZE = 13
 
 
 class MediaDockController(QDockWidget):
@@ -81,6 +81,7 @@ class MediaDockController(QDockWidget):
         # buttons on the right side to place the icons after the text instead.
         font = tab_bar.font()
         font.setPointSize(TAB_FONT_POINT_SIZE)
+        font.setBold(True)
         tab_bar.setFont(font)
 
         icon_paths = {

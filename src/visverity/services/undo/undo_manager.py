@@ -11,6 +11,7 @@ from visverity.services.undo.undo_commands import (
     ClassCommand,
     ClassCommandError,
 )
+from visverity.services.undo.tag_commands import TagCommand, TagCommandError
 
 
 class AnnotationImageMismatchError(ValueError):
@@ -42,7 +43,7 @@ class UndoManager:
             command: The command to execute and push.
         """
         self.undo_stack.push(command)
-        self._check_class_command(command)
+        self._check_persistence_command(command)
 
     def undo(
         self,
@@ -62,7 +63,7 @@ class UndoManager:
         command = self.undo_stack.command(self.undo_stack.index() - 1)
         self._check_annotation_image(command, selected_media_id, selected_image_path)
         self.undo_stack.undo()
-        self._check_class_command(command)
+        self._check_persistence_command(command)
 
     def redo(
         self,
@@ -82,7 +83,7 @@ class UndoManager:
         command = self.undo_stack.command(self.undo_stack.index())
         self._check_annotation_image(command, selected_media_id, selected_image_path)
         self.undo_stack.redo()
-        self._check_class_command(command)
+        self._check_persistence_command(command)
 
     def _check_annotation_image(
         self,
@@ -104,7 +105,11 @@ class UndoManager:
                 f"Select image '{command.image_path}' before undoing or redoing this annotation change."
             )
 
-    def _check_class_command(self, command: QUndoCommand | None) -> None:
+    def _check_persistence_command(self, command: QUndoCommand | None) -> None:
+        if isinstance(command, TagCommand) and command.error is not None:
+            error = command.error
+            self.undo_stack.clear()
+            raise TagCommandError(str(error)) from error
         if isinstance(command, ClassCommand) and command.error is not None:
             error = command.error
             self.undo_stack.clear()

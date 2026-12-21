@@ -6,13 +6,18 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
-from PySide6.QtCore import QModelIndex, Qt, Signal
+import shiboken6
+from PySide6.QtCore import QModelIndex, Qt, QTimer, Signal
 from PySide6.QtGui import QContextMenuEvent, QStandardItem, QStandardItemModel
 from PySide6.QtWidgets import QListView, QMenu, QWidget
 
-from visverity.dataset.domain import DatasetQuery
+from visverity.dataset.domain import DatasetMediaItem, DatasetQuery
+from visverity.dataset.project_workspace_dataset_provider import (
+    ProjectWorkspaceDatasetProvider,
+)
 from visverity.projects.media_roots import MediaRoots
 from visverity.projects.project import Project
+from visverity.services.runtime_jobs import BaseWorker, RuntimeJobsService
 
 if TYPE_CHECKING:
     from visverity.projects.project_index import MediaRecord
@@ -31,6 +36,38 @@ IS_DELETED_ROLE = Qt.ItemDataRole.UserRole + 7
 _UNMAPPED_MESSAGE = "Linked media source is not mapped on this machine."
 
 
+class _MediaPageWorker(BaseWorker):
+    def __init__(
+        self,
+        provider: ProjectWorkspaceDatasetProvider,
+        query: DatasetQuery,
+        limit: int,
+        offset: int,
+    ) -> None:
+        super().__init__()
+        self._provider = provider
+        self._query = query
+        self._limit = limit
+        self._offset = offset
+
+    def run(self) -> None:
+        self.check_interruption_points()
+        page = self._provider.get_media_page(
+            limit=self._limit, offset=self._offset, query=self._query
+        )
+        self.check_interruption_points()
+        total_count = None
+        dataset_count = None
+        if self._offset == 0:
+            total_count = self._provider.count_media(query=self._query)
+            self.check_interruption_points()
+            dataset_count = self._provider.count_media(query=DatasetQuery())
+        self.check_interruption_points()
+        self.finished.emit(
+            {"page": page, "total_count": total_count, "dataset_count": dataset_count}
+        )
+
+
 class MediaListViewController(QListView):
     """Provides paginated media loading into the media list view."""
 
@@ -40,6 +77,12 @@ class MediaListViewController(QListView):
     unmappedMediaSelected = Signal(int)
     relinkSourceRequested = Signal(int)
     restoreDeletedMedia = Signal(int)
+    loadingChanged = Signal(bool, str)
+    loadFailed = Signal(str)
+    editTagsRequested = Signal(int)
+    mediaCountChanged = Signal(
+        object, object
+    )  # matching, dataset; None while refreshing
 
     def __init__(
         self,
@@ -55,12 +98,32 @@ class MediaListViewController(QListView):
         self._workspace_dataset_view = (
             workspace_dataset_view or self._create_workspace_dataset_view()
         )
-        self._connect_query_signal(self._workspace_dataset_view)
         self._offset = 0
         self._is_loading = False
         self._has_more = True
+        self._total_media_count: int | None = 0
+        self._tag_editing_enabled = False
+        self._dataset_media_count: int | None = 0
+        self._runtime_jobs = RuntimeJobsService()
+        self._job_id: str | None = None
+        self._generation = 0
+        self._pending_page: (
+            tuple[int, ProjectWorkspaceDatasetProvider, DatasetQuery, int] | None
+        ) = None
+        self._loading_message = ""
+        self._refresh_after_suspend = False
+        self._resume_timer = QTimer(self)
+        self._resume_timer.setSingleShot(True)
+        self._resume_timer.timeout.connect(self._resume_after_suspend)
         self._media_errors: dict[int, tuple[str, str]] = {}
+        self._connect_query_signal(self._workspace_dataset_view)
 
+        def release_view() -> None:
+            view = self._workspace_dataset_view
+            if shiboken6.isValid(view):
+                view.set_media_page_refresh_managed(False)
+
+        self.destroyed.connect(release_view)
         self.setModel(self._model)
         scrollbar = self.verticalScrollBar()
         scrollbar.valueChanged.connect(self._on_scroll)
@@ -82,6 +145,9 @@ class MediaListViewController(QListView):
             current_selection_model.currentChanged.connect(self._on_current_changed)
 
     def clear(self) -> None:
+        self._resume_timer.stop()
+        self._refresh_after_suspend = False
+        self._cancel_page()
         self._project = None
         self._offset = 0
         self._is_loading = False
@@ -90,6 +156,7 @@ class MediaListViewController(QListView):
         self.clearSelection()
         self.setCurrentIndex(QModelIndex())
         self._model.clear()
+        self._set_media_count(0, 0)
 
     def set_workspace_dataset_view(self, workspace_dataset_view: Any) -> None:
         if workspace_dataset_view is self._workspace_dataset_view:
@@ -103,15 +170,63 @@ class MediaListViewController(QListView):
             self.set_project(self._project)
 
     def _connect_query_signal(self, view: Any) -> None:
-        view.activeQueryChanged.connect(self._on_active_query_changed)
+        view.set_media_page_refresh_managed(True)
+        view.mediaPageRefreshRequested.connect(self._on_media_refresh_requested)
+        view.suspendedChanged.connect(self._on_suspended_changed)
 
     def _disconnect_query_signal(self, view: Any) -> None:
-        view.activeQueryChanged.disconnect(self._on_active_query_changed)
+        view.mediaPageRefreshRequested.disconnect(self._on_media_refresh_requested)
+        view.suspendedChanged.disconnect(self._on_suspended_changed)
+        view.set_media_page_refresh_managed(False)
 
-    def _on_active_query_changed(self, query: Any) -> None:
-        del query
+    def _on_media_refresh_requested(self) -> None:
         if self._project is not None:
             self.refresh()
+        elif not isinstance(
+            self._workspace_dataset_view.provider, ProjectWorkspaceDatasetProvider
+        ):
+            self._set_media_count(
+                self._workspace_dataset_view.count_media(),
+                self._workspace_dataset_view.provider.count_media(query=DatasetQuery()),
+            )
+            self._workspace_dataset_view.refresh_media_page()
+
+    def set_runtime_jobs(self, runtime_jobs: RuntimeJobsService) -> None:
+        """Use the application job manager for project media reads."""
+        if self._job_id is not None:
+            raise RuntimeError("Cannot change job manager while media is loading")
+        self._runtime_jobs = runtime_jobs
+
+    def _on_suspended_changed(self, suspended: bool) -> None:
+        if suspended:
+            self._resume_timer.stop()
+            self._refresh_after_suspend = self._project is not None
+            self._cancel_page()
+        elif self._refresh_after_suspend:
+            self._resume_timer.start(0)
+
+    def _resume_after_suspend(self) -> None:
+        if self._refresh_after_suspend and not self._workspace_dataset_view.suspended:
+            self.refresh()
+
+    def _set_loading_message(self, message: str) -> None:
+        if self._loading_message != message:
+            self._loading_message = message
+            self.loadingChanged.emit(bool(message), message)
+
+    def _set_media_count(self, count: int | None, dataset_count: int | None) -> None:
+        self._total_media_count = count
+        self._dataset_media_count = dataset_count
+        self.mediaCountChanged.emit(count, dataset_count)
+
+    def _cancel_page(self, *, clear_loading: bool = True) -> None:
+        self._generation += 1
+        self._pending_page = None
+        self._is_loading = False
+        if self._job_id is not None:
+            self._runtime_jobs.cancel_job(self._job_id)
+        if clear_loading:
+            self._set_loading_message("")
 
     def _is_default_query(self) -> bool:
         return self._workspace_dataset_view.active_query == DatasetQuery()
@@ -128,37 +243,116 @@ class MediaListViewController(QListView):
 
     def refresh(self) -> None:
         """Reload the current media query."""
+        self._cancel_page(clear_loading=False)
+        self._refresh_after_suspend = False
         self._offset = 0
-        self._is_loading = False
+        self._is_loading = True
         self._has_more = True
         self._model.clear()
+        self._is_loading = False
+        self._set_media_count(None, None)
+        if self._workspace_dataset_view.suspended:
+            self._refresh_after_suspend = True
+            self._set_loading_message("")
+            return
+        provider = self._workspace_dataset_view.provider
+        if (
+            isinstance(provider, ProjectWorkspaceDatasetProvider)
+            and provider.project is not self._project
+        ):
+            self._set_loading_message("")
+            return
         self.load_next_page()
-        if self._model.rowCount() <= 0:
-            self.setCurrentIndex(QModelIndex())
-            return
-        first_index = self._model.index(0, 0)
-        if not first_index.isValid():
-            return
-        self.setCurrentIndex(first_index)
 
     @property
     def show_deleted(self) -> bool:
         """Return whether the current query includes deleted media."""
-        return self._workspace_dataset_view.active_query.include_deleted
+        query = self._workspace_dataset_view.active_query
+        return query.include_deleted or query.deleted_only
 
     def load_next_page(self) -> None:
         if self._project is None or not self._has_more or self._is_loading:
             return
 
         self._is_loading = True
-        media_items = self._workspace_dataset_view.get_media_page(
-            limit=self._page_size,
-            offset=self._offset,
+        provider = self._workspace_dataset_view.provider
+        if type(provider) is ProjectWorkspaceDatasetProvider:
+            query = self._workspace_dataset_view.active_query
+            message = (
+                "Loading more media..."
+                if self._offset
+                else "Loading media..."
+                if query == DatasetQuery()
+                else "Filtering media..."
+            )
+            self._pending_page = (self._generation, provider, query, self._offset)
+            self._set_loading_message(message)
+            self._start_pending_page()
+        else:
+            generation = self._generation
+            offset = self._offset
+            page = self._workspace_dataset_view.get_media_page(
+                limit=self._page_size, offset=offset
+            )
+            if offset == 0:
+                self._set_media_count(
+                    self._workspace_dataset_view.count_media(),
+                    provider.count_media(query=DatasetQuery()),
+                )
+            if generation == self._generation:
+                self._apply_page(page, offset)
+                self._set_loading_message("")
+
+    def _start_pending_page(self) -> None:
+        if self._job_id is not None or self._pending_page is None:
+            return
+        generation, provider, query, offset = self._pending_page
+        self._pending_page = None
+        worker = _MediaPageWorker(provider, query, self._page_size, offset)
+
+        def finished(payload: dict[str, Any]) -> None:
+            if not shiboken6.isValid(self):
+                return
+            self._job_id = None
+            if generation == self._generation:
+                page = payload["page"]
+                if offset == 0:
+                    self._set_media_count(
+                        payload["total_count"], payload["dataset_count"]
+                    )
+                if generation == self._generation:
+                    self._apply_page(page, offset)
+                if generation == self._generation:
+                    self._set_loading_message("")
+            self._start_pending_page()
+
+        def failed(message: str) -> None:
+            if not shiboken6.isValid(self):
+                return
+            self._job_id = None
+            if generation == self._generation:
+                self._is_loading = False
+                self._has_more = False
+                self._set_loading_message("")
+                self.loadFailed.emit(message)
+            self._start_pending_page()
+
+        self._job_id = self._runtime_jobs.submit_worker(
+            worker=worker,
+            category="media_query",
+            on_finished=finished,
+            on_failed=failed,
         )
 
+    def _apply_page(self, media_items: list[DatasetMediaItem], offset: int) -> None:
         if not media_items:
             self._has_more = False
             self._is_loading = False
+            if offset == 0:
+                generation = self._generation
+                self._workspace_dataset_view.publish_media_page(media_items)
+                if generation == self._generation:
+                    self.setCurrentIndex(QModelIndex())
             return
 
         for media_item in media_items:
@@ -169,6 +363,13 @@ class MediaListViewController(QListView):
         self._offset += loaded_count
         self._has_more = loaded_count == self._page_size
         self._is_loading = False
+        if offset == 0:
+            generation = self._generation
+            self._workspace_dataset_view.publish_media_page(media_items)
+            if generation == self._generation:
+                first_index = self._model.index(0, 0)
+                if first_index.isValid():
+                    self.setCurrentIndex(first_index)
 
     def keyPressEvent(self, event) -> None:
         if event.key() == Qt.Key.Key_Delete or event.key() == Qt.Key.Key_Backspace:
@@ -191,6 +392,10 @@ class MediaListViewController(QListView):
             return
         super().keyPressEvent(event)
 
+    def set_tag_editing_enabled(self, enabled: bool) -> None:
+        """Enable the tag context-menu entry for editable project views."""
+        self._tag_editing_enabled = enabled
+
     def contextMenuEvent(self, event: QContextMenuEvent) -> None:
         index = self.indexAt(event.pos())
         if not index.isValid() and event.reason() == QContextMenuEvent.Reason.Keyboard:
@@ -209,13 +414,20 @@ class MediaListViewController(QListView):
             if index.data(IS_LINKED_ROLE) and restore is None
             else None
         )
-        if restore is None and relink is None:
+        tags = (
+            menu.addAction("Edit tags...")
+            if self._tag_editing_enabled and not index.data(IS_DELETED_ROLE)
+            else None
+        )
+        if restore is None and relink is None and tags is None:
             return
         selected = menu.exec(event.globalPos())
         if restore is not None and selected is restore:
             self.restoreDeletedMedia.emit(media_id)
         elif relink is not None and selected is relink:
             self.relinkSourceRequested.emit(media_id)
+        elif tags is not None and selected is tags:
+            self.editTagsRequested.emit(media_id)
 
     def refresh_linked_source(self, import_id: UUID) -> bool:
         """Refresh loaded paths and return whether the selected row was affected."""
@@ -306,6 +518,13 @@ class MediaListViewController(QListView):
         self._model.removeRow(row)
         if self._offset > 0:
             self._offset -= 1
+        if self._total_media_count is not None:
+            self._set_media_count(
+                self._total_media_count - 1,
+                self._dataset_media_count - 1
+                if self._dataset_media_count is not None
+                else None,
+            )
 
         remaining = self._model.rowCount()
         if remaining <= 0:
@@ -358,6 +577,13 @@ class MediaListViewController(QListView):
 
         self._model.insertRow(insert_row, item)
         self._offset += 1
+        if self._total_media_count is not None:
+            self._set_media_count(
+                self._total_media_count + 1,
+                self._dataset_media_count + 1
+                if self._dataset_media_count is not None
+                else None,
+            )
 
         if not self.currentIndex().isValid():
             index = self._model.index(insert_row, 0)

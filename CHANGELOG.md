@@ -4,46 +4,50 @@
 
 ### Added
 
-- Browse and restore deleted media. Reimport matching deleted images or skip
-  them; reimport replaces their annotations.
-- Import raw images and COCO datasets as linked or copied media, assign a
+- Create and manage colored file tags from the Files tab or context menu,
+  with searchable choices, automatic assignment saving, and undo/redo.
+- Open recently used projects from the Open toolbar dropdown.
+- Filter files by annotation type, class, tags, split, and deletion state using
+  searchable, removable filter rows. All conditions must match, with each
+  class/type pair matching the same annotation.
+- Show matching and total file counts; views including deleted files show
+  only the matching count.
+- Browse and restore deleted files without losing their annotations.
+- Import raw images and COCO datasets as linked or copied files, choose a
   dataset split, and relink moved image folders.
-- Show an unavailable-image placeholder and warnings for missing or
-  unreadable images.
 
 ### Changed
 
-- Preserve images and annotations when deleting media; deleted media is excluded
-  from active counts and exports.
-- Improve import performance, duplicate warnings, and COCO image matching and
-  error reporting.
-- Support combined COCO segmentation and keypoints, uncompressed RLE masks,
-  and bounding boxes with empty segmentation.
-- Preserve compatible COCO keypoint definitions and reject ambiguous or
-  conflicting imports.
+- Make file browsing and filtering more responsive, with clearer controls,
+  color-coded class/tag choices, and consistent toolbar spacing.
+- Improve COCO import speed, progress reporting, and validation. Support
+  combined segmentation/keypoints, uncompressed masks, and boxes without
+  segmentation while preserving compatible keypoint definitions.
+- Reimport files as separate samples without changing existing or deleted
+  samples. Deleted files remain restorable and are excluded from active counts
+  and exports.
+- Hide archived-class annotations by default, with an option to show them.
+  Exclude archived classes from filters, class-name search, and exports.
+- Export a single COCO task from all active files or the current filtered view,
+  optionally omit unannotated images, derive boxes from segmentation, and copy
+  linked images. Show export progress and a final summary.
+- Show inference model preparation, loading, and activity in the status bar.
+- Make release downloads easier to identify by version and platform.
 - Earlier development projects using schema-3 indexes or archives, or the
   previous per-sample import layout, are incompatible with this version.
-- Preserve annotation counts when archiving and restoring classes.
-- Show a shared status-bar indicator while inference models are preparing,
-  loading, or running, with model-specific activity text.
-- Name release installers by version and target, such as
-  `visverity-0.3.0-ubuntu24.04-amd64.deb`, and open release notes with a Downloads
-  section that separates installers from third-party source archives.
 
 ### Fixed
 
-- Skip COCO annotations for images that cannot be imported.
-- Treat missing annotation files as empty during project recovery and upgrades.
-- Preserve later class edits when undoing archive changes, and avoid unnecessary
-  search refreshes when class names have not changed.
-- Prevent annotation undo or redo from applying to the wrong selected image.
-- Recover legacy annotations that reference deleted classes using clearly
-  named placeholders, preserving their IDs and notifying the user.
-- Finish active brush edits before closing or switching projects.
-- Fix Windows project archive exports and recovery, repository path validation,
-  worker startup failures, and settings dialog sizing.
-- Restore About in the macOS application menu while keeping it in Help on
-  other platforms.
+- Preserve tag undo/redo history after invalid edits and when deleting and
+  recreating tags with the same name.
+- Protect unreadable annotation files from accidental overwrites, show clear
+  warnings for unavailable images, and improve missing/legacy annotation recovery.
+- Preserve annotation counts and later class edits when archiving classes or
+  undoing archive changes.
+- Prevent annotation undo/redo from affecting the wrong image and save active
+  brush edits before closing or switching projects.
+- Fix Windows project export/recovery, background processing failures, settings
+  dialog sizing, and the macOS About menu.
 
 ## 0.3.0
 

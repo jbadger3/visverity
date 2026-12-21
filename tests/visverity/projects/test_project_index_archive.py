@@ -158,6 +158,62 @@ def test_archive_then_rehydrate_round_trips_all_tables(tmp_path: Path) -> None:
         target.close()
 
 
+def test_archived_class_survives_csv_round_trip(tmp_path: Path) -> None:
+    source = _index(tmp_path / "source.sqlite")
+    export_dir = tmp_path / "metadata"
+    try:
+        source.replace_classes(
+            [{"id": 7, "name": "person", "color": "#123456", "custom": {"pose": 2}}]
+        )
+        media_id = source.upsert_media(rel_path="media/a.png")
+        source.replace_media_class_counts(
+            media_id, {("bbox", 7): 2, ("keypoints", 7): 1}
+        )
+        source.set_class_archived(7, True)
+        source.archive(export_dir=export_dir)
+    finally:
+        source.close()
+
+    target = ProjectIndex(tmp_path / "rehydrated.sqlite")
+    target.rehydrate(export_dir)
+    try:
+        expected_class = {
+            "id": 7,
+            "name": "person",
+            "color": "#123456",
+            "sort_order": 0,
+            "is_archived": True,
+            "custom": {"pose": 2},
+        }
+        assert [record.to_dict() for record in target.list_classes()] == [
+            expected_class
+        ]
+        assert target.get_media(media_id).annotation_count == 3
+        counts = (
+            target._get_connection()
+            .execute(
+                "SELECT annotation_type, class_id, count FROM media_class_counts "
+                "WHERE media_id = ? ORDER BY annotation_type",
+                (media_id,),
+            )
+            .fetchall()
+        )
+        assert [tuple(row) for row in counts] == [("bbox", 7, 2), ("keypoints", 7, 1)]
+
+        target.set_class_archived(7, False)
+        expected_class["is_archived"] = False
+        assert [record.to_dict() for record in target.list_classes()] == [
+            expected_class
+        ]
+        assert target.get_media(media_id).annotation_count == 3
+        assert (
+            target._get_connection().execute("PRAGMA foreign_key_check").fetchall()
+            == []
+        )
+    finally:
+        target.close()
+
+
 def test_import_identity_survives_archive_and_restore(tmp_path: Path) -> None:
     source = _index(tmp_path / "source.sqlite")
     try:

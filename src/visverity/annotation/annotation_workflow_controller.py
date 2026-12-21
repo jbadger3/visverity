@@ -49,7 +49,7 @@ if TYPE_CHECKING:
 
 from visverity.state.app_state import AppState
 from visverity.dataset.workspace_dataset_protocols import WorkspaceDatasetWriteResult
-from visverity.projects.project import Project
+from visverity.projects.project import AnnotationLoadError, Project
 from visverity.sam.sam_manager import SAM_MODELS_BY_SELECTION
 from visverity.state.sam_preview_masks import CroppedPreviewMasks, iter_preview_masks
 from visverity.sam.sam2_controller import SAM2Controller as SAM2Controller
@@ -82,6 +82,7 @@ class AnnotationWorkflowController(QObject):
     saveFailureStarted = Signal(object)
     saveFailureResolved = Signal(object)
     saveFailureCloseRequested = Signal(object)
+    annotationLoadFailed = Signal(object, str)
     imageLoadFinished = Signal(object, object)  # Path, error | None
 
     def __init__(
@@ -437,6 +438,9 @@ class AnnotationWorkflowController(QObject):
         undo_annotations: tuple[Annotation, ...] = (),
         image_path: Path | None = None,
     ) -> bool:
+        if isinstance(project, Project) and project.annotation_load_error is not None:
+            self.annotationLoadFailed.emit(project, project.annotation_load_error)
+            return False
         snapshot = deepcopy(annotations)
         message = error or _WRITE_FAILURE_MESSAGE
         self.saveFailureStarted.emit(project)
@@ -1038,7 +1042,9 @@ class AnnotationWorkflowController(QObject):
             return "SAM"
         return f"SAM {score:.3f}"
 
-    def _visible_annotations_for_selected_image(self) -> list[tuple[str, Annotation]]:
+    def _visible_annotations_for_selected_image(
+        self, hidden_class_ids: set[int]
+    ) -> list[tuple[str, Annotation]]:
         if self._app_state.selection.selected_image_path is None:
             return []
 
@@ -1048,6 +1054,8 @@ class AnnotationWorkflowController(QObject):
         visible_annotations: list[tuple[str, Annotation]] = []
         for entry in entries:
             class_id = entry.get("class_id")
+            if class_id in hidden_class_ids:
+                continue
             if class_id is not None and not class_visibility.get(class_id, True):
                 continue
             annotation_key = entry.get("annotation_key")
@@ -1079,18 +1087,32 @@ class AnnotationWorkflowController(QObject):
             for class_def in (self._app_state.project.classes or [])
             if class_id_value(class_def) is not None
         }
+        hidden_class_ids = {
+            class_id
+            for class_def in self._app_state.project.classes
+            if class_def.get("is_archived", False)
+            and (class_id := class_id_value(class_def)) is not None
+        }
+        if self._app_state.project.show_archived_annotations:
+            hidden_class_ids.clear()
         show_class_names = self._app_state.viewport.show_class_names
         show_anno_ids = self._app_state.viewport.show_annotation_ids
         marker_alpha = round((self._app_state.viewport.marker_opacity / 100.0) * 255)
         entries = self._ensure_annotation_cache(allow_rebuild=False)
         annotation_visibility = self._app_state.project.annotation_visibility or {}
-        visible_annotations = self._visible_annotations_for_selected_image()
+        visible_annotations = self._visible_annotations_for_selected_image(
+            hidden_class_ids
+        )
 
         rows: list[tuple[str, bool, str, str, str, str]] = []
         entry_by_key: dict[str, dict[str, Any]] = {}
+        hidden_keys: set[str] = set()
         for entry in entries:
             annotation_key = entry.get("annotation_key")
             if not isinstance(annotation_key, str):
+                continue
+            if entry.get("class_id") in hidden_class_ids:
+                hidden_keys.add(annotation_key)
                 continue
             entry_by_key[annotation_key] = entry
             class_id = entry.get("class_id")
@@ -1127,6 +1149,11 @@ class AnnotationWorkflowController(QObject):
             selected_annotation_keys = list(
                 self._app_state.selection.selected_annotation_keys
             )
+        filtered_selection = [
+            key for key in selected_annotation_keys if key not in hidden_keys
+        ]
+        selection_changed = filtered_selection != selected_annotation_keys
+        selected_annotation_keys = filtered_selection
         selected_annotation_key_set = set(selected_annotation_keys)
 
         overlays: list[
@@ -1278,6 +1305,10 @@ class AnnotationWorkflowController(QObject):
 
         with perf.span("render.annotation_table_update", row_count=len(rows)):
             annotations_controller.set_annotations(rows, selected_annotation_keys)
+        if selection_changed:
+            annotations_controller.selectedAnnotationsChanged.emit(
+                selected_annotation_keys
+            )
 
         for prompt_index, sam_box_prompt in enumerate(
             self._app_state.sam.sam_box_prompts
@@ -1450,6 +1481,9 @@ class AnnotationWorkflowController(QObject):
             snapshot = workspace_dataset_view.select_media(
                 media_item.media_id, reload=True
             )
+        except AnnotationLoadError as exc:
+            self.annotationLoadFailed.emit(project, str(exc))
+            return
         except ValueError as exc:
             self._window.statusBar().showMessage(str(exc), 5000)
             return

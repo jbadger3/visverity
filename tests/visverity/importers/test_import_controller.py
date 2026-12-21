@@ -8,7 +8,6 @@ from PySide6.QtWidgets import (
     QApplication,
     QDialog,
     QDialogButtonBox,
-    QLabel,
     QMainWindow,
     QPlainTextEdit,
 )
@@ -45,9 +44,7 @@ def _capture_import(monkeypatch, project, manager, worker):
     return captured["worker"]
 
 
-def test_duplicate_confirmation_runs_on_gui_thread_without_write_lock(
-    tmp_path, monkeypatch, qtbot
-):
+def test_repeated_import_does_not_prompt(tmp_path, monkeypatch, qtbot):
     project = Project.create(tmp_path / "project")
     source = tmp_path / "images"
     source.mkdir()
@@ -60,116 +57,17 @@ def test_duplicate_confirmation_runs_on_gui_thread_without_write_lock(
 
     window = QMainWindow()
     qtbot.addWidget(window)
-    worker = RawImportWorker(project, source)
-    job = import_controller._ImportJob(worker, None, window)
+    job = import_controller._ImportJob(RawImportWorker(project, source), None, window)
     completed = []
     job.finished.connect(completed.append)
     job.failed.connect(failures.append)
-    dialogs = []
-
-    def accept(dialog):
-        assert QThread.currentThread() == QApplication.instance().thread()
-        index = project.get_index()
-        try:
-            with index.transaction():
-                index.reserve_transaction_write()
-        finally:
-            index.close()
-        dialogs.append(dialog.windowTitle())
-        buttons = dialog.findChild(QDialogButtonBox)
-        next(
-            button for button in buttons.buttons() if button.text() == "Import anyway"
-        ).click()
-        return dialog.result()
-
-    monkeypatch.setattr(QDialog, "exec", accept)
+    monkeypatch.setattr(
+        QDialog, "exec", lambda _dialog: pytest.fail("Unexpected prompt")
+    )
     job.run()
     qtbot.waitUntil(lambda: bool(completed or failures), timeout=10000)
     assert failures == []
-    assert len(dialogs) == 1
     assert completed[0]["imported_count"] == 1
-
-
-def test_duplicate_confirmation_displays_all_paths_in_bounded_scroll_area(
-    monkeypatch, qtbot
-):
-    window = QMainWindow()
-    qtbot.addWidget(window)
-    responses = []
-    job = SimpleNamespace(
-        _window=window,
-        _worker=SimpleNamespace(respond_to_duplicates=responses.append),
-    )
-    paths = [f"/images/{index:03d}/{'long-name' * 30}.png" for index in range(100)]
-
-    def cancel(dialog):
-        assert dialog.windowTitle() == (
-            "Some image files are already included in this import or project."
-        )
-        dialog.show()
-        QApplication.processEvents()
-        path_list = dialog.findChild(QPlainTextEdit)
-        assert path_list.toPlainText().splitlines() == paths
-        assert path_list.isReadOnly()
-        assert path_list.lineWrapMode() == QPlainTextEdit.LineWrapMode.NoWrap
-        assert path_list.verticalScrollBar().maximum() > 0
-        assert dialog.width() <= 720
-        assert path_list.height() <= 220
-        buttons = dialog.findChild(QDialogButtonBox)
-        buttons.button(QDialogButtonBox.StandardButton.Cancel).click()
-        return dialog.result()
-
-    monkeypatch.setattr(QDialog, "exec", cancel)
-    import_controller._ImportJob._confirm_duplicates(job, paths)
-    assert responses == [False]
-
-
-@pytest.mark.parametrize(
-    ("button_text", "overwrites_annotations", "expected_action"),
-    [
-        ("Skip all", True, "skip"),
-        ("Reimport all", True, "reimport"),
-        ("Cancel", False, "cancel"),
-    ],
-)
-def test_deleted_source_confirmation_offers_explicit_choices_and_raw_warning(
-    monkeypatch, qtbot, button_text, overwrites_annotations, expected_action
-):
-    window = QMainWindow()
-    qtbot.addWidget(window)
-    responses = []
-    job = SimpleNamespace(
-        _window=window,
-        _worker=SimpleNamespace(respond_to_deleted_sources=responses.append),
-    )
-    paths = ["/images/deleted.png"]
-
-    def choose(dialog):
-        assert dialog.windowTitle() == "Previously deleted images were found"
-        dialog.show()
-        QApplication.processEvents()
-        label_text = "\n".join(label.text() for label in dialog.findChildren(QLabel))
-        if overwrites_annotations:
-            assert "empty files" in label_text
-        else:
-            assert "restores every deleted record" in label_text
-        path_list = dialog.findChild(QPlainTextEdit)
-        assert path_list.toPlainText().splitlines() == paths
-        buttons = dialog.findChild(QDialogButtonBox)
-        assert {button.text() for button in buttons.buttons()} >= {
-            "Skip all",
-            "Reimport all",
-        }
-        next(
-            button for button in buttons.buttons() if button.text() == button_text
-        ).click()
-        return dialog.result()
-
-    monkeypatch.setattr(QDialog, "exec", choose)
-    import_controller._ImportJob._confirm_deleted_sources(
-        job, paths, overwrites_annotations
-    )
-    assert responses == [expected_action]
 
 
 @pytest.mark.parametrize("has_available_image", [False, True])
@@ -269,6 +167,105 @@ def test_untracked_raw_import_does_not_archive_or_request_oxen(tmp_path, monkeyp
     finally:
         index.close()
     assert progress[-1] == (0, 0, "Import complete.")
+
+
+@pytest.mark.parametrize("copy_media", [False, True])
+def test_coco_import_reports_preparation_and_write_phases(tmp_path, qtbot, copy_media):
+    project = Project.create(tmp_path / "project")
+    images = tmp_path / "images"
+    images.mkdir()
+    (images / "sample.png").write_bytes(b"image")
+    coco = tmp_path / "annotations.json"
+    coco.write_bytes(
+        orjson.dumps(
+            {
+                "images": [
+                    {"id": 1, "file_name": "sample.png"},
+                    {"id": 2, "file_name": "missing.png"},
+                    {"id": None, "file_name": "invalid.png"},
+                ],
+                "categories": [{"id": 1, "name": "object"}],
+                "annotations": [
+                    {"id": 1, "image_id": 1, "category_id": 1, "bbox": [0, 0, 2, 2]}
+                ],
+            }
+        )
+    )
+    worker = CocoImportWorker(project, coco, images, copy_media=copy_media)
+    job = import_controller._ImportJob(worker, None)
+    progress, finished, failed = [], [], []
+    job.progress.connect(lambda *args: progress.append(args))
+    job.finished.connect(finished.append)
+    job.failed.connect(failed.append)
+
+    job.run()
+    qtbot.waitUntil(lambda: bool(finished or failed), timeout=10000)
+
+    assert failed == []
+    assert finished[0]["imported_count"] == 1
+    messages = [message for _, _, message in progress]
+    phases = [
+        "Reading and parsing COCO JSON...",
+        "Scanning image folders...",
+        "Matching COCO image 1/3",
+        "Matching COCO image 2/3",
+        "Matching COCO image 3/3",
+        "Grouping annotations by image...",
+        "Validating image paths...",
+        "Preparing import storage...",
+        "Preparing annotation classes...",
+        (
+            "Importing annotations and copying images 1/1"
+            if copy_media
+            else "Importing annotations 1/1"
+        ),
+        "Finalizing annotation counts...",
+        (
+            "Finishing annotation writes and image copies..."
+            if copy_media
+            else "Finishing annotation writes..."
+        ),
+        "Committing import...",
+        "Import complete.",
+    ]
+    assert [message for message in messages if message in phases] == phases
+    assert [item[:2] for item in progress if item[2].startswith("Matching COCO")] == [
+        (1, 3),
+        (2, 3),
+        (3, 3),
+    ]
+
+
+def test_coco_image_matching_progress_is_throttled(tmp_path):
+    project = Project.create(tmp_path / "project")
+    images = tmp_path / "images"
+    images.mkdir()
+    (images / "sample.png").write_bytes(b"image")
+    coco = tmp_path / "annotations.json"
+    coco.write_bytes(
+        orjson.dumps(
+            {
+                "images": [
+                    {"id": i, "file_name": "sample.png" if i == 204 else "missing.png"}
+                    for i in range(205)
+                ],
+                "annotations": [],
+            }
+        )
+    )
+    worker = CocoImportWorker(project, coco, images)
+    progress, finished, failed = [], [], []
+    worker.progress.connect(lambda *args: progress.append(args))
+    worker.finished.connect(finished.append)
+    worker.failed.connect(failed.append)
+
+    worker.run()
+
+    assert failed == [] and finished[0]["imported_count"] == 1
+    matching = [item for item in progress if item[2].startswith("Matching COCO")]
+    assert matching[0][:2] == (1, 205)
+    assert matching[-1][:2] == (205, 205)
+    assert len(matching) <= 101
 
 
 @pytest.mark.parametrize("repository", ["missing", "changed", "not_ready"])

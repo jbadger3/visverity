@@ -389,6 +389,7 @@ class _FakeClassesListController:
 class _FakeAnnotationsListController:
     def __init__(self, selected_keys: list[Any]) -> None:
         self._selected_keys = selected_keys
+        self.selectedAnnotationsChanged = _FakeSignal()
         self.rows: list[Any] = []
         self.last_selected_keys: list[Any] = []
 

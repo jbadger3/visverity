@@ -33,6 +33,7 @@ from visverity.projects.index_models import (
     ClassRecord,
     DatasetSummaryStatsRecord,
     MediaRecord,
+    TagRecord,
     UserRecord,
 )
 from visverity.projects.media_paths import (
@@ -276,13 +277,24 @@ class ProjectIndex:
                 raise
         else:
             read_index_version(conn, self._db_path)
-            trigger_row = conn.execute(
-                "SELECT sql FROM sqlite_master WHERE type = 'trigger' "
-                "AND name = 'trg_media_fts_after_insert'"
-            ).fetchone()
-            rebuild_fts = (
-                trigger_row is not None and "NEW.logical_path" not in trigger_row[0]
+            fts_triggers = dict(
+                conn.execute(
+                    "SELECT name, sql FROM sqlite_master WHERE type = 'trigger' "
+                    "AND name IN ('trg_media_fts_after_insert', 'trg_media_fts_after_update')"
+                )
             )
+            rebuild_fts = any(
+                name not in fts_triggers
+                or "NEW.logical_path" not in fts_triggers[name]
+                or "c.is_archived = 0" not in fts_triggers[name]
+                for name in ("trg_media_fts_after_insert", "trg_media_fts_after_update")
+            )
+            archive_trigger = conn.execute(
+                "SELECT sql FROM sqlite_master WHERE type = 'trigger' "
+                "AND name = 'trg_classes_after_archive_update'"
+            ).fetchone()
+            if archive_trigger is None or "c.is_archived = 0" not in archive_trigger[0]:
+                rebuild_fts = True
             logical_index = next(
                 (
                     row
@@ -298,6 +310,7 @@ class ProjectIndex:
                     changes += (
                         "DROP TRIGGER IF EXISTS trg_media_fts_after_insert;\n"
                         "DROP TRIGGER IF EXISTS trg_media_fts_after_update;\n"
+                        "DROP TRIGGER IF EXISTS trg_classes_after_archive_update;\n"
                     )
                 if replace_logical_index:
                     changes += "DROP INDEX IF EXISTS idx_media_logical_path;\n"
@@ -511,70 +524,6 @@ class ProjectIndex:
         )
         return record
 
-    def reimport_deleted_media(
-        self,
-        media_id: int,
-        *,
-        import_id: UUID,
-        logical_path: str,
-        is_linked: bool,
-        source_relative_path: str,
-        width: int | None,
-        height: int | None,
-        split: str | None,
-    ) -> MediaRecord:
-        """Restore deleted media with new storage and reset its imported annotations."""
-        logical = media_relative_path(logical_path).as_posix()
-        source_relative = media_relative_path(source_relative_path).as_posix()
-        rel_path = (
-            namespaced_import_path(import_id, source_relative)
-            if is_linked
-            else (Path("media") / "imports" / str(import_id) / logical).as_posix()
-        )
-        conn = self._get_connection()
-        row = conn.execute(
-            "SELECT jsondata FROM media WHERE id = ? AND is_deleted = 1",
-            (media_id,),
-        ).fetchone()
-        if row is None:
-            raise ValueError(f"Media {media_id} is not deleted.")
-        if conn.execute(
-            "SELECT 1 FROM media WHERE rel_path = ? AND id != ?", (rel_path, media_id)
-        ).fetchone():
-            raise ValueError(f"Imported media path is already in use: {rel_path}")
-
-        conn.execute(
-            "UPDATE media SET rel_path = ?, import_id = ?, logical_path = ?, "
-            "is_linked = ?, width = ?, height = ?, annotation_status = 'unstarted', "
-            "current_run_id = NULL, annotator_id = 'local_user', is_deleted = 0, "
-            "deleted_at = NULL, deleted_in_run_id = NULL, deleted_commit_hash = NULL, "
-            "deletion_reason = NULL, updated_at = ? WHERE id = ? AND is_deleted = 1",
-            (
-                rel_path,
-                str(import_id),
-                logical,
-                int(is_linked),
-                width,
-                height,
-                _utc_now_iso(),
-                media_id,
-            ),
-        )
-        conn.execute("DELETE FROM media_class_counts WHERE media_id = ?", (media_id,))
-        conn.execute("DELETE FROM dataset_splits WHERE media_id = ?", (media_id,))
-
-        media = self.get_media(media_id)
-        if media is None:
-            raise RuntimeError(f"Reimported media {media_id} is unavailable.")
-        existing = orjson.loads(row[0]) if row[0] else {}
-        conn.execute(
-            "UPDATE media SET jsondata = ? WHERE id = ?",
-            (orjson.dumps(media.to_dict(existing)).decode("utf-8"), media_id),
-        )
-        if split is not None:
-            self.assign_media_split(media_id, split)
-        return media
-
     def assign_media_split(self, media_id: int, split: str) -> None:
         """Assign an imported image to a dataset split."""
         if split not in {"train", "val", "test"}:
@@ -694,20 +643,6 @@ class ProjectIndex:
         if len(rows) > 1:
             raise ValueError(f"Ambiguous media logical path: {logical_path}")
         return MediaRecord.from_row(rows[0] if rows else None)
-
-    def imported_source_records(
-        self, *, deleted: bool = False
-    ) -> Iterator[MediaRecord]:
-        """Iterate imported media of the requested deletion state."""
-        rows = self._get_connection().execute(
-            f"SELECT {_MEDIA_COLUMNS} FROM media m "
-            "WHERE m.import_id IS NOT NULL AND m.is_deleted = ?",
-            (int(deleted),),
-        )
-        for row in rows:
-            record = MediaRecord.from_row(row)
-            if record is not None:
-                yield record
 
     def find_linked_samples(
         self, import_id: UUID, source_relative: str
@@ -873,32 +808,43 @@ class ProjectIndex:
         )
 
     @staticmethod
-    def _build_query_parts(query: DatasetQuery) -> tuple[str, str, list[Any], bool]:
+    def _build_query_parts(
+        query: DatasetQuery, *, active_only: bool = False
+    ) -> tuple[str, str, list[Any], bool]:
         """Return (joins, where, params, has_search) for a DatasetQuery."""
         joins = ""
-        clauses = [] if query.include_deleted else ["m.is_deleted = 0"]
+        clauses = []
+        if query.deleted_only:
+            clauses.append("m.is_deleted = 1")
+        if (
+            active_only
+            or query.active_only
+            or (not query.include_deleted and not query.deleted_only)
+        ):
+            clauses.append("m.is_deleted = 0")
         params: list[Any] = []
         tokens = _SEARCH_TOKEN.findall(query.search_text or "")
         fts_tokens = [token for token in tokens if len(token) >= _TRIGRAM_MIN_LENGTH]
-        if fts_tokens and not query.include_deleted:
+        search_includes_deleted = query.include_deleted or query.deleted_only
+        if fts_tokens and not search_includes_deleted:
             joins += " JOIN media_fts ON media_fts.rowid = m.id"
             clauses.append("media_fts MATCH ?")
             params.append(" ".join(f'"{token}"' for token in fts_tokens))
         for token in tokens:
-            if len(token) < _TRIGRAM_MIN_LENGTH or query.include_deleted:
+            if len(token) < _TRIGRAM_MIN_LENGTH or search_includes_deleted:
                 # Trigram FTS cannot match under 3 chars, so fall back to a path substring match.
                 escaped = (
                     token.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
                 )
                 pattern = f"%{escaped}%"
-                if query.include_deleted and len(token) >= _TRIGRAM_MIN_LENGTH:
+                if search_includes_deleted and len(token) >= _TRIGRAM_MIN_LENGTH:
                     clauses.append(
                         "(m.rel_path LIKE ? ESCAPE '\\' OR m.logical_path LIKE ? ESCAPE '\\' "
                         "OR EXISTS (SELECT 1 FROM media_tags mt JOIN tags t ON t.id = mt.tag_id "
                         "WHERE mt.media_id = m.id AND t.name LIKE ? ESCAPE '\\') "
                         "OR EXISTS (SELECT 1 FROM media_class_counts cc JOIN classes c "
                         "ON c.id = cc.class_reference_id WHERE cc.media_id = m.id "
-                        "AND cc.count > 0 AND c.name LIKE ? ESCAPE '\\'))"
+                        "AND cc.count > 0 AND c.is_archived = 0 AND c.name LIKE ? ESCAPE '\\'))"
                     )
                     params.extend((pattern, pattern, pattern, pattern))
                 else:
@@ -922,20 +868,51 @@ class ProjectIndex:
         if minimum_count is not None:
             clauses.append(f"{_ANNOTATION_COUNT_EXPR} >= ?")
             params.append(int(minimum_count))
-        if query.class_names:
-            clauses.append(
-                "EXISTS (SELECT 1 FROM media_class_counts cc JOIN classes c ON c.id = cc.class_reference_id "
-                f"WHERE cc.media_id = m.id AND cc.count > 0 AND c.name IN ({','.join('?' for _ in query.class_names)}))"
+        class_conditions = [
+            *(("c.id = ?", value) for value in query.class_ids),
+            *(("c.name = ?", value) for value in query.class_names),
+        ]
+        type_conditions = [
+            ("cc.annotation_type = ?", value.value) for value in query.annotation_types
+        ]
+        if class_conditions or type_conditions:
+            base = (
+                "SELECT 1 FROM media_class_counts cc "
+                "LEFT JOIN classes c ON c.id = cc.class_reference_id "
+                "WHERE cc.media_id = m.id AND cc.count > 0 "
+                "AND (cc.annotation_type = 'caption' OR c.is_archived = 0)"
             )
-            params.extend(query.class_names)
-        if query.tags:
+            if class_conditions and type_conditions:
+                for class_condition, class_value in class_conditions:
+                    for type_condition, type_value in type_conditions:
+                        clauses.append(
+                            f"EXISTS ({base} AND {class_condition} AND {type_condition})"
+                        )
+                        params.extend((class_value, type_value))
+            else:
+                for condition, value in class_conditions + type_conditions:
+                    clauses.append(f"EXISTS ({base} AND {condition})")
+                    params.append(value)
+        for tag in query.tags:
             clauses.append(
                 "EXISTS (SELECT 1 FROM media_tags mt JOIN tags t ON t.id = mt.tag_id "
-                f"WHERE mt.media_id = m.id AND t.name IN ({','.join('?' for _ in query.tags)}))"
+                "WHERE mt.media_id = m.id AND t.name = ?)"
             )
-            params.extend(query.tags)
+            params.append(tag)
+        splits = (query.split,) if query.split is not None else query.splits
+        for split in splits:
+            if split.value != "unassigned":
+                clauses.append(
+                    "EXISTS (SELECT 1 FROM dataset_splits ds WHERE ds.media_id = m.id "
+                    "AND ds.split = ?)"
+                )
+                params.append(split.value)
+            else:
+                clauses.append(
+                    "NOT EXISTS (SELECT 1 FROM dataset_splits ds WHERE ds.media_id = m.id)"
+                )
         where = f" WHERE {' AND '.join(clauses)}" if clauses else ""
-        return joins, where, params, bool(fts_tokens and not query.include_deleted)
+        return joins, where, params, bool(fts_tokens and not search_includes_deleted)
 
     @staticmethod
     def _build_order_by(query: DatasetQuery, *, has_search: bool) -> str:
@@ -951,9 +928,16 @@ class ProjectIndex:
         return f"{_SORT_EXPRESSIONS[sort_key]} {direction}, m.id"
 
     def query_media(
-        self, query: DatasetQuery, *, limit: int = 200, offset: int = 0
+        self,
+        query: DatasetQuery,
+        *,
+        limit: int = 200,
+        offset: int = 0,
+        active_only: bool = False,
     ) -> list[MediaRecord]:
-        joins, where, params, has_search = self._build_query_parts(query)
+        joins, where, params, has_search = self._build_query_parts(
+            query, active_only=active_only
+        )
         order_by = self._build_order_by(query, has_search=has_search)
         rows = (
             self._get_connection()
@@ -967,8 +951,10 @@ class ProjectIndex:
             record for row in rows if (record := MediaRecord.from_row(row)) is not None
         ]
 
-    def count_media(self, query: DatasetQuery) -> int:
-        joins, where, params, _ = self._build_query_parts(query)
+    def count_media(self, query: DatasetQuery, *, active_only: bool = False) -> int:
+        joins, where, params, _ = self._build_query_parts(
+            query, active_only=active_only
+        )
         row = (
             self._get_connection()
             .execute(f"SELECT COUNT(*) FROM media m{joins}{where}", params)
@@ -1484,6 +1470,151 @@ class ProjectIndex:
         return [
             record for row in rows if (record := ClassRecord.from_row(row)) is not None
         ]
+
+    def available_annotation_types(
+        self, query: DatasetQuery | None = None
+    ) -> set[AnnotationType]:
+        """Return types present on active media, excluding archived classes."""
+        if query is None:
+            joins, where, params = "", " WHERE m.is_deleted = 0", []
+        else:
+            joins, where, params, _ = self._build_query_parts(query, active_only=True)
+        rows = self._get_connection().execute(
+            "SELECT DISTINCT counts.annotation_type FROM media AS m "
+            f"{joins} JOIN media_class_counts AS counts ON m.id = counts.media_id "
+            "LEFT JOIN classes ON classes.id = counts.class_reference_id "
+            f"{where} AND (counts.annotation_type = 'caption' OR classes.is_archived = 0)",
+            params,
+        )
+        return {AnnotationType(row[0]) for row in rows}
+
+    def list_tags(self) -> list[str]:
+        """Return project tag names in alphabetical order."""
+        return [tag.name for tag in self.list_tag_records()]
+
+    def list_tag_records(self) -> list[TagRecord]:
+        """Return project tags, including their colors, in alphabetical order."""
+        rows = self._get_connection().execute(
+            "SELECT id, name, color FROM tags ORDER BY name COLLATE NOCASE, name"
+        )
+        return [
+            record for row in rows if (record := TagRecord.from_row(row)) is not None
+        ]
+
+    def get_tag(self, tag_id: int) -> TagRecord | None:
+        """Return one tag definition, if present."""
+        return TagRecord.from_row(
+            self._get_connection()
+            .execute("SELECT id, name, color FROM tags WHERE id = ?", (tag_id,))
+            .fetchone()
+        )
+
+    def media_tag_ids(self, media_id: int) -> frozenset[int]:
+        """Return the tags assigned to a media item."""
+        return frozenset(
+            row[0]
+            for row in self._get_connection().execute(
+                "SELECT tag_id FROM media_tags WHERE media_id = ?", (media_id,)
+            )
+        )
+
+    def tag_media_ids(self, tag_id: int) -> tuple[int, ...]:
+        """Return all media assigned to a tag, including deleted media."""
+        return tuple(
+            row[0]
+            for row in self._get_connection().execute(
+                "SELECT media_id FROM media_tags WHERE tag_id = ? ORDER BY media_id",
+                (tag_id,),
+            )
+        )
+
+    def validate_tag(
+        self, name: str, color: str | None, tag_id: int | None = None
+    ) -> str:
+        """Validate a tag definition without changing the index.
+
+        Args:
+            name: Proposed tag name.
+            color: Optional color in #RRGGBB format.
+            tag_id: Existing tag to exclude from the uniqueness check.
+
+        Returns:
+            The trimmed tag name.
+
+        Raises:
+            ValueError: The name or color is invalid, or the name is in use.
+        """
+        name = name.strip()
+        if not name:
+            raise ValueError("A tag name is required.")
+        if color is not None and re.fullmatch(r"#[0-9a-fA-F]{6}", color) is None:
+            raise ValueError("Tag colors must use #RRGGBB format.")
+        if any(
+            tag.id != tag_id and tag.name.casefold() == name.casefold()
+            for tag in self.list_tag_records()
+        ):
+            raise ValueError(f"A tag named '{name}' already exists.")
+        return name
+
+    def create_tag(self, name: str, color: str | None = None) -> int:
+        """Create a project tag and return its ID."""
+        with self.transaction():
+            name = self.validate_tag(name, color)
+            cursor = self._get_connection().execute(
+                "INSERT INTO tags(name, color) VALUES (?, ?)", (name, color)
+            )
+            assert cursor.lastrowid is not None
+            return cursor.lastrowid
+
+    def update_tag(self, tag_id: int, name: str, color: str | None) -> None:
+        """Rename or recolor an existing project tag."""
+        with self.transaction():
+            name = self.validate_tag(name, color, tag_id)
+            cursor = self._get_connection().execute(
+                "UPDATE tags SET name = ?, color = ? WHERE id = ?",
+                (name, color, tag_id),
+            )
+            if not cursor.rowcount:
+                raise ValueError(f"Unknown tag: {tag_id}")
+
+    def delete_tag(self, tag_id: int) -> None:
+        """Delete a tag and its assignments."""
+        with self.transaction():
+            cursor = self._get_connection().execute(
+                "DELETE FROM tags WHERE id = ?", (tag_id,)
+            )
+            if not cursor.rowcount:
+                raise ValueError(f"Unknown tag: {tag_id}")
+
+    def restore_tag(self, tag: TagRecord, media_ids: Sequence[int]) -> None:
+        """Restore a deleted tag and its assignments for undo."""
+        with self.transaction():
+            name = self.validate_tag(tag.name, tag.color)
+            conn = self._get_connection()
+            conn.execute(
+                "INSERT INTO tags(id, name, color) VALUES (?, ?, ?)",
+                (tag.id, name, tag.color),
+            )
+            conn.executemany(
+                "INSERT INTO media_tags(media_id, tag_id) VALUES (?, ?)",
+                ((media_id, tag.id) for media_id in media_ids),
+            )
+
+    def set_media_tags(self, media_id: int, tag_ids: frozenset[int]) -> None:
+        """Replace an active media item's tag assignments transactionally."""
+        with self.transaction():
+            if self.get_media(media_id) is None:
+                raise ValueError(f"Unknown or deleted media: {media_id}")
+            conn = self._get_connection()
+            previous = self.media_tag_ids(media_id)
+            conn.executemany(
+                "DELETE FROM media_tags WHERE media_id = ? AND tag_id = ?",
+                ((media_id, tag_id) for tag_id in previous - tag_ids),
+            )
+            conn.executemany(
+                "INSERT INTO media_tags(media_id, tag_id) VALUES (?, ?)",
+                ((media_id, tag_id) for tag_id in tag_ids - previous),
+            )
 
     def class_has_annotations(
         self, class_id: int, annotation_type: AnnotationType

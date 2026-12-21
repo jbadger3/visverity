@@ -9,13 +9,10 @@ from itertools import islice
 import logging
 from pathlib import Path, PureWindowsPath
 import shutil
-from threading import Event
 from typing import Any, Callable, Iterable, Iterator, Literal, Sequence, TypeVar
 from uuid import UUID, uuid4
 
 import orjson
-from PySide6.QtCore import Signal
-
 from visverity.annotation.codecs import annotation_to_json
 from visverity.annotation.types import (
     Annotation,
@@ -26,19 +23,13 @@ from visverity.annotation.types import (
 from visverity.importers.source import ImportClass, ImportImage, ImportSource
 from visverity.projects.index_models import MediaRecord
 from visverity.projects.media_paths import media_relative_path
-from visverity.projects.media_roots import (
-    MediaRoots,
-    find_duplicate_sources,
-    find_matching_imported_sources,
-)
-from visverity.projects.project import Project, ProjectAccessMode
+from visverity.projects.media_roots import MediaRoots
+from visverity.projects.project import Project
 from visverity.projects.project_index import ImportedClassCountBatch, ProjectIndex
 from visverity.services.runtime_jobs import BaseWorker
 
 IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".bmp", ".tif", ".tiff", ".webp"}
 DatasetSplit = Literal["train", "val", "test"]
-DeletedSourceAction = Literal["skip", "reimport", "cancel"]
-DeletedSourceMatches = dict[Path, list[MediaRecord]]
 _Item = TypeVar("_Item")
 _Result = TypeVar("_Result")
 _COPY_WORKERS = 4
@@ -52,8 +43,6 @@ class ImportExecution:
 
     imported_count: int
     copied_count: int
-    reimported_count: int
-    skipped_deleted_count: int
     total_media: int
     counts: dict[str, int]
     classes: list[dict[str, Any]]
@@ -281,34 +270,22 @@ class ImportBatch:
         self.import_id = import_id
         self.is_linked = is_linked
         self._created: list[Path] = []
-        self._namespace_ids: set[UUID] = set()
-        self._retire_after_commit: set[Path] = set()
         self._copy_pool: ThreadPoolExecutor | None = None
         self._pending_copies: deque[Future[None]] = deque()
         self._annotation_pool: ThreadPoolExecutor | None = None
         self._pending_annotations: deque[Future[None]] = deque()
 
-    def prepare(self, *, create_default_namespace: bool = True) -> None:
+    def prepare(self) -> None:
         """Create isolated directories; never reuse an existing import directory."""
-        if create_default_namespace:
-            self.prepare_namespace(self.import_id, is_linked=self.is_linked)
-        if not self.is_linked:
-            self._copy_pool = ThreadPoolExecutor(
-                max_workers=_COPY_WORKERS, thread_name_prefix="import-copy"
-            )
-        self._annotation_pool = ThreadPoolExecutor(
-            max_workers=_ANNOTATION_WRITE_WORKERS, thread_name_prefix="import-jsonl"
-        )
-
-    def prepare_namespace(self, import_id: UUID, *, is_linked: bool) -> None:
-        """Create isolated storage directories for one imported media namespace."""
         annotation_dir = (
             self.project.annotations_dir
-            / ("linked" if is_linked else "imports")
-            / str(import_id)
+            / ("linked" if self.is_linked else "imports")
+            / str(self.import_id)
         )
-        media_dir = self.project.media_dir / "imports" / str(import_id)
-        for directory in [annotation_dir] if is_linked else [annotation_dir, media_dir]:
+        media_dir = self.project.media_dir / "imports" / str(self.import_id)
+        for directory in (
+            [annotation_dir] if self.is_linked else [annotation_dir, media_dir]
+        ):
             base = (
                 self.project.annotations_dir
                 if directory == annotation_dir
@@ -322,23 +299,13 @@ class ImportBatch:
             parent.mkdir(parents=True, exist_ok=True)
             directory.mkdir()
             self._created.append(directory)
-        self._namespace_ids.add(import_id)
-
-    def retire_after_commit(self, path: Path | None) -> None:
-        if path is not None:
-            self._retire_after_commit.add(path)
-
-    def retire_old_files(self) -> None:
-        """Remove replaced project-owned files only after the index commits."""
-        project_root = self.project.path.resolve()
-        for path in self._retire_after_commit:
-            if path.is_symlink():
-                raise ValueError(f"Refusing to remove unsafe import path: {path}")
-            if not path.exists():
-                continue
-            if not path.resolve().is_relative_to(project_root):
-                raise ValueError(f"Refusing to remove unsafe import path: {path}")
-            path.unlink()
+        if not self.is_linked:
+            self._copy_pool = ThreadPoolExecutor(
+                max_workers=_COPY_WORKERS, thread_name_prefix="import-copy"
+            )
+        self._annotation_pool = ThreadPoolExecutor(
+            max_workers=_ANNOTATION_WRITE_WORKERS, thread_name_prefix="import-jsonl"
+        )
 
     def write(
         self, record: MediaRecord, source: Path, annotations: bytes | Iterable[bytes]
@@ -396,36 +363,6 @@ class ImportBatch:
 
         self.write(record, source_path, encoded_annotations())
         imported_counts.add(record.id, counts)
-        index.set_annotation_state(
-            record.id, status="done" if has_annotations else "unstarted"
-        )
-
-    def write_reimported_source_annotations(
-        self,
-        index: ProjectIndex,
-        record: MediaRecord,
-        source_path: Path,
-        source: ImportSource,
-        source_image_id: Hashable,
-        category_ids: dict[int, int],
-        keypoint_limits: Mapping[int, int | None],
-    ) -> None:
-        """Replace one restored image's annotation file and index counts."""
-        counts: Counter[tuple[str, int]] = Counter()
-        has_annotations = False
-
-        def encoded_annotations() -> Iterator[bytes]:
-            nonlocal has_annotations
-            for annotation in source.annotations_for_image(
-                source_image_id, record.id, category_ids
-            ):
-                _validate_imported_keypoints(annotation, keypoint_limits)
-                has_annotations = True
-                counts[annotation_count_key(annotation)] += 1
-                yield orjson.dumps(annotation_to_json(annotation)) + b"\n"
-
-        self.write(record, source_path, encoded_annotations())
-        index.replace_media_class_counts(record.id, counts)
         index.set_annotation_state(
             record.id, status="done" if has_annotations else "unstarted"
         )
@@ -491,78 +428,30 @@ def importing_batch(
     *,
     source_root: Path,
     is_linked: bool,
-    source_paths: list[str],
-    duplicate_source_paths: list[str],
-    confirmed_duplicates: set[Path],
-    confirmed_deleted_matches: DeletedSourceMatches,
-    create_default_namespace: bool,
 ) -> Iterator[ImportBatch]:
     """Reserve the index and roll back owned files when an import fails."""
     batch = ImportBatch(project, import_id, is_linked=is_linked)
     roots = MediaRoots(project.uuid)
-    existing_roots: dict[UUID, Path] | None = None
-    written_mappings: list[UUID] = []
+    mapping_written = False
     try:
         with index.transaction():
             index.reserve_transaction_write()
             existing_roots = roots.load()
-            candidates = {
-                (source_root / media_relative_path(path)).resolve()
-                for path in source_paths
-            }
-            deleted_matches = find_matching_imported_sources(
-                index, existing_roots, candidates, deleted=True
-            )
-            expected_matches = {
-                path: tuple(sorted(record.id for record in records))
-                for path, records in confirmed_deleted_matches.items()
-            }
-            current_matches = {
-                path: tuple(sorted(record.id for record in records))
-                for path, records in deleted_matches.items()
-            }
-            if current_matches != expected_matches:
-                raise ValueError("Deleted media changed during import. Try again.")
-            duplicates = find_duplicate_sources(
-                index,
-                existing_roots,
-                source_root,
-                duplicate_source_paths,
-            )
-            if not duplicates.issubset(confirmed_duplicates):
-                raise ValueError("Image sources changed during import. Try again.")
-            batch.prepare(create_default_namespace=create_default_namespace)
+            batch.prepare()
             yield batch
             batch.finish_writes()
-            expected_roots = existing_roots
-            for namespace_id in sorted(batch._namespace_ids, key=str):
-                roots.add(namespace_id, source_root, expected_roots=expected_roots)
-                written_mappings.append(namespace_id)
-                expected_roots = dict(expected_roots)
-                expected_roots[namespace_id] = source_root
-        try:
-            batch.retire_old_files()
-        except Exception as exc:
-            project.set_access_mode(
-                ProjectAccessMode.BLOCKED,
-                reason=(
-                    f"Reimport committed but old media files could not be retired: "
-                    f"{exc}. Reopen the project after resolving the files."
-                ),
-            )
-            raise RuntimeError(
-                f"Import committed, but replaced files could not be removed: {exc}"
-            ) from exc
+            roots.add(import_id, source_root, expected_roots=existing_roots)
+            mapping_written = True
     except Exception as exc:
         batch._abort_writes()
         if project.write_block_reason is not None:
             raise
         cleanup_errors: list[str] = []
-        for namespace_id in reversed(written_mappings):
+        if mapping_written:
             try:
-                roots.remove(namespace_id, expected_root=source_root)
+                roots.remove(import_id, expected_root=source_root)
             except (OSError, RuntimeError, ValueError) as cleanup_exc:
-                cleanup_errors.append(f"source mapping {namespace_id}: {cleanup_exc}")
+                cleanup_errors.append(f"source mapping {import_id}: {cleanup_exc}")
         try:
             batch.cleanup()
         except (OSError, RuntimeError, ValueError) as cleanup_exc:
@@ -596,69 +485,10 @@ def parallel_import_map(
 
 
 class ImportWorkerBase(BaseWorker):
-    duplicateSourcesFound = Signal(object)
-    deletedSourcesFound = Signal(object, bool)
-
     def __init__(self, project: Project) -> None:
         super().__init__()
         self.project = project
         self.stage_with_oxen = False
-        self.duplicate_confirmation_enabled = False
-        self._confirmation_event = Event()
-        self._duplicates_accepted = False
-        self._deleted_source_action: DeletedSourceAction = "cancel"
-        self.reimport_overwrites_annotations = False
-
-    def respond_to_duplicates(self, accepted: bool) -> None:
-        """Release a worker waiting for the GUI's duplicate-source decision."""
-        self._duplicates_accepted = accepted
-        self._confirmation_event.set()
-
-    def respond_to_deleted_sources(self, action: DeletedSourceAction) -> None:
-        """Release a worker waiting for the deleted-media import decision."""
-        self._deleted_source_action = action
-        self._confirmation_event.set()
-
-    def confirm_deleted_source_matches(
-        self, index: ProjectIndex, source_root: Path, source_paths: list[str]
-    ) -> tuple[DeletedSourceAction | None, DeletedSourceMatches]:
-        """Ask how to handle imported sources matching deleted project media."""
-        roots = MediaRoots(self.project.uuid).load()
-        candidates = {
-            (source_root / media_relative_path(path)).resolve() for path in source_paths
-        }
-        matches = find_matching_imported_sources(index, roots, candidates, deleted=True)
-        if not matches:
-            return None, {}
-        if not self.duplicate_confirmation_enabled:
-            raise ValueError("Deleted media matches require an import decision.")
-        self._confirmation_event.clear()
-        self.deletedSourcesFound.emit(
-            sorted(str(path) for path in matches),
-            self.reimport_overwrites_annotations,
-        )
-        self._confirmation_event.wait()
-        action = self._deleted_source_action
-        if action == "cancel":
-            raise InterruptedError("Import canceled; no images were imported.")
-        return action, matches
-
-    def confirm_duplicate_sources(
-        self, index: ProjectIndex, source_root: Path, source_paths: list[str]
-    ) -> set[Path]:
-        """Ask before importing repeated active source paths, outside a write transaction."""
-        roots = MediaRoots(self.project.uuid).load()
-        duplicates = find_duplicate_sources(index, roots, source_root, source_paths)
-        if not duplicates:
-            return duplicates
-        if not self.duplicate_confirmation_enabled:
-            raise ValueError("Duplicate image sources require confirmation.")
-        self._confirmation_event.clear()
-        self.duplicateSourcesFound.emit(sorted(str(path) for path in duplicates))
-        self._confirmation_event.wait()
-        if not self._duplicates_accepted:
-            raise InterruptedError("Import canceled; no images were imported.")
-        return duplicates
 
     def _is_canceled(self) -> bool:
         return bool(self._is_cancelled)
@@ -673,52 +503,25 @@ class ImportWorkerBase(BaseWorker):
         split: DatasetSplit | None,
         progress_label: str,
     ) -> ImportExecution:
-        """Run shared duplicate handling, indexing, persistence, and cleanup."""
+        """Run shared indexing, persistence, and cleanup."""
+        self.progress.emit(0, 0, "Validating image paths...")
         _validate_import_images(source_root, images, copy_media=copy_media)
         import_id = uuid4()
-        source_paths = [image.source_relative_path for image in images]
         index = self.project.get_index()
         try:
-            deleted_action, deleted_matches = self.confirm_deleted_source_matches(
-                index, source_root, source_paths
-            )
-            skipped_sources = (
-                set(deleted_matches) if deleted_action == "skip" else set()
-            )
-            duplicate_source_paths = [
-                source_path
-                for source_path in source_paths
-                if (source_root / source_path).resolve() not in skipped_sources
-            ]
-            duplicates = self.confirm_duplicate_sources(
-                index, source_root, duplicate_source_paths
-            )
-            create_default_namespace = any(
-                (source_root / source_path).resolve() not in skipped_sources
-                and not (
-                    deleted_action == "reimport"
-                    and (source_root / source_path).resolve() in deleted_matches
-                )
-                for source_path in source_paths
-            )
-            reimported_count = 0
             imported_count = 0
-            skipped_deleted_count = 0
             copied_count = 0
-            reimported_sources: set[Path] = set()
+            self.progress.emit(0, 0, "Preparing import storage...")
             with importing_batch(
                 self.project,
                 index,
                 import_id,
                 source_root=source_root,
                 is_linked=not copy_media,
-                source_paths=source_paths,
-                duplicate_source_paths=duplicate_source_paths,
-                confirmed_duplicates=duplicates,
-                confirmed_deleted_matches=deleted_matches,
-                create_default_namespace=create_default_namespace,
             ) as batch:
                 with index.import_class_counts(import_id) as imported_counts:
+                    if source is not None:
+                        self.progress.emit(0, 0, "Preparing annotation classes...")
                     class_ids, keypoint_limits = _merge_import_classes(
                         index, source.classes if source is not None else ()
                     )
@@ -731,65 +534,6 @@ class ImportWorkerBase(BaseWorker):
                         self.progress.emit(
                             offset, total, f"{progress_label} {offset}/{total}"
                         )
-                        source_key = image.source_path.resolve()
-                        if source_key in skipped_sources:
-                            skipped_deleted_count += 1
-                            continue
-                        existing_matches = (
-                            deleted_matches.get(source_key, [])
-                            if deleted_action == "reimport"
-                            else []
-                        )
-                        if existing_matches:
-                            if source_key in reimported_sources:
-                                skipped_deleted_count += 1
-                                continue
-                            for old_record in existing_matches:
-                                new_import_id = uuid4()
-                                batch.prepare_namespace(
-                                    new_import_id, is_linked=not copy_media
-                                )
-                                old_annotation = self.project.annotation_path_for_media(
-                                    old_record
-                                )
-                                old_media = (
-                                    self.project.resolve_media_path(old_record)
-                                    if not old_record.is_linked
-                                    else None
-                                )
-                                record = index.reimport_deleted_media(
-                                    old_record.id,
-                                    import_id=new_import_id,
-                                    logical_path=image.logical_path,
-                                    is_linked=not copy_media,
-                                    source_relative_path=image.source_relative_path,
-                                    width=image.width,
-                                    height=image.height,
-                                    split=split,
-                                )
-                                if source is None:
-                                    batch.write(record, image.source_path, b"")
-                                else:
-                                    if image.annotation_key is None:
-                                        raise ValueError(
-                                            "Annotated import item has no source key."
-                                        )
-                                    batch.write_reimported_source_annotations(
-                                        index,
-                                        record,
-                                        image.source_path,
-                                        source,
-                                        image.annotation_key,
-                                        class_ids,
-                                        keypoint_limits,
-                                    )
-                                batch.retire_after_commit(old_annotation)
-                                batch.retire_after_commit(old_media)
-                                reimported_count += 1
-                                copied_count += int(copy_media)
-                            reimported_sources.add(source_key)
-                            continue
-
                         record = index.insert_imported_media(
                             import_id=import_id,
                             logical_path=image.logical_path,
@@ -824,14 +568,21 @@ class ImportWorkerBase(BaseWorker):
                             raise InterruptedError(
                                 "Import canceled; no images were imported."
                             )
+                    self.progress.emit(0, 0, "Finalizing annotation counts...")
+                self.progress.emit(
+                    0,
+                    0,
+                    "Finishing annotation writes and image copies..."
+                    if copy_media
+                    else "Finishing annotation writes...",
+                )
                 batch.finish_writes()
                 if self._is_canceled():
                     raise InterruptedError("Import canceled; no images were imported.")
+                self.progress.emit(0, 0, "Committing import...")
             return ImportExecution(
-                imported_count=imported_count + reimported_count,
+                imported_count=imported_count,
                 copied_count=copied_count,
-                reimported_count=reimported_count,
-                skipped_deleted_count=skipped_deleted_count,
                 total_media=index.summary_stats().total_active_media,
                 counts=index.counts_by_status(),
                 classes=[record.to_dict() for record in index.list_classes()],
