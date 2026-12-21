@@ -9,11 +9,11 @@ from visverity.oxen.oxen_controller import OxenController
 
 def _window(tmp_path: Path):
     calls = []
-    project = SimpleNamespace(
+    dataset = SimpleNamespace(
         path=tmp_path,
         write_block_reason=None,
         metadata_dir=tmp_path / "metadata",
-        project_descriptor_path=tmp_path / ".visverity",
+        dataset_descriptor_path=tmp_path / ".visverity",
         oxenignore_path=tmp_path / ".oxenignore",
     )
     controller = SimpleNamespace(
@@ -28,14 +28,14 @@ def _window(tmp_path: Path):
         oxen_manager=SimpleNamespace(repository_ready=True),
     )
     window = SimpleNamespace(
-        _project_operation_active=False,
+        _dataset_operation_active=False,
         _pending_revision=None,
         _operation_generation=0,
         _require_services=lambda: services,
-        _app_state=SimpleNamespace(project=SimpleNamespace(current_project=project)),
+        _app_state=SimpleNamespace(dataset=SimpleNamespace(current_dataset=dataset)),
         _set_commit_in_flight=lambda active: calls.append(("commit_active", active)),
         operationActiveRequested=SimpleNamespace(
-            emit=lambda _project, _generation, active: calls.append(("locked", active))
+            emit=lambda _dataset, _generation, active: calls.append(("locked", active))
         ),
         statusMessageRequested=SimpleNamespace(
             emit=lambda text, _timeout: calls.append(("status", text))
@@ -45,19 +45,19 @@ def _window(tmp_path: Path):
     )
     window._require_app_state = lambda: window._app_state
     services.window = window
-    return window, project, services, calls
+    return window, dataset, services, calls
 
 
-def test_commit_requests_project_preparation(tmp_path: Path, monkeypatch) -> None:
-    window, project, services, calls = _window(tmp_path)
+def test_commit_requests_dataset_preparation(tmp_path: Path, monkeypatch) -> None:
+    window, dataset, services, calls = _window(tmp_path)
     OxenController._start_commit(window, "  Save changes  ")
-    assert calls == [("prepare", (project, "commit", "Save changes"))]
+    assert calls == [("prepare", (dataset, "commit", "Save changes"))]
 
 
 def test_commit_rejects_competing_jobs_before_flushing_or_locking(
     tmp_path: Path, monkeypatch
 ) -> None:
-    window, project, services, calls = _window(tmp_path)
+    window, dataset, services, calls = _window(tmp_path)
     services.runtime_jobs.active_jobs = lambda: [object()]
     monkeypatch.setattr(module.QMessageBox, "information", lambda *args: None)
 
@@ -66,11 +66,11 @@ def test_commit_rejects_competing_jobs_before_flushing_or_locking(
     assert calls == []
 
 
-def test_commit_success_clears_message_and_unlocks_without_reloading_project(
+def test_commit_success_clears_message_and_unlocks_without_reloading_dataset(
     tmp_path: Path,
 ) -> None:
-    window, project, services, calls = _window(tmp_path)
-    OxenController._commit_finished(window, project, 0, {"message": "Save changes"})
+    window, dataset, services, calls = _window(tmp_path)
+    OxenController._commit_finished(window, dataset, 0, {"message": "Save changes"})
     assert calls == [
         "clear_message",
         ("commit_active", False),
@@ -82,55 +82,55 @@ def test_commit_success_clears_message_and_unlocks_without_reloading_project(
 def test_commit_refresh_failure_is_reported_as_success_not_retry(
     tmp_path: Path, monkeypatch
 ) -> None:
-    window, project, services, calls = _window(tmp_path)
+    window, dataset, services, calls = _window(tmp_path)
     warnings = []
     monkeypatch.setattr(
         module.QMessageBox, "warning", lambda *args: warnings.append(args[2])
     )
     OxenController._commit_finished(
-        window, project, 0, {"message": "Saved", "refresh_error": "Read failed"}
+        window, dataset, 0, {"message": "Saved", "refresh_error": "Read failed"}
     )
     assert "clear_message" in calls
     assert "commit succeeded" in warnings[0]
     assert "Do not repeat" in warnings[0]
 
 
-def test_commit_failure_retains_message_and_unlocks_project(
+def test_commit_failure_retains_message_and_unlocks_dataset(
     tmp_path: Path, monkeypatch
 ) -> None:
-    window, project, services, calls = _window(tmp_path)
+    window, dataset, services, calls = _window(tmp_path)
     warnings = []
     monkeypatch.setattr(
         module.QMessageBox, "warning", lambda *args: warnings.append(args[2])
     )
     state = {"commit_started": True, "staging_started": True, "phase": "commit"}
-    OxenController._commit_failed(window, project, 0, state, "Native commit error")
+    OxenController._commit_failed(window, dataset, 0, state, "Native commit error")
     assert calls == [("commit_active", False), ("locked", False)]
     assert "Verify repository history before retrying" in warnings[0]
 
 
 def test_noop_commit_retains_message_and_reports_no_changes(tmp_path: Path) -> None:
-    window, project, _services, calls = _window(tmp_path)
+    window, dataset, _services, calls = _window(tmp_path)
     OxenController._commit_finished(
-        window, project, 0, {"message": "Draft", "no_changes": True}
+        window, dataset, 0, {"message": "Draft", "no_changes": True}
     )
     assert calls == [
         ("commit_active", False),
         ("locked", False),
         (
             "status",
-            "No changes to commit; project metadata is already up to date.",
+            "No changes to commit; dataset metadata is already up to date.",
         ),
     ]
 
 
 @pytest.mark.parametrize("staged", [(), (("notes.txt", "M"),)])
 def test_commit_after_export_checks_staged_changes_before_committing(tmp_path, staged):
-    window, project, services, _calls = _window(tmp_path)
+    window, dataset, services, _calls = _window(tmp_path)
     operation = SignalWorker(cancelable=False)
     commands, finished, snapshots = [], [], []
     snapshot = SimpleNamespace(staged=staged, unstaged=())
-    window._commit_finished = lambda _project, _generation, payload: finished.append(
+    window._commit_finished = lambda _dataset, _generation, payload: finished.append(
         payload
     )
     window._commit_failed = lambda *_args: pytest.fail("Commit should not fail")
@@ -153,7 +153,7 @@ def test_commit_after_export_checks_staged_changes_before_committing(tmp_path, s
     services.oxen_manager.oxenSnapshotChanged = SimpleNamespace(emit=snapshots.append)
     operation.run_local = lambda _task, **callbacks: callbacks["on_finished"]({})
 
-    OxenController._submit_commit(window, project, 0, "Draft")
+    OxenController._submit_commit(window, dataset, 0, "Draft")
 
     assert finished == [
         {
@@ -169,18 +169,18 @@ def test_commit_after_export_checks_staged_changes_before_committing(tmp_path, s
 def test_stale_commit_completion_does_not_change_a_new_operation(
     tmp_path: Path,
 ) -> None:
-    window, project, services, calls = _window(tmp_path)
+    window, dataset, services, calls = _window(tmp_path)
     window._operation_generation = 2
-    OxenController._commit_finished(window, project, 1, {})
+    OxenController._commit_finished(window, dataset, 1, {})
     assert calls == []
 
 
-def test_commit_completion_for_old_project_does_not_clear_new_message(
+def test_commit_completion_for_old_dataset_does_not_clear_new_message(
     tmp_path: Path,
 ) -> None:
-    window, project, services, calls = _window(tmp_path)
-    window._app_state.project.current_project = object()
-    OxenController._commit_finished(window, project, 0, {"message": "Old project"})
+    window, dataset, services, calls = _window(tmp_path)
+    window._app_state.dataset.current_dataset = object()
+    OxenController._commit_finished(window, dataset, 0, {"message": "Old dataset"})
     assert calls == [("commit_active", False), ("locked", False)]
 
 
@@ -190,13 +190,13 @@ def test_commit_completion_for_old_project_does_not_clear_new_message(
 def test_commit_handler_sequences_phases_and_preserves_partial_success(
     tmp_path, monkeypatch, failure
 ):
-    window, project, services, calls = _window(tmp_path)
+    window, dataset, services, calls = _window(tmp_path)
     operation = SignalWorker(cancelable=False)
     commands, phases, finished, failed = [], [], [], []
-    window._commit_finished = lambda project, generation, payload: finished.append(
+    window._commit_finished = lambda dataset, generation, payload: finished.append(
         payload
     )
-    window._commit_failed = lambda project, generation, state, message: failed.append(
+    window._commit_failed = lambda dataset, generation, state, message: failed.append(
         (dict(state), message)
     )
 
@@ -236,9 +236,9 @@ def test_commit_handler_sequences_phases_and_preserves_partial_success(
     services.runtime_jobs.begin_operation = begin
     services.oxen_manager.request = request
     services.oxen_manager.oxenSnapshotChanged = SimpleNamespace(emit=lambda value: None)
-    monkeypatch.setattr(module, "ProjectIndexArchiveWorker", lambda project: object())
+    monkeypatch.setattr(module, "DatasetIndexArchiveWorker", lambda dataset: object())
     operation.run_local = local
-    OxenController._submit_commit(window, project, 0, "Save changes")
+    OxenController._submit_commit(window, dataset, 0, "Save changes")
     if failure in (None, "refresh"):
         assert failed == []
         assert finished == [
@@ -262,9 +262,9 @@ def test_commit_handler_sequences_phases_and_preserves_partial_success(
         assert commands[1:4] == [
             ("add", {"path": str(path)})
             for path in (
-                project.project_descriptor_path,
-                project.oxenignore_path,
-                project.metadata_dir,
+                dataset.dataset_descriptor_path,
+                dataset.oxenignore_path,
+                dataset.metadata_dir,
             )
         ]
         assert ("stage", {"paths": ["notes.txt"]}) in commands

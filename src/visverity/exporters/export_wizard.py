@@ -28,10 +28,10 @@ from visverity.exporters.coco import (
 )
 from visverity.exporters.export_controller import run_export_worker
 from visverity.dataset.domain import DatasetQuery
-from visverity.dataset.project_workspace_dataset_provider import (
-    ProjectWorkspaceDatasetProvider,
+from visverity.dataset.folder_dataset_provider import (
+    FolderDatasetProvider,
 )
-from visverity.projects.project import Project
+from visverity.dataset.dataset import Dataset
 from visverity.state.app_state import AppState
 from visverity.services.runtime_jobs import RuntimeJobsService
 
@@ -93,7 +93,7 @@ class CocoExportOptionsDialog(QDialog):
 
     def __init__(
         self,
-        project_name: str,
+        dataset_name: str,
         default_root: Path,
         tasks: list[CocoExportTask],
         parent=None,
@@ -146,7 +146,7 @@ class CocoExportOptionsDialog(QDialog):
         location_layout.addWidget(browse_button)
         layout.addRow("Export location:", location_widget)
 
-        self._dataset_folder_edit = QLineEdit(f"{project_name}_coco", self)
+        self._dataset_folder_edit = QLineEdit(f"{dataset_name}_coco", self)
         layout.addRow("Dataset folder:", self._dataset_folder_edit)
 
         self._annotations_name_edit = QLineEdit("annotations.json", self)
@@ -287,14 +287,13 @@ def _export_coco_dataset(
     window: QMainWindow,
     app_state: AppState,
     runtime_jobs: RuntimeJobsService,
-    project: Project,
+    dataset: Dataset,
 ) -> None:
     view = app_state.workspace_dataset_view
     provider = view.provider
     query = (
         view.active_query
-        if type(provider) is ProjectWorkspaceDatasetProvider
-        and provider.project is project
+        if type(provider) is FolderDatasetProvider and provider.dataset is dataset
         else None
     )
 
@@ -320,9 +319,9 @@ def _export_coco_dataset(
         except (ValueError, TypeError):
             QMessageBox.critical(window, "Export", "Invalid export task list.")
             return
-        if app_state.project.current_project is not project:
+        if app_state.dataset.current_dataset is not dataset:
             QMessageBox.warning(
-                window, "Export", "The active project changed before export."
+                window, "Export", "The active dataset changed before export."
             )
             return
         if not tasks:
@@ -334,7 +333,7 @@ def _export_coco_dataset(
             window,
             app_state,
             runtime_jobs,
-            project,
+            dataset,
             tasks,
             query,
             provider,
@@ -346,7 +345,7 @@ def _export_coco_dataset(
     run_export_worker(
         window,
         runtime_jobs,
-        CocoExportTaskDiscoveryWorker(project, query),
+        CocoExportTaskDiscoveryWorker(dataset, query),
         tasks_discovered,
     )
 
@@ -355,7 +354,7 @@ def _show_coco_export_options(
     window: QMainWindow,
     app_state: AppState,
     runtime_jobs: RuntimeJobsService,
-    project: Project,
+    dataset: Dataset,
     tasks: list[CocoExportTask],
     query: DatasetQuery | None,
     provider: object,
@@ -364,7 +363,7 @@ def _show_coco_export_options(
     view_tasks: list[CocoExportTask],
 ) -> None:
     options_dialog = CocoExportOptionsDialog(
-        project.name,
+        dataset.name,
         Path.home(),
         tasks,
         window,
@@ -374,9 +373,9 @@ def _show_coco_export_options(
     )
     if options_dialog.exec() != QDialog.DialogCode.Accepted:
         return
-    if app_state.project.current_project is not project:
+    if app_state.dataset.current_dataset is not dataset:
         QMessageBox.warning(
-            window, "Export", "The active project changed before the export started."
+            window, "Export", "The active dataset changed before the export started."
         )
         return
 
@@ -391,7 +390,7 @@ def _show_coco_export_options(
         return
 
     worker = CocoExportWorker(
-        project,
+        dataset,
         Path(options_dialog.export_root_text),
         options_dialog.dataset_folder_name,
         options_dialog.annotations_file_name,
@@ -414,20 +413,20 @@ def run_export_wizard(
     *,
     runtime_jobs: RuntimeJobsService,
 ) -> None:
-    project = app_state.project.current_project
-    if project is None:
-        QMessageBox.information(window, "Export", "Open or create a project first.")
+    dataset = app_state.dataset.current_dataset
+    if dataset is None:
+        QMessageBox.information(window, "Export", "Open or create a dataset first.")
         return
     dialog = ExportWizardDialog(window)
     if dialog.exec() != QDialog.DialogCode.Accepted:
         return
-    if app_state.project.current_project is not project:
+    if app_state.dataset.current_dataset is not dataset:
         QMessageBox.warning(
-            window, "Export", "The active project changed before export."
+            window, "Export", "The active dataset changed before export."
         )
         return
     if dialog.export_format == "coco":
-        _export_coco_dataset(window, app_state, runtime_jobs, project)
+        _export_coco_dataset(window, app_state, runtime_jobs, dataset)
         return
     QMessageBox.critical(
         window, "Export", f"Unsupported export format: {dialog.export_format}"

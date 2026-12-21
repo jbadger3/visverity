@@ -20,7 +20,7 @@ from visverity.extensions import (
 from visverity.extensions.api.ui import QtUIExtensionAPI
 
 from visverity.resources import toolbar_icons as main_window_toolbar_module
-from visverity.projects.recent_projects_controller import RecentProjectsController
+from visverity.dataset.recent_datasets_controller import RecentDatasetsController
 import visverity.resources.resources_rc  # noqa: F401  registers bundled Qt resources
 from visverity.state.app_state import app_state
 from visverity.app_support.logging_runtime import (
@@ -147,11 +147,11 @@ def _run_app(
     app: QCoreApplication, extension_host: ExtensionHost | None, display_name: str
 ) -> int:
 
-    recent_projects = RecentProjectsController()
+    recent_datasets = RecentDatasetsController()
 
     app_state.display_name = display_name
     window = MainWindowController(app_state)
-    services = AppServices(window, app_state, recent_projects=recent_projects)
+    services = AppServices(window, app_state, recent_datasets=recent_datasets)
     services.settings_controller.restore_application_settings(window, app_state)
     main_window_toolbar_module.apply_toolbar_icons(window)
     window.bind_and_wire(services)

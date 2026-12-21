@@ -12,7 +12,7 @@ Ownership and transport
 -----------------------
 OxenManager owns one persistent QProcess and queues requests in process mode. This child
 will own the live repository handle and execute the requested Oxen API calls
-one at a time. Project index export/rebuild and UI work remain in the application.
+one at a time. Dataset index export/rebuild and UI work remain in the application.
 
 Messages are UTF-8 JSON Lines: one JSON object followed by a newline, flushed
 immediately. Receivers buffer incomplete frames, including split UTF-8 bytes,
@@ -34,7 +34,7 @@ Startup, emitted once before accepting commands::
 
 Request::
 
-    {"id": 1, "action": "open", "data": {"path": "/absolute/project/path"}}
+    {"id": 1, "action": "open", "data": {"path": "/absolute/dataset/path"}}
     {"id": 2, "action": "refresh", "data": {"include_history": true}}
     {"id": 3, "action": "stage", "data": {"paths": ["media/image.png"]}}
 
@@ -101,7 +101,7 @@ Mutations:
     discard_changes: {"rel_path": str, "letter": str}; return {"item": discard_result}.
     discard_many: {"items": [[rel_path, letter], ...]}; return {"items": [discard_result, ...]}.
     ensure_clean/ensure_no_merge: {"action": str}; raise a domain error if unsafe.
-    complete_checkout: {}; restore absent project directories reported deleted by Oxen.
+    complete_checkout: {}; restore absent dataset directories reported deleted by Oxen.
 
 User configuration:
     oxen_configured, get_current_user, and set_user_config remain synchronous
@@ -131,7 +131,7 @@ responses. A mutation error may still mean partial changes; it is not rollback.
 Lifecycle
 ---------
 The parent serializes close/open with repository operations and associates
-queued work with its project generation. It ignores obsolete read results
+queued work with its dataset generation. It ignores obsolete read results
 without sending obsolete mutations into a newly opened repository. There is
 no concurrent repository execution or forced cancellation in version 1.
 

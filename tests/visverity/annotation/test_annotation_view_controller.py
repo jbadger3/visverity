@@ -14,7 +14,7 @@ from visverity.annotation.shared.annotation_view_controller import (
 from visverity.annotation.shared.transform_utils import mask_array_to_coco_rle
 from visverity.annotation.tool_handlers import BBoxModeHandler, BrushModeHandler
 from visverity.services.undo.undo_commands import UpdateAnnotationMaskCommand
-from visverity.state.project_state import ProjectState
+from visverity.state.dataset_state import DatasetState
 from visverity.ui.main_window.annotation_view.annotation_view_keyfilter import (
     AnnotationViewKeyFilter,
 )
@@ -71,7 +71,7 @@ def test_archived_classes_are_not_available_through_number_shortcuts(qapp) -> No
         select_class_id=lambda class_id: selected.append(class_id) or True
     )
     workflow = SimpleNamespace(get_classes_list_controller=lambda: classes)
-    state = ProjectState(
+    state = DatasetState(
         classes=[{"id": 1, "name": "Active"}, {"id": 2, "is_archived": True}]
     )
     key_filter = AnnotationViewKeyFilter(workflow, state)

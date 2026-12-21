@@ -49,7 +49,7 @@ if TYPE_CHECKING:
 
 from visverity.state.app_state import AppState
 from visverity.dataset.workspace_dataset_protocols import WorkspaceDatasetWriteResult
-from visverity.projects.project import AnnotationLoadError, Project
+from visverity.dataset.dataset import AnnotationLoadError, Dataset
 from visverity.sam.sam_manager import SAM_MODELS_BY_SELECTION
 from visverity.state.sam_preview_masks import CroppedPreviewMasks, iter_preview_masks
 from visverity.sam.sam2_controller import SAM2Controller as SAM2Controller
@@ -184,7 +184,7 @@ class AnnotationWorkflowController(QObject):
         return score
 
     def _annotations(self) -> list[Annotation]:
-        return list(self._app_state.project.selected_image_annotations or [])
+        return list(self._app_state.dataset.selected_image_annotations or [])
 
     def _rebuild_annotation_cache(self) -> list[dict[str, Any]]:
         return self._app_services.annotation_sync.annotation_cache.rebuild(
@@ -215,11 +215,11 @@ class AnnotationWorkflowController(QObject):
     def _undo_merge_context(
         self, annotation_key: str
     ) -> tuple[str | None, str | None, str]:
-        project = self._app_state.project.current_project
-        project_path = str(project.path) if project is not None else None
+        dataset = self._app_state.dataset.current_dataset
+        dataset_path = str(dataset.path) if dataset is not None else None
         image_path = self._app_state.selection.selected_image_path
         image_path_text = str(image_path) if isinstance(image_path, Path) else None
-        return (project_path, image_path_text, annotation_key)
+        return (dataset_path, image_path_text, annotation_key)
 
     def on_toolModeChanged(self, mode_name: str) -> None:
         """
@@ -264,7 +264,7 @@ class AnnotationWorkflowController(QObject):
 
         annotations = self._annotations()
         new_id = next_annotation_id(annotations)
-        selected_image_info = self._app_state.project.selected_image_info
+        selected_image_info = self._app_state.dataset.selected_image_info
         image_id = selected_image_info.id if selected_image_info is not None else None
         bbox_annotation = BBoxAnnotation(
             id=new_id,
@@ -329,7 +329,7 @@ class AnnotationWorkflowController(QObject):
 
         annotations = self._annotations()
         new_id = next_annotation_id(annotations)
-        selected_image_info = self._app_state.project.selected_image_info
+        selected_image_info = self._app_state.dataset.selected_image_info
         image_id = selected_image_info.id if selected_image_info is not None else None
         polygon_annotation = PolygonAnnotation(
             id=new_id,
@@ -393,44 +393,44 @@ class AnnotationWorkflowController(QObject):
 
     def _write_annotation_snapshot(
         self,
-        project: Project | None,
+        dataset: Dataset | None,
         media_id: int | None,
         annotations: list[Annotation],
         reason: str,
         undo_annotations: tuple[Annotation, ...],
         image_path: Path | None,
     ) -> WorkspaceDatasetWriteResult:
-        dataset = self._app_state.workspace_dataset_view
-        if project is not None and undo_annotations:
+        workspace_view = self._app_state.workspace_dataset_view
+        if dataset is not None and undo_annotations:
             if image_path is None:
                 raise ValueError("Cannot restore annotations without a selected image")
             if media_id is not None:
-                index = project.get_index()
+                index = dataset.get_index()
                 try:
                     media = index.get_media(media_id)
                 finally:
                     index.close()
                 if media is None:
-                    raise ValueError(f"Unknown project media ID: {media_id}")
+                    raise ValueError(f"Unknown dataset media ID: {media_id}")
             else:
-                media = project.find_media_by_path(image_path)
+                media = dataset.find_media_by_path(image_path)
             if media is not None:
-                annotation_path = project.annotation_path_for_media(media)
+                annotation_path = dataset.annotation_path_for_media(media)
             else:
-                annotation_path = project.annotation_path_for_image(image_path)
-            with project._allow_undo_annotation_assignments(
+                annotation_path = dataset.annotation_path_for_image(image_path)
+            with dataset._allow_undo_annotation_assignments(
                 annotation_path, undo_annotations
             ):
-                return dataset.replace_annotations(
+                return workspace_view.replace_annotations(
                     media_id=media_id, annotations=annotations, reason=reason
                 )
-        return dataset.replace_annotations(
+        return workspace_view.replace_annotations(
             media_id=media_id, annotations=annotations, reason=reason
         )
 
     def _resolve_annotation_save_failure(
         self,
-        project: Project | None,
+        dataset: Dataset | None,
         media_id: int | None,
         annotations: list[Annotation],
         error: str | None,
@@ -438,45 +438,45 @@ class AnnotationWorkflowController(QObject):
         undo_annotations: tuple[Annotation, ...] = (),
         image_path: Path | None = None,
     ) -> bool:
-        if isinstance(project, Project) and project.annotation_load_error is not None:
-            self.annotationLoadFailed.emit(project, project.annotation_load_error)
+        if isinstance(dataset, Dataset) and dataset.annotation_load_error is not None:
+            self.annotationLoadFailed.emit(dataset, dataset.annotation_load_error)
             return False
         snapshot = deepcopy(annotations)
         message = error or _WRITE_FAILURE_MESSAGE
-        self.saveFailureStarted.emit(project)
+        self.saveFailureStarted.emit(dataset)
         while True:
             choice = QMessageBox.critical(
                 self._window,
                 "Unable to Save Annotations",
-                f"{message}\n\nRetry the save, or close the project. "
+                f"{message}\n\nRetry the save, or close the dataset. "
                 "Closing discards unsaved edits; if the file was saved but the "
                 "index update failed, the index may need to be rebuilt.",
                 QMessageBox.StandardButton.Retry | QMessageBox.StandardButton.Close,
                 QMessageBox.StandardButton.Retry,
             )
             if choice != QMessageBox.StandardButton.Retry:
-                self.saveFailureCloseRequested.emit(project)
+                self.saveFailureCloseRequested.emit(dataset)
                 return False
-            if self._app_state.project.current_project is not project:
+            if self._app_state.dataset.current_dataset is not dataset:
                 QMessageBox.critical(
                     self._window,
                     "Unable to Retry",
-                    "The active project changed. The annotation changes could not be saved.",
+                    "The active dataset changed. The annotation changes could not be saved.",
                 )
-                self.saveFailureCloseRequested.emit(project)
+                self.saveFailureCloseRequested.emit(dataset)
                 return False
-            dataset = self._app_state.workspace_dataset_view
-            if preexisting_suspension and dataset.suspended:
+            workspace_view = self._app_state.workspace_dataset_view
+            if preexisting_suspension and workspace_view.suspended:
                 message = (
-                    "Wait for the current project operation to finish before retrying."
+                    "Wait for the current dataset operation to finish before retrying."
                 )
                 continue
-            suspended = dataset.suspended
-            dataset.set_suspended(False)
+            suspended = workspace_view.suspended
+            workspace_view.set_suspended(False)
             saved = False
             try:
                 result = self._write_annotation_snapshot(
-                    project,
+                    dataset,
                     media_id,
                     deepcopy(snapshot),
                     "Retry annotation save",
@@ -490,9 +490,9 @@ class AnnotationWorkflowController(QObject):
                 if not saved:
                     message = result.error or _WRITE_FAILURE_MESSAGE
             finally:
-                dataset.set_suspended(suspended)
+                workspace_view.set_suspended(suspended)
             if saved:
-                self.saveFailureResolved.emit(project)
+                self.saveFailureResolved.emit(dataset)
                 return True
 
     def _persist_annotations_replace(
@@ -503,10 +503,10 @@ class AnnotationWorkflowController(QObject):
         restoration_image_path: Path | None = None,
         restoration_media_id: int | None = None,
     ) -> bool:
-        annotations = self._app_state.project.selected_image_annotations
+        annotations = self._app_state.dataset.selected_image_annotations
         if annotations is None:
             return False
-        project = self._app_state.project.current_project
+        dataset = self._app_state.dataset.current_dataset
         media_id = self._selected_media_id_for_writes()
         suspended = self._app_state.workspace_dataset_view.suspended
         image_path = restoration_image_path
@@ -523,11 +523,11 @@ class AnnotationWorkflowController(QObject):
                     "Cannot restore archived class annotations for another image"
                 )
             result = self._write_annotation_snapshot(
-                project, media_id, annotations, reason, undo_annotations, image_path
+                dataset, media_id, annotations, reason, undo_annotations, image_path
             )
         except Exception as exc:
             return self._resolve_annotation_save_failure(
-                project,
+                dataset,
                 media_id,
                 annotations,
                 str(exc),
@@ -536,7 +536,7 @@ class AnnotationWorkflowController(QObject):
                 image_path,
             )
         return result.ok or self._resolve_annotation_save_failure(
-            project,
+            dataset,
             media_id,
             annotations,
             result.error,
@@ -551,9 +551,9 @@ class AnnotationWorkflowController(QObject):
         annotation_key: str,
         annotation: Annotation,
     ) -> bool:
-        project = self._app_state.project.current_project
+        dataset = self._app_state.dataset.current_dataset
         media_id = self._selected_media_id_for_writes()
-        annotations = self._app_state.project.selected_image_annotations or []
+        annotations = self._app_state.dataset.selected_image_annotations or []
         suspended = self._app_state.workspace_dataset_view.suspended
         try:
             result = self._app_state.workspace_dataset_view.update_annotation(
@@ -563,10 +563,10 @@ class AnnotationWorkflowController(QObject):
             )
         except Exception as exc:
             return self._resolve_annotation_save_failure(
-                project, media_id, annotations, str(exc), suspended
+                dataset, media_id, annotations, str(exc), suspended
             )
         return result.ok or self._resolve_annotation_save_failure(
-            project, media_id, annotations, result.error, suspended
+            dataset, media_id, annotations, result.error, suspended
         )
 
     def _apply_annotations_snapshot(
@@ -578,12 +578,12 @@ class AnnotationWorkflowController(QObject):
         restoration_image_path: Path | None = None,
         restoration_media_id: int | None = None,
     ) -> bool:
-        self._app_state.project.selected_image_annotations = list(annotations)
+        self._app_state.dataset.selected_image_annotations = list(annotations)
         self._app_state.selection.selected_annotation_keys = list(
             selected_annotation_keys
         )
         self._rebuild_annotation_cache()
-        self._app_state.project.is_dirty = True
+        self._app_state.dataset.is_dirty = True
 
         saved = self._persist_annotations_replace(
             reason="Replace annotations",
@@ -617,12 +617,12 @@ class AnnotationWorkflowController(QObject):
                 if 0 <= remove_index < len(annotations):
                     del annotations[remove_index]
 
-        self._app_state.project.selected_image_annotations = annotations
+        self._app_state.dataset.selected_image_annotations = annotations
         self._app_state.selection.selected_annotation_keys = list(
             selected_annotation_keys
         )
         self._rebuild_annotation_cache()
-        self._app_state.project.is_dirty = True
+        self._app_state.dataset.is_dirty = True
 
         restored = (
             tuple(annotation for _index, annotation in removed_entries)
@@ -643,7 +643,7 @@ class AnnotationWorkflowController(QObject):
     ) -> tuple[Annotation, ...]:
         archived_ids = {
             class_id_value(class_def)
-            for class_def in self._app_state.project.classes
+            for class_def in self._app_state.dataset.classes
             if class_def.get("is_archived", False)
         }
         return tuple(
@@ -653,7 +653,7 @@ class AnnotationWorkflowController(QObject):
         )
 
     def _find_selected_annotation_index(self, annotation_key: str) -> int | None:
-        annotations = self._app_state.project.selected_image_annotations or []
+        annotations = self._app_state.dataset.selected_image_annotations or []
         for index, annotation in enumerate(annotations, start=1):
             if annotation_visibility_key(annotation, index) == annotation_key:
                 return index - 1
@@ -668,7 +668,7 @@ class AnnotationWorkflowController(QObject):
         if annotation_index is None:
             return False
 
-        annotations = self._app_state.project.selected_image_annotations
+        annotations = self._app_state.dataset.selected_image_annotations
         if annotations is None:
             return False
 
@@ -682,7 +682,7 @@ class AnnotationWorkflowController(QObject):
         self._update_cached_annotation_entry(
             annotation_key, updated, annotation_index + 1
         )
-        self._app_state.project.is_dirty = True
+        self._app_state.dataset.is_dirty = True
 
         saved = self._persist_annotation_patch(
             annotation_key=annotation_key,
@@ -700,7 +700,7 @@ class AnnotationWorkflowController(QObject):
         if annotation_index is None:
             return False
 
-        annotations = self._app_state.project.selected_image_annotations
+        annotations = self._app_state.dataset.selected_image_annotations
         if annotations is None:
             return False
 
@@ -741,7 +741,7 @@ class AnnotationWorkflowController(QObject):
         self._update_cached_annotation_entry(
             annotation_key, updated, annotation_index + 1
         )
-        self._app_state.project.is_dirty = True
+        self._app_state.dataset.is_dirty = True
 
         saved = self._persist_annotation_patch(
             annotation_key=annotation_key,
@@ -759,7 +759,7 @@ class AnnotationWorkflowController(QObject):
         if annotation_index is None:
             return False
 
-        annotations = self._app_state.project.selected_image_annotations
+        annotations = self._app_state.dataset.selected_image_annotations
         if annotations is None:
             return False
 
@@ -798,7 +798,7 @@ class AnnotationWorkflowController(QObject):
         self._update_cached_annotation_entry(
             annotation_key, updated, annotation_index + 1
         )
-        self._app_state.project.is_dirty = True
+        self._app_state.dataset.is_dirty = True
 
         saved = self._persist_annotation_patch(
             annotation_key=annotation_key,
@@ -815,7 +815,7 @@ class AnnotationWorkflowController(QObject):
         annotation_index = self._find_selected_annotation_index(annotation_key)
         if annotation_index is None:
             return
-        annotations = self._app_state.project.selected_image_annotations
+        annotations = self._app_state.dataset.selected_image_annotations
         if annotations is None:
             return
         target = annotations[annotation_index]
@@ -955,7 +955,7 @@ class AnnotationWorkflowController(QObject):
                 float(bbox[3]),
             )
 
-        selected_image_info = self._app_state.project.selected_image_info
+        selected_image_info = self._app_state.dataset.selected_image_info
         image_id = selected_image_info.id if selected_image_info is not None else None
         new_annotation = MaskAnnotation(
             id=new_id,
@@ -1049,8 +1049,8 @@ class AnnotationWorkflowController(QObject):
             return []
 
         entries = self._ensure_annotation_cache(allow_rebuild=False)
-        class_visibility = self._app_state.project.class_visibility or {}
-        annotation_visibility = self._app_state.project.annotation_visibility or {}
+        class_visibility = self._app_state.dataset.class_visibility or {}
+        annotation_visibility = self._app_state.dataset.annotation_visibility or {}
         visible_annotations: list[tuple[str, Annotation]] = []
         for entry in entries:
             class_id = entry.get("class_id")
@@ -1068,7 +1068,7 @@ class AnnotationWorkflowController(QObject):
                     continue
                 visible_annotations.append((annotation_key, annotation))
 
-        self._app_state.project.annotation_visibility = annotation_visibility
+        self._app_state.dataset.annotation_visibility = annotation_visibility
 
         return visible_annotations
 
@@ -1084,22 +1084,22 @@ class AnnotationWorkflowController(QObject):
                 class_label(class_def, class_id_value(class_def) or 0)
                 + (" (archived)" if class_def.get("is_archived", False) else "")
             )
-            for class_def in (self._app_state.project.classes or [])
+            for class_def in (self._app_state.dataset.classes or [])
             if class_id_value(class_def) is not None
         }
         hidden_class_ids = {
             class_id
-            for class_def in self._app_state.project.classes
+            for class_def in self._app_state.dataset.classes
             if class_def.get("is_archived", False)
             and (class_id := class_id_value(class_def)) is not None
         }
-        if self._app_state.project.show_archived_annotations:
+        if self._app_state.dataset.show_archived_annotations:
             hidden_class_ids.clear()
         show_class_names = self._app_state.viewport.show_class_names
         show_anno_ids = self._app_state.viewport.show_annotation_ids
         marker_alpha = round((self._app_state.viewport.marker_opacity / 100.0) * 255)
         entries = self._ensure_annotation_cache(allow_rebuild=False)
-        annotation_visibility = self._app_state.project.annotation_visibility or {}
+        annotation_visibility = self._app_state.dataset.annotation_visibility or {}
         visible_annotations = self._visible_annotations_for_selected_image(
             hidden_class_ids
         )
@@ -1301,7 +1301,7 @@ class AnnotationWorkflowController(QObject):
                     (annotation_payload, keypoint_anchor, presentation)
                 )
 
-        self._app_state.project.annotation_visibility = annotation_visibility
+        self._app_state.dataset.annotation_visibility = annotation_visibility
 
         with perf.span("render.annotation_table_update", row_count=len(rows)):
             annotations_controller.set_annotations(rows, selected_annotation_keys)
@@ -1437,11 +1437,11 @@ class AnnotationWorkflowController(QObject):
         queue_render_cache_rebuild: Callable[[], None],
     ) -> None:
         self._app_state.selection.selected_image_path = image_path
-        self._app_state.project.selected_annotation_path = None
-        self._app_state.project.selected_image_info = None
-        self._app_state.project.selected_image_annotations = []
+        self._app_state.dataset.selected_annotation_path = None
+        self._app_state.dataset.selected_image_info = None
+        self._app_state.dataset.selected_image_annotations = []
         self._app_state.selection.selected_annotation_keys = []
-        self._app_state.project.annotation_visibility = {}
+        self._app_state.dataset.annotation_visibility = {}
         self._app_services.annotation_sync.annotation_cache.clear()
         self._app_state.sam.sam_point_prompts = []
         self._app_state.sam.sam_box_prompt = None
@@ -1462,12 +1462,12 @@ class AnnotationWorkflowController(QObject):
     def load_selected_image_data(
         self, image_path: Path | None, *, media_id: int | None = None
     ) -> None:
-        self._app_state.project.selected_annotation_path = None
-        self._app_state.project.selected_image_info = None
-        self._app_state.project.selected_image_annotations = []
+        self._app_state.dataset.selected_annotation_path = None
+        self._app_state.dataset.selected_image_info = None
+        self._app_state.dataset.selected_image_annotations = []
 
-        project = self._app_state.project.current_project
-        if image_path is None or project is None:
+        dataset = self._app_state.dataset.current_dataset
+        if image_path is None or dataset is None:
             return
 
         workspace_dataset_view = self._app_state.workspace_dataset_view
@@ -1482,7 +1482,7 @@ class AnnotationWorkflowController(QObject):
                 media_item.media_id, reload=True
             )
         except AnnotationLoadError as exc:
-            self.annotationLoadFailed.emit(project, str(exc))
+            self.annotationLoadFailed.emit(dataset, str(exc))
             return
         except ValueError as exc:
             self._window.statusBar().showMessage(str(exc), 5000)
@@ -1491,10 +1491,10 @@ class AnnotationWorkflowController(QObject):
         if snapshot is None:
             return
 
-        self._app_state.project.selected_annotation_path = snapshot.annotation_path
+        self._app_state.dataset.selected_annotation_path = snapshot.annotation_path
         selected_annotations = list(snapshot.annotations)
-        self._app_state.project.selected_image_annotations = selected_annotations
-        self._app_state.project.selected_image_info = snapshot.image_info
+        self._app_state.dataset.selected_image_annotations = selected_annotations
+        self._app_state.dataset.selected_image_info = snapshot.image_info
         if perf.enabled():
             perf.event(
                 "annotation_load.annotations_applied",
@@ -1515,7 +1515,7 @@ class AnnotationWorkflowController(QObject):
 
         classes = [
             class_label
-            for class_label in (self._app_state.project.classes or [])
+            for class_label in (self._app_state.dataset.classes or [])
             if isinstance(class_label, dict)
         ]
         class_options: list[tuple[str, int]] = []
@@ -1648,7 +1648,7 @@ class AnnotationWorkflowController(QObject):
         old_selected_keys = list(self._app_state.selection.selected_annotation_keys)
         new_annotations = list(old_annotations)
 
-        selected_image_info = self._app_state.project.selected_image_info
+        selected_image_info = self._app_state.dataset.selected_image_info
         image_id = selected_image_info.id if selected_image_info is not None else None
 
         last_added_annotation: Annotation | None = None

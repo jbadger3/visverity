@@ -1,5 +1,8 @@
 # Temporary plan: project format and migrations
 
+> Historical plan: its project-format 1–3 compatibility assumptions no longer
+> apply. Dataset format 4 rejects those formats; see [Dataset migrations](DATASET_MIGRATIONS.md).
+
 Status: historical foundation plan, not an active implementation assignment.
 Slices 1 and 2 and dirty-table tracking were delivered in
 [#38](https://github.com/jbadger3/visverity/pull/38). The original roadmap
@@ -7,14 +10,14 @@ Slices 1 and 2 and dirty-table tracking were delivered in
 [#50](https://github.com/jbadger3/visverity/issues/50).
 
 For current decisions use the
-[project persistence policy](CHECKPOINT_RECOVERY_DESIGN.md) and
-[Project migrations](PROJECT_MIGRATIONS.md). In particular, supported historical
+[dataset persistence policy](CHECKPOINT_RECOVERY_DESIGN.md) and
+[Dataset migrations](DATASET_MIGRATIONS.md). In particular, supported historical
 reading must not rewrite tracked files; local index upgrades are independent.
 Metadata exports support index rehydration, not an automatic whole-project
 backup service. Historical instructions below do not override these policies.
 
 Ordered migration plumbing is implemented; see
-[Project migrations](PROJECT_MIGRATIONS.md) for registration and recovery rules.
+[Dataset migrations](DATASET_MIGRATIONS.md) for registration and recovery rules.
 
 ## Goal
 

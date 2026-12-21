@@ -57,10 +57,10 @@ class ClassesDockController(QDockWidget):
         class_controller.map_classes_to_palette()
 
     def refresh_editability(self) -> None:
-        """Update class controls for the active project's access mode.
+        """Update class controls for the active dataset's access mode.
 
-        Called by the main window's access UI refresh after wiring, project
-        changes, and project operation state changes. The main window must
+        Called by the main window's access UI refresh after wiring, dataset
+        changes, and dataset operation state changes. The main window must
         also refresh its access UI after an in-place access mode change.
         """
         class_controller = self._class_controller

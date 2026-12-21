@@ -46,7 +46,7 @@
     <addaction name="actionNew"/>
     <addaction name="actionOpen"/>
     <addaction name="actionOpen_Recent"/>
-    <addaction name="actionClose_project"/>
+    <addaction name="actionClose_dataset"/>
     <addaction name="actionImport"/>
     <addaction name="actionExport"/>
     <addaction name="separator"/>
@@ -738,9 +738,9 @@
     <string>Ctrl+E</string>
    </property>
   </action>
-  <action name="actionClose_project">
+  <action name="actionClose_dataset">
    <property name="text">
-    <string>Close project...</string>
+    <string>Close dataset...</string>
    </property>
    <property name="shortcut">
     <string>Ctrl+C</string>

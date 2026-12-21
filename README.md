@@ -24,7 +24,7 @@ VisVerity Pro (Coming soon!)
 
 ### Dataset indexing and search
 
-- Index project media and annotations for fast browsing and filtering.
+- Index dataset media and annotations for fast browsing and filtering.
 - Search by text or filter by filename, status, or class (tag filtering coming soon)
 
 ### Supported Tasks

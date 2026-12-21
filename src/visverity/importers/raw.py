@@ -14,7 +14,7 @@ from visverity.importers.base import (
     portable_import_path,
 )
 from visverity.importers.source import ImportImage
-from visverity.projects.project import Project
+from visverity.dataset.dataset import Dataset
 
 _logger = logging.getLogger(__name__)
 
@@ -51,13 +51,13 @@ def _collect_image_paths(images_root: Path) -> list[Path]:
 class RawImportWorker(ImportWorkerBase):
     def __init__(
         self,
-        project: Project,
+        dataset: Dataset,
         source_root: Path,
         *,
         copy_media: bool = False,
         split: DatasetSplit | None = None,
     ) -> None:
-        super().__init__(project)
+        super().__init__(dataset)
         self._source_root = Path(source_root)
         self._copy_media = copy_media
         self._split: DatasetSplit | None = split
@@ -65,8 +65,8 @@ class RawImportWorker(ImportWorkerBase):
     @Slot()
     def run(self) -> None:
         try:
-            project = self.project
-            project.require_editable()
+            dataset = self.dataset
+            dataset.require_editable()
             source_root = Path(os.path.abspath(self._source_root))
             if not source_root.is_dir() or not source_root.name:
                 raise ValueError(f"Select an image folder: {self._source_root}")
@@ -105,7 +105,7 @@ class RawImportWorker(ImportWorkerBase):
             )
 
             self._complete_import(
-                project,
+                dataset,
                 _raw_import_result_payload(
                     canceled=False,
                     imported_count=result.imported_count,
@@ -124,7 +124,7 @@ class RawImportWorker(ImportWorkerBase):
                 counts={},
                 oxen_paths=[],
             )
-            payload["project_path"] = str(self.project.path)
+            payload["dataset_path"] = str(self.dataset.path)
             self.finished.emit(payload)
         except Exception as exc:
             _logger.exception(

@@ -398,7 +398,7 @@ def test_import_staging_counts_only_acknowledged_targets_and_preserves_output(
     worker.finished.connect(finished.append)
     worker.failed.connect(failed.append)
     targets = [str(tmp_path / "media"), str(tmp_path / "metadata")]
-    worker._prepared({"project_path": str(tmp_path), "oxen_stage_paths": targets})
+    worker._prepared({"dataset_path": str(tmp_path), "oxen_stage_paths": targets})
     assert len(requests) == 1
     assert progress[-1] == (
         0,
@@ -417,7 +417,7 @@ def test_import_staging_counts_only_acknowledged_targets_and_preserves_output(
     assert finished == []
     requests[1][2]["on_finished"]({})
     assert progress[-1] == (0, 0, "Import complete. 2 of 2 staging targets completed.")
-    assert finished == [{"project_path": str(tmp_path), "oxen_staged": True}]
+    assert finished == [{"dataset_path": str(tmp_path), "oxen_staged": True}]
     assert failed == []
 
 
@@ -436,7 +436,7 @@ def test_import_staging_failure_reports_only_completed_targets(tmp_path) -> None
     worker.finished.connect(finished.append)
     worker._prepared(
         {
-            "project_path": str(tmp_path),
+            "dataset_path": str(tmp_path),
             "oxen_stage_paths": [str(tmp_path / "media"), str(tmp_path / "metadata")],
         }
     )

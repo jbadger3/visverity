@@ -5,7 +5,7 @@ from visverity.dataset.workspace_dataset_protocols import WorkspaceDatasetWriteR
 
 
 class EmptyWorkspaceDatasetWriter:
-    """Safe no-project writer that rejects all write attempts."""
+    """Safe no-dataset writer that rejects all write attempts."""
 
     def replace_annotations(
         self,
@@ -15,7 +15,7 @@ class EmptyWorkspaceDatasetWriter:
         reason: str,
     ) -> WorkspaceDatasetWriteResult:
         del media_id, annotations, reason
-        return WorkspaceDatasetWriteResult(ok=False, error="No active project")
+        return WorkspaceDatasetWriteResult(ok=False, error="No active dataset")
 
     def update_annotation(
         self,
@@ -25,7 +25,7 @@ class EmptyWorkspaceDatasetWriter:
         annotation: Annotation,
     ) -> WorkspaceDatasetWriteResult:
         del media_id, annotation_key, annotation
-        return WorkspaceDatasetWriteResult(ok=False, error="No active project")
+        return WorkspaceDatasetWriteResult(ok=False, error="No active dataset")
 
     def delete_annotations(
         self,
@@ -35,4 +35,4 @@ class EmptyWorkspaceDatasetWriter:
         reason: str,
     ) -> WorkspaceDatasetWriteResult:
         del media_id, annotation_keys, reason
-        return WorkspaceDatasetWriteResult(ok=False, error="No active project")
+        return WorkspaceDatasetWriteResult(ok=False, error="No active dataset")

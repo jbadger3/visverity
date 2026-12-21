@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Any, Iterable
 
 from visverity.annotation.types import Annotation, AnnotationType
-from visverity.projects.index_models import MediaRecord
+from visverity.dataset.index_models import MediaRecord
 
 
 class SortKey(str, Enum):

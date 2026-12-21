@@ -133,7 +133,7 @@ from types import SimpleNamespace
 from oxen import util
 from PySide6.QtWidgets import QDialog
 from visverity.oxen.oxen_manager import OxenManager
-from visverity.projects import project_controller as module
+from visverity.dataset import dataset_controller as module
 
 assert Path(util.get_oxen_config_dir()).resolve().is_relative_to(Path(sys.argv[1]).resolve())
 
@@ -153,7 +153,7 @@ class Dialog:
         return 'Test User', 'test@example.com'
 
 manager = OxenManager()
-controller = module.ProjectController(SimpleNamespace(oxen_manager=manager, window=None))
+controller = module.DatasetController(SimpleNamespace(oxen_manager=manager, window=None))
 module.OxenUserConfigInputDialog = CancelDialog
 assert not controller.require_oxen_user_configured()
 assert not (Path(util.get_oxen_config_dir()) / 'user_config.toml').exists()

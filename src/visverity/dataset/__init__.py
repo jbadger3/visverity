@@ -12,11 +12,11 @@ from visverity.dataset.empty_workspace_dataset_provider import (
     EmptyWorkspaceDatasetProvider,
 )
 from visverity.dataset.empty_workspace_dataset_writer import EmptyWorkspaceDatasetWriter
-from visverity.dataset.project_workspace_dataset_provider import (
-    ProjectWorkspaceDatasetProvider,
+from visverity.dataset.folder_dataset_provider import (
+    FolderDatasetProvider,
 )
-from visverity.dataset.project_workspace_dataset_writer import (
-    ProjectWorkspaceDatasetWriter,
+from visverity.dataset.folder_dataset_writer import (
+    FolderDatasetWriter,
 )
 from visverity.dataset.workspace_dataset_protocols import (
     WorkspaceDatasetProvider,
@@ -34,8 +34,8 @@ __all__ = [
     "SplitFilter",
     "EmptyWorkspaceDatasetProvider",
     "EmptyWorkspaceDatasetWriter",
-    "ProjectWorkspaceDatasetProvider",
-    "ProjectWorkspaceDatasetWriter",
+    "FolderDatasetProvider",
+    "FolderDatasetWriter",
     "WorkspaceDatasetProvider",
     "WorkspaceDatasetView",
     "WorkspaceDatasetWriter",

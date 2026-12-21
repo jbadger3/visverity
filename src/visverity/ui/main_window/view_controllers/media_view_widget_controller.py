@@ -10,10 +10,10 @@ from PySide6.QtWidgets import QApplication, QButtonGroup, QWidget
 from visverity.annotation.types import AnnotationType
 from visverity.annotation.shared.class_colors import normalize_class_color
 from visverity.dataset.domain import DatasetQuery, SortKey, SplitFilter
-from visverity.projects.project import Project
+from visverity.dataset.dataset import Dataset
 import visverity.resources.resources_rc  # noqa: F401
 from visverity.resources.icon_utils import load_themed_icon
-from visverity.state.project_state import ProjectState
+from visverity.state.dataset_state import DatasetState
 from visverity.services.settings import settings_defaults as defaults
 from visverity.services.undo.undo_manager import UndoManager
 from visverity.ui.main_window.view_controllers.media_tags import MediaTagsController
@@ -91,8 +91,8 @@ class MediaViewWidgetController(QWidget):
             button.setStyleSheet("QToolButton:enabled { color: palette(button-text); }")
             button.setIcon(load_themed_icon(path, button_color))
         self._workspace_dataset_view: Any | None = None
-        self._project: Project | None = None
-        self._project_state: ProjectState | None = None
+        self._dataset: Dataset | None = None
+        self._dataset_state: DatasetState | None = None
         self._classes: list[dict[str, Any]] = []
         self._tags: list[str] = []
         self._tag_colors: dict[str, str] = {}
@@ -155,39 +155,39 @@ class MediaViewWidgetController(QWidget):
         if self._media_count is None:
             self.ui.mediaCountLabel.setText("Media count unavailable")
 
-    def set_project(self, project: Project | None) -> None:
+    def set_dataset(self, dataset: Dataset | None) -> None:
         self._reset_search()
-        if project is not self._project:
+        if dataset is not self._dataset:
             self._clear_filters()
             self._row_snapshots.clear()
-        self._project = project
-        if project is None:
+        self._dataset = dataset
+        if dataset is None:
             self._classes = []
             self._tags = []
             self._tag_colors = {}
         else:
             self._classes = (
-                self._project_state.classes
-                if self._project_state is not None
-                and self._project_state.current_project is project
-                else project.load_classes()
+                self._dataset_state.classes
+                if self._dataset_state is not None
+                and self._dataset_state.current_dataset is dataset
+                else dataset.load_classes()
             )
             self._load_tags()
         self._refresh_options()
-        self.tags_controller.set_project(project)
-        self.media_list_view.set_project(project)
+        self.tags_controller.set_dataset(dataset)
+        self.media_list_view.set_dataset(dataset)
 
-    def set_project_state(self, project_state: ProjectState) -> None:
-        """Bind class updates for the active project."""
-        if self._project_state is project_state:
+    def set_dataset_state(self, dataset_state: DatasetState) -> None:
+        """Bind class updates for the active dataset."""
+        if self._dataset_state is dataset_state:
             return
-        if self._project_state is not None:
-            self._project_state.classesChanged.disconnect(self._classes_changed)
-        self._project_state = project_state
-        self.tags_controller.set_project_state(project_state)
-        project_state.classesChanged.connect(self._classes_changed)
-        if self._project is project_state.current_project:
-            self._classes_changed(project_state.classes)
+        if self._dataset_state is not None:
+            self._dataset_state.classesChanged.disconnect(self._classes_changed)
+        self._dataset_state = dataset_state
+        self.tags_controller.set_dataset_state(dataset_state)
+        dataset_state.classesChanged.connect(self._classes_changed)
+        if self._dataset is dataset_state.current_dataset:
+            self._classes_changed(dataset_state.classes)
 
     def set_color_palette(self, palette_name: str) -> None:
         """Use the class panel's palette for classes without stored colors."""
@@ -260,8 +260,8 @@ class MediaViewWidgetController(QWidget):
         self._reset_search()
         self._clear_filters()
         self._row_snapshots.clear()
-        self._project = None
-        self.tags_controller.set_project(None)
+        self._dataset = None
+        self.tags_controller.set_dataset(None)
         self._classes = []
         self._tags = []
         self._tag_colors = {}
@@ -343,9 +343,9 @@ class MediaViewWidgetController(QWidget):
         return colors
 
     def _load_tags(self) -> None:
-        if self._project is None:
+        if self._dataset is None:
             return
-        index = self._project.get_index()
+        index = self._dataset.get_index()
         try:
             tags = index.list_tag_records()
         finally:
@@ -404,7 +404,7 @@ class MediaViewWidgetController(QWidget):
 
     def _sync_query(self, query: DatasetQuery) -> None:
         if (
-            self._project is not None
+            self._dataset is not None
             and self._workspace_dataset_view is not None
             and query.class_ids
         ):
@@ -522,8 +522,8 @@ class MediaViewWidgetController(QWidget):
 
     def _classes_changed(self, classes: list[dict[str, Any]]) -> None:
         if (
-            self._project_state is None
-            or self._project is not self._project_state.current_project
+            self._dataset_state is None
+            or self._dataset is not self._dataset_state.current_dataset
         ):
             return
         self._classes = classes

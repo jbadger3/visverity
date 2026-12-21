@@ -58,18 +58,18 @@ class OxenUserConfigInputDialog(QDialog):
         return self.name, self.email
 
 
-class NewProjectDialog(QDialog):
-    """Single dialog for naming and locating a new project."""
+class NewDatasetDialog(QDialog):
+    """Single dialog for naming and locating a new dataset."""
 
     def __init__(self, parent=None, *, version_using_oxen: bool = False) -> None:
         super().__init__(parent)
-        self.setWindowTitle("New Project")
+        self.setWindowTitle("New Dataset")
         self.setMinimumWidth(480)
 
         layout = QFormLayout(self)
 
         self._name_edit = QLineEdit()
-        layout.addRow("Project name:", self._name_edit)
+        layout.addRow("Dataset name:", self._name_edit)
 
         location_row = QHBoxLayout()
         self._location_edit = QLineEdit(str(Path.home()))
@@ -93,23 +93,23 @@ class NewProjectDialog(QDialog):
 
     def _browse(self) -> None:
         directory = QFileDialog.getExistingDirectory(
-            self, "Choose Project Location", self._location_edit.text()
+            self, "Choose Dataset Location", self._location_edit.text()
         )
         if directory:
             self._location_edit.setText(directory)
 
     def _validate_and_accept(self) -> None:
         if not self._name_edit.text().strip():
-            QMessageBox.warning(self, "New Project", "Project name cannot be empty.")
+            QMessageBox.warning(self, "New Dataset", "Dataset name cannot be empty.")
             return
         self.accept()
 
     @property
-    def project_name(self) -> str:
+    def dataset_name(self) -> str:
         return self._name_edit.text().strip()
 
     @property
-    def project_location(self) -> Path:
+    def dataset_location(self) -> Path:
         return Path(self._location_edit.text().strip())
 
     @property

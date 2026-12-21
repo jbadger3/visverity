@@ -57,7 +57,7 @@ def _new_services(
     return AppServices(
         resolved_window,  # type: ignore
         resolved_app_state,
-        recent_projects=SimpleNamespace(),  # type: ignore
+        recent_datasets=SimpleNamespace(),  # type: ignore
         undo_manager=_FakeUndoManager(main_window=resolved_window),  # type: ignore
         sam_manager=_FakeSAMManager(resolved_app_state, parent=resolved_window),  # type: ignore
     )

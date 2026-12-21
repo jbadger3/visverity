@@ -25,9 +25,9 @@ from visverity.exporters.coco_annotations import (
     annotation_to_coco_box,
 )
 from visverity.dataset.domain import DatasetQuery
-from visverity.projects.media_paths import media_relative_path
-from visverity.projects.media_roots import MediaRoots, SourceRoots
-from visverity.projects.project import Project
+from visverity.dataset.media_paths import media_relative_path
+from visverity.dataset.media_roots import MediaRoots, SourceRoots
+from visverity.dataset.dataset import Dataset
 
 _logger = logging.getLogger(__name__)
 
@@ -66,9 +66,9 @@ class _CocoExportData:
 class CocoExportTaskDiscoveryWorker(ExportWorkerBase):
     """Find export tasks with annotations on active media."""
 
-    def __init__(self, project: Project, query: DatasetQuery | None = None) -> None:
+    def __init__(self, dataset: Dataset, query: DatasetQuery | None = None) -> None:
         super().__init__()
-        self._project = project
+        self._dataset = dataset
         self._query = query
 
     @Slot()
@@ -77,7 +77,7 @@ class CocoExportTaskDiscoveryWorker(ExportWorkerBase):
             if self._is_canceled():
                 self.finished.emit({"canceled": True})
                 return
-            index = self._project.get_index()
+            index = self._dataset.get_index()
             try:
                 available = index.available_annotation_types()
                 all_count = index.summary_stats().total_active_media
@@ -148,7 +148,7 @@ def _export_result_payload(
 class CocoExportWorker(ExportWorkerBase):
     def __init__(
         self,
-        project: Project,
+        dataset: Dataset,
         export_root: Path,
         dataset_folder_name: str,
         annotations_file_name: str,
@@ -159,7 +159,7 @@ class CocoExportWorker(ExportWorkerBase):
         query: DatasetQuery | None = None,
     ) -> None:
         super().__init__()
-        self._project = project
+        self._dataset = dataset
         self._export_root = Path(export_root)
         self._dataset_folder_name = dataset_folder_name.strip() or "coco_export"
         self._annotations_file_name = (
@@ -180,10 +180,10 @@ class CocoExportWorker(ExportWorkerBase):
         return self._dataset_path() / annotations_name
 
     @staticmethod
-    def _ensure_outside_project(path: Path, project_root: Path) -> None:
+    def _ensure_outside_dataset(path: Path, dataset_root: Path) -> None:
         resolved = path.resolve()
-        if resolved.is_relative_to(project_root):
-            raise ValueError("Choose an export location outside the project.")
+        if resolved.is_relative_to(dataset_root):
+            raise ValueError("Choose an export location outside the dataset.")
         if resolved.is_file() and resolved.stat().st_nlink > 1:
             raise ValueError("Cannot overwrite a hard-linked file during export.")
 
@@ -224,13 +224,13 @@ class CocoExportWorker(ExportWorkerBase):
     def _prepare(self) -> _CocoExportData | None:
         if self._is_canceled():
             return None
-        project = self._project
+        dataset = self._dataset
         dataset_path = self._dataset_path()
         images_output_root = dataset_path / "images"
-        project_root = project.path.resolve()
-        self._ensure_outside_project(dataset_path, project_root)
-        self._ensure_outside_project(self._output_json_path(), project_root)
-        self._ensure_outside_project(images_output_root, project_root)
+        dataset_root = dataset.path.resolve()
+        self._ensure_outside_dataset(dataset_path, dataset_root)
+        self._ensure_outside_dataset(self._output_json_path(), dataset_root)
+        self._ensure_outside_dataset(images_output_root, dataset_root)
         images: list[dict[str, Any]] = []
         annotations: list[dict[str, Any]] = []
         copies: list[tuple[Path, Path]] = []
@@ -241,7 +241,7 @@ class CocoExportWorker(ExportWorkerBase):
         offset = 0
         processed_media = 0
         page_size = 200
-        index = project.get_index()
+        index = dataset.get_index()
         try:
             total_media = index.count_media(self._query, active_only=True)
             classes = index.list_classes()
@@ -280,12 +280,12 @@ class CocoExportWorker(ExportWorkerBase):
                     image_path: Path | None = None
                     if self._include_images and media.is_linked:
                         if roots is None:
-                            roots = MediaRoots(project.uuid).load()
-                        image_path = project.resolve_media_path(media, roots=roots)
+                            roots = MediaRoots(dataset.uuid).load()
+                        image_path = dataset.resolve_media_path(media, roots=roots)
                         if image_path is not None:
                             linked_sources.add(image_path)
                     image_id = len(images) + 1
-                    annotation_path = project.annotation_path_for_media(media)
+                    annotation_path = dataset.annotation_path_for_media(media)
                     try:
                         handle = annotation_path.open("rb")
                     except FileNotFoundError:
@@ -348,7 +348,7 @@ class CocoExportWorker(ExportWorkerBase):
                     )
                     if self._include_images:
                         if not media.is_linked:
-                            image_path = project.resolve_media_path(media)
+                            image_path = dataset.resolve_media_path(media)
                         if image_path is None:
                             raise ValueError(
                                 f"Image source mapping is missing for media {media.id}: "
@@ -359,7 +359,7 @@ class CocoExportWorker(ExportWorkerBase):
                                 f"Image is missing or unreadable: {image_path}"
                             )
                         destination = images_output_root / Path(file_name)
-                        self._ensure_outside_project(destination, project_root)
+                        self._ensure_outside_dataset(destination, dataset_root)
                         copies.append((image_path, destination))
                     images.append(
                         {
@@ -398,11 +398,11 @@ class CocoExportWorker(ExportWorkerBase):
                 canceled = self._is_canceled()
             if data is not None and not canceled:
                 output_json_path = self._output_json_path()
-                self._ensure_outside_project(
-                    output_json_path, self._project.path.resolve()
+                self._ensure_outside_dataset(
+                    output_json_path, self._dataset.path.resolve()
                 )
                 coco_payload = {
-                    "info": {"description": self._project.name},
+                    "info": {"description": self._dataset.name},
                     "images": data.images,
                     "annotations": data.annotations,
                 }
@@ -424,8 +424,8 @@ class CocoExportWorker(ExportWorkerBase):
                         if self._is_canceled():
                             canceled = True
                             break
-                        self._ensure_outside_project(
-                            destination, self._project.path.resolve()
+                        self._ensure_outside_dataset(
+                            destination, self._dataset.path.resolve()
                         )
                         destination.parent.mkdir(parents=True, exist_ok=True)
                         shutil.copy2(source, destination)

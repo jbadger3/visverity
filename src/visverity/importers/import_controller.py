@@ -21,7 +21,7 @@ from visverity.services.runtime_jobs import (
 )
 from visverity.importers.base import ImportWorkerBase
 from visverity.importers.coco import CocoImportWorker
-from visverity.projects.project import ProjectAccessError
+from visverity.dataset.dataset import DatasetAccessError
 
 
 class _ImportJob(SignalWorker):
@@ -97,7 +97,7 @@ class _ImportJob(SignalWorker):
         if self._manager.active_repo_path is None:
             self._staging_failed("The Oxen repository is unavailable.")
             return
-        if self._manager.active_repo_path != Path(payload["project_path"]).resolve():
+        if self._manager.active_repo_path != Path(payload["dataset_path"]).resolve():
             self._staging_failed("The active repository changed during import.")
             return
         if not getattr(self._manager, "repository_ready", True):
@@ -122,7 +122,7 @@ class _ImportJob(SignalWorker):
             return
         try:
             display_path = (
-                Path(target).relative_to(self._payload["project_path"]).as_posix()
+                Path(target).relative_to(self._payload["dataset_path"]).as_posix()
             )
         except ValueError:
             display_path = Path(target).name
@@ -160,19 +160,19 @@ def run_import_worker(
     on_failed: Callable[[str], None],
 ) -> None:
     services = getattr(window, "_require_services")()
-    project = services.app_state.project.current_project
-    if project is None:
-        on_failed("Open or create a project first.")
+    dataset = services.app_state.dataset.current_dataset
+    if dataset is None:
+        on_failed("Open or create a dataset first.")
         return
-    if worker.project is not project:
-        on_failed("The active project changed before the import started.")
+    if worker.dataset is not dataset:
+        on_failed("The active dataset changed before the import started.")
         return
     try:
-        project.require_editable()
-    except ProjectAccessError as exc:
+        dataset.require_editable()
+    except DatasetAccessError as exc:
         on_failed(str(exc))
         return
-    worker.stage_with_oxen = (project.path / ".oxen").is_dir()
+    worker.stage_with_oxen = (dataset.path / ".oxen").is_dir()
     worker.cancelable = False
     run_tracked_worker_with_progress(
         window=window,

@@ -10,7 +10,7 @@ from visverity.app_support import performance_trace as perf
 from visverity.services.runtime_jobs import AnnotationCacheRuntime
 from visverity.services.annotation_sync import AnnotationSyncService
 from visverity.state.app_state import app_state
-from visverity.state.project_state import ProjectState
+from visverity.state.dataset_state import DatasetState
 
 
 @dataclass
@@ -22,11 +22,11 @@ class _FakeWorkflowController:
 
 
 def _build_service(
-    project_state: ProjectState,
+    dataset_state: DatasetState,
 ) -> tuple[AnnotationSyncService, _FakeWorkflowController]:
     service = AnnotationSyncService(
         parent=QObject(),
-        project_state=project_state,
+        dataset_state=dataset_state,
         runtime_cache=AnnotationCacheRuntime(),
     )
     workflow = _FakeWorkflowController()
@@ -46,7 +46,7 @@ def test_refresh_accepts_signal_with_argument_when_performance_tracing(
 
     monkeypatch.setenv("VISVERITY_PERFORMANCE_TRACE", "1")
     caplog.set_level(logging.INFO, logger="visverity.performance")
-    service, workflow = _build_service(ProjectState())
+    service, workflow = _build_service(DatasetState())
     selection = Selection()
     selection.changed.connect(service.refresh_annotation_visibility)
     selection.changed.emit("image")
@@ -65,16 +65,16 @@ def test_cache_worker_and_stale_result_keep_original_load_id(
 
     monkeypatch.setenv("VISVERITY_PERFORMANCE_TRACE", "1")
     caplog.set_level(logging.INFO, logger="visverity.performance")
-    project_state = ProjectState()
-    project_state.selected_image_annotations = [
+    dataset_state = DatasetState()
+    dataset_state.selected_image_annotations = [
         BBoxAnnotation(id=1, class_id=0, bbox=(0.0, 0.0, 5.0, 5.0))
     ]
-    service, workflow = _build_service(project_state)
+    service, workflow = _build_service(dataset_state)
     with perf.annotation_load_context(31):
         service.queue_annotation_render_cache_rebuild()
     with perf.annotation_load_context(99):
         qtbot.waitUntil(lambda: workflow.refresh_calls == 1, timeout=5000)
-    project_state.selected_image_annotations = []
+    dataset_state.selected_image_annotations = []
     with perf.annotation_load_context(32):
         service.queue_annotation_render_cache_rebuild()
     assert workflow.refresh_calls == 2
@@ -111,20 +111,20 @@ def test_cache_worker_and_stale_result_keep_original_load_id(
 def test_set_all_annotations_visibility_updates_each_annotation_and_refreshes(
     visible: bool,
 ) -> None:
-    app_state.project.selected_image_annotations = [
+    app_state.dataset.selected_image_annotations = [
         BBoxAnnotation(id=1, class_id=0, bbox=(10.0, 20.0, 30.0, 40.0)),
         CaptionAnnotation(id="abc", caption="A test image"),
     ]
-    app_state.project.annotation_visibility = {
+    app_state.dataset.annotation_visibility = {
         "keep": True,
         "id:1": not visible,
         "id:abc": not visible,
     }
-    service, workflow = _build_service(app_state.project)
+    service, workflow = _build_service(app_state.dataset)
 
     service.set_all_annotations_visibility(visible)
 
-    assert app_state.project.annotation_visibility == {
+    assert app_state.dataset.annotation_visibility == {
         "keep": True,
         "id:1": visible,
         "id:abc": visible,

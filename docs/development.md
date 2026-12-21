@@ -196,10 +196,10 @@ instead of a null `runtime_path`. Models are not downloaded by the tests.
 Oxen commits require a configured test user, as for the development tests.
 
 Validation limits: the reported macOS build has demonstrated both worker ready
-messages; full packaged project requests and real SAM inference still need these
+messages; full packaged dataset requests and real SAM inference still need these
 smoke tests on macOS. Windows, Linux system packages, Flatpak, and AppImage
 strategies have source-level regression coverage but have not been exercised in
-packaged runtime environments here. Also manually test **Open Recent**, project
+packaged runtime environments here. Also manually test **Open Recent**, dataset
 creation, SAM prediction, and app exit in the GUI on each release target; protocol
 smoke tests alone do not validate desktop/sandbox integration.
 

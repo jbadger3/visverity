@@ -89,7 +89,7 @@ class CocoSource:
     def annotations_for_image(
         self,
         source_image_id: Hashable,
-        project_image_id: int,
+        dataset_image_id: int,
         class_ids: Mapping[int, int],
     ) -> Iterable[Annotation]:
         if isinstance(source_image_id, bool) or not isinstance(source_image_id, int):
@@ -99,7 +99,7 @@ class CocoSource:
             remapped: dict[str, Any] = {
                 **annotation,
                 "id": next_id,
-                "image_id": project_image_id,
+                "image_id": dataset_image_id,
             }
             if "caption" not in remapped:
                 category_id = remapped.get("category_id")

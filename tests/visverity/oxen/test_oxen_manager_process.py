@@ -153,34 +153,34 @@ def test_real_worker_serializes_queued_requests_without_native_parent_access(
     assert manager.active_repo_path is None
 
 
-def test_project_initial_commit_tracks_oxenignore_through_manager(
+def test_dataset_initial_commit_tracks_oxenignore_through_manager(
     manager_factory, tmp_path
 ):
     from types import SimpleNamespace
 
-    from visverity.projects.project import Project
-    from visverity.projects.project_controller import ProjectController
+    from visverity.dataset.dataset import Dataset
+    from visverity.dataset.dataset_controller import DatasetController
 
     manager = manager_factory()
-    project = Project.create(tmp_path / "project")
-    contents = project.oxenignore_path.read_text()
-    controller = ProjectController(SimpleNamespace(oxen_manager=manager))
+    dataset = Dataset.create(tmp_path / "project")
+    contents = dataset.oxenignore_path.read_text()
+    controller = DatasetController(SimpleNamespace(oxen_manager=manager))
     activated, failed, finished = [], [], []
-    controller._activate_project = activated.append
+    controller._activate_dataset = activated.append
     controller._lifecycle_failed = failed.append
     manager.requestFinished.connect(lambda *args: finished.append(args))
 
-    controller._create_initial_oxen_commit(project)
+    controller._create_initial_oxen_commit(dataset)
     _wait_until(lambda: bool(activated or failed))
     assert failed == []
-    assert activated == [project]
+    assert activated == [dataset]
     manager.submit_request("refresh", {"include_history": True})
     _wait_until(lambda: finished[-1][1] == "refresh")
     commits = finished[-1][2]["history"].commits
     assert len(commits) == 1
-    assert commits[0].message == "Initial project commit."
-    assert project.oxenignore_path.read_text() == contents
-    project.oxenignore_path.write_text("changed\n")
+    assert commits[0].message == "Initial dataset commit."
+    assert dataset.oxenignore_path.read_text() == contents
+    dataset.oxenignore_path.write_text("changed\n")
     manager.submit_request("read_oxen_snapshot")
     _wait_until(lambda: finished[-1][1] == "read_oxen_snapshot")
     assert (".oxenignore", "M") in finished[-1][2]["snapshot"].unstaged
@@ -188,7 +188,7 @@ def test_project_initial_commit_tracks_oxenignore_through_manager(
         "discard_changes", {"rel_path": ".oxenignore", "letter": "M"}
     )
     _wait_until(lambda: finished[-1][1] == "discard_changes")
-    assert project.oxenignore_path.read_text() == contents
+    assert dataset.oxenignore_path.read_text() == contents
 
 
 def test_close_releases_native_locks_before_completion(manager_factory, tmp_path):
@@ -688,27 +688,27 @@ def test_request_output_is_forwarded_before_completion(manager_factory):
     assert completed == [{}]
 
 
-def test_project_lifecycle_publishes_only_after_worker_acknowledgement(
+def test_dataset_lifecycle_publishes_only_after_worker_acknowledgement(
     manager_factory, tmp_path
 ):
     from types import SimpleNamespace
     from PySide6.QtWidgets import QMainWindow
-    from visverity.projects.project import Project
-    from visverity.projects.project_controller import ProjectController
-    from visverity.state.project_state import ProjectState
+    from visverity.dataset.dataset import Dataset
+    from visverity.dataset.dataset_controller import DatasetController
+    from visverity.state.dataset_state import DatasetState
 
-    project = Project.create(tmp_path / "project")
+    dataset = Dataset.create(tmp_path / "project")
     manager = manager_factory()
     initialized, errors = [], []
-    manager.init(project.path, on_finished=initialized.append, on_failed=errors.append)
+    manager.init(dataset.path, on_finished=initialized.append, on_failed=errors.append)
     _wait_until(lambda: bool(initialized or errors))
     assert errors == []
     window = QMainWindow()
     locks, recent = [], []
-    project_state = ProjectState()
-    project_state.operationActiveChanged.connect(locks.append)
+    dataset_state = DatasetState()
+    dataset_state.operationActiveChanged.connect(locks.append)
     state = SimpleNamespace(
-        project=project_state,
+        dataset=dataset_state,
         selection=SimpleNamespace(),
         display_name="Test",
         workspace_dataset_view=SimpleNamespace(
@@ -720,23 +720,23 @@ def test_project_lifecycle_publishes_only_after_worker_acknowledgement(
         oxen_manager=manager,
         app_state=state,
         runtime_jobs=SimpleNamespace(active_jobs=lambda: []),
-        recent_projects=SimpleNamespace(add_project=recent.append),
+        recent_datasets=SimpleNamespace(add_dataset=recent.append),
         annotation_sync=SimpleNamespace(clear_annotation_render_cache=lambda: None),
         undo_manager=SimpleNamespace(clear=lambda: None),
     )
-    controller = ProjectController(services)
-    controller.projectSaveRequested.connect(
+    controller = DatasetController(services)
+    controller.datasetSaveRequested.connect(
         lambda request: setattr(request, "approved", True)
     )
-    controller.set_active_project(project)
-    assert state.project.current_project is None
+    controller.set_active_dataset(dataset)
+    assert state.dataset.current_dataset is None
     assert locks == [True]
-    _wait_until(lambda: state.project.current_project is project)
+    _wait_until(lambda: state.dataset.current_dataset is dataset)
     assert locks == [True, False]
-    assert recent == [project.path]
-    controller.close_active_project()
-    assert state.project.current_project is project
-    _wait_until(lambda: state.project.current_project is None)
+    assert recent == [dataset.path]
+    controller.close_active_dataset()
+    assert state.dataset.current_dataset is dataset
+    _wait_until(lambda: state.dataset.current_dataset is None)
     assert manager.active_repo_path is None
     assert not manager.repository_ready
     window.deleteLater()
@@ -745,12 +745,12 @@ def test_project_lifecycle_publishes_only_after_worker_acknowledgement(
 def test_checkout_preflight_releases_probe_and_preserves_active_repository(
     manager_factory, tmp_path
 ):
-    from visverity.projects.project import Project
-    from visverity.projects.project_controller import _CheckoutPreflightJob
+    from visverity.dataset.dataset import Dataset
+    from visverity.dataset.dataset_controller import _CheckoutPreflightJob
     from visverity.services.runtime_jobs import RuntimeJobsService
 
-    active = Project.create(tmp_path / "active")
-    target = Project.create(tmp_path / "target")
+    active = Dataset.create(tmp_path / "active")
+    target = Dataset.create(tmp_path / "target")
     manager = manager_factory()
 
     def request(action, data=None):
@@ -764,7 +764,7 @@ def test_checkout_preflight_releases_probe_and_preserves_active_repository(
 
     request("init", {"path": str(target.path)})
     request("stage_all")
-    request("commit", {"message": "Initial project"})
+    request("commit", {"message": "Initial dataset"})
     commit_id = request("log")["commits"][0].id
     request("checkout_commit", {"commit_id": commit_id})
     request("close")
@@ -779,7 +779,7 @@ def test_checkout_preflight_releases_probe_and_preserves_active_repository(
     completed, failed = [], []
     service.submit_worker(
         worker=_CheckoutPreflightJob(manager, target.path),
-        category="project_checkout_preflight",
+        category="dataset_checkout_preflight",
         on_finished=completed.append,
         on_failed=failed.append,
     )
@@ -799,7 +799,7 @@ def test_checkout_preflight_releases_probe_and_preserves_active_repository(
     completed.clear()
     service.submit_worker(
         worker=_CheckoutPreflightJob(manager, active.path),
-        category="project_checkout_preflight",
+        category="dataset_checkout_preflight",
         on_finished=completed.append,
         on_failed=failed.append,
     )
@@ -809,12 +809,12 @@ def test_checkout_preflight_releases_probe_and_preserves_active_repository(
     assert manager.active_repo_path == active.path.resolve()
     assert manager.repository_ready
 
-    invalid = Project.create(tmp_path / "invalid")
+    invalid = Dataset.create(tmp_path / "invalid")
     (invalid.path / ".oxen").mkdir()
     completed.clear()
     service.submit_worker(
         worker=_CheckoutPreflightJob(manager, invalid.path),
-        category="project_checkout_preflight",
+        category="dataset_checkout_preflight",
         on_finished=completed.append,
         on_failed=failed.append,
     )
@@ -839,26 +839,26 @@ def test_import_staging_and_discard_reconciliation_use_one_process_owner(
     from visverity.importers.base import ImportWorkerBase
     from visverity.importers.import_controller import _ImportJob
     from visverity.oxen.discard_reconciler import DiscardJob
-    from visverity.projects.project import Project
+    from visverity.dataset.dataset import Dataset
     from visverity.services.runtime_jobs import RuntimeJobsService
 
-    project = Project.create(tmp_path / "project")
+    dataset = Dataset.create(tmp_path / "project")
     manager = manager_factory()
     initialized, failed = [], []
-    manager.init(project.path, on_finished=initialized.append, on_failed=failed.append)
+    manager.init(dataset.path, on_finished=initialized.append, on_failed=failed.append)
     _wait_until(lambda: bool(initialized or failed))
     assert failed == []
 
     class Import(ImportWorkerBase):
         def run(self):
-            path = project.media_dir / "imported.png"
+            path = dataset.media_dir / "imported.png"
             path.write_bytes(b"image")
-            index = project.get_index()
+            index = dataset.get_index()
             index.upsert_media(rel_path="media/imported.png")
             index.close()
-            self._complete_import(project, {"oxen_paths": ["media/imported.png"]})
+            self._complete_import(dataset, {"oxen_paths": ["media/imported.png"]})
 
-    importer = Import(project)
+    importer = Import(dataset)
     importer.stage_with_oxen = True
     service = RuntimeJobsService()
     imported = []
@@ -875,7 +875,7 @@ def test_import_staging_and_discard_reconciliation_use_one_process_owner(
     assert not service.active_jobs()
     discarded = []
     service.submit_worker(
-        worker=DiscardJob(manager, project, [["media/imported.png", "A"]]),
+        worker=DiscardJob(manager, dataset, [["media/imported.png", "A"]]),
         category="oxen_discard",
         on_finished=discarded.append,
         on_failed=failed.append,
@@ -884,8 +884,8 @@ def test_import_staging_and_discard_reconciliation_use_one_process_owner(
     assert failed == []
     assert discarded == [{"media_set_changed": True}]
     assert not service.active_jobs()
-    assert not (project.media_dir / "imported.png").exists()
-    index = project.get_index()
+    assert not (dataset.media_dir / "imported.png").exists()
+    index = dataset.get_index()
     try:
         assert index.find_media_by_rel_path("media/imported.png") is None
     finally:
@@ -962,20 +962,20 @@ def test_real_process_commit_and_checkout_jobs_keep_local_index_work_in_app(
 ):
     from types import SimpleNamespace
     from PySide6.QtWidgets import QMainWindow
-    from visverity.projects.project import Project
+    from visverity.dataset.dataset import Dataset
     from visverity.services.runtime_jobs import RuntimeJobsService
 
-    project = Project.create(tmp_path / "project")
-    media = project.media_dir / "one.png"
+    dataset = Dataset.create(tmp_path / "project")
+    media = dataset.media_dir / "one.png"
     media.write_bytes(b"image")
-    index = project.get_index()
+    index = dataset.get_index()
     index.upsert_media(rel_path="media/one.png")
     index.close()
     manager = manager_factory()
     setup, errors = [], []
     manager.requestFinished.connect(lambda *args: setup.append(args))
     manager.requestFailed.connect(lambda *args: errors.append(args))
-    manager.submit_request("init", {"path": str(project.path)})
+    manager.submit_request("init", {"path": str(dataset.path)})
     manager.submit_request("stage_all")
     manager.submit_request("commit", {"message": "initial"})
     _wait_until(lambda: len(setup) + len(errors) == 3)
@@ -984,10 +984,10 @@ def test_real_process_commit_and_checkout_jobs_keep_local_index_work_in_app(
     service = RuntimeJobsService()
     committed, failed = [], []
     window = QMainWindow()
-    window._project_operation_active = False
+    window._dataset_operation_active = False
     window._operation_generation = 0
     window._app_state = SimpleNamespace(
-        project=SimpleNamespace(current_project=project)
+        dataset=SimpleNamespace(current_dataset=dataset)
     )
     window._annotation_workflow_controller = None
     window.annotation_view_controller = SimpleNamespace(
@@ -1005,14 +1005,14 @@ def test_real_process_commit_and_checkout_jobs_keep_local_index_work_in_app(
     )
     services.window = window
     window._require_services = lambda: services
-    window._commit_finished = lambda project, generation, payload: (
+    window._commit_finished = lambda dataset, generation, payload: (
         committed.append(payload),
-        setattr(window, "_project_operation_active", False),
+        setattr(window, "_dataset_operation_active", False),
     )
-    window._commit_failed = lambda project, generation, state, message: failed.append(
+    window._commit_failed = lambda dataset, generation, state, message: failed.append(
         message
     )
-    OxenController._submit_commit(window, project, 1, "Exported metadata")
+    OxenController._submit_commit(window, dataset, 1, "Exported metadata")
     assert service.active_jobs()
     _wait_until(lambda: bool(committed or failed))
     assert failed == []
@@ -1020,12 +1020,12 @@ def test_real_process_commit_and_checkout_jobs_keep_local_index_work_in_app(
     assert service.active_jobs() == []
     assert not hasattr(manager, "repo")
 
-    index = project.get_index()
+    index = dataset.get_index()
     index.upsert_media(rel_path="media/later.png")
     index.close()
     checked_out = []
-    window._checkout_finished = lambda project, generation: checked_out.append(True)
-    window._checkout_failed = lambda project, generation, state, message: failed.append(
+    window._checkout_finished = lambda dataset, generation: checked_out.append(True)
+    window._checkout_failed = lambda dataset, generation, state, message: failed.append(
         message
     )
     from PySide6.QtWidgets import QMessageBox
@@ -1033,23 +1033,23 @@ def test_real_process_commit_and_checkout_jobs_keep_local_index_work_in_app(
     monkeypatch.setattr(
         QMessageBox, "exec", lambda self: QMessageBox.StandardButton.Cancel
     )
-    _submit_checkout(window, project, "main", False, window._operation_generation)
+    _submit_checkout(window, dataset, "main", False, window._operation_generation)
     _wait_until(lambda: bool(checked_out or failed))
     assert len(failed) == 1
     assert "changes were retained" in failed[0]
     assert checked_out == []
     assert service.active_jobs() == []
-    index = project.get_index()
+    index = dataset.get_index()
     try:
         assert index.find_media_by_rel_path("media/one.png") is not None
         assert index.find_media_by_rel_path("media/later.png") is not None
     finally:
         index.close()
     failed.clear()
-    OxenController._submit_commit(window, project, 1, "Preserve index-only changes")
+    OxenController._submit_commit(window, dataset, 1, "Preserve index-only changes")
     _wait_until(lambda: len(committed) == 2 or bool(failed))
     assert failed == []
-    _submit_checkout(window, project, "main", False, window._operation_generation)
+    _submit_checkout(window, dataset, "main", False, window._operation_generation)
     _wait_until(lambda: bool(checked_out or failed))
     assert failed == []
     assert checked_out == [True]
@@ -1062,7 +1062,7 @@ def test_real_process_commit_and_checkout_jobs_keep_local_index_work_in_app(
     _wait_until(lambda: bool(snapshot or failed))
     assert not failed
     assert snapshot[0].is_repo_clean
-    index = project.get_index()
+    index = dataset.get_index()
     try:
         assert not index.archive_needs_refresh()
         # A redundant write still conservatively marks its table dirty.
@@ -1070,7 +1070,7 @@ def test_real_process_commit_and_checkout_jobs_keep_local_index_work_in_app(
         assert index.archive_needs_refresh()
     finally:
         index.close()
-    OxenController._submit_commit(window, project, 1, "Nothing new")
+    OxenController._submit_commit(window, dataset, 1, "Nothing new")
     _wait_until(lambda: len(committed) == 3 or bool(failed))
     assert not failed
     assert committed[-1]["no_changes"]
@@ -1093,21 +1093,21 @@ def test_real_commit_includes_all_current_annotations_and_metadata(
     from types import SimpleNamespace
 
     from PySide6.QtWidgets import QMainWindow
-    from visverity.projects.project import Project
+    from visverity.dataset.dataset import Dataset
     from visverity.services.runtime_jobs import RuntimeJobsService
 
-    project = Project.create(tmp_path / "project")
-    images = [project.media_dir / "one.png", project.media_dir / "two.png"]
-    index = project.get_index()
+    dataset = Dataset.create(tmp_path / "project")
+    images = [dataset.media_dir / "one.png", dataset.media_dir / "two.png"]
+    index = dataset.get_index()
     index.upsert_class(class_id=1, name="Cat", color=None)
     media_ids = []
     for image in images:
         image.write_bytes(b"image")
         media_ids.append(index.upsert_media(rel_path=f"media/{image.name}"))
-        project.annotation_path_for_image(image).write_text("")
+        dataset.annotation_path_for_image(image).write_text("")
     index.close()
-    project.archive_project_index()
-    removed = project.path / "removed.txt"
+    dataset.archive_dataset_index()
+    removed = dataset.path / "removed.txt"
     removed.write_text("remove me")
 
     manager = manager_factory()
@@ -1121,21 +1121,21 @@ def test_real_commit_includes_all_current_annotations_and_metadata(
         assert not errors, errors
         return results.pop()
 
-    request("init", {"path": str(project.path)})
+    request("init", {"path": str(dataset.path)})
     request("stage_all")
     request("commit", {"message": "initial"})
     first_commit = request("read_oxen_snapshot")["snapshot"].commit_id
     annotation = '{"annotation_type":"bbox","id":1,"class_id":1,"bbox":[1,2,3,4]}\n'
-    annotation_paths = [project.annotation_path_for_image(image) for image in images]
+    annotation_paths = [dataset.annotation_path_for_image(image) for image in images]
     annotation_paths[0].write_text(annotation.replace('"id":1', '"id":2'))
-    request("stage", {"paths": [str(annotation_paths[0].relative_to(project.path))]})
+    request("stage", {"paths": [str(annotation_paths[0].relative_to(dataset.path))]})
     for path in annotation_paths:
         path.write_text(annotation)
-    index = project.get_index()
+    index = dataset.get_index()
     for media_id in media_ids:
         index.replace_media_class_counts(media_id, {("bbox", 1): 1})
     index.close()
-    extra = project.path / "notes.txt"
+    extra = dataset.path / "notes.txt"
     extra.write_text("included")
     removed.unlink()
 
@@ -1145,13 +1145,13 @@ def test_real_commit_includes_all_current_annotations_and_metadata(
         window=window, runtime_jobs=service, oxen_manager=manager
     )
     finished, failed = [], []
-    window._commit_finished = lambda _project, _generation, payload: finished.append(
+    window._commit_finished = lambda _dataset, _generation, payload: finished.append(
         payload
     )
-    window._commit_failed = lambda _project, _generation, _state, error: failed.append(
+    window._commit_failed = lambda _dataset, _generation, _state, error: failed.append(
         error
     )
-    OxenController._submit_commit(window, project, 1, "all changes")
+    OxenController._submit_commit(window, dataset, 1, "all changes")
     _wait_until(lambda: bool(finished or failed), timeout=30000)
     assert failed == []
     assert request("read_oxen_snapshot")["snapshot"].is_repo_clean
@@ -1166,8 +1166,8 @@ def test_real_commit_includes_all_current_annotations_and_metadata(
     assert all(path.read_text() == annotation for path in annotation_paths)
     assert extra.read_text() == "included"
     assert not removed.exists()
-    project.rehydrate_project_index(historical=True)
-    index = project.get_index()
+    dataset.rehydrate_dataset_index(historical=True)
+    index = dataset.get_index()
     try:
         assert [
             index.find_media_by_rel_path(f"media/{image.name}").annotation_count
@@ -1185,16 +1185,16 @@ def test_real_discard_all_restores_committed_metadata_and_files(
     from types import SimpleNamespace
 
     from PySide6.QtWidgets import QMainWindow, QMessageBox
-    from visverity.projects.project import Project, ProjectAccessMode
+    from visverity.dataset.dataset import Dataset, DatasetAccessMode
     from visverity.services.runtime_jobs import RuntimeJobsService
 
-    project = Project.create(tmp_path / "project")
-    notes = project.path / "notes.txt"
+    dataset = Dataset.create(tmp_path / "project")
+    notes = dataset.path / "notes.txt"
     notes.write_text("committed")
-    index = project.get_index()
+    index = dataset.get_index()
     index.upsert_class(class_id=1, name="Original", color=None)
     index.close()
-    project.archive_project_index()
+    dataset.archive_dataset_index()
     manager = manager_factory()
     results, errors = [], []
 
@@ -1206,19 +1206,19 @@ def test_real_discard_all_restores_committed_metadata_and_files(
         assert not errors, errors
         return results.pop()
 
-    request("init", {"path": str(project.path)})
+    request("init", {"path": str(dataset.path)})
     request("stage_all")
     request("commit", {"message": "initial"})
     notes.write_text("staged")
     request("stage", {"paths": ["notes.txt"]})
     notes.write_text("unstaged")
-    extra = project.path / "untracked.txt"
+    extra = dataset.path / "untracked.txt"
     extra.write_text("new")
-    index = project.get_index()
+    index = dataset.get_index()
     index.upsert_class(class_id=1, name="Exported change", color=None)
     index.close()
-    project.archive_project_index()
-    index = project.get_index()
+    dataset.archive_dataset_index()
+    index = dataset.get_index()
     index.upsert_class(class_id=1, name="Index-only change", color=None)
     index.close()
 
@@ -1229,7 +1229,7 @@ def test_real_discard_all_restores_committed_metadata_and_files(
     )
     finished, failed = [], []
     window._checkout_finished = lambda *_args: finished.append(True)
-    window._checkout_failed = lambda _project, _generation, state, message: (
+    window._checkout_failed = lambda _dataset, _generation, state, message: (
         failed.append((dict(state), message))
     )
 
@@ -1247,8 +1247,8 @@ def test_real_discard_all_restores_committed_metadata_and_files(
 
     monkeypatch.setattr(QMessageBox, "exec", choose_dialog)
     monkeypatch.setattr(
-        project,
-        "archive_project_index",
+        dataset,
+        "archive_dataset_index",
         lambda **_kwargs: pytest.fail("Discard must not export the current index"),
     )
     if outcome == "rebuild_failure":
@@ -1256,8 +1256,8 @@ def test_real_discard_all_restores_committed_metadata_and_files(
         def fail_rebuild(**_kwargs):
             raise OSError("index rebuild failed")
 
-        monkeypatch.setattr(project, "rehydrate_project_index", fail_rebuild)
-    _submit_checkout(window, project, None, False, 1, discard_only=True)
+        monkeypatch.setattr(dataset, "rehydrate_dataset_index", fail_rebuild)
+    _submit_checkout(window, dataset, None, False, 1, discard_only=True)
     _wait_until(lambda: bool(finished or failed), timeout=30000)
     if outcome == "rebuild_failure":
         assert failed[0][0]["discard_confirmed"]
@@ -1272,7 +1272,7 @@ def test_real_discard_all_restores_committed_metadata_and_files(
         assert finished == [True]
         assert notes.read_text() == "committed"
         assert not extra.exists()
-        assert project.access_mode is ProjectAccessMode.EDITABLE
+        assert dataset.access_mode is DatasetAccessMode.EDITABLE
         assert request("read_oxen_snapshot")["snapshot"].is_repo_clean
         expected = "Original"
     else:
@@ -1281,7 +1281,7 @@ def test_real_discard_all_restores_committed_metadata_and_files(
         assert notes.read_text() == "unstaged"
         assert extra.read_text() == "new"
         expected = "Index-only change"
-    index = project.get_index()
+    index = dataset.get_index()
     try:
         assert index.list_classes()[0].name == expected
     finally:
@@ -1295,17 +1295,17 @@ def test_real_discard_requires_a_previous_commit(
     from types import SimpleNamespace
 
     from PySide6.QtWidgets import QMainWindow, QMessageBox
-    from visverity.projects.project import Project
+    from visverity.dataset.dataset import Dataset
     from visverity.services.runtime_jobs import RuntimeJobsService
 
-    project = Project.create(tmp_path / "project")
-    extra = project.path / "untracked.txt"
+    dataset = Dataset.create(tmp_path / "project")
+    extra = dataset.path / "untracked.txt"
     extra.write_text("keep")
     manager = manager_factory()
     results, errors = [], []
     manager.request(
         "init",
-        {"path": str(project.path)},
+        {"path": str(dataset.path)},
         on_finished=results.append,
         on_failed=errors.append,
     )
@@ -1318,13 +1318,13 @@ def test_real_discard_requires_a_previous_commit(
     )
     failures = []
     window._checkout_finished = lambda *_args: pytest.fail("No commit to restore")
-    window._checkout_failed = lambda _project, _generation, state, message: (
+    window._checkout_failed = lambda _dataset, _generation, state, message: (
         failures.append((dict(state), message))
     )
     monkeypatch.setattr(
         QMessageBox, "exec", lambda _dialog: pytest.fail("Must not ask to discard")
     )
-    _submit_checkout(window, project, None, False, 1, discard_only=True)
+    _submit_checkout(window, dataset, None, False, 1, discard_only=True)
     _wait_until(lambda: bool(failures), timeout=30000)
     assert "no committed revision" in failures[0][1]
     assert not failures[0][0]["requires_recovery"]
@@ -1339,13 +1339,13 @@ def test_real_checkout_discards_all_changes_and_round_trips_history(
     from types import SimpleNamespace
 
     from PySide6.QtWidgets import QMainWindow, QMessageBox
-    from visverity.projects.project import Project, ProjectAccessMode
+    from visverity.dataset.dataset import Dataset, DatasetAccessMode
     from visverity.services.runtime_jobs import RuntimeJobsService
 
-    project = Project.create(tmp_path / "project")
-    notes = project.path / "notes.txt"
+    dataset = Dataset.create(tmp_path / "project")
+    notes = dataset.path / "notes.txt"
     notes.write_text("committed")
-    project.archive_project_index()
+    dataset.archive_dataset_index()
     manager = manager_factory()
     results, errors = [], []
 
@@ -1360,7 +1360,7 @@ def test_real_checkout_discards_all_changes_and_round_trips_history(
         assert not errors, errors
         return results.pop()
 
-    request("init", {"path": str(project.path)})
+    request("init", {"path": str(dataset.path)})
     request("stage_all")
     request("commit", {"message": "initial"})
     first_commit = request("read_oxen_snapshot")["snapshot"].commit_id
@@ -1371,9 +1371,9 @@ def test_real_checkout_discards_all_changes_and_round_trips_history(
     notes.write_text("staged change")
     request("stage", {"paths": ["notes.txt"]})
     notes.write_text("unstaged change")
-    extra = project.path / "untracked.txt"
+    extra = dataset.path / "untracked.txt"
     extra.write_text("untracked")
-    index = project.get_index()
+    index = dataset.get_index()
     index.upsert_media(rel_path="media/not-exported.png")
     index.close()
 
@@ -1385,12 +1385,12 @@ def test_real_checkout_discards_all_changes_and_round_trips_history(
     )
     finished, failed, warnings = [], [], []
     window._checkout_finished = lambda *_args: finished.append(True)
-    window._checkout_failed = lambda _project, _generation, state, message: (
+    window._checkout_failed = lambda _dataset, _generation, state, message: (
         failed.append((dict(state), message))
     )
 
     def choose_dialog(dialog):
-        if "Resolve all project" in dialog.text():
+        if "Resolve all dataset" in dialog.text():
             assert dialog.defaultButton() is dialog.button(
                 QMessageBox.StandardButton.Cancel
             )
@@ -1414,7 +1414,7 @@ def test_real_checkout_discards_all_changes_and_round_trips_history(
         return dialog.result()
 
     monkeypatch.setattr(QMessageBox, "exec", choose_dialog)
-    _submit_checkout(window, project, first_commit, True, 1)
+    _submit_checkout(window, dataset, first_commit, True, 1)
     _wait_until(lambda: bool(finished or failed), timeout=30000)
     if not confirm:
         assert not finished
@@ -1422,7 +1422,7 @@ def test_real_checkout_discards_all_changes_and_round_trips_history(
         assert not failed[0][0]["requires_recovery"]
         assert extra.read_text() == "untracked"
         assert notes.read_text() == "unstaged change"
-        assert project.access_mode is ProjectAccessMode.EDITABLE
+        assert dataset.access_mode is DatasetAccessMode.EDITABLE
         window.deleteLater()
         return
     assert failed == []
@@ -1430,8 +1430,8 @@ def test_real_checkout_discards_all_changes_and_round_trips_history(
     assert warnings and "untracked files" in warnings[0]
     assert notes.read_text() == "committed"
     assert not extra.exists()
-    assert project.access_mode is ProjectAccessMode.HISTORICAL_READ_ONLY
-    index = project.get_index()
+    assert dataset.access_mode is DatasetAccessMode.HISTORICAL_READ_ONLY
+    index = dataset.get_index()
     try:
         assert index.find_media_by_rel_path("media/not-exported.png") is None
     finally:
@@ -1440,15 +1440,15 @@ def test_real_checkout_discards_all_changes_and_round_trips_history(
     def unexpected_archive(*_args, **_kwargs):
         pytest.fail("Historical index must not be archived")
 
-    monkeypatch.setattr(project, "archive_project_index", unexpected_archive)
+    monkeypatch.setattr(dataset, "archive_dataset_index", unexpected_archive)
     finished.clear()
-    _submit_checkout(window, project, "main", False, 2)
+    _submit_checkout(window, dataset, "main", False, 2)
     _wait_until(lambda: bool(finished or failed), timeout=30000)
     assert failed == []
     assert finished == [True]
     assert notes.read_text() == "second"
-    assert project.access_mode is ProjectAccessMode.EDITABLE
-    index = project.get_index()
+    assert dataset.access_mode is DatasetAccessMode.EDITABLE
+    index = dataset.get_index()
     try:
         assert not index.archive_needs_refresh()
     finally:
@@ -1463,11 +1463,11 @@ def test_real_checkout_commits_all_changes_before_opening_history(
     from types import SimpleNamespace
 
     from PySide6.QtWidgets import QInputDialog, QMainWindow, QMessageBox
-    from visverity.projects.project import Project, ProjectAccessMode
+    from visverity.dataset.dataset import Dataset, DatasetAccessMode
     from visverity.services.runtime_jobs import RuntimeJobsService
 
-    project = Project.create(tmp_path / "project")
-    project.archive_project_index()
+    dataset = Dataset.create(tmp_path / "project")
+    dataset.archive_dataset_index()
     manager = manager_factory()
     results, errors = [], []
 
@@ -1482,17 +1482,17 @@ def test_real_checkout_commits_all_changes_before_opening_history(
         assert not errors, errors
         return results.pop()
 
-    request("init", {"path": str(project.path)})
+    request("init", {"path": str(dataset.path)})
     request("stage_all")
     request("commit", {"message": "initial"})
     first_commit = request("read_oxen_snapshot")["snapshot"].commit_id
-    notes = project.path / "notes.txt"
+    notes = dataset.path / "notes.txt"
     notes.write_text("staged")
     request("stage", {"paths": ["notes.txt"]})
     notes.write_text("latest")
-    image = project.media_dir / "image.png"
+    image = dataset.media_dir / "image.png"
     image.write_bytes(b"image")
-    index = project.get_index()
+    index = dataset.get_index()
     index.upsert_media(rel_path="media/image.png")
     index.close()
 
@@ -1504,7 +1504,7 @@ def test_real_checkout_commits_all_changes_before_opening_history(
     )
     finished, failed = [], []
     window._checkout_finished = lambda *_args: finished.append(True)
-    window._checkout_failed = lambda _project, _generation, state, message: (
+    window._checkout_failed = lambda _dataset, _generation, state, message: (
         failed.append((dict(state), message))
     )
 
@@ -1516,35 +1516,35 @@ def test_real_checkout_commits_all_changes_before_opening_history(
 
     monkeypatch.setattr(QMessageBox, "exec", choose_commit)
     monkeypatch.setattr(QInputDialog, "getText", lambda *_args: ("save all", True))
-    _submit_checkout(window, project, first_commit, True, 1)
+    _submit_checkout(window, dataset, first_commit, True, 1)
     _wait_until(lambda: bool(finished or failed), timeout=30000)
     assert failed == []
-    assert project.access_mode is ProjectAccessMode.HISTORICAL_READ_ONLY
+    assert dataset.access_mode is DatasetAccessMode.HISTORICAL_READ_ONLY
     assert not notes.exists()
     assert not image.exists()
     historical_status = request("read_oxen_snapshot")["snapshot"]
     assert historical_status.is_repo_clean, historical_status
 
     finished.clear()
-    _submit_checkout(window, project, "main", False, 2)
+    _submit_checkout(window, dataset, "main", False, 2)
     _wait_until(lambda: bool(finished or failed), timeout=30000)
     assert failed == []
     assert notes.read_text() == "latest"
     assert image.read_bytes() == b"image"
-    index = project.get_index()
+    index = dataset.get_index()
     try:
         assert index.find_media_by_rel_path("media/image.png") is not None
     finally:
         index.close()
     finished.clear()
-    _submit_checkout(window, project, first_commit, True, 3)
+    _submit_checkout(window, dataset, first_commit, True, 3)
     _wait_until(lambda: bool(finished or failed), timeout=30000)
     assert failed == []
-    assert project.access_mode is ProjectAccessMode.HISTORICAL_READ_ONLY
+    assert dataset.access_mode is DatasetAccessMode.HISTORICAL_READ_ONLY
     finished.clear()
-    _submit_checkout(window, project, "from-history", False, 4, create_branch=True)
+    _submit_checkout(window, dataset, "from-history", False, 4, create_branch=True)
     _wait_until(lambda: bool(finished or failed), timeout=30000)
     assert failed == []
-    assert project.access_mode is ProjectAccessMode.EDITABLE
+    assert dataset.access_mode is DatasetAccessMode.EDITABLE
     assert request("read_oxen_snapshot")["snapshot"].branch_name == "from-history"
     window.deleteLater()

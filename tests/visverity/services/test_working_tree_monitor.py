@@ -130,14 +130,14 @@ class _View(QObject):
 
 
 def _wired_main_window(monitor: WorkingTreeMonitor):
-    from visverity.state.project_state import ProjectState
+    from visverity.state.dataset_state import DatasetState
 
     undo_stack = QUndoStack()
     wizard = _Wizard()
     view = _View()
-    project = ProjectState()
+    dataset = DatasetState()
     fake = SimpleNamespace(
-        _app_state=SimpleNamespace(workspace_dataset_view=view, project=project),
+        _app_state=SimpleNamespace(workspace_dataset_view=view, dataset=dataset),
         _require_import_wizard=lambda: wizard,
         _end_import_hold=MainWindowController._end_import_hold,
     )
@@ -146,19 +146,19 @@ def _wired_main_window(monitor: WorkingTreeMonitor):
         undo_manager=SimpleNamespace(undo_stack=undo_stack),
     )
     MainWindowController._wire_working_tree_monitor(fake, services)
-    return undo_stack, wizard, view, project
+    return undo_stack, wizard, view, dataset
 
 
 def test_undo_commands_and_dataset_writes_notify_the_monitor(qtbot) -> None:
     monitor, emitted = _monitor()
-    undo_stack, _wizard, view, project = _wired_main_window(monitor)
+    undo_stack, _wizard, view, dataset = _wired_main_window(monitor)
 
     undo_stack.push(QUndoCommand("edit"))
     qtbot.waitUntil(lambda: len(emitted) >= 1, timeout=1000)
     view.writeCompleted.emit()
     qtbot.waitUntil(lambda: len(emitted) >= 2, timeout=1000)
 
-    project.classes = [{"id": 1, "name": "Cat"}]
+    dataset.classes = [{"id": 1, "name": "Cat"}]
     qtbot.waitUntil(lambda: len(emitted) >= 3, timeout=1000)
 
     assert len(emitted) == 3
@@ -166,7 +166,7 @@ def test_undo_commands_and_dataset_writes_notify_the_monitor(qtbot) -> None:
 
 def test_an_import_produces_a_single_signal_however_many_writes_happen(qtbot) -> None:
     monitor, emitted = _monitor()
-    undo_stack, wizard, view, _project = _wired_main_window(monitor)
+    undo_stack, wizard, view, _dataset = _wired_main_window(monitor)
 
     wizard.importStarted.emit()
     for _ in range(200):
@@ -184,7 +184,7 @@ def test_an_import_produces_a_single_signal_however_many_writes_happen(qtbot) ->
 
 def test_a_failed_import_also_releases_the_hold(qtbot) -> None:
     monitor, emitted = _monitor()
-    _undo_stack, wizard, _view, _project = _wired_main_window(monitor)
+    _undo_stack, wizard, _view, _dataset = _wired_main_window(monitor)
 
     wizard.importStarted.emit()
     wizard.importFailed.emit("boom")

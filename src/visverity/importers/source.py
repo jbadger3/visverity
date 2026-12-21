@@ -29,7 +29,7 @@ class ImportImage:
 
 @dataclass(frozen=True)
 class ImportClass:
-    """A source class and the metadata to retain when adding it to a project.
+    """A source class and the metadata to retain when adding it to a dataset.
 
     The ``keypoints`` metadata field contains ordered point names; ``skeleton``
     contains optional 1-based point-index pairs.
@@ -55,7 +55,7 @@ class ImportSource(Protocol):
     def annotations_for_image(
         self,
         source_image_id: Hashable,
-        project_image_id: int,
+        dataset_image_id: int,
         class_ids: Mapping[int, int],
     ) -> Iterable[Annotation]:
         """Yield translated annotations in source order."""

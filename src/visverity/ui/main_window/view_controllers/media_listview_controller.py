@@ -12,15 +12,15 @@ from PySide6.QtGui import QContextMenuEvent, QStandardItem, QStandardItemModel
 from PySide6.QtWidgets import QListView, QMenu, QWidget
 
 from visverity.dataset.domain import DatasetMediaItem, DatasetQuery
-from visverity.dataset.project_workspace_dataset_provider import (
-    ProjectWorkspaceDatasetProvider,
+from visverity.dataset.folder_dataset_provider import (
+    FolderDatasetProvider,
 )
-from visverity.projects.media_roots import MediaRoots
-from visverity.projects.project import Project
+from visverity.dataset.media_roots import MediaRoots
+from visverity.dataset.dataset import Dataset
 from visverity.services.runtime_jobs import BaseWorker, RuntimeJobsService
 
 if TYPE_CHECKING:
-    from visverity.projects.project_index import MediaRecord
+    from visverity.dataset.dataset_index import MediaRecord
 
 _logger = logging.getLogger(__name__)
 
@@ -39,7 +39,7 @@ _UNMAPPED_MESSAGE = "Linked media source is not mapped on this machine."
 class _MediaPageWorker(BaseWorker):
     def __init__(
         self,
-        provider: ProjectWorkspaceDatasetProvider,
+        provider: FolderDatasetProvider,
         query: DatasetQuery,
         limit: int,
         offset: int,
@@ -94,7 +94,7 @@ class MediaListViewController(QListView):
 
         self._page_size = page_size
         self._model = QStandardItemModel(self)
-        self._project: Project | None = None
+        self._dataset: Dataset | None = None
         self._workspace_dataset_view = (
             workspace_dataset_view or self._create_workspace_dataset_view()
         )
@@ -108,7 +108,7 @@ class MediaListViewController(QListView):
         self._job_id: str | None = None
         self._generation = 0
         self._pending_page: (
-            tuple[int, ProjectWorkspaceDatasetProvider, DatasetQuery, int] | None
+            tuple[int, FolderDatasetProvider, DatasetQuery, int] | None
         ) = None
         self._loading_message = ""
         self._refresh_after_suspend = False
@@ -148,7 +148,7 @@ class MediaListViewController(QListView):
         self._resume_timer.stop()
         self._refresh_after_suspend = False
         self._cancel_page()
-        self._project = None
+        self._dataset = None
         self._offset = 0
         self._is_loading = False
         self._has_more = False
@@ -165,9 +165,9 @@ class MediaListViewController(QListView):
         self._workspace_dataset_view = workspace_dataset_view
         self._connect_query_signal(workspace_dataset_view)
 
-        # If a project is already active, reload rows from the newly bound seam.
-        if self._project is not None:
-            self.set_project(self._project)
+        # If a dataset is already active, reload rows from the newly bound seam.
+        if self._dataset is not None:
+            self.set_dataset(self._dataset)
 
     def _connect_query_signal(self, view: Any) -> None:
         view.set_media_page_refresh_managed(True)
@@ -180,10 +180,10 @@ class MediaListViewController(QListView):
         view.set_media_page_refresh_managed(False)
 
     def _on_media_refresh_requested(self) -> None:
-        if self._project is not None:
+        if self._dataset is not None:
             self.refresh()
         elif not isinstance(
-            self._workspace_dataset_view.provider, ProjectWorkspaceDatasetProvider
+            self._workspace_dataset_view.provider, FolderDatasetProvider
         ):
             self._set_media_count(
                 self._workspace_dataset_view.count_media(),
@@ -192,7 +192,7 @@ class MediaListViewController(QListView):
             self._workspace_dataset_view.refresh_media_page()
 
     def set_runtime_jobs(self, runtime_jobs: RuntimeJobsService) -> None:
-        """Use the application job manager for project media reads."""
+        """Use the application job manager for dataset media reads."""
         if self._job_id is not None:
             raise RuntimeError("Cannot change job manager while media is loading")
         self._runtime_jobs = runtime_jobs
@@ -200,7 +200,7 @@ class MediaListViewController(QListView):
     def _on_suspended_changed(self, suspended: bool) -> None:
         if suspended:
             self._resume_timer.stop()
-            self._refresh_after_suspend = self._project is not None
+            self._refresh_after_suspend = self._dataset is not None
             self._cancel_page()
         elif self._refresh_after_suspend:
             self._resume_timer.start(0)
@@ -231,14 +231,14 @@ class MediaListViewController(QListView):
     def _is_default_query(self) -> bool:
         return self._workspace_dataset_view.active_query == DatasetQuery()
 
-    def set_project(self, project: Project | None) -> None:
-        if project is None:
+    def set_dataset(self, dataset: Dataset | None) -> None:
+        if dataset is None:
             self.clear()
             return
 
-        if project is not self._project:
+        if dataset is not self._dataset:
             self._media_errors.clear()
-        self._project = project
+        self._dataset = dataset
         self.refresh()
 
     def refresh(self) -> None:
@@ -257,8 +257,8 @@ class MediaListViewController(QListView):
             return
         provider = self._workspace_dataset_view.provider
         if (
-            isinstance(provider, ProjectWorkspaceDatasetProvider)
-            and provider.project is not self._project
+            isinstance(provider, FolderDatasetProvider)
+            and provider.dataset is not self._dataset
         ):
             self._set_loading_message("")
             return
@@ -271,12 +271,12 @@ class MediaListViewController(QListView):
         return query.include_deleted or query.deleted_only
 
     def load_next_page(self) -> None:
-        if self._project is None or not self._has_more or self._is_loading:
+        if self._dataset is None or not self._has_more or self._is_loading:
             return
 
         self._is_loading = True
         provider = self._workspace_dataset_view.provider
-        if type(provider) is ProjectWorkspaceDatasetProvider:
+        if type(provider) is FolderDatasetProvider:
             query = self._workspace_dataset_view.active_query
             message = (
                 "Loading more media..."
@@ -393,7 +393,7 @@ class MediaListViewController(QListView):
         super().keyPressEvent(event)
 
     def set_tag_editing_enabled(self, enabled: bool) -> None:
-        """Enable the tag context-menu entry for editable project views."""
+        """Enable the tag context-menu entry for editable dataset views."""
         self._tag_editing_enabled = enabled
 
     def contextMenuEvent(self, event: QContextMenuEvent) -> None:
@@ -431,14 +431,14 @@ class MediaListViewController(QListView):
 
     def refresh_linked_source(self, import_id: UUID) -> bool:
         """Refresh loaded paths and return whether the selected row was affected."""
-        if self._project is None:
+        if self._dataset is None:
             return False
-        roots = MediaRoots(self._project.uuid).load()
+        roots = MediaRoots(self._dataset.uuid).load()
         current = self.currentIndex()
         selected_row = current.row() if current.isValid() else -1
         selected_path: Path | None = None
         selected_affected = False
-        index = self._project.get_index()
+        index = self._dataset.get_index()
         try:
             for row in range(self._model.rowCount()):
                 item = self._model.item(row, 0)
@@ -455,7 +455,7 @@ class MediaListViewController(QListView):
                     raise ValueError(
                         "A linked image changed while refreshing the list."
                     )
-                resolved = self._project.resolve_media_path(media, roots=roots)
+                resolved = self._dataset.resolve_media_path(media, roots=roots)
                 item.setData(
                     str(resolved) if resolved is not None else None, IMAGE_PATH_ROLE
                 )
@@ -540,7 +540,7 @@ class MediaListViewController(QListView):
         return was_current
 
     def restore_image_path(self, path_value: str) -> bool:
-        if self._project is None:
+        if self._dataset is None:
             return False
         if not self._is_default_query():
             # Ordered re-insertion is only valid for the unfiltered id-ordered list.
@@ -554,12 +554,12 @@ class MediaListViewController(QListView):
         return self._restore_media(media)
 
     def restore_media_id(self, media_id: int) -> bool:
-        if self._project is None or not self._is_default_query():
+        if self._dataset is None or not self._is_default_query():
             return False
         for row in range(self._model.rowCount()):
             if self._model.item(row, 0).data(MEDIA_ID_ROLE) == media_id:
                 return False
-        index = self._project.get_index()
+        index = self._dataset.get_index()
         try:
             media = index.get_media(media_id)
         finally:
@@ -594,8 +594,8 @@ class MediaListViewController(QListView):
 
     def _create_item_from_media(self, media: MediaRecord) -> QStandardItem:
         resolved_path = (
-            self._project.resolve_media_path(media)
-            if self._project is not None
+            self._dataset.resolve_media_path(media)
+            if self._dataset is not None
             else None
         )
         if resolved_path is not None:
@@ -687,7 +687,7 @@ class MediaListViewController(QListView):
         )
 
     def record_image_load_result(self, image_path: Path, error: str | None) -> None:
-        """Track an encountered image-loading problem for the current project."""
+        """Track an encountered image-loading problem for the current dataset."""
         current = self.currentIndex()
         row = (
             current.row()
@@ -720,9 +720,9 @@ class MediaListViewController(QListView):
         return provider_cls()
 
     def _find_media_for_path(self, path_value: str) -> MediaRecord | None:
-        if self._project is None:
+        if self._dataset is None:
             return None
-        return self._project.find_media_by_path(path_value)
+        return self._dataset.find_media_by_path(path_value)
 
     def _on_scroll(self, value: int) -> None:
         scrollbar = self.verticalScrollBar()

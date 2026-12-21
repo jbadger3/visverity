@@ -26,7 +26,7 @@ from visverity.state.app_state import app_state
 
 
 class ImportWizardDialog(QDialog):
-    """Choose what kind of data source to import into the current project."""
+    """Choose what kind of data source to import into the current dataset."""
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
@@ -49,7 +49,7 @@ class ImportWizardDialog(QDialog):
         storage_layout = QVBoxLayout(storage_widget)
         storage_layout.setContentsMargins(0, 0, 0, 0)
         self._link_radio = QRadioButton("Link to images")
-        self._copy_radio = QRadioButton("Copy images into project folder")
+        self._copy_radio = QRadioButton("Copy images into dataset folder")
         self._link_radio.setChecked(True)
         storage_layout.addWidget(self._link_radio)
         storage_layout.addWidget(self._copy_radio)
@@ -197,10 +197,10 @@ class ImportWizard(QObject):
         self, *, copy_media: bool, split: DatasetSplit | None = None
     ) -> None:
         self._import_type = "raw_images"
-        project = app_state.project.current_project
-        if project is None:
+        dataset = app_state.dataset.current_dataset
+        if dataset is None:
             QMessageBox.information(
-                self._window, "Import", "Open or create a project first."
+                self._window, "Import", "Open or create a dataset first."
             )
             return
 
@@ -209,7 +209,7 @@ class ImportWizard(QObject):
             return
 
         worker = RawImportWorker(
-            project, source_root, copy_media=copy_media, split=split
+            dataset, source_root, copy_media=copy_media, split=split
         )
         self.importStarted.emit()
         run_import_worker(
@@ -224,10 +224,10 @@ class ImportWizard(QObject):
         self, *, copy_media: bool, split: DatasetSplit | None = None
     ) -> None:
         self._import_type = "coco"
-        project = app_state.project.current_project
-        if project is None:
+        dataset = app_state.dataset.current_dataset
+        if dataset is None:
             QMessageBox.information(
-                self._window, "Import", "Open or create a project first."
+                self._window, "Import", "Open or create a dataset first."
             )
             return
 
@@ -257,7 +257,7 @@ class ImportWizard(QObject):
             return
 
         worker = CocoImportWorker(
-            project,
+            dataset,
             coco_json_path,
             images_root,
             copy_media=copy_media,

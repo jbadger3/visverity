@@ -21,11 +21,11 @@ from visverity.annotation.types import (
     annotation_count_key,
 )
 from visverity.importers.source import ImportClass, ImportImage, ImportSource
-from visverity.projects.index_models import MediaRecord
-from visverity.projects.media_paths import media_relative_path
-from visverity.projects.media_roots import MediaRoots
-from visverity.projects.project import Project
-from visverity.projects.project_index import ImportedClassCountBatch, ProjectIndex
+from visverity.dataset.index_models import MediaRecord
+from visverity.dataset.media_paths import media_relative_path
+from visverity.dataset.media_roots import MediaRoots
+from visverity.dataset.dataset import Dataset
+from visverity.dataset.dataset_index import ImportedClassCountBatch, DatasetIndex
 from visverity.services.runtime_jobs import BaseWorker
 
 IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".bmp", ".tif", ".tiff", ".webp"}
@@ -91,12 +91,12 @@ def _keypoint_definition(
 
 
 def _merge_import_classes(
-    index: ProjectIndex, classes: Sequence[ImportClass]
+    index: DatasetIndex, classes: Sequence[ImportClass]
 ) -> tuple[dict[int, int], dict[int, int | None]]:
     existing = index.list_classes()
     by_name = {record.name: record for record in existing}
     if len(by_name) != len(existing):
-        raise ValueError("Project contains ambiguous duplicate class names.")
+        raise ValueError("Dataset contains ambiguous duplicate class names.")
     used_ids = {record.id for record in existing}
     mapping: dict[int, int] = {}
     keypoint_limits: dict[int, int | None] = {}
@@ -263,10 +263,10 @@ def _validate_import_images(
 
 
 class ImportBatch:
-    """Own new project paths created by one import operation."""
+    """Own new dataset paths created by one import operation."""
 
-    def __init__(self, project: Project, import_id: UUID, *, is_linked: bool) -> None:
-        self.project = project
+    def __init__(self, dataset: Dataset, import_id: UUID, *, is_linked: bool) -> None:
+        self.dataset = dataset
         self.import_id = import_id
         self.is_linked = is_linked
         self._created: list[Path] = []
@@ -278,24 +278,24 @@ class ImportBatch:
     def prepare(self) -> None:
         """Create isolated directories; never reuse an existing import directory."""
         annotation_dir = (
-            self.project.annotations_dir
+            self.dataset.annotations_dir
             / ("linked" if self.is_linked else "imports")
             / str(self.import_id)
         )
-        media_dir = self.project.media_dir / "imports" / str(self.import_id)
+        media_dir = self.dataset.media_dir / "imports" / str(self.import_id)
         for directory in (
             [annotation_dir] if self.is_linked else [annotation_dir, media_dir]
         ):
             base = (
-                self.project.annotations_dir
+                self.dataset.annotations_dir
                 if directory == annotation_dir
-                else self.project.media_dir
+                else self.dataset.media_dir
             )
             parent = directory.parent
             if not base.resolve().is_relative_to(
-                self.project.path.resolve()
+                self.dataset.path.resolve()
             ) or not parent.resolve().is_relative_to(base.resolve()):
-                raise ValueError(f"Import directory escapes the project: {parent}")
+                raise ValueError(f"Import directory escapes the dataset: {parent}")
             parent.mkdir(parents=True, exist_ok=True)
             directory.mkdir()
             self._created.append(directory)
@@ -310,9 +310,9 @@ class ImportBatch:
     def write(
         self, record: MediaRecord, source: Path, annotations: bytes | Iterable[bytes]
     ) -> None:
-        """Write project-owned annotation data and optionally copy the image."""
+        """Write dataset-owned annotation data and optionally copy the image."""
         if not self.is_linked:
-            destination = self.project.resolve_media_path(record)
+            destination = self.dataset.resolve_media_path(record)
             if destination is None:
                 raise ValueError(f"Copied media has no destination: {record.id}")
             if self._copy_pool is None:
@@ -322,7 +322,7 @@ class ImportBatch:
             self._pending_copies.append(
                 self._copy_pool.submit(_copy_import_media, source, destination)
             )
-        annotation_path = self.project.annotation_path_for_media(record)
+        annotation_path = self.dataset.annotation_path_for_media(record)
         if self._annotation_pool is None:
             raise RuntimeError("Import annotation pool is not running")
         if len(self._pending_annotations) >= _ANNOTATION_WRITE_WORKERS * 2:
@@ -338,7 +338,7 @@ class ImportBatch:
 
     def write_source_annotations(
         self,
-        index: ProjectIndex,
+        index: DatasetIndex,
         record: MediaRecord,
         source_path: Path,
         source: ImportSource,
@@ -416,22 +416,22 @@ class ImportBatch:
             raise RuntimeError("; ".join(failures))
 
     def oxen_paths(self) -> list[str]:
-        """Return the project-owned directories created by this import."""
+        """Return the dataset-owned directories created by this import."""
         return [str(path) for path in self._created]
 
 
 @contextmanager
 def importing_batch(
-    project: Project,
-    index: ProjectIndex,
+    dataset: Dataset,
+    index: DatasetIndex,
     import_id: UUID,
     *,
     source_root: Path,
     is_linked: bool,
 ) -> Iterator[ImportBatch]:
     """Reserve the index and roll back owned files when an import fails."""
-    batch = ImportBatch(project, import_id, is_linked=is_linked)
-    roots = MediaRoots(project.uuid)
+    batch = ImportBatch(dataset, import_id, is_linked=is_linked)
+    roots = MediaRoots(dataset.uuid)
     mapping_written = False
     try:
         with index.transaction():
@@ -444,7 +444,7 @@ def importing_batch(
             mapping_written = True
     except Exception as exc:
         batch._abort_writes()
-        if project.write_block_reason is not None:
+        if dataset.write_block_reason is not None:
             raise
         cleanup_errors: list[str] = []
         if mapping_written:
@@ -455,7 +455,7 @@ def importing_batch(
         try:
             batch.cleanup()
         except (OSError, RuntimeError, ValueError) as cleanup_exc:
-            cleanup_errors.append(f"project files: {cleanup_exc}")
+            cleanup_errors.append(f"dataset files: {cleanup_exc}")
         if cleanup_errors:
             raise RuntimeError(
                 f"{exc}\nImport cleanup failed: {'; '.join(cleanup_errors)}"
@@ -485,9 +485,9 @@ def parallel_import_map(
 
 
 class ImportWorkerBase(BaseWorker):
-    def __init__(self, project: Project) -> None:
+    def __init__(self, dataset: Dataset) -> None:
         super().__init__()
-        self.project = project
+        self.dataset = dataset
         self.stage_with_oxen = False
 
     def _is_canceled(self) -> bool:
@@ -507,13 +507,13 @@ class ImportWorkerBase(BaseWorker):
         self.progress.emit(0, 0, "Validating image paths...")
         _validate_import_images(source_root, images, copy_media=copy_media)
         import_id = uuid4()
-        index = self.project.get_index()
+        index = self.dataset.get_index()
         try:
             imported_count = 0
             copied_count = 0
             self.progress.emit(0, 0, "Preparing import storage...")
             with importing_batch(
-                self.project,
+                self.dataset,
                 index,
                 import_id,
                 source_root=source_root,
@@ -591,29 +591,29 @@ class ImportWorkerBase(BaseWorker):
         finally:
             index.close()
 
-    def _complete_import(self, project: Project, payload: dict[str, Any]) -> None:
-        payload["project_path"] = str(project.path)
+    def _complete_import(self, dataset: Dataset, payload: dict[str, Any]) -> None:
+        payload["dataset_path"] = str(dataset.path)
         if self.stage_with_oxen:
-            self.progress.emit(0, 0, "Exporting project index...")
+            self.progress.emit(0, 0, "Exporting dataset index...")
             try:
-                project.archive_project_index(progress=self.progress.emit)
+                dataset.archive_dataset_index(progress=self.progress.emit)
             except Exception as exc:
                 raise RuntimeError(
-                    f"Files were imported, but the project index could not be archived: {exc}"
+                    f"Files were imported, but the dataset index could not be archived: {exc}"
                 ) from exc
             paths = payload.get("oxen_paths")
             targets = (
-                [project.path / path for path in paths]
+                [dataset.path / path for path in paths]
                 if paths
-                else [project.media_dir, project.annotations_dir]
+                else [dataset.media_dir, dataset.annotations_dir]
             )
             payload["oxen_stage_paths"] = [
                 str(target)
                 for target in [
                     *targets,
-                    project.project_descriptor_path,
-                    project.oxenignore_path,
-                    project.metadata_dir,
+                    dataset.dataset_descriptor_path,
+                    dataset.oxenignore_path,
+                    dataset.metadata_dir,
                 ]
             ]
         self.finished.emit(payload)

@@ -9,7 +9,7 @@ from visverity.oxen import oxen_controller as oxen_module
 from visverity.oxen.oxen_controller import OxenController
 
 from visverity.ui.main_window.main_window_controller import MainWindowController
-from visverity.projects.project import ProjectAccessMode
+from visverity.dataset.dataset import DatasetAccessMode
 from visverity.oxen.oxen_types import OxenStatusSnapshot
 
 
@@ -23,10 +23,10 @@ def _submit_checkout(controller, *args, **kwargs):
 def _controller(tmp_path: Path, selected: Path | None, after_reload: Path | None):
     calls: list = []
     selection = SimpleNamespace(selected_image_path=selected)
-    project = SimpleNamespace(load_classes=lambda: [])
+    dataset = SimpleNamespace(load_classes=lambda: [])
     media_view = SimpleNamespace(
-        set_project=lambda _project: (
-            calls.append("set_project"),
+        set_dataset=lambda _dataset: (
+            calls.append("set_dataset"),
             setattr(selection, "selected_image_path", after_reload),
         )
     )
@@ -39,7 +39,7 @@ def _controller(tmp_path: Path, selected: Path | None, after_reload: Path | None
     fake = SimpleNamespace(
         _require_services=lambda: services,
         _app_state=SimpleNamespace(
-            project=SimpleNamespace(current_project=project), selection=selection
+            dataset=SimpleNamespace(current_dataset=dataset), selection=selection
         ),
         ui=SimpleNamespace(
             mediaDockWidget=SimpleNamespace(media_view_widget_controller=media_view)
@@ -55,7 +55,7 @@ def _controller(tmp_path: Path, selected: Path | None, after_reload: Path | None
 def test_branch_change_reloads_classes_from_new_index(tmp_path: Path) -> None:
     fake, _selection, _calls = _controller(tmp_path, None, None)
     current_classes = [{"id": 3, "name": "New revision", "color": None}]
-    fake._app_state.project.current_project.load_classes = lambda: current_classes
+    fake._app_state.dataset.current_dataset.load_classes = lambda: current_classes
     updates = []
     fake.classes_dock_controller.set_classes_in_state = lambda classes, *, persist: (
         updates.append((classes, persist))
@@ -75,7 +75,7 @@ def test_branch_change_reloads_selected_image_when_selection_is_unchanged(
 
     MainWindowController._reload_after_branch_change(fake)
 
-    assert calls == ["undo_clear", "cache_clear", "set_project", ("reload", image)]
+    assert calls == ["undo_clear", "cache_clear", "set_dataset", ("reload", image)]
 
 
 def test_branch_change_clears_selection_when_image_is_gone(tmp_path: Path) -> None:
@@ -99,7 +99,7 @@ def test_branch_change_leaves_a_changed_selection_to_the_normal_signal(
     assert not any(isinstance(call, tuple) for call in calls)
 
 
-def test_clearing_selection_during_project_close_supersedes_pending_image_load(
+def test_clearing_selection_during_dataset_close_supersedes_pending_image_load(
     monkeypatch, tmp_path, caplog
 ):
     import logging
@@ -120,7 +120,7 @@ def test_clearing_selection_during_project_close_supersedes_pending_image_load(
         ),
     )
     fake = SimpleNamespace(
-        _project_operation_active=False,
+        _dataset_operation_active=False,
         _annotation_save_close_pending=False,
         _require_services=lambda: services,
         _app_state=SimpleNamespace(
@@ -143,7 +143,7 @@ def test_clearing_selection_during_project_close_supersedes_pending_image_load(
     MainWindowController._handle_selected_image_path_changed(
         fake, tmp_path / "image.png"
     )
-    fake._project_operation_active = True
+    fake._dataset_operation_active = True
     fake._app_state.selection.selected_image_path = None
     MainWindowController._handle_selected_image_path_changed(fake, None)
     for callback in queued:
@@ -183,9 +183,9 @@ def test_clearing_selection_during_project_close_supersedes_pending_image_load(
     )
 
 
-def test_project_operation_still_blocks_selecting_an_image(monkeypatch, tmp_path):
+def test_dataset_operation_still_blocks_selecting_an_image(monkeypatch, tmp_path):
     queued = []
-    fake = SimpleNamespace(_project_operation_active=True)
+    fake = SimpleNamespace(_dataset_operation_active=True)
     monkeypatch.setattr(
         module.QTimer, "singleShot", lambda delay, callback: queued.append(callback)
     )
@@ -199,37 +199,37 @@ def test_project_operation_still_blocks_selecting_an_image(monkeypatch, tmp_path
 
 def test_checkout_request_asks_main_window_to_prepare(tmp_path: Path) -> None:
     calls = []
-    project = SimpleNamespace(path=tmp_path)
+    dataset = SimpleNamespace(path=tmp_path)
     services = SimpleNamespace(
         runtime_jobs=SimpleNamespace(active_jobs=lambda: []),
         oxen_manager=SimpleNamespace(repository_ready=True),
     )
     fake = SimpleNamespace(
-        _project_operation_active=False,
+        _dataset_operation_active=False,
         _pending_revision=None,
         _require_services=lambda: services,
         _require_app_state=lambda: SimpleNamespace(
-            project=SimpleNamespace(current_project=project)
+            dataset=SimpleNamespace(current_dataset=dataset)
         ),
         _request_revision_preparation=lambda *args: calls.append(args),
     )
     OxenController._start_checkout(fake, "feature", False)
-    assert calls == [(project, "checkout", "feature", False, False)]
+    assert calls == [(dataset, "checkout", "feature", False, False)]
 
 
 @pytest.mark.parametrize("operation", ["commit", "checkout"])
 def test_revision_operation_stops_if_brush_save_requests_close(operation, tmp_path):
-    project = SimpleNamespace(path=tmp_path, write_block_reason=None)
+    dataset = SimpleNamespace(path=tmp_path, write_block_reason=None)
     services = SimpleNamespace(
         runtime_jobs=SimpleNamespace(active_jobs=lambda: []),
         ui_state=SimpleNamespace(image_update_generation=0),
         oxen_manager=SimpleNamespace(repository_ready=True),
     )
     fake = SimpleNamespace(
-        _project_operation_active=False,
+        _dataset_operation_active=False,
         _annotation_save_close_pending=False,
         _require_services=lambda: services,
-        _app_state=SimpleNamespace(project=SimpleNamespace(current_project=project)),
+        _app_state=SimpleNamespace(dataset=SimpleNamespace(current_dataset=dataset)),
         annotation_view_controller=SimpleNamespace(),
         operationPreparationCompleted=SimpleNamespace(
             emit=lambda *args: calls.append(args)
@@ -237,24 +237,24 @@ def test_revision_operation_stops_if_brush_save_requests_close(operation, tmp_pa
     )
     calls = []
     fake.annotation_view_controller.flush_brush_session = lambda: setattr(
-        fake, "_project_operation_active", True
+        fake, "_dataset_operation_active", True
     )
 
-    MainWindowController._prepare_oxen_operation(fake, project, 1, operation)
+    MainWindowController._prepare_oxen_operation(fake, dataset, 1, operation)
 
     assert services.ui_state.image_update_generation == 0
-    assert calls == [(project, 1, False)]
+    assert calls == [(dataset, 1, False)]
 
 
-def test_checkout_completion_reloads_only_the_matching_project() -> None:
+def test_checkout_completion_reloads_only_the_matching_dataset() -> None:
     calls = []
-    project = SimpleNamespace(set_access_mode=lambda *args, **kwargs: None)
+    dataset = SimpleNamespace(set_access_mode=lambda *args, **kwargs: None)
     fake = SimpleNamespace(
         _operation_generation=2,
-        _revision_operation_project=project,
+        _revision_operation_dataset=dataset,
         _revision_operation_locked=True,
-        _app_state=SimpleNamespace(project=SimpleNamespace(current_project=project)),
-        _set_oxen_operation_active=lambda _project, _generation, active: calls.append(
+        _app_state=SimpleNamespace(dataset=SimpleNamespace(current_dataset=dataset)),
+        _set_oxen_operation_active=lambda _dataset, _generation, active: calls.append(
             ("locked", active)
         ),
         _reload_after_branch_change=lambda: calls.append("reload"),
@@ -267,17 +267,17 @@ def test_checkout_completion_reloads_only_the_matching_project() -> None:
         ),
         statusBar=lambda: SimpleNamespace(showMessage=lambda *args: None),
     )
-    MainWindowController._checkout_finished(fake, project, 1)
+    MainWindowController._checkout_finished(fake, dataset, 1)
     assert calls == []
     MainWindowController._checkout_finished(fake, object(), 2)
     assert calls == []
-    MainWindowController._checkout_finished(fake, project, 2)
+    MainWindowController._checkout_finished(fake, dataset, 2)
     assert calls == [("locked", False), "reload"]
 
 
-def test_checkout_view_reload_failure_blocks_project_and_offers_recovery() -> None:
+def test_checkout_view_reload_failure_blocks_dataset_and_offers_recovery() -> None:
     calls = []
-    project = SimpleNamespace(
+    dataset = SimpleNamespace(
         set_access_mode=lambda mode, **kwargs: calls.append(("access", mode))
     )
 
@@ -286,22 +286,22 @@ def test_checkout_view_reload_failure_blocks_project_and_offers_recovery() -> No
 
     fake = SimpleNamespace(
         _operation_generation=1,
-        _revision_operation_project=project,
+        _revision_operation_dataset=dataset,
         _revision_operation_locked=True,
-        _app_state=SimpleNamespace(project=SimpleNamespace(current_project=project)),
-        _set_oxen_operation_active=lambda _project, _generation, active: calls.append(
+        _app_state=SimpleNamespace(dataset=SimpleNamespace(current_dataset=dataset)),
+        _set_oxen_operation_active=lambda _dataset, _generation, active: calls.append(
             ("locked", active)
         ),
         _reload_after_branch_change=fail_reload,
-        _show_view_reload_recovery=lambda _project, _generation, message: calls.append(
+        _show_view_reload_recovery=lambda _dataset, _generation, message: calls.append(
             ("recovery", message)
         ),
     )
-    MainWindowController._checkout_finished(fake, project, 1)
+    MainWindowController._checkout_finished(fake, dataset, 1)
 
     assert calls[:3] == [
         ("locked", False),
-        ("access", ProjectAccessMode.BLOCKED),
+        ("access", DatasetAccessMode.BLOCKED),
         ("locked", True),
     ]
     assert "reload failed" in calls[3][1]
@@ -309,16 +309,16 @@ def test_checkout_view_reload_failure_blocks_project_and_offers_recovery() -> No
 
 def test_checkout_rebuild_failure_stays_locked_and_requests_recovery() -> None:
     calls = []
-    project = SimpleNamespace(
+    dataset = SimpleNamespace(
         set_access_mode=lambda mode, **kwargs: calls.append(("access", mode))
     )
     fake = SimpleNamespace(
         _operation_generation=1,
         _require_app_state=lambda: SimpleNamespace(
-            project=SimpleNamespace(current_project=project)
+            dataset=SimpleNamespace(current_dataset=dataset)
         ),
         operationActiveRequested=SimpleNamespace(
-            emit=lambda _project, _generation, active: calls.append(("locked", active))
+            emit=lambda _dataset, _generation, active: calls.append(("locked", active))
         ),
         _show_checkout_recovery=lambda *args, **kwargs: calls.append(
             ("recovery", args)
@@ -326,7 +326,7 @@ def test_checkout_rebuild_failure_stays_locked_and_requests_recovery() -> None:
     )
     OxenController._checkout_failed(
         fake,
-        project,
+        dataset,
         1,
         {
             "requires_recovery": True,
@@ -334,7 +334,7 @@ def test_checkout_rebuild_failure_stays_locked_and_requests_recovery() -> None:
         },
         "invalid metadata",
     )
-    assert calls[0] == ("access", ProjectAccessMode.BLOCKED)
+    assert calls[0] == ("access", DatasetAccessMode.BLOCKED)
     assert calls[1][0] == "recovery"
     assert "revision switched" in calls[1][1][2]
 
@@ -367,7 +367,7 @@ def test_revision_resolution_buttons_fit_their_labels(qapp, monkeypatch, theme):
         oxen_manager=SimpleNamespace(request=request),
     )
     window._checkout_finished = lambda *_args: pytest.fail("Checkout was canceled")
-    window._checkout_failed = lambda _project, _generation, state, message: (
+    window._checkout_failed = lambda _dataset, _generation, state, message: (
         failures.append((dict(state), message))
     )
 
@@ -388,7 +388,7 @@ def test_revision_resolution_buttons_fit_their_labels(qapp, monkeypatch, theme):
     try:
         _submit_checkout(
             window,
-            SimpleNamespace(access_mode=ProjectAccessMode.EDITABLE),
+            SimpleNamespace(access_mode=DatasetAccessMode.EDITABLE),
             "main",
             False,
             1,
@@ -403,15 +403,15 @@ def test_revision_resolution_buttons_fit_their_labels(qapp, monkeypatch, theme):
 @pytest.mark.parametrize(
     "failure_action", ["unstage_all", "discard_many", "checkout_branch"]
 )
-def test_confirmed_discard_failure_reports_error_and_closes_project(
+def test_confirmed_discard_failure_reports_error_and_closes_dataset(
     qapp, monkeypatch, tmp_path, failure_action
 ):
     from PySide6.QtWidgets import QMainWindow, QMessageBox
 
     operation = SignalWorker(cancelable=False)
     calls, notices = [], []
-    project = SimpleNamespace(
-        access_mode=ProjectAccessMode.EDITABLE,
+    dataset = SimpleNamespace(
+        access_mode=DatasetAccessMode.EDITABLE,
         set_access_mode=lambda mode, **kwargs: calls.append(("access", mode)),
     )
     initial = OxenStatusSnapshot(
@@ -438,22 +438,22 @@ def test_confirmed_discard_failure_reports_error_and_closes_project(
     services = SimpleNamespace(
         runtime_jobs=SimpleNamespace(begin_operation=begin),
         oxen_manager=SimpleNamespace(request=request),
-        project_controller=SimpleNamespace(
-            close_active_project=lambda: calls.append("close")
+        dataset_controller=SimpleNamespace(
+            close_active_dataset=lambda: calls.append("close")
         ),
     )
     window._require_services = lambda: services
     window._operation_generation = 1
     window._app_state = SimpleNamespace(
-        project=SimpleNamespace(current_project=project)
+        dataset=SimpleNamespace(current_dataset=dataset)
     )
     window._require_app_state = lambda: window._app_state
     window.operationActiveRequested = SimpleNamespace(
-        emit=lambda _project, _generation, active: calls.append(("locked", active))
+        emit=lambda _dataset, _generation, active: calls.append(("locked", active))
     )
     window._annotation_workflow_controller = None
-    window._checkout_failed = lambda project, generation, state, message: (
-        OxenController._checkout_failed(window, project, generation, state, message)
+    window._checkout_failed = lambda dataset, generation, state, message: (
+        OxenController._checkout_failed(window, dataset, generation, state, message)
     )
     window._checkout_finished = lambda *_args: pytest.fail("Must not finish checkout")
     window._show_checkout_recovery = lambda *_args, **_kwargs: pytest.fail(
@@ -461,7 +461,7 @@ def test_confirmed_discard_failure_reports_error_and_closes_project(
     )
 
     def choose_discard(dialog):
-        if "Resolve all project" in dialog.text():
+        if "Resolve all dataset" in dialog.text():
             next(
                 button
                 for button in dialog.buttons()
@@ -478,9 +478,9 @@ def test_confirmed_discard_failure_reports_error_and_closes_project(
         lambda _parent, title, text: notices.append((title, text)),
     )
 
-    _submit_checkout(window, project, "main", False, 1)
+    _submit_checkout(window, dataset, "main", False, 1)
 
-    assert ("access", ProjectAccessMode.BLOCKED) in calls
+    assert ("access", DatasetAccessMode.BLOCKED) in calls
     assert calls[-2:] == [("locked", False), "close"]
     assert len(notices) == 1
     expected_step = {
@@ -497,25 +497,25 @@ def test_confirmed_discard_failure_reports_error_and_closes_project(
     window.deleteLater()
 
 
-def test_confirmed_discard_close_failure_keeps_project_blocked(monkeypatch):
+def test_confirmed_discard_close_failure_keeps_dataset_blocked(monkeypatch):
     calls, notices = [], []
-    project = SimpleNamespace(
+    dataset = SimpleNamespace(
         set_access_mode=lambda mode, **kwargs: calls.append(("access", mode))
     )
 
-    def close_project():
+    def close_dataset():
         raise RuntimeError("close failed")
 
     fake = SimpleNamespace(
         _operation_generation=1,
         _require_app_state=lambda: SimpleNamespace(
-            project=SimpleNamespace(current_project=project)
+            dataset=SimpleNamespace(current_dataset=dataset)
         ),
         operationActiveRequested=SimpleNamespace(
-            emit=lambda _project, _generation, active: calls.append(("locked", active))
+            emit=lambda _dataset, _generation, active: calls.append(("locked", active))
         ),
         _require_services=lambda: SimpleNamespace(
-            project_controller=SimpleNamespace(close_active_project=close_project)
+            dataset_controller=SimpleNamespace(close_active_dataset=close_dataset)
         ),
     )
     monkeypatch.setattr(
@@ -526,7 +526,7 @@ def test_confirmed_discard_close_failure_keeps_project_blocked(monkeypatch):
 
     OxenController._checkout_failed(
         fake,
-        project,
+        dataset,
         1,
         {
             "requires_recovery": True,
@@ -537,7 +537,7 @@ def test_confirmed_discard_close_failure_keeps_project_blocked(monkeypatch):
     )
 
     assert calls == [
-        ("access", ProjectAccessMode.BLOCKED),
+        ("access", DatasetAccessMode.BLOCKED),
         ("locked", False),
         ("locked", True),
     ]
@@ -565,13 +565,13 @@ def test_discard_without_a_commit_does_not_change_files() -> None:
     fake = SimpleNamespace(
         _require_services=lambda: services,
         _checkout_finished=lambda *_args: pytest.fail("Nothing should be discarded"),
-        _checkout_failed=lambda _project, _generation, state, message: failures.append(
+        _checkout_failed=lambda _dataset, _generation, state, message: failures.append(
             (dict(state), message)
         ),
     )
-    project = SimpleNamespace(access_mode=ProjectAccessMode.EDITABLE)
+    dataset = SimpleNamespace(access_mode=DatasetAccessMode.EDITABLE)
 
-    _submit_checkout(fake, project, None, False, 1, discard_only=True)
+    _submit_checkout(fake, dataset, None, False, 1, discard_only=True)
 
     assert requests == ["read_oxen_snapshot"]
     assert not failures[0][0]["requires_recovery"]
@@ -596,18 +596,18 @@ def test_checkout_handler_sequences_requests_and_preserves_recovery_state(
     operation.progress.connect(lambda value, total, message: messages.append(message))
     operation.output.connect(lambda channel, text: output.append(text))
     monkeypatch.setattr(oxen_module, "perf_counter", lambda: 12.0)
-    project = SimpleNamespace(
+    dataset = SimpleNamespace(
         path=tmp_path,
-        access_mode=ProjectAccessMode.EDITABLE,
+        access_mode=DatasetAccessMode.EDITABLE,
         recovered_class_notice="Review recovered classes.",
         set_access_mode=lambda *args, **kwargs: None,
         metadata_dir=tmp_path / "metadata",
         annotations_dir=tmp_path / "annotations",
         media_dir=tmp_path / "media",
-        validate_project_descriptor=lambda: 3,
+        validate_dataset_descriptor=lambda: 4,
         upgrade_pending=False,
-        rehydrate_project_index=lambda **kwargs: rebuilt.append(
-            (tmp_path / "project_index.sqlite", tmp_path / "metadata")
+        rehydrate_dataset_index=lambda **kwargs: rebuilt.append(
+            (tmp_path / "dataset_index.sqlite", tmp_path / "metadata")
         ),
     )
 
@@ -633,7 +633,7 @@ def test_checkout_handler_sequences_requests_and_preserves_recovery_state(
         ]({})
 
     def local(task, **callbacks):
-        if isinstance(task, oxen_module.ProjectIndexArchiveWorker):
+        if isinstance(task, oxen_module.DatasetIndexArchiveWorker):
             exports.append(True)
             if failure == "export":
                 callbacks["on_failed"]("export failed")
@@ -651,13 +651,13 @@ def test_checkout_handler_sequences_requests_and_preserves_recovery_state(
     fake = SimpleNamespace(
         _require_services=lambda: services,
         _annotation_workflow_controller=None,
-        _checkout_finished=lambda project, generation: finished.append(generation),
-        _checkout_failed=lambda project, generation, state, message: failed.append(
+        _checkout_finished=lambda dataset, generation: finished.append(generation),
+        _checkout_failed=lambda dataset, generation, state, message: failed.append(
             (dict(state), message)
         ),
     )
     operation.run_local = local
-    _submit_checkout(fake, project, "target", detached, 1)
+    _submit_checkout(fake, dataset, "target", detached, 1)
     assert exports == [True]
     if failure != "export":
         assert ("ensure_clean", {"action": "switching revisions"}) in requests
@@ -671,8 +671,8 @@ def test_checkout_handler_sequences_requests_and_preserves_recovery_state(
             failure not in ("export", "preflight")
         )
         assert failed[0][0]["checkout_completed"] == (failure == "rebuild")
-        assert not project.annotations_dir.exists()
-        assert not project.media_dir.exists()
+        assert not dataset.annotations_dir.exists()
+        assert not dataset.media_dir.exists()
     else:
         assert warnings == [("Recovered Classes", "Review recovered classes.")]
         assert failed == []
@@ -681,17 +681,17 @@ def test_checkout_handler_sequences_requests_and_preserves_recovery_state(
             "checkout_commit" if detached else "checkout_branch",
             {"commit_id": "target"} if detached else {"name": "target"},
         ) in requests
-        assert rebuilt == [(tmp_path / "project_index.sqlite", tmp_path / "metadata")]
-        assert project.annotations_dir.is_dir() is not detached
-        assert project.media_dir.is_dir() is not detached
+        assert rebuilt == [(tmp_path / "dataset_index.sqlite", tmp_path / "metadata")]
+        assert dataset.annotations_dir.is_dir() is not detached
+        assert dataset.media_dir.is_dir() is not detached
         assert (
             "Restoring revision files with Oxen (media, annotations and metadata)..."
             in messages
         )
-        assert "Rebuilding project index from metadata CSVs..." in messages
+        assert "Rebuilding dataset index from metadata CSVs..." in messages
         assert "Oxen revision file restoration completed in 0.0s.\n" in output
         assert (
-            "[0.0s] Project index rebuilt in 0.0s. Reloading project views...\n"
+            "[0.0s] Dataset index rebuilt in 0.0s. Reloading dataset views...\n"
             in output
         )
 
@@ -717,17 +717,17 @@ def test_checkout_handler_rebuild_retry_does_not_repeat_repository_mutation(
             ),
         ),
         _annotation_workflow_controller=None,
-        _checkout_finished=lambda project, generation: finished.append(True),
+        _checkout_finished=lambda dataset, generation: finished.append(True),
         _checkout_failed=lambda *args: pytest.fail("Rebuild retry failed"),
     )
     _submit_checkout(
         fake,
         SimpleNamespace(
             path=tmp_path,
-            access_mode=ProjectAccessMode.BLOCKED,
+            access_mode=DatasetAccessMode.BLOCKED,
             recovered_class_notice=None,
             set_access_mode=lambda *args, **kwargs: None,
-            validate_project_descriptor=lambda: 3,
+            validate_dataset_descriptor=lambda: 4,
             upgrade_pending=False,
         ),
         None,
@@ -741,16 +741,16 @@ def test_checkout_handler_rebuild_retry_does_not_repeat_repository_mutation(
 def test_rebuild_retry_uses_actual_checkout_state(tmp_path, actual_detached):
     operation = SignalWorker(cancelable=False)
     calls, completed, failed = [], [], []
-    project = SimpleNamespace(
+    dataset = SimpleNamespace(
         path=tmp_path,
-        access_mode=ProjectAccessMode.BLOCKED,
+        access_mode=DatasetAccessMode.BLOCKED,
         recovered_class_notice=None,
         upgrade_pending=False,
         annotations_dir=tmp_path / "annotations",
         media_dir=tmp_path / "media",
-        validate_project_descriptor=lambda: 3,
-        rehydrate_project_index=lambda **kwargs: calls.append(kwargs["historical"]),
-        set_access_mode=lambda mode, **kwargs: setattr(project, "access_mode", mode),
+        validate_dataset_descriptor=lambda: 4,
+        rehydrate_dataset_index=lambda **kwargs: calls.append(kwargs["historical"]),
+        set_access_mode=lambda mode, **kwargs: setattr(dataset, "access_mode", mode),
     )
 
     def begin(**kwargs):
@@ -774,25 +774,25 @@ def test_rebuild_retry_uses_actual_checkout_state(tmp_path, actual_detached):
         ),
         _annotation_workflow_controller=None,
         _checkout_finished=lambda *_args: completed.append(True),
-        _checkout_failed=lambda _project, _generation, state, message: failed.append(
+        _checkout_failed=lambda _dataset, _generation, state, message: failed.append(
             (dict(state), message)
         ),
     )
 
-    _submit_checkout(fake, project, None, False, 1)
+    _submit_checkout(fake, dataset, None, False, 1)
 
     assert calls[:2] == ["ensure_clean", "is_detached"]
     if actual_detached is None:
         assert not completed
         assert "invalid checkout state" in failed[0][1]
-        assert project.access_mode is ProjectAccessMode.BLOCKED
+        assert dataset.access_mode is DatasetAccessMode.BLOCKED
     else:
         assert completed == [True]
         assert calls[2] is actual_detached
-        assert project.access_mode is (
-            ProjectAccessMode.HISTORICAL_READ_ONLY
+        assert dataset.access_mode is (
+            DatasetAccessMode.HISTORICAL_READ_ONLY
             if actual_detached
-            else ProjectAccessMode.EDITABLE
+            else DatasetAccessMode.EDITABLE
         )
 
 
@@ -814,13 +814,13 @@ def test_unexpected_checkout_state_never_archives_or_offers_rebuild(tmp_path):
             ),
         ),
         _checkout_finished=lambda *_args: pytest.fail("Must not switch"),
-        _checkout_failed=lambda _project, _generation, state, message: failures.append(
+        _checkout_failed=lambda _dataset, _generation, state, message: failures.append(
             (dict(state), message)
         ),
     )
     operation.run_local = lambda *_args, **_kwargs: pytest.fail("Must not archive")
     _submit_checkout(
-        fake, SimpleNamespace(access_mode=ProjectAccessMode.EDITABLE), "main", False, 1
+        fake, SimpleNamespace(access_mode=DatasetAccessMode.EDITABLE), "main", False, 1
     )
     assert failures[0][0]["requires_recovery"]
     assert not failures[0][0]["rebuild_permitted"]
@@ -831,12 +831,12 @@ def test_unexpected_checkout_state_never_archives_or_offers_rebuild(tmp_path):
 def test_upgrade_required_checkout_protects_unexported_index_changes(
     tmp_path, unexported
 ):
-    from visverity.projects.project import Project
+    from visverity.dataset.dataset import Dataset
 
-    project = Project.create(tmp_path / "demo")
+    dataset = Dataset.create(tmp_path / "demo")
     if unexported:
-        project.save_classes([{"id": 1, "name": "local"}])
-    project.set_access_mode(ProjectAccessMode.UPGRADE_REQUIRED)
+        dataset.save_classes([{"id": 1, "name": "local"}])
+    dataset.set_access_mode(DatasetAccessMode.UPGRADE_REQUIRED)
     operation = SignalWorker(cancelable=False)
     failures, actions = [], []
 
@@ -855,13 +855,13 @@ def test_upgrade_required_checkout_protects_unexported_index_changes(
             oxen_manager=SimpleNamespace(request=request),
         ),
         _checkout_finished=lambda *_args: pytest.fail("Must not switch"),
-        _checkout_failed=lambda _project, _generation, state, message: failures.append(
+        _checkout_failed=lambda _dataset, _generation, state, message: failures.append(
             message
         ),
     )
     operation.run_local = lambda *_args, **_kwargs: pytest.fail("Must not archive")
 
-    _submit_checkout(fake, project, "main", False, 1)
+    _submit_checkout(fake, dataset, "main", False, 1)
 
     if unexported:
         assert actions == ["read_oxen_snapshot"]
@@ -871,13 +871,13 @@ def test_upgrade_required_checkout_protects_unexported_index_changes(
         assert failures == []
 
 
-def test_checkout_rejects_future_project_before_rebuilding_index(
+def test_checkout_rejects_future_dataset_before_rebuilding_index(
     tmp_path: Path, monkeypatch
 ) -> None:
-    from visverity.projects.project import Project
+    from visverity.dataset.dataset import Dataset
 
-    project = Project.create(tmp_path / "demo")
-    before = project.index_path.read_bytes()
+    dataset = Dataset.create(tmp_path / "demo")
+    before = dataset.index_path.read_bytes()
     operation = SignalWorker(cancelable=False)
     failures: list[str] = []
 
@@ -887,7 +887,7 @@ def test_checkout_rejects_future_project_before_rebuilding_index(
 
     def request(action, data, **callbacks):
         if action == "checkout_branch":
-            project.project_descriptor_path.write_text(
+            dataset.dataset_descriptor_path.write_text(
                 '{"version":999}', encoding="utf-8"
             )
         callbacks["on_finished"](
@@ -900,7 +900,7 @@ def test_checkout_rejects_future_project_before_rebuilding_index(
 
     def local(task, **callbacks):
         try:
-            if isinstance(task, oxen_module.ProjectIndexArchiveWorker):
+            if isinstance(task, oxen_module.DatasetIndexArchiveWorker):
                 result = {}
             else:
                 result = task._task(lambda *args: None)
@@ -917,32 +917,31 @@ def test_checkout_rejects_future_project_before_rebuilding_index(
         ),
         _annotation_workflow_controller=None,
         _checkout_finished=lambda *_args: pytest.fail("Checkout must not succeed"),
-        _checkout_failed=lambda _project, _generation, _state, message: failures.append(
+        _checkout_failed=lambda _dataset, _generation, _state, message: failures.append(
             message
         ),
     )
     monkeypatch.setattr(
-        project,
-        "rehydrate_project_index",
+        dataset,
+        "rehydrate_dataset_index",
         lambda **_kwargs: pytest.fail("Index must not be rebuilt"),
     )
 
-    _submit_checkout(fake, project, "future", False, 1)
+    _submit_checkout(fake, dataset, "future", False, 1)
 
     assert len(failures) == 1
     assert "version 999" in failures[0]
-    assert project.index_path.read_bytes() == before
+    assert dataset.index_path.read_bytes() == before
 
 
-@pytest.mark.parametrize("consent", [False, True])
-def test_old_checkout_offers_upgrade_or_read_only_view(
-    tmp_path, monkeypatch, consent, legacy_archive
-):
-    from visverity.projects.project import Project
+@pytest.mark.parametrize("version", [1, 2, 3])
+def test_legacy_checkout_is_rejected_without_rebuilding(tmp_path, monkeypatch, version):
+    from visverity.dataset.dataset import Dataset
 
-    project = Project.create(tmp_path / "demo")
+    dataset = Dataset.create(tmp_path / "demo")
     operation = SignalWorker(cancelable=False)
-    completed, failures, notices, prompts = [], [], [], []
+    completed, failures = [], []
+    index_before = dataset.index_path.read_bytes()
 
     def begin(**kwargs):
         operation.finished.connect(kwargs["on_finished"])
@@ -951,8 +950,9 @@ def test_old_checkout_offers_upgrade_or_read_only_view(
 
     def request(action, data, **callbacks):
         if action == "checkout_branch":
-            legacy_archive(project.metadata_dir, 1)
-            project.project_descriptor_path.write_bytes(b'{"version":1}\n')
+            dataset.dataset_descriptor_path.write_bytes(
+                f'{{"version":{version}}}\n'.encode()
+            )
         callbacks["on_finished"](
             {"snapshot": OxenStatusSnapshot()}
             if action == "read_oxen_snapshot"
@@ -962,26 +962,22 @@ def test_old_checkout_offers_upgrade_or_read_only_view(
         )
 
     def local(task, **callbacks):
-        if isinstance(task, oxen_module.ProjectIndexArchiveWorker):
+        if isinstance(task, oxen_module.DatasetIndexArchiveWorker):
             task.finished.connect(callbacks["on_finished"])
             task.run()
         else:
             callbacks["on_finished"](task._task(lambda *args: None))
 
-    def confirm(_parent, title, _text, *args):
-        prompts.append(title)
-        return (
-            module.QMessageBox.StandardButton.Yes
-            if consent
-            else module.QMessageBox.StandardButton.No
-        )
-
     operation.run_local = local
-    monkeypatch.setattr(module.QMessageBox, "question", confirm)
     monkeypatch.setattr(
         module.QMessageBox,
-        "information",
-        lambda _parent, _title, text: notices.append(text),
+        "question",
+        lambda *_args: pytest.fail("Unsupported formats must not offer an upgrade"),
+    )
+    monkeypatch.setattr(
+        dataset,
+        "rehydrate_dataset_index",
+        lambda **_kwargs: pytest.fail("Unsupported formats must not rebuild"),
     )
     fake = SimpleNamespace(
         _require_services=lambda: SimpleNamespace(
@@ -990,24 +986,19 @@ def test_old_checkout_offers_upgrade_or_read_only_view(
         ),
         _annotation_workflow_controller=None,
         _checkout_finished=lambda *args: completed.append(True),
-        _checkout_failed=lambda _project, _generation, state, message: failures.append(
+        _checkout_failed=lambda _dataset, _generation, state, message: failures.append(
             (dict(state), message)
         ),
     )
 
-    _submit_checkout(fake, project, "historical", False, 1)
+    _submit_checkout(fake, dataset, "historical", False, 1)
 
-    assert prompts == ["Update Project"]
-    if consent:
-        assert completed == [True]
-        assert failures == []
-        assert project.validate_project_descriptor() == 3
-        assert not project.upgrade_pending
-        assert "Commit" in notices[0]
-    else:
-        assert completed == [True]
-        assert failures == []
-        assert project.access_mode is ProjectAccessMode.UPGRADE_REQUIRED
-        assert project.validate_project_descriptor() == 1
-        assert not (project.metadata_dir / "manifest.jsonl").exists()
-        assert notices == []
+    assert completed == []
+    assert len(failures) == 1
+    assert failures[0][0]["checkout_completed"]
+    assert failures[0][0]["requires_recovery"]
+    assert "Legacy VisVerity project format" in failures[0][1]
+    assert dataset.index_path.read_bytes() == index_before
+    assert dataset.dataset_descriptor_path.read_bytes() == (
+        f'{{"version":{version}}}\n'.encode()
+    )

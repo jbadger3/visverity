@@ -243,7 +243,7 @@ class AnnotationViewController(QObject):
     def set_geometry_editable(self, editable: bool) -> None:
         """Allow or block moving and reshaping selected overlays.
 
-        Selection remains available when blocked so read-only projects can be
+        Selection remains available when blocked so read-only datasets can be
         inspected. Callers re-render overlays to apply the change.
         """
         self._geometry_editable = bool(editable)

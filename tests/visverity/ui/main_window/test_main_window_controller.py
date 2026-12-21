@@ -31,17 +31,17 @@ from visverity.annotation.types import BBoxAnnotation, MaskAnnotation, RLEMask
 from visverity.dataset.empty_workspace_dataset_provider import (
     EmptyWorkspaceDatasetProvider,
 )
-from visverity.dataset.project_workspace_dataset_provider import (
-    ProjectWorkspaceDatasetProvider,
+from visverity.dataset.folder_dataset_provider import (
+    FolderDatasetProvider,
 )
-from visverity.dataset.project_workspace_dataset_writer import (
-    ProjectWorkspaceDatasetWriter,
+from visverity.dataset.folder_dataset_writer import (
+    FolderDatasetWriter,
 )
 from visverity.dataset.workspace_dataset_view import WorkspaceDatasetView
-from visverity.projects.project import Project, ProjectAccessMode
-from visverity.projects.project_controller import ProjectController
+from visverity.dataset.dataset import Dataset, DatasetAccessMode
+from visverity.dataset.dataset_controller import DatasetController
 from visverity.resources.toolbar_icons import apply_toolbar_icons
-from visverity.projects import media_roots
+from visverity.dataset import media_roots
 from visverity.services.runtime_jobs import RuntimeJobsService
 from visverity.services.undo.undo_manager import UndoManager
 from visverity.state.app_state import AppState, app_state
@@ -120,14 +120,14 @@ class _FakeRuntimeServices:
             shutdown_annotation_cache_jobs=lambda *_args, **_kwargs: None,
             shutdown_annotation_cache_executor=lambda *_args, **_kwargs: None,
         )
-        self.project_controller = SimpleNamespace(
-            activeProjectChanged=_FakeSignal(),
+        self.dataset_controller = SimpleNamespace(
+            activeDatasetChanged=_FakeSignal(),
             oxenTrackingChanged=_FakeSignal(),
-            projectSaveRequested=_FakeSignal(),
-            create_new_project=lambda: None,
-            open_project=lambda: None,
+            datasetSaveRequested=_FakeSignal(),
+            create_new_dataset=lambda: None,
+            open_dataset=lambda: None,
             populate_open_recent_menu=lambda _menu: None,
-            close_active_project=lambda: None,
+            close_active_dataset=lambda: None,
         )
         self.oxen_manager = SimpleNamespace(
             oxenSnapshotChanged=_FakeSignal(),
@@ -219,19 +219,19 @@ def _new_controller() -> MainWindowController:
 def test_selecting_duplicate_source_uses_selected_media_id(
     tmp_path, monkeypatch, qtbot
 ) -> None:
-    from visverity.dataset.project_workspace_dataset_writer import (
-        ProjectWorkspaceDatasetWriter,
+    from visverity.dataset.folder_dataset_writer import (
+        FolderDatasetWriter,
     )
 
     monkeypatch.setattr(media_roots, "get_app_data_dir", lambda: tmp_path / "settings")
     monkeypatch.setattr(mw_module, "ImportWizard", _FakeImportWizard)
-    project = Project.create(tmp_path / "project")
+    dataset = Dataset.create(tmp_path / "project")
     root = tmp_path / "source"
     (root / "images").mkdir(parents=True)
     image = QPixmap(5, 5)
     image.fill(Qt.GlobalColor.red)
     assert image.save(str(root / "images" / "same.png"))
-    index = project.get_index()
+    index = dataset.get_index()
     try:
         index.upsert_class(class_id=1, name="object", color="#ff0000")
         records = []
@@ -244,10 +244,10 @@ def test_selecting_duplicate_source_uses_selected_media_id(
                 source_relative_path="images/same.png",
             )
             records.append(record)
-            media_roots.MediaRoots(project.uuid).set(import_id, root)
+            media_roots.MediaRoots(dataset.uuid).set(import_id, root)
     finally:
         index.close()
-    writer = ProjectWorkspaceDatasetWriter(project=project)
+    writer = FolderDatasetWriter(dataset=dataset)
     for record, coordinate in zip(records, (1, 2)):
         assert writer.replace_annotations(
             media_id=record.id,
@@ -256,9 +256,9 @@ def test_selecting_duplicate_source_uses_selected_media_id(
         ).ok
 
     state = AppState()
-    state.project.current_project = project
+    state.dataset.current_dataset = dataset
     state.workspace_dataset_view = WorkspaceDatasetView(
-        provider=ProjectWorkspaceDatasetProvider(project=project)
+        provider=FolderDatasetProvider(dataset=dataset)
     )
     window = MainWindowController(state)
     qtbot.addWidget(window)
@@ -267,7 +267,7 @@ def test_selecting_duplicate_source_uses_selected_media_id(
     services.undo_manager.push_command = commands.append
     window.bind_and_wire(services)
     browser = window.ui.mediaDockWidget.media_list_view
-    browser.set_project(project)
+    browser.set_dataset(dataset)
     qtbot.waitUntil(
         lambda: state.workspace_dataset_view.selected_media_id == records[0].id
     )
@@ -277,22 +277,22 @@ def test_selecting_duplicate_source_uses_selected_media_id(
     qtbot.waitUntil(
         lambda: state.workspace_dataset_view.selected_media_id == records[1].id
     )
-    assert state.project.selected_image_info.id == records[1].id
-    assert state.project.selected_image_annotations[0].bbox == (2, 0, 1, 1)
+    assert state.dataset.selected_image_info.id == records[1].id
+    assert state.dataset.selected_image_annotations[0].bbox == (2, 0, 1, 1)
 
     qtbot.keyClick(browser, Qt.Key.Key_Delete)
     assert len(commands) == 1
     commands[0].redo()
-    index = project.get_index()
+    index = dataset.get_index()
     try:
         assert index.get_media(records[0].id) is not None
         assert index.get_media(records[1].id) is None
     finally:
         index.close()
-    assert project.annotation_path_for_media(records[0]).exists()
-    assert project.annotation_path_for_media(records[1]).exists()
+    assert dataset.annotation_path_for_media(records[0]).exists()
+    assert dataset.annotation_path_for_media(records[1]).exists()
     commands[0].undo()
-    assert project.annotation_path_for_media(records[1]).exists()
+    assert dataset.annotation_path_for_media(records[1]).exists()
 
 
 def test_missing_images_show_placeholder_and_browser_warning(
@@ -300,9 +300,9 @@ def test_missing_images_show_placeholder_and_browser_warning(
 ) -> None:
     monkeypatch.setattr(media_roots, "get_app_data_dir", lambda: tmp_path / "settings")
     monkeypatch.setattr(mw_module, "ImportWizard", _FakeImportWizard)
-    project = Project.create(tmp_path / "project")
+    dataset = Dataset.create(tmp_path / "project")
     linked_id = uuid4()
-    index = project.get_index()
+    index = dataset.get_index()
     try:
         missing = index.insert_imported_media(
             import_id=uuid4(), logical_path="images/missing.png", is_linked=False
@@ -321,20 +321,20 @@ def test_missing_images_show_placeholder_and_browser_warning(
         )
     finally:
         index.close()
-    media_roots.MediaRoots(project.uuid).set(linked_id, tmp_path / "linked")
-    valid_path = project.resolve_media_path(valid)
+    media_roots.MediaRoots(dataset.uuid).set(linked_id, tmp_path / "linked")
+    valid_path = dataset.resolve_media_path(valid)
     valid_path.parent.mkdir(parents=True)
     image = QPixmap(5, 5)
     image.fill(Qt.GlobalColor.red)
     assert image.save(str(valid_path))
-    broken_path = project.resolve_media_path(broken)
+    broken_path = dataset.resolve_media_path(broken)
     broken_path.parent.mkdir(parents=True)
     broken_path.write_bytes(b"not an image")
 
     state = AppState()
-    state.project.current_project = project
+    state.dataset.current_dataset = dataset
     state.workspace_dataset_view = WorkspaceDatasetView(
-        provider=ProjectWorkspaceDatasetProvider(project=project)
+        provider=FolderDatasetProvider(dataset=dataset)
     )
     window = MainWindowController(state)
     qtbot.addWidget(window)
@@ -342,12 +342,12 @@ def test_missing_images_show_placeholder_and_browser_warning(
     window.resize(800, 600)
     window.show()
     browser = window.ui.mediaDockWidget.media_list_view
-    browser.set_project(project)
+    browser.set_dataset(dataset)
     canvas = window.ui.annotationView
     qtbot.waitUntil(lambda: canvas._unavailable_panel.isVisible())
     assert canvas._unavailable_message.text() == (
         "Unable to load image! ⚠️\n"
-        f"The file is missing.\n{project.resolve_media_path(missing)}"
+        f"The file is missing.\n{dataset.resolve_media_path(missing)}"
     )
     assert browser.model().index(0, 0).data().endswith("⚠️")
     assert browser.model().index(1, 0).data().endswith("⚠️")
@@ -381,7 +381,7 @@ def test_missing_images_show_placeholder_and_browser_warning(
         Qt.ItemDataRole.ToolTipRole
     )
 
-    missing_path = project.resolve_media_path(missing)
+    missing_path = dataset.resolve_media_path(missing)
     missing_path.parent.mkdir(parents=True)
     assert image.save(str(missing_path))
     browser.setCurrentIndex(browser.model().index(0, 0))
@@ -392,8 +392,8 @@ def test_missing_images_show_placeholder_and_browser_warning(
 def test_clearing_unmapped_selection_clears_placeholder(tmp_path, monkeypatch, qtbot):
     monkeypatch.setattr(media_roots, "get_app_data_dir", lambda: tmp_path / "settings")
     monkeypatch.setattr(mw_module, "ImportWizard", _FakeImportWizard)
-    project = Project.create(tmp_path / "project")
-    index = project.get_index()
+    dataset = Dataset.create(tmp_path / "project")
+    index = dataset.get_index()
     try:
         index.insert_imported_media(
             import_id=uuid4(), logical_path="train/unmapped.png", is_linked=True
@@ -401,16 +401,16 @@ def test_clearing_unmapped_selection_clears_placeholder(tmp_path, monkeypatch, q
     finally:
         index.close()
     state = AppState()
-    state.project.current_project = project
+    state.dataset.current_dataset = dataset
     state.workspace_dataset_view = WorkspaceDatasetView(
-        provider=ProjectWorkspaceDatasetProvider(project=project)
+        provider=FolderDatasetProvider(dataset=dataset)
     )
     window = MainWindowController(state)
     qtbot.addWidget(window)
     window.bind_and_wire(_FakeRuntimeServices())
     window.show()
     browser = window.ui.mediaDockWidget.media_list_view
-    browser.set_project(project)
+    browser.set_dataset(dataset)
     canvas = window.ui.annotationView
     qtbot.waitUntil(lambda: canvas._unavailable_panel.isVisible())
     browser.clear()
@@ -461,18 +461,18 @@ def test_relink_loads_the_image_and_retained_annotations(
 
     from PySide6.QtWidgets import QMessageBox
 
-    from visverity.dataset.project_workspace_dataset_provider import (
-        ProjectWorkspaceDatasetProvider,
+    from visverity.dataset.folder_dataset_provider import (
+        FolderDatasetProvider,
     )
-    from visverity.dataset.project_workspace_dataset_writer import (
-        ProjectWorkspaceDatasetWriter,
+    from visverity.dataset.folder_dataset_writer import (
+        FolderDatasetWriter,
     )
-    from visverity.projects import media_roots
+    from visverity.dataset import media_roots
 
     monkeypatch.setattr(media_roots, "get_app_data_dir", lambda: tmp_path / "settings")
     monkeypatch.setattr(mw_module, "ImportWizard", _FakeImportWizard)
-    project = Project.create(tmp_path / "project")
-    index = project.get_index()
+    dataset = Dataset.create(tmp_path / "project")
+    index = dataset.get_index()
     try:
         index.upsert_class(class_id=1, name="dog", color="#ff0000")
         record = index.insert_imported_media(
@@ -482,7 +482,7 @@ def test_relink_loads_the_image_and_retained_annotations(
         index.close()
     annotation = BBoxAnnotation(id=1, class_id=1, bbox=(0, 0, 3, 3))
     assert (
-        ProjectWorkspaceDatasetWriter(project=project)
+        FolderDatasetWriter(dataset=dataset)
         .replace_annotations(
             media_id=record.id, annotations=[annotation], reason="setup"
         )
@@ -495,16 +495,16 @@ def test_relink_loads_the_image_and_retained_annotations(
     assert pixmap.save(str(root / "train/dog.png"))
 
     state = AppState()
-    state.project.current_project = project
+    state.dataset.current_dataset = dataset
     state.workspace_dataset_view = WorkspaceDatasetView(
-        provider=ProjectWorkspaceDatasetProvider(project=project)
+        provider=FolderDatasetProvider(dataset=dataset)
     )
     window = MainWindowController(state)
     qtbot.addWidget(window)
     services = _FakeRuntimeServices()
     services.undo_manager.clear = lambda: None
     window.bind_and_wire(services)
-    window.ui.mediaDockWidget.media_view_widget_controller.set_project(project)
+    window.ui.mediaDockWidget.media_view_widget_controller.set_dataset(dataset)
     qtbot.waitUntil(lambda: not window.ui.mediaDockWidget.media_list_view._is_loading)
     monkeypatch.setattr(
         mw_module.QFileDialog, "getExistingDirectory", lambda *args: str(root / "train")
@@ -519,13 +519,13 @@ def test_relink_loads_the_image_and_retained_annotations(
 
     qtbot.waitUntil(
         lambda: (
-            state.project.selected_image_info is not None
-            and state.project.selected_image_info.id == record.id
+            state.dataset.selected_image_info is not None
+            and state.dataset.selected_image_info.id == record.id
         ),
         timeout=3000,
     )
     assert state.selection.selected_image_path == root / "train/dog.png"
-    assert state.project.selected_image_annotations == [annotation]
+    assert state.dataset.selected_image_annotations == [annotation]
     assert not window.ui.annotationView._pixmap_item.pixmap().isNull()
 
 
@@ -573,14 +573,14 @@ def test_inference_activity_text_shares_status_bar_with_messages(
 
 
 @pytest.mark.parametrize("active_before_wiring", [False, True])
-def test_project_operation_state_controls_window_and_dataset(
+def test_dataset_operation_state_controls_window_and_dataset(
     monkeypatch, active_before_wiring
 ) -> None:
     _ensure_qapplication()
     state = AppState()
     transitions = []
-    state.project.operationActiveChanged.connect(transitions.append)
-    state.project.operation_active = active_before_wiring
+    state.dataset.operationActiveChanged.connect(transitions.append)
+    state.dataset.operation_active = active_before_wiring
     controller = MainWindowController(state)
     services = _FakeRuntimeServices()
     monitor_calls = []
@@ -589,16 +589,16 @@ def test_project_operation_state_controls_window_and_dataset(
     monkeypatch.setattr(mw_module, "ImportWizard", _FakeImportWizard)
     controller.bind_and_wire(services)
 
-    state.project.operation_active = True
-    state.project.operation_active = True
-    assert controller.project_operation_active
+    state.dataset.operation_active = True
+    state.dataset.operation_active = True
+    assert controller.dataset_operation_active
     assert state.workspace_dataset_view.suspended
     assert not controller.menuBar().isEnabled()
     assert monitor_calls == ["hold"]
 
-    state.project.operation_active = False
-    state.project.operation_active = False
-    assert not controller.project_operation_active
+    state.dataset.operation_active = False
+    state.dataset.operation_active = False
+    assert not controller.dataset_operation_active
     assert not state.workspace_dataset_view.suspended
     assert controller.menuBar().isEnabled()
     assert monitor_calls == ["hold", "release"]
@@ -607,7 +607,7 @@ def test_project_operation_state_controls_window_and_dataset(
     QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
 
 
-def test_oxen_action_updates_shared_project_operation_state(monkeypatch) -> None:
+def test_oxen_action_updates_shared_dataset_operation_state(monkeypatch) -> None:
     _ensure_qapplication()
     state = AppState()
     controller = MainWindowController(state)
@@ -624,11 +624,11 @@ def test_oxen_action_updates_shared_project_operation_state(monkeypatch) -> None
     monkeypatch.setattr(oxen, "_refresh_snapshot", lambda: None)
 
     oxen._run_manager_action("delete_branch", {"name": "feature"})
-    assert state.project.operation_active
+    assert state.dataset.operation_active
     assert state.workspace_dataset_view.suspended
     assert requests[0][:2] == ("delete_branch", {"name": "feature"})
     requests[0][2]["on_finished"]({})
-    assert not state.project.operation_active
+    assert not state.dataset.operation_active
     assert not state.workspace_dataset_view.suspended
     controller.deleteLater()
     QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
@@ -640,8 +640,8 @@ def test_checkout_prepares_then_reloads_after_oxen_completion(
 ) -> None:
     _ensure_qapplication()
     state = AppState()
-    project = Project.create(tmp_path / "project")
-    state.project.current_project = project
+    dataset = Dataset.create(tmp_path / "project")
+    state.dataset.current_dataset = dataset
     controller = MainWindowController(state)
     services = _FakeRuntimeServices()
     services.oxen_manager.repository_ready = True
@@ -673,28 +673,28 @@ def test_checkout_prepares_then_reloads_after_oxen_completion(
     )
 
     oxen.checkoutRequested.emit("main", False)
-    assert state.project.operation_active
+    assert state.dataset.operation_active
     assert calls == [
         "flush",
-        ("submit", (project, "main", False, 1), True),
+        ("submit", (dataset, "main", False, 1), True),
     ]
 
-    oxen._checkout_finished(project, 0)
+    oxen._checkout_finished(dataset, 0)
     oxen.checkoutCompleted.emit(object(), 1)
-    assert state.project.operation_active
+    assert state.dataset.operation_active
     assert len(calls) == 2
-    oxen._checkout_finished(project, 1)
-    assert not state.project.operation_active
+    oxen._checkout_finished(dataset, 1)
+    assert not state.dataset.operation_active
     assert calls[-2:] == [
         ("reload", False),
         ("refresh", {"include_history": True}),
     ]
-    state.project.operation_active = True
-    oxen.operationActiveRequested.emit(project, 1, False)
-    oxen.checkoutCompleted.emit(project, 1)
-    assert state.project.operation_active
+    state.dataset.operation_active = True
+    oxen.operationActiveRequested.emit(dataset, 1, False)
+    oxen.checkoutCompleted.emit(dataset, 1)
+    assert state.dataset.operation_active
     assert len(calls) == 4
-    state.project.operation_active = False
+    state.dataset.operation_active = False
     controller.deleteLater()
     QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
 
@@ -702,8 +702,8 @@ def test_checkout_prepares_then_reloads_after_oxen_completion(
 def test_failed_view_reload_can_request_revision_rebuild(monkeypatch, tmp_path) -> None:
     _ensure_qapplication()
     state = AppState()
-    project = Project.create(tmp_path / "project")
-    state.project.current_project = project
+    dataset = Dataset.create(tmp_path / "project")
+    state.dataset.current_dataset = dataset
     controller = MainWindowController(state)
     services = _FakeRuntimeServices()
     services.oxen_manager.repository_ready = True
@@ -731,15 +731,15 @@ def test_failed_view_reload_can_request_revision_rebuild(monkeypatch, tmp_path) 
     monkeypatch.setattr(controller, "_reload_after_branch_change", fail_reload)
     monkeypatch.setattr(mw_module.QMessageBox, "exec", choose_retry)
     oxen.checkoutRequested.emit("main", False)
-    oxen._checkout_finished(project, 1)
+    oxen._checkout_finished(dataset, 1)
 
-    assert project.access_mode is ProjectAccessMode.BLOCKED
-    assert state.project.operation_active
+    assert dataset.access_mode is DatasetAccessMode.BLOCKED
+    assert state.dataset.operation_active
     assert submitted == [
-        (project, "main", False, 1),
-        (project, None, False, 1),
+        (dataset, "main", False, 1),
+        (dataset, None, False, 1),
     ]
-    state.project.operation_active = False
+    state.dataset.operation_active = False
     controller.deleteLater()
     QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
 
@@ -747,8 +747,8 @@ def test_failed_view_reload_can_request_revision_rebuild(monkeypatch, tmp_path) 
 def test_commit_prepares_and_unlocks_via_oxen_controller(monkeypatch, tmp_path) -> None:
     _ensure_qapplication()
     state = AppState()
-    project = Project.create(tmp_path / "project")
-    state.project.current_project = project
+    dataset = Dataset.create(tmp_path / "project")
+    state.dataset.current_dataset = dataset
     controller = MainWindowController(state)
     services = _FakeRuntimeServices()
     services.oxen_manager.repository_ready = True
@@ -770,12 +770,12 @@ def test_commit_prepares_and_unlocks_via_oxen_controller(monkeypatch, tmp_path) 
     )
 
     oxen.commitRequested.emit("save")
-    assert state.project.operation_active
-    assert calls == ["flush", ("submit", (project, 1, "save"), True)]
-    oxen._commit_finished(project, 0, {"message": "old"})
-    assert state.project.operation_active
-    oxen._commit_finished(project, 1, {"message": "save"})
-    assert not state.project.operation_active
+    assert state.dataset.operation_active
+    assert calls == ["flush", ("submit", (dataset, 1, "save"), True)]
+    oxen._commit_finished(dataset, 0, {"message": "old"})
+    assert state.dataset.operation_active
+    oxen._commit_finished(dataset, 1, {"message": "save"})
+    assert not state.dataset.operation_active
     assert controller.statusBar().currentMessage() == "Committed: save"
     controller.deleteLater()
     QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
@@ -829,27 +829,27 @@ def test_model_catalog_is_populated_on_show_without_changing_restored_state(
         controller.deleteLater()
 
 
-def test_open_toolbar_dropdown_reuses_recent_projects_menu(
+def test_open_toolbar_dropdown_reuses_recent_datasets_menu(
     tmp_path: Path, qtbot, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     controller = _new_controller()
     qtbot.addWidget(controller)
     services = _FakeRuntimeServices()
     recent_paths = [tmp_path / "first", tmp_path / "second"]
-    services.recent_projects = SimpleNamespace(
-        get_recent_projects=lambda: list(recent_paths),
+    services.recent_datasets = SimpleNamespace(
+        get_recent_datasets=lambda: list(recent_paths),
         clear=recent_paths.clear,
     )
-    services.project_controller = ProjectController(services)
+    services.dataset_controller = DatasetController(services)
     opened_dialogs = []
     opened_paths = []
     monkeypatch.setattr(
-        services.project_controller,
-        "open_project",
+        services.dataset_controller,
+        "open_dataset",
         lambda: opened_dialogs.append(True),
     )
     monkeypatch.setattr(
-        services.project_controller, "open_project_path", opened_paths.append
+        services.dataset_controller, "open_dataset_path", opened_paths.append
     )
     controller._services = services
     controller._wire_menu_actions()
@@ -885,7 +885,7 @@ def test_open_toolbar_dropdown_reuses_recent_projects_menu(
     menu.aboutToShow.emit()
     assert recent_paths == []
     assert len(menu.actions()) == 1
-    assert menu.actions()[0].text() == "No recent projects"
+    assert menu.actions()[0].text() == "No recent datasets"
     assert not menu.actions()[0].isEnabled()
 
 
@@ -956,7 +956,7 @@ def test_toolbar_buttons_have_theme_sized_icon_and_dropdown_space(
         qapp.setPalette(previous_palette)
 
 
-def test_file_settings_opens_modal_dialog_without_project(monkeypatch) -> None:
+def test_file_settings_opens_modal_dialog_without_dataset(monkeypatch) -> None:
     _ensure_qapplication()
     state = AppState()
     controller = MainWindowController(state)
@@ -967,7 +967,7 @@ def test_file_settings_opens_modal_dialog_without_project(monkeypatch) -> None:
     def execute(dialog):
         assert dialog.isModal()
         assert dialog.parent() is controller
-        assert state.project.current_project is None
+        assert state.dataset.current_dataset is None
         assert not dialog.ui.mapClassesToPaletteButton.isEnabled()
         assert dialog.ui.brushSizeSpinBox.value() == state.tool.brush_size_px
         opened.append(dialog)
@@ -1005,7 +1005,7 @@ def test_about_menu_uses_native_role_and_opens_dialog(monkeypatch) -> None:
     controller.deleteLater()
 
 
-def test_settings_map_classes_button_updates_and_saves_current_project(
+def test_settings_map_classes_button_updates_and_saves_current_dataset(
     monkeypatch,
 ) -> None:
     _ensure_qapplication()
@@ -1017,23 +1017,23 @@ def test_settings_map_classes_button_updates_and_saves_current_project(
     saved = []
 
     def save_classes(classes):
-        project.classes = [dict(entry) for entry in classes]
-        saved.append(project.classes)
-        return [dict(entry) for entry in project.classes]
+        dataset.classes = [dict(entry) for entry in classes]
+        saved.append(dataset.classes)
+        return [dict(entry) for entry in dataset.classes]
 
     def save_class_colors(colors):
         save_classes(
-            [dict(entry, color=colors[entry["id"]]) for entry in project.classes]
+            [dict(entry, color=colors[entry["id"]]) for entry in dataset.classes]
         )
 
-    project = SimpleNamespace(
+    dataset = SimpleNamespace(
         classes=[],
         save_classes=save_classes,
         save_class_colors=save_class_colors,
         write_block_reason=None,
         require_editable=lambda: None,
     )
-    state.project.current_project = project
+    state.dataset.current_dataset = dataset
     controller.classes_dock_controller.set_classes_in_state(
         [
             {"id": 1, "name": "First", "color": "#123456"},
@@ -1045,9 +1045,9 @@ def test_settings_map_classes_button_updates_and_saves_current_project(
     def execute(dialog):
         assert dialog.ui.mapClassesToPaletteButton.isEnabled()
         dialog.ui.glasbeyCoolRadioButton.setChecked(True)
-        assert state.project.class_colors == {1: "#123456", 3: "#654321"}
+        assert state.dataset.class_colors == {1: "#123456", 3: "#654321"}
         dialog.ui.mapClassesToPaletteButton.click()
-        assert state.project.class_colors == {
+        assert state.dataset.class_colors == {
             1: palette_colors("glasbey-cool")[0],
             3: palette_colors("glasbey-cool")[2],
         }
@@ -1056,89 +1056,89 @@ def test_settings_map_classes_button_updates_and_saves_current_project(
     monkeypatch.setattr(mw_module.SettingsDialog, "exec", execute)
     controller.show_settings_dialog()
     assert len(saved) == 1
-    assert project.classes == state.project.classes
+    assert dataset.classes == state.dataset.classes
     controller.deleteLater()
     QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
 
 
-def test_project_activation_populates_classes_without_saving(
+def test_dataset_activation_populates_classes_without_saving(
     monkeypatch, tmp_path
 ) -> None:
     _ensure_qapplication()
-    project = Project(tmp_path)
-    project.save_classes(
+    dataset = Dataset(tmp_path)
+    dataset.save_classes(
         [
             {"id": 1, "name": "Custom", "color": "#abcDEF"},
             {"id": 2, "name": "Default"},
         ]
     )
-    saved_classes = project.load_classes()
+    saved_classes = dataset.load_classes()
 
     def fail_save(classes):
-        raise AssertionError("Project activation must not save classes")
+        raise AssertionError("Dataset activation must not save classes")
 
-    monkeypatch.setattr(project, "save_classes", fail_save)
+    monkeypatch.setattr(dataset, "save_classes", fail_save)
     state = AppState()
-    state.project.current_project = project
-    state.project.class_visibility = {1: False}
+    state.dataset.current_dataset = dataset
+    state.dataset.class_visibility = {1: False}
     state.viewport.color_palette = "glasbey-cool"
     controller = MainWindowController(state)
     monkeypatch.setattr(mw_module, "ImportWizard", _FakeImportWizard)
     controller.bind_and_wire(_FakeRuntimeServices())
 
-    controller._handle_active_project_changed(project)
+    controller._handle_active_dataset_changed(dataset)
 
-    assert project.load_classes() == saved_classes
-    assert state.project.class_colors == {
+    assert dataset.load_classes() == saved_classes
+    assert state.dataset.class_colors == {
         1: "#ABCDEF",
         2: palette_colors("glasbey-cool")[1],
     }
-    assert state.project.class_visibility == {1: False, 2: True}
-    assert [entry["name"] for entry in state.project.classes] == ["Custom", "Default"]
-    assert state.project.classes[1]["color"] is None
+    assert state.dataset.class_visibility == {1: False, 2: True}
+    assert [entry["name"] for entry in state.dataset.classes] == ["Custom", "Default"]
+    assert state.dataset.classes[1]["color"] is None
 
-    controller._handle_active_project_changed(None)
-    assert state.project.classes == []
-    assert project.load_classes() == saved_classes
+    controller._handle_active_dataset_changed(None)
+    assert state.dataset.classes == []
+    assert dataset.load_classes() == saved_classes
     controller.deleteLater()
     QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
 
 
 def test_class_edits_preserve_unset_colors_and_metadata(monkeypatch, tmp_path) -> None:
     _ensure_qapplication()
-    project = Project.create(tmp_path / "project")
-    project.save_classes(
+    dataset = Dataset.create(tmp_path / "project")
+    dataset.save_classes(
         [
             {"id": 1, "name": "First", "color": "#abcdef", "extra": "retained"},
             {"id": 2, "name": "Second"},
         ]
     )
     state = AppState()
-    state.project.current_project = project
+    state.dataset.current_dataset = dataset
     controller = MainWindowController(state)
     monkeypatch.setattr(mw_module, "ImportWizard", _FakeImportWizard)
     controller.bind_and_wire(_FakeRuntimeServices())
-    controller._handle_active_project_changed(project)
+    controller._handle_active_dataset_changed(dataset)
     table = controller.classes_dock_controller.findChild(ClassesTableViewController)
     assert table is not None
-    displayed_color = state.project.class_colors[2]
+    displayed_color = state.dataset.class_colors[2]
     state.viewport.color_palette = "glasbey-cool"
     table.class_table_model.item(0, 2).setText("Renamed")
     controller.classes_dock_controller.set_classes_in_state(
-        [*state.project.classes, {"id": 3, "name": "Third", "color": [17, 34, 51]}]
+        [*state.dataset.classes, {"id": 3, "name": "Third", "color": [17, 34, 51]}]
     )
 
-    classes = project.load_classes()
+    classes = dataset.load_classes()
     assert [(entry["name"], entry["color"]) for entry in classes] == [
         ("Renamed", "#abcdef"),
         ("Second", None),
         ("Third", "#112233"),
     ]
     assert classes[0]["extra"] == "retained"
-    assert state.project.classes == classes
-    assert state.project.classes[1]["color"] is None
-    assert state.project.class_colors[2] == displayed_color
-    assert not hasattr(project, "classes")
+    assert state.dataset.classes == classes
+    assert state.dataset.classes[1]["color"] is None
+    assert state.dataset.class_colors[2] == displayed_color
+    assert not hasattr(dataset, "classes")
     controller.deleteLater()
     QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
 
@@ -1166,7 +1166,7 @@ def test_undo_stack_disconnects_from_destroyed_window() -> None:
 
 
 def test_undo_redo_notifies_when_another_image_is_selected(monkeypatch) -> None:
-    from visverity.projects.index_models import MediaRecord
+    from visverity.dataset.index_models import MediaRecord
     from visverity.services.undo.undo_commands import ReplaceImageAnnotationsCommand
 
     _ensure_qapplication()
@@ -1176,7 +1176,7 @@ def test_undo_redo_notifies_when_another_image_is_selected(monkeypatch) -> None:
     services.undo_manager = UndoManager()
     controller._services = services
     calls = []
-    image_path = Path("/project/media/a.png")
+    image_path = Path("/dataset/media/a.png")
     command = ReplaceImageAnnotationsCommand(
         [],
         [],
@@ -1193,26 +1193,26 @@ def test_undo_redo_notifies_when_another_image_is_selected(monkeypatch) -> None:
         "information",
         lambda _parent, _title, message: messages.append(message),
     )
-    state.project.selected_image_info = MediaRecord(
+    state.dataset.selected_image_info = MediaRecord(
         id=2, rel_path="media/b.png", width=None, height=None, media_type="image"
     )
-    state.selection.selected_image_path = Path("/project/media/b.png")
+    state.selection.selected_image_path = Path("/dataset/media/b.png")
     controller._undo()
     assert services.undo_manager.index() == 1
     assert len(calls) == 1 and str(image_path) in messages[-1]
 
-    state.project.selected_image_info = MediaRecord(
+    state.dataset.selected_image_info = MediaRecord(
         id=1, rel_path="media/a.png", width=None, height=None, media_type="image"
     )
     state.selection.selected_image_path = image_path
     controller._undo()
     assert services.undo_manager.index() == 0 and len(calls) == 2
-    state.project.selected_image_info = None
+    state.dataset.selected_image_info = None
     state.selection.selected_image_path = None
     controller._redo()
     assert services.undo_manager.index() == 0
     assert len(calls) == 2 and str(image_path) in messages[-1]
-    state.project.selected_image_info = MediaRecord(
+    state.dataset.selected_image_info = MediaRecord(
         id=1, rel_path="media/a.png", width=None, height=None, media_type="image"
     )
     state.selection.selected_image_path = image_path
@@ -1225,18 +1225,18 @@ def test_undo_redo_notifies_when_another_image_is_selected(monkeypatch) -> None:
 @pytest.mark.parametrize(
     "mode",
     [
-        ProjectAccessMode.HISTORICAL_READ_ONLY,
-        ProjectAccessMode.UPGRADE_REQUIRED,
-        ProjectAccessMode.BLOCKED,
+        DatasetAccessMode.HISTORICAL_READ_ONLY,
+        DatasetAccessMode.UPGRADE_REQUIRED,
+        DatasetAccessMode.BLOCKED,
     ],
 )
 def test_read_only_ui_blocks_annotation_edits_and_restores_editable_controls(
-    monkeypatch, tmp_path: Path, mode: ProjectAccessMode
+    monkeypatch, tmp_path: Path, mode: DatasetAccessMode
 ) -> None:
     _ensure_qapplication()
     state = AppState()
-    project = Project.create(tmp_path / "project")
-    state.project.current_project = project
+    dataset = Dataset.create(tmp_path / "project")
+    state.dataset.current_dataset = dataset
     controller = MainWindowController(state)
     monkeypatch.setattr(mw_module, "ImportWizard", _FakeImportWizard)
     services = _FakeRuntimeServices()
@@ -1248,34 +1248,34 @@ def test_read_only_ui_blocks_annotation_edits_and_restores_editable_controls(
     services.undo_manager.push_command(QUndoCommand())
     assert controller.ui.actionUndo.isEnabled()
 
-    project.set_access_mode(
-        mode, reason="Project blocked" if mode is ProjectAccessMode.BLOCKED else None
+    dataset.set_access_mode(
+        mode, reason="Dataset blocked" if mode is DatasetAccessMode.BLOCKED else None
     )
-    controller._handle_active_project_changed(project)
+    controller._handle_active_dataset_changed(dataset)
 
     assert not controller._read_only_indicator.isHidden()
-    assert controller._read_only_indicator.toolTip() == project.write_block_reason
+    assert controller._read_only_indicator.toolTip() == dataset.write_block_reason
     expected_title = (
-        "Editing blocked" if mode is ProjectAccessMode.BLOCKED else "Read-only"
+        "Editing blocked" if mode is DatasetAccessMode.BLOCKED else "Read-only"
     )
     assert controller._read_only_label.text() == (
-        f"🔒 {expected_title}: {project.write_block_reason}"
+        f"🔒 {expected_title}: {dataset.write_block_reason}"
     )
     assert controller._read_only_indicator.accessibleName() == expected_title
     assert (
         controller._read_only_indicator.accessibleDescription()
-        == project.write_block_reason
+        == dataset.write_block_reason
     )
-    upgrade_button = controller._upgrade_project_button
-    assert upgrade_button.isHidden() == (mode is not ProjectAccessMode.UPGRADE_REQUIRED)
-    if mode is ProjectAccessMode.UPGRADE_REQUIRED:
+    upgrade_button = controller._upgrade_dataset_button
+    assert upgrade_button.isHidden() == (mode is not DatasetAccessMode.UPGRADE_REQUIRED)
+    if mode is DatasetAccessMode.UPGRADE_REQUIRED:
         assert controller._read_only_label.text() == (
-            "🔒 Read-only: This project uses an older format. "
+            "🔒 Read-only: This dataset uses an older format. "
             "Update it to enable editing."
         )
         upgrade_calls = []
-        services.project_controller = SimpleNamespace(
-            upgrade_active_project=lambda: upgrade_calls.append(True)
+        services.dataset_controller = SimpleNamespace(
+            upgrade_active_dataset=lambda: upgrade_calls.append(True)
         )
         upgrade_button.click()
         assert upgrade_calls == [True]
@@ -1305,7 +1305,7 @@ def test_read_only_ui_blocks_annotation_edits_and_restores_editable_controls(
     controller.show_import_wizard_dialog()
     assert wizard.run_calls == 0
     assert controller.statusBar().currentMessage() == (
-        f"Cannot import: {project.write_block_reason}"
+        f"Cannot import: {dataset.write_block_reason}"
     )
     for action in (
         controller.ui.actionModeBBox,
@@ -1322,7 +1322,7 @@ def test_read_only_ui_blocks_annotation_edits_and_restores_editable_controls(
     assert not controller.annotation_view_controller.geometry_editable
     controller.ui.actionModeSelect.trigger()
     assert state.tool.current_tool_mode == "select"
-    controller._refresh_project_access_ui()
+    controller._refresh_dataset_access_ui()
     assert state.tool.current_tool_mode == "select"
     controller.ui.actionModePan.trigger()
     assert all(
@@ -1344,13 +1344,13 @@ def test_read_only_ui_blocks_annotation_edits_and_restores_editable_controls(
     assert state.tool.current_tool_mode == "pan_zoom"
     assert services.undo_manager.undo_stack.index() == 0
 
-    state.project.operation_active = True
-    state.project.operation_active = False
+    state.dataset.operation_active = True
+    state.dataset.operation_active = False
     assert not controller.ui.actionModeBBox.isEnabled()
     assert not controller.ui.actionRedo.isEnabled()
 
-    project.set_access_mode(ProjectAccessMode.EDITABLE)
-    controller._refresh_project_access_ui()
+    dataset.set_access_mode(DatasetAccessMode.EDITABLE)
+    controller._refresh_dataset_access_ui()
     assert controller._read_only_indicator.isHidden()
     assert controller.annotation_view_controller.geometry_editable
     assert controller.ui.actionModeBBox.isEnabled()
@@ -1366,8 +1366,8 @@ def test_read_only_ui_blocks_annotation_edits_and_restores_editable_controls(
     controller.ui.actionRedo.trigger()
     assert services.undo_manager.undo_stack.index() == 1
 
-    state.project.current_project = None
-    controller._handle_active_project_changed(None)
+    state.dataset.current_dataset = None
+    controller._handle_active_dataset_changed(None)
     assert controller._read_only_indicator.isHidden()
     controller.deleteLater()
     QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
@@ -1376,36 +1376,36 @@ def test_read_only_ui_blocks_annotation_edits_and_restores_editable_controls(
 @pytest.mark.parametrize("damage", ["malformed", "unreadable"])
 @pytest.mark.parametrize(
     "initial_mode",
-    [ProjectAccessMode.EDITABLE, ProjectAccessMode.HISTORICAL_READ_ONLY],
+    [DatasetAccessMode.EDITABLE, DatasetAccessMode.HISTORICAL_READ_ONLY],
 )
-def test_annotation_load_failure_blocks_project_and_warns(
-    monkeypatch, tmp_path: Path, damage: str, initial_mode: ProjectAccessMode
+def test_annotation_load_failure_blocks_dataset_and_warns(
+    monkeypatch, tmp_path: Path, damage: str, initial_mode: DatasetAccessMode
 ) -> None:
     import builtins
 
     _ensure_qapplication()
     state = AppState()
-    project = Project.create(tmp_path / "project")
-    image = project.media_dir / "image.png"
+    dataset = Dataset.create(tmp_path / "project")
+    image = dataset.media_dir / "image.png"
     image.write_bytes(b"image")
-    annotation = project.annotation_path_for_image(image)
+    annotation = dataset.annotation_path_for_image(image)
     original = b'{"annotation_type":"caption","id":1,"caption":"original"}\n'
     annotation.write_bytes(original + (b"{invalid\n" if damage == "malformed" else b""))
-    previous_image = project.media_dir / "previous.png"
+    previous_image = dataset.media_dir / "previous.png"
     previous_image.write_bytes(b"image")
-    project.annotation_path_for_image(previous_image).write_bytes(original)
-    index = project.get_index()
+    dataset.annotation_path_for_image(previous_image).write_bytes(original)
+    index = dataset.get_index()
     try:
         media_id = index.upsert_media(rel_path="media/image.png")
         previous_media_id = index.upsert_media(rel_path="media/previous.png")
     finally:
         index.close()
-    project.set_access_mode(initial_mode)
-    state.project.current_project = project
+    dataset.set_access_mode(initial_mode)
+    state.dataset.current_dataset = dataset
     state.selection.selected_image_path = image
     state.workspace_dataset_view = WorkspaceDatasetView(
-        provider=ProjectWorkspaceDatasetProvider(project=project),
-        writer=ProjectWorkspaceDatasetWriter(project=project),
+        provider=FolderDatasetProvider(dataset=dataset),
+        writer=FolderDatasetWriter(dataset=dataset),
     )
     state.workspace_dataset_view.select_media(previous_media_id)
     controller = MainWindowController(state)
@@ -1435,7 +1435,7 @@ def test_annotation_load_failure_blocks_project_and_warns(
         image, media_id=media_id
     )
 
-    assert project.access_mode is ProjectAccessMode.BLOCKED
+    assert dataset.access_mode is DatasetAccessMode.BLOCKED
     assert len(errors) == 1
     assert str(annotation) in errors[0][1]
     assert "reopen" in errors[0][1].lower()
@@ -1458,36 +1458,36 @@ def test_annotation_load_failure_blocks_project_and_warns(
     )
     read_blocked = False
     annotation.write_bytes(original)
-    assert project.load_annotations(annotation).ok
-    assert project.access_mode is ProjectAccessMode.BLOCKED
+    assert dataset.load_annotations(annotation).ok
+    assert dataset.access_mode is DatasetAccessMode.BLOCKED
     assert not state.workspace_dataset_view.replace_annotations(
         annotations=[], reason="test after repair"
     ).ok
-    reopened = Project.open(project.path)
-    assert reopened.access_mode is ProjectAccessMode.EDITABLE
+    reopened = Dataset.open(dataset.path)
+    assert reopened.access_mode is DatasetAccessMode.EDITABLE
     assert reopened.load_annotations(annotation).ok
     controller.deleteLater()
     QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
 
 
-def test_missing_annotation_file_does_not_block_project(
+def test_missing_annotation_file_does_not_block_dataset(
     monkeypatch, tmp_path: Path
 ) -> None:
     _ensure_qapplication()
     state = AppState()
-    project = Project.create(tmp_path / "project")
-    image = project.media_dir / "image.png"
+    dataset = Dataset.create(tmp_path / "project")
+    image = dataset.media_dir / "image.png"
     image.write_bytes(b"image")
-    index = project.get_index()
+    index = dataset.get_index()
     try:
         media_id = index.upsert_media(rel_path="media/image.png")
     finally:
         index.close()
-    state.project.current_project = project
+    state.dataset.current_dataset = dataset
     state.selection.selected_image_path = image
     state.workspace_dataset_view = WorkspaceDatasetView(
-        provider=ProjectWorkspaceDatasetProvider(project=project),
-        writer=ProjectWorkspaceDatasetWriter(project=project),
+        provider=FolderDatasetProvider(dataset=dataset),
+        writer=FolderDatasetWriter(dataset=dataset),
     )
     controller = MainWindowController(state)
     monkeypatch.setattr(mw_module, "ImportWizard", _FakeImportWizard)
@@ -1503,9 +1503,9 @@ def test_missing_annotation_file_does_not_block_project(
         image, media_id=media_id
     )
 
-    assert project.access_mode is ProjectAccessMode.EDITABLE
-    assert state.project.selected_image_info.id == media_id
-    assert state.project.selected_image_annotations == []
+    assert dataset.access_mode is DatasetAccessMode.EDITABLE
+    assert state.dataset.selected_image_info.id == media_id
+    assert state.dataset.selected_image_annotations == []
     assert errors == []
     controller.deleteLater()
     QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
@@ -1516,23 +1516,23 @@ def test_annotation_update_read_failure_warns_and_clears_undo_after_command(
 ) -> None:
     _ensure_qapplication()
     state = AppState()
-    project = Project.create(tmp_path / "project")
-    image = project.media_dir / "image.png"
+    dataset = Dataset.create(tmp_path / "project")
+    image = dataset.media_dir / "image.png"
     image.write_bytes(b"image")
-    annotation = project.annotation_path_for_image(image)
+    annotation = dataset.annotation_path_for_image(image)
     annotation.write_bytes(
         b'{"annotation_type":"caption","id":1,"caption":"original"}\n'
     )
-    index = project.get_index()
+    index = dataset.get_index()
     try:
         media_id = index.upsert_media(rel_path="media/image.png")
     finally:
         index.close()
-    state.project.current_project = project
+    state.dataset.current_dataset = dataset
     state.selection.selected_image_path = image
     state.workspace_dataset_view = WorkspaceDatasetView(
-        provider=ProjectWorkspaceDatasetProvider(project=project),
-        writer=ProjectWorkspaceDatasetWriter(project=project),
+        provider=FolderDatasetProvider(dataset=dataset),
+        writer=FolderDatasetWriter(dataset=dataset),
     )
     controller = MainWindowController(state)
     monkeypatch.setattr(mw_module, "ImportWizard", _FakeImportWizard)
@@ -1547,7 +1547,7 @@ def test_annotation_update_read_failure_warns_and_clears_undo_after_command(
     )
     workflow = controller.annotation_workflow_controller
     workflow.load_selected_image_data(image, media_id=media_id)
-    selected_annotation = state.project.selected_image_annotations[0]
+    selected_annotation = state.dataset.selected_image_annotations[0]
     invalid = b"{invalid\n"
     annotation.write_bytes(invalid)
     results = []
@@ -1562,7 +1562,7 @@ def test_annotation_update_read_failure_warns_and_clears_undo_after_command(
 
     services.undo_manager.push_command(UpdateCommand())
     assert results == [False]
-    assert project.access_mode is ProjectAccessMode.BLOCKED
+    assert dataset.access_mode is DatasetAccessMode.BLOCKED
     assert len(errors) == 1
     assert str(annotation) in errors[0][1]
     assert "reopen" in errors[0][1].lower()
@@ -1574,28 +1574,28 @@ def test_annotation_update_read_failure_warns_and_clears_undo_after_command(
 
 
 @pytest.mark.parametrize(
-    "mode", [ProjectAccessMode.HISTORICAL_READ_ONLY, ProjectAccessMode.BLOCKED]
+    "mode", [DatasetAccessMode.HISTORICAL_READ_ONLY, DatasetAccessMode.BLOCKED]
 )
 @pytest.mark.parametrize("key", [Qt.Key.Key_Delete, Qt.Key.Key_Backspace])
-def test_read_only_media_delete_keys_leave_project_and_undo_unchanged(
-    monkeypatch, tmp_path: Path, qtbot, mode: ProjectAccessMode, key: Qt.Key
+def test_read_only_media_delete_keys_leave_dataset_and_undo_unchanged(
+    monkeypatch, tmp_path: Path, qtbot, mode: DatasetAccessMode, key: Qt.Key
 ) -> None:
     _ensure_qapplication()
     state = AppState()
-    project = Project.create(tmp_path / "project")
-    image_path = project.media_dir / "image.png"
+    dataset = Dataset.create(tmp_path / "project")
+    image_path = dataset.media_dir / "image.png"
     image_path.write_bytes(b"image")
-    annotation_path = project.annotation_path_for_image(image_path)
+    annotation_path = dataset.annotation_path_for_image(image_path)
     annotation_path.write_bytes(b"{}\n")
-    index = project.get_index()
+    index = dataset.get_index()
     try:
         media_id = index.upsert_media(rel_path="media/image.png")
     finally:
         index.close()
-    project.set_access_mode(
-        mode, reason="Project blocked" if mode is ProjectAccessMode.BLOCKED else None
+    dataset.set_access_mode(
+        mode, reason="Dataset blocked" if mode is DatasetAccessMode.BLOCKED else None
     )
-    state.project.current_project = project
+    state.dataset.current_dataset = dataset
     controller = MainWindowController(state)
     monkeypatch.setattr(mw_module, "ImportWizard", _FakeImportWizard)
     services = _FakeRuntimeServices()
@@ -1612,14 +1612,14 @@ def test_read_only_media_delete_keys_leave_project_and_undo_unchanged(
     view.setCurrentIndex(view._model.index(0, 0))
     services.undo_manager.push_command(QUndoCommand())
     assert state.selection.selected_image_path == image_path
-    command_type = mw_module.DeleteProjectImageCommand
+    command_type = mw_module.DeleteDatasetImageCommand
     constructed = []
 
     def create_command(**kwargs):
         constructed.append(kwargs["image_path"])
         return command_type(**kwargs)
 
-    monkeypatch.setattr(mw_module, "DeleteProjectImageCommand", create_command)
+    monkeypatch.setattr(mw_module, "DeleteDatasetImageCommand", create_command)
 
     qtbot.keyClick(view, key)
 
@@ -1631,22 +1631,22 @@ def test_read_only_media_delete_keys_leave_project_and_undo_unchanged(
     assert services.undo_manager.undo_stack.count() == 1
     assert services.undo_manager.undo_stack.index() == 1
     assert controller.statusBar().currentMessage() == (
-        f"Cannot delete media: {project.write_block_reason}"
+        f"Cannot delete media: {dataset.write_block_reason}"
     )
-    index = project.get_index()
+    index = dataset.get_index()
     try:
         assert index.get_media(media_id) is not None
     finally:
         index.close()
 
-    project.set_access_mode(ProjectAccessMode.EDITABLE)
-    controller._refresh_project_access_ui()
+    dataset.set_access_mode(DatasetAccessMode.EDITABLE)
+    controller._refresh_dataset_access_ui()
     qtbot.keyClick(view, key)
     assert constructed == [str(image_path)]
     assert view._model.rowCount() == 0
     assert annotation_path.read_bytes() == b"{}\n"
     assert services.undo_manager.undo_stack.count() == 2
-    index = project.get_index()
+    index = dataset.get_index()
     try:
         assert index.get_media(media_id) is None
     finally:
@@ -1660,9 +1660,9 @@ def test_read_only_space_shortcut_does_not_commit_sam(
 ) -> None:
     _ensure_qapplication()
     state = AppState()
-    project = Project.create(tmp_path / "project")
-    project.set_access_mode(ProjectAccessMode.HISTORICAL_READ_ONLY)
-    state.project.current_project = project
+    dataset = Dataset.create(tmp_path / "project")
+    dataset.set_access_mode(DatasetAccessMode.HISTORICAL_READ_ONLY)
+    state.dataset.current_dataset = dataset
     controller = MainWindowController(state)
     monkeypatch.setattr(mw_module, "ImportWizard", _FakeImportWizard)
     controller.bind_and_wire(_FakeRuntimeServices())
@@ -1679,25 +1679,25 @@ def test_read_only_space_shortcut_does_not_commit_sam(
 def test_archive_and_restore_class_preserves_annotations_and_undo(
     monkeypatch, tmp_path: Path
 ) -> None:
-    from visverity.dataset.project_workspace_dataset_writer import (
-        ProjectWorkspaceDatasetWriter,
+    from visverity.dataset.folder_dataset_writer import (
+        FolderDatasetWriter,
     )
 
     _ensure_qapplication()
     state = AppState()
-    project = Project.create(tmp_path / "project")
-    project.save_classes([{"id": 1, "name": "Person", "color": "#123456"}])
-    index = project.get_index()
+    dataset = Dataset.create(tmp_path / "project")
+    dataset.save_classes([{"id": 1, "name": "Person", "color": "#123456"}])
+    index = dataset.get_index()
     media_id = index.upsert_media(rel_path="media/image.png")
     index.close()
     annotation = BBoxAnnotation(id=1, class_id=1, bbox=(0, 0, 3, 3))
-    writer = ProjectWorkspaceDatasetWriter(project=project)
+    writer = FolderDatasetWriter(dataset=dataset)
     assert writer.replace_annotations(
         media_id=media_id, annotations=[annotation], reason="setup"
     ).ok
-    annotation_path = project.annotation_path_for_image(project.media_dir / "image.png")
+    annotation_path = dataset.annotation_path_for_image(dataset.media_dir / "image.png")
     before = annotation_path.read_bytes()
-    state.project.current_project = project
+    state.dataset.current_dataset = dataset
     controller = MainWindowController(state)
     services = _FakeRuntimeServices()
     services.undo_manager = UndoManager()
@@ -1708,7 +1708,7 @@ def test_archive_and_restore_class_preserves_annotations_and_undo(
         lambda *_args: mw_module.QMessageBox.StandardButton.Yes,
     )
     controller.bind_and_wire(services)
-    controller._handle_active_project_changed(project)
+    controller._handle_active_dataset_changed(dataset)
     dock = controller.classes_dock_controller
     table = dock.findChild(ClassesTableViewController)
     archive = dock.findChild(QPushButton, "removeClassButton")
@@ -1717,11 +1717,11 @@ def test_archive_and_restore_class_preserves_annotations_and_undo(
     assert table.select_class_id(1)
     archive.click()
 
-    assert project.load_classes()[0]["is_archived"] is True
-    assert state.project.classes[0]["is_archived"] is True
+    assert dataset.load_classes()[0]["is_archived"] is True
+    assert state.dataset.classes[0]["is_archived"] is True
     assert annotation_path.read_bytes() == before
     assert table.model().rowCount() == 0
-    index = project.get_index()
+    index = dataset.get_index()
     assert index.get_media(media_id).annotation_count == 1
     index.close()
     assert not writer.replace_annotations(
@@ -1735,15 +1735,15 @@ def test_archive_and_restore_class_preserves_annotations_and_undo(
     assert dock.selected_class_id() is None
     assert archive.text() == "Restore"
     archive.click()
-    assert project.load_classes()[0]["is_archived"] is False
+    assert dataset.load_classes()[0]["is_archived"] is False
     services.undo_manager.undo()
-    assert project.load_classes()[0]["is_archived"] is True
+    assert dataset.load_classes()[0]["is_archived"] is True
     services.undo_manager.undo()
-    assert project.load_classes()[0]["is_archived"] is False
+    assert dataset.load_classes()[0]["is_archived"] is False
     services.undo_manager.redo()
-    assert project.load_classes()[0]["is_archived"] is True
+    assert dataset.load_classes()[0]["is_archived"] is True
     services.undo_manager.redo()
-    assert project.load_classes()[0]["is_archived"] is False
+    assert dataset.load_classes()[0]["is_archived"] is False
     assert annotation_path.read_bytes() == before
     controller.deleteLater()
     QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
@@ -1756,17 +1756,17 @@ def test_archived_annotation_filter_controls_table_and_canvas(
         build_annotation_render_entry,
     )
     from visverity.annotation.types import CaptionAnnotation
-    from visverity.dataset.project_workspace_dataset_writer import (
-        ProjectWorkspaceDatasetWriter,
+    from visverity.dataset.folder_dataset_writer import (
+        FolderDatasetWriter,
     )
 
     _ensure_qapplication()
     state = AppState()
-    project = Project.create(tmp_path / "project")
-    project.save_classes([{"id": 1, "name": "Dog"}, {"id": 2, "name": "Cat"}])
-    image = project.media_dir / "image.png"
+    dataset = Dataset.create(tmp_path / "project")
+    dataset.save_classes([{"id": 1, "name": "Dog"}, {"id": 2, "name": "Cat"}])
+    image = dataset.media_dir / "image.png"
     image.write_bytes(b"image")
-    index = project.get_index()
+    index = dataset.get_index()
     try:
         media_id = index.upsert_media(rel_path="media/image.png")
     finally:
@@ -1777,14 +1777,14 @@ def test_archived_annotation_filter_controls_table_and_canvas(
         CaptionAnnotation(id=3, caption="Animals"),
     ]
     assert (
-        ProjectWorkspaceDatasetWriter(project=project)
+        FolderDatasetWriter(dataset=dataset)
         .replace_annotations(media_id=media_id, annotations=annotations, reason="setup")
         .ok
     )
-    annotation_path = project.annotation_path_for_image(image)
+    annotation_path = dataset.annotation_path_for_image(image)
     original = annotation_path.read_bytes()
-    state.project.current_project = project
-    state.project.selected_image_annotations = annotations
+    state.dataset.current_dataset = dataset
+    state.dataset.selected_image_annotations = annotations
     state.selection.selected_image_path = image
     controller = MainWindowController(state)
     services = _FakeRuntimeServices()
@@ -1819,7 +1819,7 @@ def test_archived_annotation_filter_controls_table_and_canvas(
     services.annotation_sync.refresh_annotation_visibility = (
         workflow.render_annotation_visibility
     )
-    controller._handle_active_project_changed(project)
+    controller._handle_active_dataset_changed(dataset)
     workflow.render_annotation_visibility()
     dock = controller.classes_dock_controller
     classes = dock.findChild(ClassesTableViewController)
@@ -1842,7 +1842,7 @@ def test_archived_annotation_filter_controls_table_and_canvas(
     assert table.model().rowCount() == 2
     assert [item[0].id for item in overlays[-1]] == [1]
     assert annotation_path.read_bytes() == original
-    index = project.get_index()
+    index = dataset.get_index()
     try:
         assert index.get_media(media_id).annotation_count == 3
     finally:
@@ -1862,19 +1862,19 @@ def test_archived_annotation_filter_controls_table_and_canvas(
     assert table.selected_annotation_keys() == []
     assert table.model().rowCount() == 2
 
-    state.project.class_visibility[2] = False
+    state.dataset.class_visibility[2] = False
     show_annotations.setChecked(True)
     assert table.model().rowCount() == 3
     assert [item[0].id for item in overlays[-1]] == [1]
-    state.project.class_visibility[2] = True
+    state.dataset.class_visibility[2] = True
     workflow.render_annotation_visibility()
     assert [item[0].id for item in overlays[-1]] == [1, 2]
-    state.project.annotation_visibility["id:2"] = False
+    state.dataset.annotation_visibility["id:2"] = False
     show_annotations.setChecked(False)
     show_annotations.setChecked(True)
     assert [item[0].id for item in overlays[-1]] == [1]
-    assert state.project.annotation_visibility["id:2"] is False
-    state.project.annotation_visibility["id:2"] = True
+    assert state.dataset.annotation_visibility["id:2"] is False
+    state.dataset.annotation_visibility["id:2"] = True
     workflow.render_annotation_visibility()
 
     show_classes.setChecked(True)
@@ -1890,32 +1890,32 @@ def test_archived_annotation_filter_controls_table_and_canvas(
     assert [item[0].id for item in overlays[-1]] == [1]
     assert annotation_path.read_bytes() == original
     show_annotations.setChecked(True)
-    other_project = Project.create(tmp_path / "other-project")
-    other_project.save_classes([{"id": 2, "name": "Cat", "is_archived": True}])
-    state.project.current_project = other_project
-    controller._handle_active_project_changed(other_project)
+    other_dataset = Dataset.create(tmp_path / "other-dataset")
+    other_dataset.save_classes([{"id": 2, "name": "Cat", "is_archived": True}])
+    state.dataset.current_dataset = other_dataset
+    controller._handle_active_dataset_changed(other_dataset)
     assert not show_annotations.isHidden()
     assert not show_annotations.isChecked()
-    assert not state.project.show_archived_annotations
+    assert not state.dataset.show_archived_annotations
     controller.deleteLater()
     QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
 
 
 @pytest.mark.parametrize(
-    "mode", [ProjectAccessMode.HISTORICAL_READ_ONLY, ProjectAccessMode.BLOCKED]
+    "mode", [DatasetAccessMode.HISTORICAL_READ_ONLY, DatasetAccessMode.BLOCKED]
 )
 def test_read_only_classes_remain_selectable_and_visible(
-    monkeypatch, tmp_path: Path, mode: ProjectAccessMode
+    monkeypatch, tmp_path: Path, mode: DatasetAccessMode
 ) -> None:
     _ensure_qapplication()
     state = AppState()
-    project = Project.create(tmp_path / "project")
-    project.save_classes([{"id": 1, "name": "Cat", "color": "#123456"}])
-    state.project.current_project = project
+    dataset = Dataset.create(tmp_path / "project")
+    dataset.save_classes([{"id": 1, "name": "Cat", "color": "#123456"}])
+    state.dataset.current_dataset = dataset
     controller = MainWindowController(state)
     monkeypatch.setattr(mw_module, "ImportWizard", _FakeImportWizard)
     controller.bind_and_wire(_FakeRuntimeServices())
-    controller._handle_active_project_changed(project)
+    controller._handle_active_dataset_changed(dataset)
     table = controller.classes_dock_controller.findChild(ClassesTableViewController)
     add = controller.classes_dock_controller.findChild(QPushButton, "addClassButton")
     remove = controller.classes_dock_controller.findChild(
@@ -1925,15 +1925,15 @@ def test_read_only_classes_remain_selectable_and_visible(
     assert table.select_class_id(1)
     assert add.isEnabled() and remove.isEnabled()
 
-    project.set_access_mode(
-        mode, reason="Project blocked" if mode is ProjectAccessMode.BLOCKED else None
+    dataset.set_access_mode(
+        mode, reason="Dataset blocked" if mode is DatasetAccessMode.BLOCKED else None
     )
-    controller._refresh_project_access_ui()
+    controller._refresh_dataset_access_ui()
     assert not add.isEnabled() and not remove.isEnabled()
     assert table.selected_class_id() == 1
     assert not table.class_table_model.item(0, 2).isEditable()
     table.class_table_model.item(0, 0).setCheckState(Qt.CheckState.Unchecked)
-    assert state.project.class_visibility[1] is False
+    assert state.dataset.class_visibility[1] is False
     monkeypatch.setattr(
         class_table_module.QColorDialog,
         "getColor",
@@ -1947,8 +1947,8 @@ def test_read_only_classes_remain_selectable_and_visible(
 
     monkeypatch.setattr(mw_module.SettingsDialog, "exec", execute)
     controller.show_settings_dialog()
-    project.set_access_mode(ProjectAccessMode.EDITABLE)
-    controller._refresh_project_access_ui()
+    dataset.set_access_mode(DatasetAccessMode.EDITABLE)
+    controller._refresh_dataset_access_ui()
     assert add.isEnabled() and remove.isEnabled()
     assert table.class_table_model.item(0, 2).isEditable()
     controller.deleteLater()
@@ -1961,22 +1961,22 @@ def test_failed_class_edit_restores_real_table(
 ) -> None:
     _ensure_qapplication()
     state = AppState()
-    project = Project.create(tmp_path / "project")
-    project.save_classes([{"id": 1, "name": "Cat", "color": "#123456"}])
-    state.project.current_project = project
+    dataset = Dataset.create(tmp_path / "project")
+    dataset.save_classes([{"id": 1, "name": "Cat", "color": "#123456"}])
+    state.dataset.current_dataset = dataset
     controller = MainWindowController(state)
     monkeypatch.setattr(mw_module, "ImportWizard", _FakeImportWizard)
     controller.bind_and_wire(_FakeRuntimeServices())
-    controller._handle_active_project_changed(project)
+    controller._handle_active_dataset_changed(dataset)
     table = controller.classes_dock_controller.findChild(ClassesTableViewController)
     assert table is not None and table.select_class_id(1)
-    original = [dict(entry) for entry in state.project.classes]
+    original = [dict(entry) for entry in state.dataset.classes]
     warnings = []
 
     def fail_save(_classes):
         raise OSError("disk unavailable")
 
-    monkeypatch.setattr(project, "save_classes", fail_save)
+    monkeypatch.setattr(dataset, "save_classes", fail_save)
     monkeypatch.setattr(
         mw_module.QMessageBox,
         "warning",
@@ -1998,9 +1998,9 @@ def test_failed_class_edit_restores_real_table(
         == "#123456"
     )
     assert table.selected_class_id() == 1
-    assert state.project.classes == original
-    assert project.load_classes() == original
-    index = project.get_index()
+    assert state.dataset.classes == original
+    assert dataset.load_classes() == original
+    index = dataset.get_index()
     try:
         assert [(entry.name, entry.color) for entry in index.list_classes()] == [
             ("Cat", "#123456")
@@ -2018,14 +2018,14 @@ def test_failed_class_command_keeps_state_and_clears_undo_history(
 ) -> None:
     _ensure_qapplication()
     state = AppState()
-    project = Project.create(tmp_path / "project")
-    state.project.current_project = project
+    dataset = Dataset.create(tmp_path / "project")
+    state.dataset.current_dataset = dataset
     controller = MainWindowController(state)
     monkeypatch.setattr(mw_module, "ImportWizard", _FakeImportWizard)
     services = _FakeRuntimeServices()
     services.undo_manager = UndoManager()
     controller.bind_and_wire(services)
-    controller._handle_active_project_changed(project)
+    controller._handle_active_dataset_changed(dataset)
     add = controller.classes_dock_controller.findChild(QPushButton, "addClassButton")
     assert add is not None
     warnings = []
@@ -2038,16 +2038,16 @@ def test_failed_class_command_keeps_state_and_clears_undo_history(
     )
     if operation != "add":
         add.click()
-        assert len(state.project.classes) == 1
+        assert len(state.dataset.classes) == 1
         if operation == "redo":
             controller.ui.actionUndo.trigger()
-            assert state.project.classes == []
-    original = [dict(entry) for entry in state.project.classes]
+            assert state.dataset.classes == []
+    original = [dict(entry) for entry in state.dataset.classes]
 
     def fail_save(_classes):
         raise OSError("disk unavailable")
 
-    monkeypatch.setattr(project, "save_classes", fail_save)
+    monkeypatch.setattr(dataset, "save_classes", fail_save)
     if operation == "add":
         add.click()
     elif operation == "undo":
@@ -2055,8 +2055,8 @@ def test_failed_class_command_keeps_state_and_clears_undo_history(
     else:
         controller.ui.actionRedo.trigger()
 
-    assert state.project.classes == original
-    index = project.get_index()
+    assert state.dataset.classes == original
+    index = dataset.get_index()
     try:
         assert [(entry.id, entry.name) for entry in index.list_classes()] == [
             (entry["id"], entry["name"]) for entry in original
@@ -2074,13 +2074,13 @@ def test_successful_class_edits_update_index_and_state(
 ) -> None:
     _ensure_qapplication()
     state = AppState()
-    project = Project.create(tmp_path / "project")
-    project.save_classes([{"id": 1, "name": "Cat", "color": "#123456"}])
-    state.project.current_project = project
+    dataset = Dataset.create(tmp_path / "project")
+    dataset.save_classes([{"id": 1, "name": "Cat", "color": "#123456"}])
+    state.dataset.current_dataset = dataset
     controller = MainWindowController(state)
     monkeypatch.setattr(mw_module, "ImportWizard", _FakeImportWizard)
     controller.bind_and_wire(_FakeRuntimeServices())
-    controller._handle_active_project_changed(project)
+    controller._handle_active_dataset_changed(dataset)
     table = controller.classes_dock_controller.findChild(ClassesTableViewController)
     assert table is not None
     table.class_table_model.item(0, 2).setText("Dog")
@@ -2089,11 +2089,11 @@ def test_successful_class_edits_update_index_and_state(
     )
     table._on_index_double_clicked(table._proxy_model.index(0, 3))
 
-    assert state.project.classes[0]["name"] == "Dog"
-    assert state.project.class_colors[1] == "#ABCDEF"
-    assert project.load_classes()[0]["name"] == "Dog"
-    assert project.load_classes()[0]["color"] == "#ABCDEF"
-    index = project.get_index()
+    assert state.dataset.classes[0]["name"] == "Dog"
+    assert state.dataset.class_colors[1] == "#ABCDEF"
+    assert dataset.load_classes()[0]["name"] == "Dog"
+    assert dataset.load_classes()[0]["color"] == "#ABCDEF"
+    index = dataset.get_index()
     try:
         assert [(entry.name, entry.color) for entry in index.list_classes()] == [
             ("Dog", "#ABCDEF")
@@ -2195,7 +2195,7 @@ def test_mask_border_preference_binds_restored_value_and_live_toggle(
     QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
 
 
-def test_window_close_waits_for_failed_brush_save_project_close(monkeypatch) -> None:
+def test_window_close_waits_for_failed_brush_save_dataset_close(monkeypatch) -> None:
     _ensure_qapplication()
     controller = MainWindowController(AppState())
     controller._annotation_workflow_controller = SimpleNamespace()
@@ -2231,42 +2231,42 @@ def test_brush_flush_exception_blocks_window_close(monkeypatch) -> None:
     QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
 
 
-def test_annotation_save_failure_defers_project_close_until_undo_returns(
+def test_annotation_save_failure_defers_dataset_close_until_undo_returns(
     monkeypatch, tmp_path
 ) -> None:
     from PySide6.QtGui import QUndoCommand, QUndoStack
-    from visverity.projects.project import Project, ProjectAccessMode
+    from visverity.dataset.dataset import Dataset, DatasetAccessMode
 
     _ensure_qapplication()
     state = AppState()
-    project = Project.create(tmp_path / "project")
-    state.project.current_project = project
+    dataset = Dataset.create(tmp_path / "project")
+    state.dataset.current_dataset = dataset
     controller = MainWindowController(state)
     calls = []
     stack = QUndoStack()
 
-    state.project.operationActiveChanged.connect(
+    state.dataset.operationActiveChanged.connect(
         lambda active: calls.append(("lock", active))
     )
 
     def close():
         calls.append("close")
         stack.clear()
-        state.project.current_project = None
+        state.dataset.current_dataset = None
 
     controller._services = SimpleNamespace(
-        project_controller=SimpleNamespace(close_active_project=close)
+        dataset_controller=SimpleNamespace(close_active_dataset=close)
     )
 
     class FailedSaveCommand(QUndoCommand):
         def redo(self):
-            controller._annotation_save_failure_started(project)
-            controller._annotation_save_close_requested(project)
+            controller._annotation_save_failure_started(dataset)
+            controller._annotation_save_close_requested(dataset)
             calls.append("redo returned")
 
     stack.push(FailedSaveCommand())
     assert stack.count() == 1
-    assert project.access_mode is ProjectAccessMode.BLOCKED
+    assert dataset.access_mode is DatasetAccessMode.BLOCKED
     assert calls == [("lock", True), "redo returned"]
     QCoreApplication.processEvents()
     assert calls == [("lock", True), "redo returned", ("lock", False), "close"]
@@ -2276,37 +2276,37 @@ def test_annotation_save_failure_defers_project_close_until_undo_returns(
 
 
 @pytest.mark.parametrize("operation_active", [False, True])
-def test_annotation_save_close_failure_keeps_project_blocked(
+def test_annotation_save_close_failure_keeps_dataset_blocked(
     monkeypatch, tmp_path, operation_active
 ) -> None:
-    from visverity.projects.project import Project, ProjectAccessMode
+    from visverity.dataset.dataset import Dataset, DatasetAccessMode
 
     _ensure_qapplication()
     state = AppState()
-    project = Project.create(tmp_path / "project")
-    state.project.current_project = project
+    dataset = Dataset.create(tmp_path / "project")
+    state.dataset.current_dataset = dataset
     controller = MainWindowController(state)
-    state.project.operation_active = operation_active
+    state.dataset.operation_active = operation_active
     lock_changes = []
 
-    state.project.operationActiveChanged.connect(lock_changes.append)
+    state.dataset.operationActiveChanged.connect(lock_changes.append)
 
     def close():
         raise OSError("close failed")
 
     controller._services = SimpleNamespace(
-        project_controller=SimpleNamespace(close_active_project=close)
+        dataset_controller=SimpleNamespace(close_active_dataset=close)
     )
     errors = []
     monkeypatch.setattr(
         mw_module.QMessageBox, "critical", lambda *args: errors.append(args[2])
     )
-    controller._annotation_save_failure_started(project)
-    controller._annotation_save_close_requested(project)
+    controller._annotation_save_failure_started(dataset)
+    controller._annotation_save_close_requested(dataset)
     QCoreApplication.processEvents()
 
-    assert project.access_mode is ProjectAccessMode.BLOCKED
-    assert state.project.current_project is project
+    assert dataset.access_mode is DatasetAccessMode.BLOCKED
+    assert state.dataset.current_dataset is dataset
     assert "close failed" in errors[0]
     assert lock_changes == ([] if operation_active else [True, False])
     controller.deleteLater()
@@ -2379,8 +2379,8 @@ def test_accepted_close_waits_for_jobs_and_worker(monkeypatch, qtbot) -> None:
 
 def test_window_close_flushes_without_export(monkeypatch, qtbot, tmp_path) -> None:
     state = AppState()
-    project = Project.create(tmp_path / "project")
-    state.project.current_project = project
+    dataset = Dataset.create(tmp_path / "project")
+    state.dataset.current_dataset = dataset
     controller = MainWindowController(state)
     services = _FakeRuntimeServices()
     controller._services = services
@@ -2388,7 +2388,7 @@ def test_window_close_flushes_without_export(monkeypatch, qtbot, tmp_path) -> No
     flushed = []
 
     def flush() -> None:
-        index = project.get_index()
+        index = dataset.get_index()
         try:
             index.upsert_class(class_id=1, name="saved edit", color=None)
         finally:
@@ -2399,8 +2399,8 @@ def test_window_close_flushes_without_export(monkeypatch, qtbot, tmp_path) -> No
         controller.annotation_view_controller, "flush_brush_session", flush
     )
     monkeypatch.setattr(
-        project,
-        "archive_project_index",
+        dataset,
+        "archive_dataset_index",
         lambda **kwargs: pytest.fail("Must not export"),
     )
     controller._wire_application_shutdown()
@@ -2408,7 +2408,7 @@ def test_window_close_flushes_without_export(monkeypatch, qtbot, tmp_path) -> No
     assert not controller.close()
     qtbot.waitUntil(lambda: not controller.isVisible())
 
-    index = project.get_index()
+    index = dataset.get_index()
     try:
         assert index.list_classes()[0].name == "saved edit"
         assert index.archive_needs_refresh()
@@ -2545,7 +2545,7 @@ def test_settings_save_failure_blocks_shutdown_and_can_be_retried(
 def test_successful_autosaves_do_not_prompt_on_close(monkeypatch) -> None:
     _ensure_qapplication()
     state = AppState()
-    state.project.is_dirty = True
+    state.dataset.is_dirty = True
     controller = MainWindowController(state)
     controller._annotation_workflow_controller = SimpleNamespace(
         has_pending_annotation_saves=False
@@ -2952,10 +2952,10 @@ def test_on_delete_selected_image_pushes_undoable_command_and_refreshes(
     services = _FakeRuntimeServices()
     controller.bind_and_wire(services)
 
-    project = SimpleNamespace(write_block_reason=None)
-    app_state.project.current_project = project
+    dataset = SimpleNamespace(write_block_reason=None)
+    app_state.dataset.current_dataset = dataset
     app_state.selection.selected_annotation_keys = ["ann-1"]
-    app_state.project.selected_image_annotations = [{"id": 1}]
+    app_state.dataset.selected_image_annotations = [{"id": 1}]
 
     remove_calls: list[str] = []
     controller.ui.mediaDockWidget.media_list_view.remove_image_path = lambda value: (
@@ -2964,16 +2964,16 @@ def test_on_delete_selected_image_pushes_undoable_command_and_refreshes(
 
     captured: dict[str, object] = {}
 
-    class _FakeDeleteProjectImageCommand:
+    class _FakeDeleteDatasetImageCommand:
         def __init__(
             self,
             *,
-            project: object,
+            dataset: object,
             image_path: str,
             on_after_apply: object,
             media_id: int | None = None,
         ) -> None:
-            captured["project"] = project
+            captured["dataset"] = dataset
             captured["image_path"] = image_path
             captured["on_after_apply"] = on_after_apply
 
@@ -2987,17 +2987,17 @@ def test_on_delete_selected_image_pushes_undoable_command_and_refreshes(
 
     services.undo_manager.push_command = _push_command
     monkeypatch.setattr(
-        mw_module, "DeleteProjectImageCommand", _FakeDeleteProjectImageCommand
+        mw_module, "DeleteDatasetImageCommand", _FakeDeleteDatasetImageCommand
     )
 
     baseline_refresh_calls = services.refresh_calls
     controller.on_deleteSelectedImage("/tmp/frame-1.png")
 
-    assert captured["project"] is project
+    assert captured["dataset"] is dataset
     assert captured["image_path"] == "/tmp/frame-1.png"
     assert len(pushed_commands) == 1
     assert app_state.selection.selected_annotation_keys == []
-    assert app_state.project.selected_image_annotations == []
+    assert app_state.dataset.selected_image_annotations == []
     assert remove_calls == ["/tmp/frame-1.png"]
     assert services.refresh_calls == baseline_refresh_calls
 
@@ -3009,18 +3009,18 @@ def test_delete_undo_warns_only_when_annotation_file_is_missing(
 ) -> None:
     _ensure_qapplication()
     state = AppState()
-    project = Project.create(tmp_path / "project")
-    image = project.media_dir / "image.png"
+    dataset = Dataset.create(tmp_path / "project")
+    image = dataset.media_dir / "image.png"
     image.write_bytes(b"image")
-    annotation = project.annotation_path_for_image(image)
+    annotation = dataset.annotation_path_for_image(image)
     if not missing:
         annotation.write_bytes(b"existing\n")
-    index = project.get_index()
+    index = dataset.get_index()
     try:
         media_id = index.upsert_media(rel_path="media/image.png")
     finally:
         index.close()
-    state.project.current_project = project
+    state.dataset.current_dataset = dataset
     controller = MainWindowController(state)
     services = _FakeRuntimeServices()
     services.undo_manager = UndoManager()
@@ -3059,19 +3059,19 @@ def test_restore_and_redo_warn_only_when_annotation_file_is_missing(
 ) -> None:
     _ensure_qapplication()
     state = AppState()
-    project = Project.create(tmp_path / "project")
-    image = project.media_dir / "image.png"
+    dataset = Dataset.create(tmp_path / "project")
+    image = dataset.media_dir / "image.png"
     image.write_bytes(b"image")
-    annotation = project.annotation_path_for_image(image)
+    annotation = dataset.annotation_path_for_image(image)
     if not missing:
         annotation.write_bytes(b"existing\n")
-    index = project.get_index()
+    index = dataset.get_index()
     try:
         media_id = index.upsert_media(rel_path="media/image.png")
     finally:
         index.close()
-    project.delete_image(image)
-    state.project.current_project = project
+    dataset.delete_image(image)
+    state.dataset.current_dataset = dataset
     controller = MainWindowController(state)
     services = _FakeRuntimeServices()
     services.undo_manager = UndoManager()

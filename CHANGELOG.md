@@ -6,7 +6,7 @@
 
 - Create and manage colored file tags from the Files tab or context menu,
   with searchable choices, automatic assignment saving, and undo/redo.
-- Open recently used projects from the Open toolbar dropdown.
+- Open recently used datasets from the Open toolbar dropdown.
 - Filter files by annotation type, class, tags, split, and deletion state using
   searchable, removable filter rows. All conditions must match, with each
   class/type pair matching the same annotation.
@@ -18,6 +18,15 @@
 
 ### Changed
 
+- Rename the core collection, index, state, and lifecycle controller types to
+  dataset terminology and move the model, index, and controller into the
+  existing dataset package.
+- Rename collection UI, APIs, worker payloads, and the local index to dataset
+  terminology. Recent datasets use a new settings key; old entries are not
+  migrated or deleted.
+- Break compatibility with project formats 1–3. New folders use dataset format
+  4; older project folders and their earlier Oxen revisions are not opened or
+  migrated. Preserve a full backup, including SQLite, before changing versions.
 - Make file browsing and filtering more responsive, with clearer controls,
   color-coded class/tag choices, and consistent toolbar spacing.
 - Improve COCO import speed, progress reporting, and validation. Support
@@ -45,8 +54,8 @@
 - Preserve annotation counts and later class edits when archiving classes or
   undoing archive changes.
 - Prevent annotation undo/redo from affecting the wrong image and save active
-  brush edits before closing or switching projects.
-- Fix Windows project export/recovery, background processing failures, settings
+  brush edits before closing or switching datasets.
+- Fix Windows dataset export/recovery, background processing failures, settings
   dialog sizing, and the macOS About menu.
 
 ## 0.3.0

@@ -15,32 +15,32 @@ from visverity.dataset.domain import (
 from visverity.dataset.empty_workspace_dataset_provider import (
     EmptyWorkspaceDatasetProvider,
 )
-from visverity.dataset.project_workspace_dataset_provider import (
-    ProjectWorkspaceDatasetProvider,
+from visverity.dataset.folder_dataset_provider import (
+    FolderDatasetProvider,
 )
 from visverity.dataset.workspace_dataset_view import WorkspaceDatasetView
 from visverity.exporters import export_wizard
-from visverity.projects.project import Project, ProjectAccessMode
+from visverity.dataset.dataset import Dataset, DatasetAccessMode
 from visverity.services.runtime_jobs import RuntimeJobsService
 
 
-def _state(project: Project) -> SimpleNamespace:
+def _state(dataset: Dataset) -> SimpleNamespace:
     return SimpleNamespace(
-        project=SimpleNamespace(current_project=project),
+        dataset=SimpleNamespace(current_dataset=dataset),
         workspace_dataset_view=WorkspaceDatasetView(
-            provider=ProjectWorkspaceDatasetProvider(project=project)
+            provider=FolderDatasetProvider(dataset=dataset)
         ),
     )
 
 
 @pytest.mark.parametrize("historical", [False, True])
-def test_export_wizard_uses_active_project_and_safe_default(
+def test_export_wizard_uses_active_dataset_and_safe_default(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, historical: bool
 ) -> None:
-    project = Project.create(tmp_path / "project")
+    dataset = Dataset.create(tmp_path / "project")
     if historical:
-        project.set_access_mode(ProjectAccessMode.HISTORICAL_READ_ONLY)
-    state = _state(project)
+        dataset.set_access_mode(DatasetAccessMode.HISTORICAL_READ_ONLY)
+    state = _state(dataset)
     defaults, workers = [], []
 
     class Options:
@@ -75,19 +75,19 @@ def test_export_wizard_uses_active_project_and_safe_default(
 
     monkeypatch.setattr(export_wizard, "run_export_worker", run_worker)
 
-    export_wizard._export_coco_dataset(object(), state, object(), project)
+    export_wizard._export_coco_dataset(object(), state, object(), dataset)
 
     assert defaults == [Path.home()]
     assert len(workers) == 1
-    assert workers[0]._project is project
+    assert workers[0]._dataset is dataset
 
 
-def test_export_wizard_rejects_a_stale_project(
+def test_export_wizard_rejects_a_stale_dataset(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    project = Project.create(tmp_path / "previous")
-    current = Project.create(tmp_path / "current")
-    state = _state(project)
+    dataset = Dataset.create(tmp_path / "previous")
+    current = Dataset.create(tmp_path / "current")
+    state = _state(dataset)
     warnings = []
 
     class Options:
@@ -95,7 +95,7 @@ def test_export_wizard_rejects_a_stale_project(
             pass
 
         def exec(self):
-            state.project.current_project = current
+            state.dataset.current_dataset = current
             return export_wizard.QDialog.DialogCode.Accepted
 
     monkeypatch.setattr(export_wizard, "CocoExportOptionsDialog", Options)
@@ -121,10 +121,10 @@ def test_export_wizard_rejects_a_stale_project(
         ),
     )
 
-    export_wizard._export_coco_dataset(object(), state, object(), project)
+    export_wizard._export_coco_dataset(object(), state, object(), dataset)
 
     assert len(warnings) == 1
-    assert "project changed" in warnings[0].lower()
+    assert "dataset changed" in warnings[0].lower()
 
 
 def test_export_wizard_format_defaults_to_coco(qtbot) -> None:
@@ -133,13 +133,13 @@ def test_export_wizard_format_defaults_to_coco(qtbot) -> None:
     assert dialog.export_format == "coco"
 
 
-@pytest.mark.parametrize("action", ["accept", "cancel", "change-project"])
+@pytest.mark.parametrize("action", ["accept", "cancel", "change-dataset"])
 def test_export_wizard_format_selection(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, action: str
 ) -> None:
-    project = Project.create(tmp_path / "project")
-    other = Project.create(tmp_path / "other")
-    state = _state(project)
+    dataset = Dataset.create(tmp_path / "project")
+    other = Dataset.create(tmp_path / "other")
+    state = _state(dataset)
     dispatched, warnings = [], []
 
     class FormatDialog:
@@ -151,8 +151,8 @@ def test_export_wizard_format_selection(
         def exec(self):
             if action == "cancel":
                 return export_wizard.QDialog.DialogCode.Rejected
-            if action == "change-project":
-                state.project.current_project = other
+            if action == "change-dataset":
+                state.dataset.current_dataset = other
             return export_wizard.QDialog.DialogCode.Accepted
 
     monkeypatch.setattr(export_wizard, "ExportWizardDialog", FormatDialog)
@@ -168,8 +168,8 @@ def test_export_wizard_format_selection(
 
     assert len(dispatched) == (1 if action == "accept" else 0)
     if dispatched:
-        assert dispatched[0][3] is project
-    assert bool(warnings) is (action == "change-project")
+        assert dispatched[0][3] is dataset
+    assert bool(warnings) is (action == "change-dataset")
 
 
 @pytest.mark.parametrize("json_written", [False, True])
@@ -199,15 +199,15 @@ def test_export_cancellation_reports_partial_output(monkeypatch, json_written):
 def test_export_wizard_runs_export_in_worker(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, qtbot
 ) -> None:
-    project = Project.create(tmp_path / "project")
-    project.save_classes([{"id": 1, "name": "archived"}, {"id": 2, "name": "active"}])
-    index = project.get_index()
+    dataset = Dataset.create(tmp_path / "project")
+    dataset.save_classes([{"id": 1, "name": "archived"}, {"id": 2, "name": "active"}])
+    index = dataset.get_index()
     try:
         media_id = index.upsert_media(rel_path="media/image.png")
         index.replace_media_class_counts(media_id, {("bbox", 1): 1, ("bbox", 2): 1})
     finally:
         index.close()
-    path = project.annotation_path_for_image(project.media_dir / "image.png")
+    path = dataset.annotation_path_for_image(dataset.media_dir / "image.png")
     path.write_bytes(
         b"".join(
             orjson.dumps(annotation_to_json(item)) + b"\n"
@@ -217,10 +217,10 @@ def test_export_wizard_runs_export_in_worker(
             ]
         )
     )
-    project.set_class_archived(1, True)
+    dataset.set_class_archived(1, True)
     window = QMainWindow()
     qtbot.addWidget(window)
-    state = _state(project)
+    state = _state(dataset)
     jobs = RuntimeJobsService()
     output = tmp_path / "dataset/annotations.json"
     completions = []
@@ -316,15 +316,15 @@ def test_export_task_choice_requires_selection_when_multiple_are_available(
 
 
 def test_mask_data_offers_box_and_segmentation_tasks(tmp_path: Path) -> None:
-    project = Project.create(tmp_path / "project")
-    project.save_classes([{"id": 1, "name": "object"}])
-    index = project.get_index()
+    dataset = Dataset.create(tmp_path / "project")
+    dataset.save_classes([{"id": 1, "name": "object"}])
+    index = dataset.get_index()
     try:
         media_id = index.upsert_media(rel_path="media/image.png")
         index.replace_media_class_counts(media_id, {("mask", 1): 1})
     finally:
         index.close()
-    worker = export_wizard.CocoExportTaskDiscoveryWorker(project)
+    worker = export_wizard.CocoExportTaskDiscoveryWorker(dataset)
     completed = []
     worker.finished.connect(completed.append)
 
@@ -377,9 +377,9 @@ def test_scope_options_change_available_tasks_and_disable_custom_view(qtbot) -> 
 def test_current_view_exports_all_matching_pages_but_not_deleted_media(
     tmp_path: Path,
 ) -> None:
-    project = Project.create(tmp_path / "project")
-    project.save_classes([{"id": 1, "name": "object"}])
-    index = project.get_index()
+    dataset = Dataset.create(tmp_path / "project")
+    dataset.save_classes([{"id": 1, "name": "object"}])
+    index = dataset.get_index()
     try:
         selected = [
             index.upsert_media(rel_path=f"media/selected-{number}.png")
@@ -394,14 +394,14 @@ def test_current_view_exports_all_matching_pages_but_not_deleted_media(
         assert record is not None
     finally:
         index.close()
-    project.annotation_path_for_media(record).write_bytes(
+    dataset.annotation_path_for_media(record).write_bytes(
         orjson.dumps(
             annotation_to_json(BBoxAnnotation(id=1, class_id=1, bbox=(0, 0, 2, 2)))
         )
         + b"\n"
     )
     query = DatasetQuery(search_text="selected", include_deleted=True)
-    discovery = export_wizard.CocoExportTaskDiscoveryWorker(project, query)
+    discovery = export_wizard.CocoExportTaskDiscoveryWorker(dataset, query)
     discovered = []
     discovery.finished.connect(discovered.append)
     discovery.run()
@@ -411,7 +411,7 @@ def test_current_view_exports_all_matching_pages_but_not_deleted_media(
     assert discovered[0]["view_tasks"] == ["boxes"]
 
     worker = export_wizard.CocoExportWorker(
-        project,
+        dataset,
         tmp_path,
         "slice",
         "annotations",
@@ -438,9 +438,9 @@ def test_current_view_exports_all_matching_pages_but_not_deleted_media(
 def test_current_view_export_respects_split_and_search(
     tmp_path: Path, multiple_splits: bool
 ) -> None:
-    project = Project.create(tmp_path / "project")
-    project.save_classes([{"id": 1, "name": "object"}])
-    index = project.get_index()
+    dataset = Dataset.create(tmp_path / "project")
+    dataset.save_classes([{"id": 1, "name": "object"}])
+    index = dataset.get_index()
     try:
         train = index.upsert_media(rel_path="media/dog-train.png")
         val = index.upsert_media(rel_path="media/dog-val.png")
@@ -453,7 +453,7 @@ def test_current_view_export_respects_split_and_search(
         assert record is not None
     finally:
         index.close()
-    project.annotation_path_for_media(record).write_bytes(
+    dataset.annotation_path_for_media(record).write_bytes(
         orjson.dumps(
             annotation_to_json(BBoxAnnotation(id=1, class_id=1, bbox=(0, 0, 2, 2)))
         )
@@ -464,14 +464,14 @@ def test_current_view_export_respects_split_and_search(
         if multiple_splits
         else DatasetQuery(split=SplitFilter.TRAIN, search_text="dog")
     )
-    discovery = export_wizard.CocoExportTaskDiscoveryWorker(project, query)
+    discovery = export_wizard.CocoExportTaskDiscoveryWorker(dataset, query)
     discovered = []
     discovery.finished.connect(discovered.append)
     discovery.run()
     assert discovered[0]["view_count"] == 1
     assert discovered[0]["view_tasks"] == ["boxes"]
     worker = export_wizard.CocoExportWorker(
-        project,
+        dataset,
         tmp_path,
         "split-export",
         "annotations",
@@ -492,9 +492,9 @@ def test_current_view_export_respects_split_and_search(
 def test_export_view_requires_class_type_pair_and_excludes_deleted(
     tmp_path: Path,
 ) -> None:
-    project = Project.create(tmp_path / "project")
-    project.save_classes([{"id": 1, "name": "dog"}, {"id": 2, "name": "car"}])
-    index = project.get_index()
+    dataset = Dataset.create(tmp_path / "project")
+    dataset.save_classes([{"id": 1, "name": "dog"}, {"id": 2, "name": "car"}])
+    index = dataset.get_index()
     try:
         same = index.upsert_media(rel_path="media/same.png")
         separate = index.upsert_media(rel_path="media/separate.png")
@@ -510,13 +510,13 @@ def test_export_view_requires_class_type_pair_and_excludes_deleted(
         annotation_types=(AnnotationType.BBOX,),
         include_deleted=True,
     )
-    discovery = export_wizard.CocoExportTaskDiscoveryWorker(project, query)
+    discovery = export_wizard.CocoExportTaskDiscoveryWorker(dataset, query)
     discovered = []
     discovery.finished.connect(discovered.append)
     discovery.run()
     assert discovered[0]["view_count"] == 1
     worker = export_wizard.CocoExportWorker(
-        project,
+        dataset,
         tmp_path,
         "filtered-export",
         "annotations",
@@ -534,7 +534,7 @@ def test_export_view_requires_class_type_pair_and_excludes_deleted(
     }
 
     deleted_discovery = export_wizard.CocoExportTaskDiscoveryWorker(
-        project, query.with_changes(include_deleted=False, deleted_only=True)
+        dataset, query.with_changes(include_deleted=False, deleted_only=True)
     )
     deleted_result = []
     deleted_discovery.finished.connect(deleted_result.append)
@@ -547,8 +547,8 @@ def test_export_view_requires_class_type_pair_and_excludes_deleted(
 def test_wizard_passes_snapshot_or_rejects_changed_view(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, change_view: bool
 ) -> None:
-    project = Project.create(tmp_path / "project")
-    state = _state(project)
+    dataset = Dataset.create(tmp_path / "project")
+    state = _state(dataset)
     query = DatasetQuery(search_text="dog", sort_key=SortKey.FILENAME)
     state.workspace_dataset_view.set_active_query(query)
     workers, warnings = [], []
@@ -591,7 +591,7 @@ def test_wizard_passes_snapshot_or_rejects_changed_view(
             workers.append(worker)
 
     monkeypatch.setattr(export_wizard, "run_export_worker", run_worker)
-    export_wizard._export_coco_dataset(object(), state, object(), project)
+    export_wizard._export_coco_dataset(object(), state, object(), dataset)
     if change_view:
         assert not workers
         assert "view changed" in warnings[0].lower()
@@ -603,8 +603,8 @@ def test_wizard_passes_snapshot_or_rejects_changed_view(
 def test_wizard_disables_current_view_for_custom_provider(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    project = Project.create(tmp_path / "project")
-    state = _state(project)
+    dataset = Dataset.create(tmp_path / "project")
+    state = _state(dataset)
     state.workspace_dataset_view.set_provider(EmptyWorkspaceDatasetProvider())
     workers = []
     monkeypatch.setattr(
@@ -612,5 +612,5 @@ def test_wizard_disables_current_view_for_custom_provider(
         "run_export_worker",
         lambda _window, _jobs, worker, _finished: workers.append(worker),
     )
-    export_wizard._export_coco_dataset(object(), state, object(), project)
+    export_wizard._export_coco_dataset(object(), state, object(), dataset)
     assert workers[0]._query is None

@@ -18,9 +18,9 @@ from visverity.state.app_state import AppState, app_state
 
 
 @pytest.fixture(autouse=True)
-def _clear_shared_project() -> Any:
+def _clear_shared_dataset() -> Any:
     yield
-    app_state.project.current_project = None
+    app_state.dataset.current_dataset = None
 
 
 class _FakeSignal:
@@ -146,7 +146,7 @@ class _FakeClassesTableController:
 
 
 @dataclass
-class _FakeProject:
+class _FakeDataset:
     classes: list[dict[str, Any]]
     save_calls: int = 0
     write_block_reason: str | None = None
@@ -226,11 +226,11 @@ def _controller(
 
 
 @pytest.mark.parametrize("persist", [True, False])
-def test_set_classes_in_state_normalizes_and_syncs_project_metadata(persist) -> None:
-    app_state.project.class_visibility = {2: False, 99: True}
-    app_state.project.class_colors = {2: "#112233", 77: "#445566"}
-    project = _FakeProject(classes=[])
-    app_state.project.current_project = project
+def test_set_classes_in_state_normalizes_and_syncs_dataset_metadata(persist) -> None:
+    app_state.dataset.class_visibility = {2: False, 99: True}
+    app_state.dataset.class_colors = {2: "#112233", 77: "#445566"}
+    dataset = _FakeDataset(classes=[])
+    app_state.dataset.current_dataset = dataset
 
     classes_controller = _FakeClassesTableController(selected_id=None)
     remove_button = _FakeButton()
@@ -252,25 +252,25 @@ def test_set_classes_in_state_normalizes_and_syncs_project_metadata(persist) -> 
         persist=persist,
     )
 
-    assert [entry["id"] for entry in app_state.project.classes] == [2, 3]
-    assert app_state.project.class_visibility == {2: False, 3: True}
-    assert app_state.project.class_colors == {
+    assert [entry["id"] for entry in app_state.dataset.classes] == [2, 3]
+    assert app_state.dataset.class_visibility == {2: False, 3: True}
+    assert app_state.dataset.class_colors == {
         2: normalize_class_color("#112233", 2),
         3: normalize_class_color("#abcDEF", 3),
     }
-    assert project.classes == (
-        [dict(class_def) for class_def in app_state.project.classes] if persist else []
+    assert dataset.classes == (
+        [dict(class_def) for class_def in app_state.dataset.classes] if persist else []
     )
-    assert project.save_calls == int(persist)
+    assert dataset.save_calls == int(persist)
     assert len(classes_controller.set_classes_calls) == 1
     assert remove_button.enabled is False
     assert services.refresh_calls == 1
 
 
-def test_on_class_color_and_name_changed_updates_state_and_project() -> None:
-    app_state.project.classes = [{"id": 4, "name": "Old", "color": "#101010"}]
-    project = _FakeProject(classes=[{"id": 4, "name": "Old", "color": "#101010"}])
-    app_state.project.current_project = project
+def test_on_class_color_and_name_changed_updates_state_and_dataset() -> None:
+    app_state.dataset.classes = [{"id": 4, "name": "Old", "color": "#101010"}]
+    dataset = _FakeDataset(classes=[{"id": 4, "name": "Old", "color": "#101010"}])
+    app_state.dataset.current_dataset = dataset
 
     classes_controller = _FakeClassesTableController()
     services = _FakeServices()
@@ -279,13 +279,13 @@ def test_on_class_color_and_name_changed_updates_state_and_project() -> None:
     controller.on_class_color_changed(4, "#A1B2C3")
     controller.on_class_name_changed(4, "New Name")
 
-    assert app_state.project.class_colors[4] == "#A1B2C3"
-    assert app_state.project.classes[0]["color"] == "#A1B2C3"
-    assert app_state.project.classes[0]["name"] == "New Name"
-    assert project.classes[0]["id"] == 4
-    assert project.classes[0]["color"] == "#A1B2C3"
-    assert project.classes[0]["name"] == "New Name"
-    assert project.save_calls == 2
+    assert app_state.dataset.class_colors[4] == "#A1B2C3"
+    assert app_state.dataset.classes[0]["color"] == "#A1B2C3"
+    assert app_state.dataset.classes[0]["name"] == "New Name"
+    assert dataset.classes[0]["id"] == 4
+    assert dataset.classes[0]["color"] == "#A1B2C3"
+    assert dataset.classes[0]["name"] == "New Name"
+    assert dataset.save_calls == 2
     assert services.refresh_calls == 2
 
 
@@ -295,10 +295,10 @@ def test_class_field_save_failure_restores_view_and_preserves_state(
 ) -> None:
     state = AppState()
     original = [{"id": 4, "name": "Old", "color": "#101010"}]
-    state.project.classes = [dict(entry) for entry in original]
-    state.project.class_colors = {4: "#101010"}
-    project = _FakeProject(classes=[dict(entry) for entry in original])
-    state.project.current_project = project
+    state.dataset.classes = [dict(entry) for entry in original]
+    state.dataset.class_colors = {4: "#101010"}
+    dataset = _FakeDataset(classes=[dict(entry) for entry in original])
+    state.dataset.current_dataset = dataset
     table = _FakeClassesTableController()
     services = _FakeServices()
     controller = _controller(state, table, app_services=services)
@@ -307,7 +307,7 @@ def test_class_field_save_failure_restores_view_and_preserves_state(
     def fail_save(_classes):
         raise OSError("save failed")
 
-    monkeypatch.setattr(project, "save_classes", fail_save)
+    monkeypatch.setattr(dataset, "save_classes", fail_save)
     monkeypatch.setattr(
         class_controller_module.QMessageBox,
         "warning",
@@ -320,9 +320,9 @@ def test_class_field_save_failure_restores_view_and_preserves_state(
         controller.on_class_color_changed(4, "#ABCDEF")
         assert table.color_updates == {4: "#101010"}
 
-    assert state.project.classes == original
-    assert state.project.class_colors == {4: "#101010"}
-    assert project.classes == original
+    assert state.dataset.classes == original
+    assert state.dataset.class_colors == {4: "#101010"}
+    assert dataset.classes == original
     assert services.refresh_calls == 0
     assert warnings == ["save failed"]
 
@@ -330,36 +330,36 @@ def test_class_field_save_failure_restores_view_and_preserves_state(
 def test_set_classes_save_failure_preserves_state_and_view(monkeypatch) -> None:
     state = AppState()
     original = [{"id": 1, "name": "Original", "color": "#123456"}]
-    state.project.classes = [dict(entry) for entry in original]
-    state.project.class_colors = {1: "#123456"}
-    state.project.class_visibility = {1: False}
-    project = _FakeProject(classes=[dict(entry) for entry in original])
-    state.project.current_project = project
+    state.dataset.classes = [dict(entry) for entry in original]
+    state.dataset.class_colors = {1: "#123456"}
+    state.dataset.class_visibility = {1: False}
+    dataset = _FakeDataset(classes=[dict(entry) for entry in original])
+    state.dataset.current_dataset = dataset
     table = _FakeClassesTableController()
     controller = _controller(state, table, app_services=_FakeServices())
 
     def fail_save(_classes):
         raise OSError("save failed")
 
-    monkeypatch.setattr(project, "save_classes", fail_save)
+    monkeypatch.setattr(dataset, "save_classes", fail_save)
     with pytest.raises(OSError, match="save failed"):
         controller.set_classes_in_state([{"id": 2, "name": "New"}])
 
-    assert state.project.classes == original
-    assert state.project.class_colors == {1: "#123456"}
-    assert state.project.class_visibility == {1: False}
-    assert project.classes == original
+    assert state.dataset.classes == original
+    assert state.dataset.class_colors == {1: "#123456"}
+    assert state.dataset.class_visibility == {1: False}
+    assert dataset.classes == original
     assert table.set_classes_calls == []
 
 
 @pytest.mark.parametrize("operation", ["add", "remove", "palette"])
-def test_direct_class_mutations_reject_read_only_project(operation: str) -> None:
+def test_direct_class_mutations_reject_read_only_dataset(operation: str) -> None:
     state = AppState()
     original = [{"id": 1, "name": "Cat", "color": "#123456"}]
-    state.project.classes = [dict(entry) for entry in original]
-    project = _FakeProject(classes=[dict(entry) for entry in original])
-    project.write_block_reason = "Project is read-only"
-    state.project.current_project = project
+    state.dataset.classes = [dict(entry) for entry in original]
+    dataset = _FakeDataset(classes=[dict(entry) for entry in original])
+    dataset.write_block_reason = "Dataset is read-only"
+    state.dataset.current_dataset = dataset
     table = _FakeClassesTableController(selected_id=1)
     services = _FakeServices()
     controller = _controller(state, table, app_services=services)
@@ -372,14 +372,14 @@ def test_direct_class_mutations_reject_read_only_project(operation: str) -> None
     with pytest.raises(PermissionError, match="read-only"):
         operation_fn()
 
-    assert state.project.classes == original
-    assert project.classes == original
+    assert state.dataset.classes == original
+    assert dataset.classes == original
     assert services.pushed == []
 
 
 def test_add_class_pushes_add_command_with_fallback_name(monkeypatch) -> None:
-    app_state.project.classes = [{"id": 3, "name": "Existing"}]
-    app_state.project.current_project = _FakeProject(classes=[])
+    app_state.dataset.classes = [{"id": 3, "name": "Existing"}]
+    app_state.dataset.current_dataset = _FakeDataset(classes=[])
 
     classes_controller = _FakeClassesTableController()
     services = _FakeServices()
@@ -425,8 +425,8 @@ def test_add_class_pushes_add_command_with_fallback_name(monkeypatch) -> None:
     assert len(pushed) == 1
 
 
-def test_add_class_shows_message_when_no_project(monkeypatch) -> None:
-    app_state.project.current_project = None
+def test_add_class_shows_message_when_no_dataset(monkeypatch) -> None:
+    app_state.dataset.current_dataset = None
 
     classes_controller = _FakeClassesTableController()
     services = _FakeServices()
@@ -446,14 +446,14 @@ def test_add_class_shows_message_when_no_project(monkeypatch) -> None:
 
     controller.add_class()
 
-    assert info_calls == [("Classes", "Open or create a project first.")]
+    assert info_calls == [("Classes", "Open or create a dataset first.")]
     assert pushed == []
 
 
 def test_add_class_rejects_name_reserved_by_archived_class(monkeypatch) -> None:
     state = AppState()
-    state.project.classes = [{"id": 1, "name": "Person", "is_archived": True}]
-    state.project.current_project = _FakeProject(classes=state.project.classes)
+    state.dataset.classes = [{"id": 1, "name": "Person", "is_archived": True}]
+    state.dataset.current_dataset = _FakeDataset(classes=state.dataset.classes)
     services = _FakeServices()
     controller = _controller(
         state, _FakeClassesTableController(), app_services=services
@@ -478,8 +478,8 @@ def test_add_class_rejects_name_reserved_by_archived_class(monkeypatch) -> None:
 
 def test_cancel_archive_does_not_push_undo_command(monkeypatch) -> None:
     state = AppState()
-    state.project.classes = [{"id": 1, "name": "Person"}]
-    state.project.current_project = _FakeProject(classes=state.project.classes)
+    state.dataset.classes = [{"id": 1, "name": "Person"}]
+    state.dataset.current_dataset = _FakeDataset(classes=state.dataset.classes)
     services = _FakeServices()
     controller = _controller(
         state, _FakeClassesTableController(selected_id=1), app_services=services
@@ -493,12 +493,12 @@ def test_cancel_archive_does_not_push_undo_command(monkeypatch) -> None:
     controller.remove_selected_class()
 
     assert services.pushed == []
-    assert state.project.classes == [{"id": 1, "name": "Person"}]
+    assert state.dataset.classes == [{"id": 1, "name": "Person"}]
 
 
 def test_remove_selected_class_pushes_archive_command(monkeypatch) -> None:
-    app_state.project.current_project = _FakeProject(classes=[])
-    app_state.project.classes = [{"id": 1, "name": "A"}, {"id": 2, "name": "B"}]
+    app_state.dataset.current_dataset = _FakeDataset(classes=[])
+    app_state.dataset.classes = [{"id": 1, "name": "A"}, {"id": 2, "name": "B"}]
 
     classes_controller = _FakeClassesTableController(selected_id=2)
     services = _FakeServices()
@@ -542,17 +542,17 @@ def test_remove_selected_class_pushes_archive_command(monkeypatch) -> None:
 
 
 def test_archive_undo_preserves_later_class_edits(monkeypatch, tmp_path) -> None:
-    from visverity.projects.project import Project
+    from visverity.dataset.dataset import Dataset
     from visverity.services.undo.undo_manager import UndoManager
 
-    project = Project.create(tmp_path / "project")
-    project.save_classes(
+    dataset = Dataset.create(tmp_path / "project")
+    dataset.save_classes(
         [
             {"id": 1, "name": "Cat"},
             {"id": 2, "name": "Dog", "color": "#222222"},
         ]
     )
-    index = project.get_index()
+    index = dataset.get_index()
     cat_and_dog = index.upsert_media(rel_path="media/both.png")
     dog_only = index.upsert_media(rel_path="media/dog.png")
     index.replace_media_class_counts(cat_and_dog, {("bbox", 1): 1, ("bbox", 2): 1})
@@ -560,9 +560,9 @@ def test_archive_undo_preserves_later_class_edits(monkeypatch, tmp_path) -> None
     index._get_connection().execute("DELETE FROM archive_dirty_tables")
     index.close()
     state = AppState()
-    state.project.current_project = project
-    state.project.classes = project.load_classes()
-    state.project.class_colors = {1: "#FEDCBA", 2: "#222222"}
+    state.dataset.current_dataset = dataset
+    state.dataset.classes = dataset.load_classes()
+    state.dataset.class_colors = {1: "#FEDCBA", 2: "#222222"}
     services = _FakeServices()
     services.undo_manager = UndoManager()
     controller = _controller(
@@ -575,43 +575,43 @@ def test_archive_undo_preserves_later_class_edits(monkeypatch, tmp_path) -> None
     )
 
     controller.remove_selected_class()
-    assert state.project.class_colors[1] == "#FEDCBA"
-    index = project.get_index()
+    assert state.dataset.class_colors[1] == "#FEDCBA"
+    index = dataset.get_index()
     assert index.dirty_archive_tables() == frozenset({"classes"})
     assert index.get_media(cat_and_dog).annotation_count == 2
     assert index.get_media(dog_only).annotation_count == 1
     index.close()
     controller.on_class_name_changed(2, "Wolf")
     controller.on_class_color_changed(2, "#abcdef")
-    updated = project.load_classes()
+    updated = dataset.load_classes()
     updated[0]["external_metadata"] = "preserved"
     updated.append({"id": 3, "name": "Bird"})
-    project.save_classes(updated)
-    index = project.get_index()
+    dataset.save_classes(updated)
+    index = dataset.get_index()
     index._get_connection().execute("DELETE FROM archive_dirty_tables")
     index.close()
     services.undo_manager.undo()
-    classes = project.load_classes()
+    classes = dataset.load_classes()
     assert classes[0]["is_archived"] is False
     assert classes[0]["external_metadata"] == "preserved"
-    assert state.project.class_colors[1] == "#FEDCBA"
+    assert state.dataset.class_colors[1] == "#FEDCBA"
     assert (classes[1]["name"], classes[1]["color"]) == ("Wolf", "#abcdef")
     assert classes[2]["name"] == "Bird"
-    assert state.project.classes == classes
-    index = project.get_index()
+    assert state.dataset.classes == classes
+    index = dataset.get_index()
     assert index.dirty_archive_tables() == frozenset({"classes"})
     index.close()
     services.undo_manager.redo()
-    classes = project.load_classes()
+    classes = dataset.load_classes()
     assert classes[0]["is_archived"] is True
     assert classes[0]["external_metadata"] == "preserved"
     assert (classes[1]["name"], classes[1]["color"]) == ("Wolf", "#abcdef")
     assert classes[2]["name"] == "Bird"
-    assert state.project.classes == classes
+    assert state.dataset.classes == classes
 
 
 def test_remove_selected_class_shows_message_when_no_selection(monkeypatch) -> None:
-    app_state.project.current_project = _FakeProject(classes=[])
+    app_state.dataset.current_dataset = _FakeDataset(classes=[])
 
     classes_controller = _FakeClassesTableController(selected_id=None)
     services = _FakeServices()
@@ -695,13 +695,13 @@ def test_on_class_visibility_changed_updates_state(
 
     controller.on_class_visibility_changed(class_id, visible)
 
-    assert app_state.project.class_visibility[class_id] is visible
+    assert app_state.dataset.class_visibility[class_id] is visible
     assert services.refresh_calls == 1
 
 
 def test_palette_changes_only_affect_missing_colors_and_new_classes() -> None:
     state = AppState()
-    state.project.current_project = _FakeProject(classes=[])
+    state.dataset.current_dataset = _FakeDataset(classes=[])
     table = _FakeClassesTableController()
     controller = _controller(state, table, app_services=_FakeServices())
     controller.set_classes_in_state(
@@ -710,29 +710,29 @@ def test_palette_changes_only_affect_missing_colors_and_new_classes() -> None:
             {"id": 2, "name": "Custom", "color": "#123456"},
         ]
     )
-    original = dict(state.project.class_colors)
+    original = dict(state.dataset.class_colors)
     state.viewport.color_palette = "glasbey-cool"
     assert table.color_palette == "glasbey-cool"
-    assert state.project.class_colors == original
+    assert state.dataset.class_colors == original
     controller.set_classes_in_state(
         [
-            *state.project.classes,
+            *state.dataset.classes,
             {"id": 3, "name": "New"},
             {"id": 4, "name": "Invalid", "color": "invalid"},
             {"id": 5, "name": "Imported", "color": [255, 0, 0]},
         ]
     )
-    assert state.project.class_colors == {
+    assert state.dataset.class_colors == {
         **original,
         3: palette_colors("glasbey-cool")[2],
         4: palette_colors("glasbey-cool")[3],
         5: "#FF0000",
     }
-    saved = [dict(entry) for entry in state.project.current_project.classes]
+    saved = [dict(entry) for entry in state.dataset.current_dataset.classes]
     state.viewport.color_palette = "glasbey-warm"
     controller.set_classes_in_state(saved)
-    assert state.project.current_project.classes == saved
-    for class_id, color_hex in state.project.class_colors.items():
+    assert state.dataset.current_dataset.classes == saved
+    for class_id, color_hex in state.dataset.class_colors.items():
         overlay = class_color_from_state(state, class_id)
         assert overlay.name().upper() == color_hex
         assert overlay.alpha() == 220
@@ -744,7 +744,7 @@ def test_palette_changes_only_affect_missing_colors_and_new_classes() -> None:
 
 def test_add_class_redo_preserves_color_after_palette_change(monkeypatch) -> None:
     state = AppState()
-    state.project.current_project = _FakeProject(classes=[])
+    state.dataset.current_dataset = _FakeDataset(classes=[])
     state.viewport.color_palette = "glasbey-cool"
     services = _FakeServices()
     controller = _controller(
@@ -756,24 +756,24 @@ def test_add_class_redo_preserves_color_after_palette_change(monkeypatch) -> Non
     controller.add_class()
     command = services.pushed[0]
     command.redo()
-    original = [dict(entry) for entry in state.project.classes]
+    original = [dict(entry) for entry in state.dataset.classes]
     assert original[0]["color"] == palette_colors("glasbey-cool")[0]
     command.undo()
     state.viewport.color_palette = "glasbey-warm"
     command.redo()
-    assert state.project.classes == original
+    assert state.dataset.classes == original
 
 
 def test_map_classes_to_palette_replaces_all_colors_and_persists() -> None:
     state = AppState()
-    state.project.classes = [
+    state.dataset.classes = [
         {"id": 3, "name": "Custom", "color": "#123456", "extra": "retained"},
         {"id": 1, "name": "Automatic", "color": palette_colors()[0]},
         {"id": 257, "name": "Wraparound", "color": "#654321"},
     ]
-    original = [dict(entry) for entry in state.project.classes]
-    state.project.class_visibility = {3: False, 1: True, 257: True}
-    state.project.current_project = _FakeProject(classes=original)
+    original = [dict(entry) for entry in state.dataset.classes]
+    state.dataset.class_visibility = {3: False, 1: True, 257: True}
+    state.dataset.current_dataset = _FakeDataset(classes=original)
     state.viewport.color_palette = "glasbey-cool"
     table = _FakeClassesTableController()
     services = _FakeServices()
@@ -786,13 +786,13 @@ def test_map_classes_to_palette_replaces_all_colors_and_persists() -> None:
         1: palette_colors("glasbey-cool")[0],
         257: palette_colors("glasbey-cool")[0],
     }
-    assert state.project.class_colors == expected_colors
-    assert state.project.classes == [
+    assert state.dataset.class_colors == expected_colors
+    assert state.dataset.classes == [
         dict(entry, color=expected_colors[entry["id"]]) for entry in original
     ]
-    assert state.project.class_visibility == {3: False, 1: True, 257: True}
-    assert state.project.current_project.classes == state.project.classes
-    assert state.project.current_project.save_calls == 1
+    assert state.dataset.class_visibility == {3: False, 1: True, 257: True}
+    assert state.dataset.current_dataset.classes == state.dataset.classes
+    assert state.dataset.current_dataset.save_calls == 1
     assert table.set_classes_calls == []
     assert table.color_updates == expected_colors
     assert services.refresh_calls == 0
@@ -801,26 +801,26 @@ def test_map_classes_to_palette_replaces_all_colors_and_persists() -> None:
         assert class_color_from_state(state, class_id).name().upper() == color_hex
 
     controller.map_classes_to_palette()
-    assert state.project.current_project.save_calls == 1
+    assert state.dataset.current_dataset.save_calls == 1
     assert services.overlay_refresh_calls == 1
 
 
-@pytest.mark.parametrize("has_project,classes", [(False, [{"id": 1}]), (True, [])])
-def test_map_classes_to_palette_without_project_or_classes_is_noop(
-    has_project, classes
+@pytest.mark.parametrize("has_dataset,classes", [(False, [{"id": 1}]), (True, [])])
+def test_map_classes_to_palette_without_dataset_or_classes_is_noop(
+    has_dataset, classes
 ) -> None:
     state = AppState()
-    state.project.classes = classes
-    project = _FakeProject(classes=classes)
-    state.project.current_project = project if has_project else None
+    state.dataset.classes = classes
+    dataset = _FakeDataset(classes=classes)
+    state.dataset.current_dataset = dataset if has_dataset else None
     table = _FakeClassesTableController()
     services = _FakeServices()
     controller = _controller(state, table, app_services=services)
 
     controller.map_classes_to_palette()
 
-    assert state.project.classes == classes
-    assert project.save_calls == 0
+    assert state.dataset.classes == classes
+    assert dataset.save_calls == 0
     assert table.set_classes_calls == []
     assert services.refresh_calls == 0
 
@@ -828,10 +828,10 @@ def test_map_classes_to_palette_without_project_or_classes_is_noop(
 def test_map_classes_save_failure_leaves_state_and_view_unchanged(monkeypatch) -> None:
     state = AppState()
     original = [{"id": 1, "name": "Custom", "color": "#123456"}]
-    state.project.classes = original
-    state.project.class_colors = {1: "#123456"}
-    project = _FakeProject(classes=original)
-    state.project.current_project = project
+    state.dataset.classes = original
+    state.dataset.class_colors = {1: "#123456"}
+    dataset = _FakeDataset(classes=original)
+    state.dataset.current_dataset = dataset
     table = _FakeClassesTableController()
     services = _FakeServices()
     controller = _controller(state, table, app_services=services)
@@ -839,12 +839,12 @@ def test_map_classes_save_failure_leaves_state_and_view_unchanged(monkeypatch) -
     def fail_save(colors):
         raise OSError("save failed")
 
-    monkeypatch.setattr(project, "save_class_colors", fail_save)
+    monkeypatch.setattr(dataset, "save_class_colors", fail_save)
     with pytest.raises(OSError, match="save failed"):
         controller.map_classes_to_palette()
 
-    assert state.project.classes == original
-    assert state.project.class_colors == {1: "#123456"}
-    assert project.classes == original
+    assert state.dataset.classes == original
+    assert state.dataset.class_colors == {1: "#123456"}
+    assert dataset.classes == original
     assert not hasattr(table, "color_updates")
     assert services.overlay_refresh_calls == 0

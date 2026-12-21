@@ -11,7 +11,7 @@ from visverity.dataset.domain import (
 
 
 class EmptyWorkspaceDatasetProvider:
-    """Safe no-project provider used when no workspace project is active."""
+    """Safe no-dataset provider used when no workspace dataset is active."""
 
     def get_media_page(
         self,
@@ -37,7 +37,7 @@ class EmptyWorkspaceDatasetProvider:
         return None
 
     def load_annotations_snapshot(self, *, media_id: int) -> DatasetAnnotationsSnapshot:
-        raise ValueError(f"No active project for media_id={media_id}")
+        raise ValueError(f"No active dataset for media_id={media_id}")
 
     def load_media(
         self,
@@ -50,5 +50,5 @@ class EmptyWorkspaceDatasetProvider:
         return ImageLoadResult(
             image_path=target_path,
             pixmap=None,
-            error="No active project",
+            error="No active dataset",
         )
