@@ -161,6 +161,12 @@ class Ui_MainWindow(object):
 
         self.verticalLayout_5.addWidget(self.annotationsTableViewController)
 
+        self.showArchivedAnnotationsCheckBox = QCheckBox(self.annotationsGroupBox)
+        self.showArchivedAnnotationsCheckBox.setObjectName(u"showArchivedAnnotationsCheckBox")
+        self.showArchivedAnnotationsCheckBox.setVisible(False)
+
+        self.verticalLayout_5.addWidget(self.showArchivedAnnotationsCheckBox)
+
         self.showClassNamesCheckBox = QCheckBox(self.annotationsGroupBox)
         self.showClassNamesCheckBox.setObjectName(u"showClassNamesCheckBox")
         self.showClassNamesCheckBox.setChecked(True)
@@ -542,6 +548,7 @@ class Ui_MainWindow(object):
         self.toolBarController.setWindowTitle(QCoreApplication.translate("MainWindow", u"toolBar", None))
         self.annotationsDockController.setWindowTitle(QCoreApplication.translate("MainWindow", u"Annotations", None))
         self.annotationsGroupBox.setTitle("")
+        self.showArchivedAnnotationsCheckBox.setText(QCoreApplication.translate("MainWindow", u"Show archived annotations", None))
         self.showClassNamesCheckBox.setText(QCoreApplication.translate("MainWindow", u"Show class names", None))
         self.showAnnoIdsCheckBox.setText(QCoreApplication.translate("MainWindow", u"Show anno IDs", None))
         self.label.setText(QCoreApplication.translate("MainWindow", u"Marker Opacity", None))

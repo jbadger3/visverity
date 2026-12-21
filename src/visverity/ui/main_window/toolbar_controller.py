@@ -71,6 +71,13 @@ class ToolbarController(QToolBar):
         tool_state = self._require_tool_state()
         tool_state.brushSizeChanged.connect(self._sync_brush_size)
         tool_state.eraserSizeChanged.connect(self._sync_eraser_size)
+        # Refresh theme selectors after all button popup modes are configured.
+        for action in self.actions():
+            button = self.widgetForAction(action)
+            if isinstance(button, QToolButton):
+                button.style().unpolish(button)
+                button.style().polish(button)
+                button.updateGeometry()
 
     @Slot(int)
     def _sync_brush_size(self, size: int) -> None:

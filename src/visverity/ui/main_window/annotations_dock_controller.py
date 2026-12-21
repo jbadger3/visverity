@@ -86,6 +86,22 @@ class AnnotationsDockController(QDockWidget):
         if self._services is not None:
             self._services.annotation_sync.refresh_annotation_visibility()
 
+    def _set_show_archived_annotations(self, show: bool) -> None:
+        if self._app_state is None:
+            return
+        self._app_state.project.show_archived_annotations = show
+        self._refresh_annotation_visibility()
+
+    def _sync_archived_annotations_checkbox(self, classes: list[dict]) -> None:
+        has_archived = any(class_def.get("is_archived", False) for class_def in classes)
+        if not has_archived:
+            self._show_archived_annotations_checkbox.setChecked(False)
+        self._show_archived_annotations_checkbox.setVisible(has_archived)
+
+    def reset_archived_annotations(self) -> None:
+        """Hide archived annotations when switching projects."""
+        self._show_archived_annotations_checkbox.setChecked(False)
+
     def closeEvent(self, event) -> None:
         self._disconnect_signal_connections()
         super().closeEvent(event)
@@ -115,6 +131,12 @@ class AnnotationsDockController(QDockWidget):
         return self._change_annotation_class_button
 
     def _set_and_ensure_ui_components(self) -> None:
+        show_archived = self.findChild(QCheckBox, "showArchivedAnnotationsCheckBox")
+        if show_archived is None:
+            raise RuntimeError(
+                "Could not find 'showArchivedAnnotationsCheckBox' in the UI."
+            )
+        self._show_archived_annotations_checkbox = show_archived
         show_class_names_checkbox = self.findChild(QCheckBox, "showClassNamesCheckBox")
         if show_class_names_checkbox is None:
             raise RuntimeError("Could not find 'showClassNamesCheckBox' in the UI.")
@@ -162,6 +184,26 @@ class AnnotationsDockController(QDockWidget):
         self._app_state = app_state
         self._annotation_workflow_controller = annotation_workflow_controller
         self._annotations_tableview_controller = annotation_tableview_controller
+
+        self._show_archived_annotations_checkbox.toggled.connect(
+            self._set_show_archived_annotations
+        )
+        self._signal_connections.append(
+            (
+                self._show_archived_annotations_checkbox.toggled,
+                self._set_show_archived_annotations,
+            )
+        )
+        app_state.project.classesChanged.connect(
+            self._sync_archived_annotations_checkbox
+        )
+        self._signal_connections.append(
+            (app_state.project.classesChanged, self._sync_archived_annotations_checkbox)
+        )
+        self._show_archived_annotations_checkbox.setChecked(
+            app_state.project.show_archived_annotations
+        )
+        self._sync_archived_annotations_checkbox(app_state.project.classes)
 
         self.show_class_names_checkbox.stateChanged.connect(self._set_show_class_names)
         self._signal_connections.append(

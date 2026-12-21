@@ -11,6 +11,7 @@ from visverity.dataset.domain import (
     DatasetMediaItem,
     DatasetQuery,
     SortKey,
+    SplitFilter,
 )
 from visverity.projects.index_models import MediaRecord
 
@@ -102,6 +103,22 @@ def test_dataset_query_normalizes_text_and_multi_values() -> None:
     assert query.tags == ("a",)
     assert query.class_names == ("car", "cat")
     assert DatasetQuery(search_text="   ").search_text is None
+
+
+def test_dataset_query_rejects_invalid_split() -> None:
+    with pytest.raises(ValueError):
+        DatasetQuery(split="invalid")  # type: ignore[arg-type]
+
+
+def test_replacing_single_and_multiple_splits() -> None:
+    query = DatasetQuery(split=SplitFilter.TRAIN)
+    query = query.with_changes(splits=(SplitFilter.VAL, SplitFilter.UNASSIGNED))
+    assert query.split is None
+    assert query.splits == (SplitFilter.VAL, SplitFilter.UNASSIGNED)
+    query = query.with_changes(split=SplitFilter.TEST)
+    assert query.split is SplitFilter.TEST and query.splits == ()
+    with pytest.raises(ValueError):
+        DatasetQuery(split=SplitFilter.TRAIN, splits=(SplitFilter.TEST,))
 
 
 def test_dataset_query_with_changes_returns_new_value() -> None:

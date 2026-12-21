@@ -204,6 +204,13 @@ def _license_documents() -> list[_LicenseDocument]:
             (("Colorcet source", "https://github.com/holoviz/colorcet"),),
         ),
         (
+            "Libraries and runtimes",
+            "Phosphor Icons",
+            "MIT",
+            "phosphor_icons_license.txt",
+            (("Phosphor Icons source", "https://github.com/phosphor-icons/core"),),
+        ),
+        (
             "Models",
             "Segment Anything Model 2",
             "Model terms",

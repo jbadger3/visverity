@@ -2,7 +2,8 @@ from __future__ import annotations
 import logging
 
 import shutil
-from dataclasses import replace
+from dataclasses import dataclass, field, replace
+from enum import StrEnum
 from pathlib import Path
 from typing import Any
 
@@ -10,12 +11,110 @@ import orjson
 from PySide6.QtCore import Slot
 
 from visverity.annotation.codecs import annotation_from_json
+from visverity.annotation.types import (
+    AnnotationType,
+    BBoxAnnotation,
+    CaptionAnnotation,
+    MaskAnnotation,
+    PolygonAnnotation,
+    annotation_count_key,
+)
 from visverity.exporters.base import ExportWorkerBase
-from visverity.exporters.coco_annotations import annotation_to_coco
+from visverity.exporters.coco_annotations import (
+    annotation_to_coco,
+    annotation_to_coco_box,
+)
 from visverity.dataset.domain import DatasetQuery
+from visverity.projects.media_paths import media_relative_path
+from visverity.projects.media_roots import MediaRoots, SourceRoots
 from visverity.projects.project import Project
 
 _logger = logging.getLogger(__name__)
+
+
+class CocoExportTask(StrEnum):
+    BOXES = "boxes"
+    SEGMENTATION = "segmentation"
+    KEYPOINTS = "keypoints"
+    CAPTIONS = "captions"
+
+
+_TASK_TYPES: dict[CocoExportTask, frozenset[AnnotationType]] = {
+    CocoExportTask.BOXES: frozenset(
+        {AnnotationType.BBOX, AnnotationType.MASK, AnnotationType.POLYGON}
+    ),
+    CocoExportTask.SEGMENTATION: frozenset(
+        {AnnotationType.MASK, AnnotationType.POLYGON}
+    ),
+    CocoExportTask.KEYPOINTS: frozenset({AnnotationType.KEYPOINTS}),
+    CocoExportTask.CAPTIONS: frozenset({AnnotationType.CAPTION}),
+}
+
+
+@dataclass(slots=True)
+class _CocoExportData:
+    """Prepared export data and image counts."""
+
+    images: list[dict[str, Any]]
+    annotations: list[dict[str, Any]]
+    categories: list[dict[str, Any]]
+    copies: list[tuple[Path, Path]]
+    annotated_images: int
+    linked_sources: set[Path] = field(default_factory=set)
+
+
+class CocoExportTaskDiscoveryWorker(ExportWorkerBase):
+    """Find export tasks with annotations on active media."""
+
+    def __init__(self, project: Project, query: DatasetQuery | None = None) -> None:
+        super().__init__()
+        self._project = project
+        self._query = query
+
+    @Slot()
+    def run(self) -> None:
+        try:
+            if self._is_canceled():
+                self.finished.emit({"canceled": True})
+                return
+            index = self._project.get_index()
+            try:
+                available = index.available_annotation_types()
+                all_count = index.summary_stats().total_active_media
+                view_count = (
+                    index.count_media(self._query, active_only=True)
+                    if self._query is not None
+                    else None
+                )
+                view_available = (
+                    index.available_annotation_types(self._query)
+                    if self._query is not None
+                    else set()
+                )
+            finally:
+                index.close()
+            self.finished.emit(
+                {
+                    "canceled": self._is_canceled(),
+                    "tasks": [
+                        task.value
+                        for task, types in _TASK_TYPES.items()
+                        if types.intersection(available)
+                    ],
+                    "all_count": all_count,
+                    "view_count": view_count,
+                    "view_tasks": [
+                        task.value
+                        for task, types in _TASK_TYPES.items()
+                        if types.intersection(view_available)
+                    ],
+                }
+            )
+        except Exception as exc:
+            _logger.exception(
+                "COCO export task discovery failed", extra={"fields": self.log_fields}
+            )
+            self.failed.emit(f"COCO export failed:\n{exc}")
 
 
 def _export_result_payload(
@@ -25,8 +124,11 @@ def _export_result_payload(
     dataset_path: Path,
     include_images: bool,
     exported_images: int,
+    annotated_images: int,
     exported_annotations: int,
     copied_images: int,
+    output_started: bool,
+    json_written: bool,
 ) -> dict[str, Any]:
     return {
         "kind": "coco",
@@ -35,52 +137,12 @@ def _export_result_payload(
         "dataset_path": str(dataset_path),
         "include_images": include_images,
         "exported_images": exported_images,
+        "annotated_images": annotated_images,
         "exported_annotations": exported_annotations,
         "copied_images": copied_images,
+        "output_started": output_started,
+        "json_written": json_written,
     }
-
-
-def _coerce_int(value: Any) -> int | None:
-    if isinstance(value, bool):
-        return None
-    if isinstance(value, int):
-        return value
-    if isinstance(value, float):
-        return int(value)
-    if isinstance(value, str):
-        stripped = value.strip()
-        if stripped.isdigit():
-            return int(stripped)
-    return None
-
-
-def _normalize_classes(raw_classes: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    normalized: list[dict[str, Any]] = []
-    seen_ids: set[int] = set()
-    next_id = 1
-
-    for class_def in raw_classes:
-        if not isinstance(class_def, dict):
-            continue
-
-        class_id = _coerce_int(class_def.get("id"))
-        if class_id is None or class_id in seen_ids:
-            while next_id in seen_ids:
-                next_id += 1
-            class_id = next_id
-
-        seen_ids.add(class_id)
-        if class_id >= next_id:
-            next_id = class_id + 1
-
-        normalized_class = dict(class_def)
-        normalized_class["id"] = class_id
-        raw_name = normalized_class.get("name")
-        if not isinstance(raw_name, str) or not raw_name.strip():
-            normalized_class["name"] = f"Class {class_id}"
-        normalized.append(normalized_class)
-
-    return normalized
 
 
 class CocoExportWorker(ExportWorkerBase):
@@ -91,6 +153,10 @@ class CocoExportWorker(ExportWorkerBase):
         dataset_folder_name: str,
         annotations_file_name: str,
         include_images: bool,
+        *,
+        task: CocoExportTask,
+        exclude_empty: bool = False,
+        query: DatasetQuery | None = None,
     ) -> None:
         super().__init__()
         self._project = project
@@ -100,6 +166,9 @@ class CocoExportWorker(ExportWorkerBase):
             annotations_file_name.strip() or "annotations.json"
         )
         self._include_images = include_images
+        self._task = task
+        self._exclude_empty = exclude_empty
+        self._query = query if query is not None else DatasetQuery()
 
     def _dataset_path(self) -> Path:
         return self._export_root / self._dataset_folder_name
@@ -142,163 +211,252 @@ class CocoExportWorker(ExportWorkerBase):
                 return unique_path
             counter += 1
 
+    def _ensure_sources_safe(self, data: _CocoExportData) -> None:
+        sources = {path.resolve() for path in data.linked_sources}
+        destinations = [destination for _, destination in data.copies]
+        destinations.append(self._output_json_path())
+        for destination in destinations:
+            if destination.resolve() in sources:
+                raise ValueError(
+                    f"Export would overwrite a linked source: {destination}"
+                )
+
+    def _prepare(self) -> _CocoExportData | None:
+        if self._is_canceled():
+            return None
+        project = self._project
+        dataset_path = self._dataset_path()
+        images_output_root = dataset_path / "images"
+        project_root = project.path.resolve()
+        self._ensure_outside_project(dataset_path, project_root)
+        self._ensure_outside_project(self._output_json_path(), project_root)
+        self._ensure_outside_project(images_output_root, project_root)
+        images: list[dict[str, Any]] = []
+        annotations: list[dict[str, Any]] = []
+        copies: list[tuple[Path, Path]] = []
+        used_image_paths: set[str] = set()
+        linked_sources: set[Path] = set()
+        roots: SourceRoots | None = None
+        annotated_images = 0
+        offset = 0
+        processed_media = 0
+        page_size = 200
+        index = project.get_index()
+        try:
+            total_media = index.count_media(self._query, active_only=True)
+            classes = index.list_classes()
+            archived_ids = {record.id for record in classes if record.is_archived}
+            active_ids = {record.id for record in classes if not record.is_archived}
+            categories = []
+            for record in classes:
+                if record.is_archived:
+                    continue
+                category = {"id": record.id, "name": record.name}
+                for key in ("supercategory", "keypoints", "skeleton"):
+                    if key in record.metadata:
+                        category[key] = record.metadata[key]
+                categories.append(category)
+            while True:
+                if self._is_canceled():
+                    return None
+                media_records = index.query_media(
+                    self._query, limit=page_size, offset=offset, active_only=True
+                )
+                if not media_records:
+                    break
+                offset += len(media_records)
+                for media in media_records:
+                    if self._is_canceled():
+                        return None
+                    processed_media += 1
+                    self.progress.emit(
+                        processed_media,
+                        total_media,
+                        f"Processing image {processed_media}/{total_media}",
+                    )
+                    file_name = media_relative_path(
+                        media.logical_path if media.is_linked else media.rel_path
+                    ).as_posix()
+                    image_path: Path | None = None
+                    if self._include_images and media.is_linked:
+                        if roots is None:
+                            roots = MediaRoots(project.uuid).load()
+                        image_path = project.resolve_media_path(media, roots=roots)
+                        if image_path is not None:
+                            linked_sources.add(image_path)
+                    image_id = len(images) + 1
+                    annotation_path = project.annotation_path_for_media(media)
+                    try:
+                        handle = annotation_path.open("rb")
+                    except FileNotFoundError:
+                        handle = None
+                    image_annotations: list[dict[str, Any]] = []
+                    if handle is not None:
+                        with handle:
+                            for line in handle:
+                                if self._is_canceled():
+                                    return None
+                                if not line.strip():
+                                    continue
+                                entry = orjson.loads(line)
+                                if not isinstance(entry, dict):
+                                    raise ValueError(
+                                        f"Invalid annotation in {annotation_path}: expected an object."
+                                    )
+                                raw_type = entry.get("annotation_type")
+                                if not isinstance(raw_type, str):
+                                    raise ValueError(
+                                        f"Invalid annotation type in {annotation_path}."
+                                    )
+                                if raw_type not in _TASK_TYPES[self._task]:
+                                    continue
+                                annotation = annotation_from_json(entry)
+                                if not isinstance(annotation, CaptionAnnotation):
+                                    _, class_id = annotation_count_key(annotation)
+                                    if class_id in archived_ids:
+                                        continue
+                                    if class_id not in active_ids:
+                                        raise ValueError(
+                                            f"Annotation in {annotation_path} references "
+                                            f"missing class {class_id}."
+                                        )
+                                annotation = replace(
+                                    annotation,
+                                    id=len(annotations) + len(image_annotations) + 1,
+                                    image_id=image_id,
+                                )
+                                if self._task is CocoExportTask.BOXES:
+                                    if not isinstance(
+                                        annotation,
+                                        (
+                                            BBoxAnnotation,
+                                            MaskAnnotation,
+                                            PolygonAnnotation,
+                                        ),
+                                    ):
+                                        raise TypeError(
+                                            "Invalid annotation for box export."
+                                        )
+                                    coco_annotation = annotation_to_coco_box(annotation)
+                                else:
+                                    coco_annotation = annotation_to_coco(annotation)
+                                image_annotations.append(coco_annotation)
+                    if not image_annotations and self._exclude_empty:
+                        continue
+                    file_name = self._unique_image_relative_path(
+                        file_name, used_image_paths, image_id
+                    )
+                    if self._include_images:
+                        if not media.is_linked:
+                            image_path = project.resolve_media_path(media)
+                        if image_path is None:
+                            raise ValueError(
+                                f"Image source mapping is missing for media {media.id}: "
+                                f"{file_name}. Relink the media source before exporting."
+                            )
+                        if not image_path.is_file():
+                            raise ValueError(
+                                f"Image is missing or unreadable: {image_path}"
+                            )
+                        destination = images_output_root / Path(file_name)
+                        self._ensure_outside_project(destination, project_root)
+                        copies.append((image_path, destination))
+                    images.append(
+                        {
+                            "id": image_id,
+                            "file_name": file_name,
+                            "width": int(media.width or 0),
+                            "height": int(media.height or 0),
+                        }
+                    )
+                    annotations.extend(image_annotations)
+                    annotated_images += int(bool(image_annotations))
+        finally:
+            index.close()
+        data = _CocoExportData(
+            images,
+            annotations,
+            categories,
+            copies,
+            annotated_images,
+            linked_sources,
+        )
+        self._ensure_sources_safe(data)
+        return data
+
     @Slot()
     def run(self) -> None:
+        output_started = False
+        json_written = False
+        copied_images = 0
         try:
-            project = self._project
-            dataset_path = self._dataset_path()
-            output_json_path = self._output_json_path()
-            images_output_root = dataset_path / "images"
-            project_root = project.path.resolve()
-            self._ensure_outside_project(dataset_path, project_root)
-            self._ensure_outside_project(output_json_path, project_root)
-            self._ensure_outside_project(images_output_root, project_root)
-
-            images: list[dict[str, Any]] = []
-            annotations: list[dict[str, Any]] = []
-            used_image_paths: set[str] = set()
-
-            index = project.get_index()
-            canceled = False
-            next_annotation_id = 1
-            copied_images = 0
-            page_size = 200
-            offset = 0
-            processed_media = 0
-
-            try:
-                total_media = index.summary_stats().total_active_media
-                categories = _normalize_classes(
-                    [
-                        {"id": record.id, "name": record.name, "color": record.color}
-                        for record in index.list_classes()
-                    ]
+            data = self._prepare()
+            canceled = data is None or self._is_canceled()
+            if data is not None and not canceled:
+                self._ensure_sources_safe(data)
+                self.progress.emit(0, 0, "Writing COCO annotations...")
+                canceled = self._is_canceled()
+            if data is not None and not canceled:
+                output_json_path = self._output_json_path()
+                self._ensure_outside_project(
+                    output_json_path, self._project.path.resolve()
                 )
-                while True:
-                    media_records = index.query_media(
-                        DatasetQuery(), limit=page_size, offset=offset
+                coco_payload = {
+                    "info": {"description": self._project.name},
+                    "images": data.images,
+                    "annotations": data.annotations,
+                }
+                if self._task is not CocoExportTask.CAPTIONS:
+                    coco_payload["categories"] = data.categories
+                output_started = True
+                output_json_path.parent.mkdir(parents=True, exist_ok=True)
+                output_json_path.write_bytes(
+                    orjson.dumps(coco_payload, option=orjson.OPT_INDENT_2)
+                )
+                json_written = True
+                canceled = self._is_canceled()
+                if self._include_images and not canceled:
+                    total_copies = len(data.copies)
+                    self.progress.emit(
+                        0, total_copies, f"Copying images 0/{total_copies}"
                     )
-                    if not media_records:
-                        break
-
-                    offset += len(media_records)
-                    for media in media_records:
-                        processed_media += 1
+                    for source, destination in data.copies:
                         if self._is_canceled():
                             canceled = True
                             break
-
-                        if media.is_linked:
-                            raise ValueError(
-                                "Exporting linked media is not yet supported. "
-                                f"Partial output may already exist in {dataset_path}."
-                            )
-
+                        self._ensure_outside_project(
+                            destination, self._project.path.resolve()
+                        )
+                        destination.parent.mkdir(parents=True, exist_ok=True)
+                        shutil.copy2(source, destination)
+                        copied_images += 1
                         self.progress.emit(
-                            processed_media,
-                            total_media,
-                            f"Processing image {processed_media}/{total_media}",
+                            copied_images,
+                            total_copies,
+                            f"Copying images {copied_images}/{total_copies}",
                         )
-
-                        image_path = None
-                        file_name = None
-                        if media.rel_path:
-                            file_name = Path(media.rel_path).as_posix()
-                            image_path = project.path / media.rel_path
-
-                        if image_path is None or file_name is None:
-                            continue
-
-                        image_id = len(images) + 1
-                        export_file_name = file_name
-                        if self._include_images:
-                            export_file_name = self._unique_image_relative_path(
-                                file_name,
-                                used_image_paths,
-                                image_id,
-                            )
-
-                            destination = images_output_root / Path(export_file_name)
-                            self._ensure_outside_project(destination, project_root)
-                            destination.parent.mkdir(parents=True, exist_ok=True)
-                            if image_path.exists() and image_path.is_file():
-                                shutil.copy2(image_path, destination)
-                                copied_images += 1
-                            else:
-                                continue
-
-                        images.append(
-                            {
-                                "id": image_id,
-                                "file_name": (
-                                    f"{Path(export_file_name).as_posix()}"
-                                    if self._include_images
-                                    else export_file_name
-                                ),
-                                "width": int(media.width or 0),
-                                "height": int(media.height or 0),
-                            }
-                        )
-
-                        annotation_path = project.annotation_path_for_image(image_path)
-                        if not annotation_path.exists():
-                            continue
-
-                        annotation_payload: list[dict[str, Any]] = []
-                        with open(annotation_path, "r", encoding="utf-8") as handle:
-                            for line in handle:
-                                stripped = line.strip()
-                                if not stripped:
-                                    continue
-                                entry = orjson.loads(stripped)
-                                if isinstance(entry, dict):
-                                    annotation_payload.append(entry)
-
-                        for annotation in annotation_payload:
-                            if not isinstance(annotation, dict):
-                                continue
-                            typed_annotation = annotation_from_json(annotation)
-                            typed_annotation = replace(
-                                typed_annotation,
-                                id=next_annotation_id,
-                                image_id=image_id,
-                            )
-                            annotations.append(annotation_to_coco(typed_annotation))
-                            next_annotation_id += 1
-
-                    if canceled:
-                        break
-            finally:
-                index.close()
-
-            if not canceled:
-                coco_payload = {
-                    "info": {
-                        "description": project.name,
-                    },
-                    "images": images,
-                    "annotations": annotations,
-                    "categories": categories,
-                }
-                output_json_path.parent.mkdir(parents=True, exist_ok=True)
-                with open(output_json_path, "w", encoding="utf-8") as handle:
-                    handle.write(
-                        orjson.dumps(coco_payload, option=orjson.OPT_INDENT_2).decode(
-                            "utf-8"
-                        )
-                    )
-
+                    canceled = self._is_canceled()
             self.finished.emit(
                 _export_result_payload(
                     canceled=canceled,
-                    output_path=output_json_path,
-                    dataset_path=dataset_path,
+                    output_path=self._output_json_path(),
+                    dataset_path=self._dataset_path(),
                     include_images=self._include_images,
-                    exported_images=len(images),
-                    exported_annotations=len(annotations),
+                    exported_images=len(data.images) if data is not None else 0,
+                    annotated_images=data.annotated_images if data is not None else 0,
+                    exported_annotations=len(data.annotations)
+                    if data is not None
+                    else 0,
                     copied_images=copied_images,
+                    output_started=output_started,
+                    json_written=json_written,
                 )
             )
         except Exception as exc:
             _logger.exception("COCO export failed", extra={"fields": self.log_fields})
-            self.failed.emit(f"COCO export failed:\n{exc}")
+            partial = (
+                f"\n\nPartial output may exist in {self._dataset_path()}."
+                if output_started
+                else ""
+            )
+            self.failed.emit(f"COCO export failed:\n{exc}{partial}")

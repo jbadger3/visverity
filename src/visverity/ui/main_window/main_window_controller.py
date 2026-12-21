@@ -24,6 +24,7 @@ from PySide6.QtWidgets import (
     QSizePolicy,
     QTextEdit,
     QToolBar,
+    QToolButton,
     QWidget,
 )
 
@@ -60,6 +61,7 @@ from visverity.services.undo.undo_commands import (
     RestoreProjectImageCommand,
 )
 from visverity.services.undo.undo_manager import AnnotationImageMismatchError
+from visverity.services.undo.tag_commands import TagCommandError
 from visverity.ui.about_dialog import AboutDialog
 from visverity.ui.busy_indicator import BusyIndicator
 from visverity.ui.main_window.ui_main_window import Ui_MainWindow
@@ -148,12 +150,16 @@ class MainWindowController(QMainWindow):
         status_layout = QHBoxLayout(status_area)
         status_layout.setContentsMargins(0, 0, 0, 0)
         self._inference_spinner = BusyIndicator(status_area)
-        self._inference_spinner.setAccessibleName("Inference work in progress")
+        self._inference_spinner.setAccessibleName("Background work in progress")
         self._inference_spinner.setToolTip("Inference work in progress")
         self._inference_activity = QLabel(status_area)
         self._inference_activity.setTextFormat(Qt.TextFormat.PlainText)
         self._inference_activity.setMinimumWidth(0)
         self._inference_activity.hide()
+        self._media_activity = QLabel(status_area)
+        self._media_activity.setTextFormat(Qt.TextFormat.PlainText)
+        self._media_activity.hide()
+        self._media_loading = False
         self._status_message = QLabel(status_area)
         self._status_message.setTextFormat(Qt.TextFormat.PlainText)
         self._status_message.setSizePolicy(
@@ -161,6 +167,7 @@ class MainWindowController(QMainWindow):
         )
         status_layout.addWidget(self._inference_spinner)
         status_layout.addWidget(self._inference_activity)
+        status_layout.addWidget(self._media_activity)
         status_layout.addWidget(self._status_message, 1)
         self.statusBar().insertPermanentWidget(0, status_area, 1)
         self.statusBar().messageChanged.connect(self._status_message.setText)
@@ -292,6 +299,11 @@ class MainWindowController(QMainWindow):
                 )
             )
         )
+        open_button = self.toolbar_controller.widgetForAction(self.ui.actionOpen)
+        if not isinstance(open_button, QToolButton):
+            raise RuntimeError("The Open toolbar action must have a tool button")
+        open_button.setMenu(menu_open_recent)
+        open_button.setPopupMode(QToolButton.ToolButtonPopupMode.MenuButtonPopup)
         self.ui.actionClose_project.triggered.connect(
             self._require_services().project_controller.close_active_project
         )
@@ -344,6 +356,8 @@ class MainWindowController(QMainWindow):
         self.ui.actionRedo.setEnabled(can_redo and self._annotation_edits_allowed())
 
     def _run_undo_redo(self, *, redo: bool) -> None:
+        if not self._annotation_edits_allowed():
+            return
         manager = self._require_services().undo_manager
         media_id = self._app_state.selected_annotation_media_id()
         image_path = self._app_state.selection.selected_image_path
@@ -358,6 +372,12 @@ class MainWindowController(QMainWindow):
             QMessageBox.warning(
                 self,
                 "Class Save Failed",
+                f"{exc}\n\nUndo history was cleared because the change failed.",
+            )
+        except TagCommandError as exc:
+            QMessageBox.warning(
+                self,
+                "Tag Save Failed",
                 f"{exc}\n\nUndo history was cleared because the change failed.",
             )
 
@@ -633,8 +653,20 @@ class MainWindowController(QMainWindow):
         self.ui.mediaDockWidget.bind_and_wire(
             services=services, app_state=self._app_state
         )
-        self.ui.mediaDockWidget.media_view_widget_controller.set_workspace_dataset_view(
-            self._app_state.workspace_dataset_view
+        media_list = self.ui.mediaDockWidget.media_list_view
+        media_list.set_runtime_jobs(services.runtime_jobs)
+        media_list.loadingChanged.connect(self._set_media_loading)
+        media_list.loadFailed.connect(self._media_load_failed)
+        media_filters = self.ui.mediaDockWidget.media_view_widget_controller
+        media_filters.set_workspace_dataset_view(self._app_state.workspace_dataset_view)
+        media_filters.set_project_state(self._app_state.project)
+        media_filters.set_color_palette(self._app_state.viewport.color_palette)
+        media_filters.set_undo_manager(services.undo_manager)
+        self._app_state.viewport.colorPaletteChanged.connect(
+            media_filters.set_color_palette
+        )
+        media_filters.filterNotice.connect(
+            lambda message: self.statusBar().showMessage(message, 10000)
         )
         self.classes_dock_controller.bind_and_wire(
             app_state=self._app_state,
@@ -656,7 +688,9 @@ class MainWindowController(QMainWindow):
     def _update_inference_activity(self, *_args: object) -> None:
         services = self._require_services()
         self._inference_spinner.set_busy(
-            services.inference_service.active_work or services.sam_manager.is_loading()
+            services.inference_service.active_work
+            or services.sam_manager.is_loading()
+            or self._media_loading
         )
         description = services.inference_service.activity_description
         if (
@@ -666,7 +700,21 @@ class MainWindowController(QMainWindow):
             description = ""
         self._inference_activity.setText(description)
         self._inference_activity.setVisible(bool(description))
-        self._inference_spinner.setToolTip(description or "Inference work in progress")
+        descriptions = [
+            text for text in (description, self._media_activity.text()) if text
+        ]
+        self._inference_spinner.setToolTip(
+            "; ".join(descriptions) or "Inference work in progress"
+        )
+
+    def _set_media_loading(self, loading: bool, message: str) -> None:
+        self._media_loading = loading
+        self._media_activity.setText(message if loading else "")
+        self._media_activity.setVisible(loading)
+        self._update_inference_activity()
+
+    def _media_load_failed(self, message: str) -> None:
+        self.statusBar().showMessage(f"Unable to load media: {message}", 10000)
 
     def _wire_working_tree_monitor(self, services: AppServices) -> None:
         monitor = services.working_tree_monitor
@@ -713,6 +761,24 @@ class MainWindowController(QMainWindow):
             and self._app_state.project.current_project is request.project
             and not self._app_state.project.operation_active
         )
+
+    @Slot(object, str)
+    def _annotation_load_failed(self, project: Project, error: str) -> None:
+        if self._app_state.project.current_project is not project:
+            return
+        self._refresh_project_access_ui()
+
+        def clear_history() -> None:
+            if self._app_state.project.current_project is project:
+                self._require_services().undo_manager.clear()
+
+        QMessageBox.critical(
+            self,
+            "Unable to Load Annotations",
+            f"{error}\n\nEditing is disabled. Repair or restore the annotation file, "
+            "then reopen the project.",
+        )
+        QTimer.singleShot(0, clear_history)
 
     @Slot(object)
     def _annotation_save_failure_started(self, project: Project | None) -> None:
@@ -888,6 +954,7 @@ class MainWindowController(QMainWindow):
         controller.saveFailureCloseRequested.connect(
             self._annotation_save_close_requested
         )
+        controller.annotationLoadFailed.connect(self._annotation_load_failed)
         controller.imageLoadFinished.connect(
             self.ui.mediaDockWidget.media_list_view.record_image_load_result
         )
@@ -944,6 +1011,8 @@ class MainWindowController(QMainWindow):
         return services
 
     def _handle_active_project_changed(self, project: Project | None) -> None:
+        if self._wired:
+            self.ui.annotationsDockController.reset_archived_annotations()
         if project is not None:
             self.classes_dock_controller.set_classes_in_state(
                 project.load_classes(), persist=False
@@ -1024,6 +1093,7 @@ class MainWindowController(QMainWindow):
             accept.setEnabled(editable)
         self.ui.annotationsDockController.refresh_editability()
         self.classes_dock_controller.refresh_editability()
+        self.ui.mediaDockWidget.media_view_widget_controller.tags_controller.refresh_editability()
 
         services = self._require_services()
         view_controller = self.annotation_view_controller
@@ -1407,10 +1477,6 @@ class MainWindowController(QMainWindow):
         total_media = int(payload.get("total_media", 0))
         imported_count = int(payload.get("imported_count", 0))
         copied_count = int(payload.get("copied_count", 0))
-        reimported_count = int(payload.get("reimported_count", 0))
-        skipped_deleted_count = int(payload.get("skipped_deleted_count", 0))
-        if reimported_count:
-            self._require_services().undo_manager.clear()
 
         if import_type == "coco":
             processed = (
@@ -1425,8 +1491,7 @@ class MainWindowController(QMainWindow):
             )
         self.statusBar().showMessage(
             (
-                f"Import complete. {processed} Reimported {reimported_count}, "
-                f"skipped deleted {skipped_deleted_count}. "
+                f"Import complete. {processed} "
                 f"Total media: {total_media}, Unstarted: {counts.get('unstarted', 0)}, "
                 f"Done: {counts.get('done', 0)}"
             ),

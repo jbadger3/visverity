@@ -79,6 +79,39 @@ def _base_to_coco(annotation: Annotation, *, with_class: bool) -> dict[str, Any]
     return result
 
 
+def annotation_to_coco_box(
+    annotation: BBoxAnnotation | MaskAnnotation | PolygonAnnotation,
+) -> dict[str, Any]:
+    """Export a box from a box or segmentation record."""
+    annotation_bbox = annotation.bbox
+    if annotation_bbox is None and isinstance(annotation, MaskAnnotation):
+        try:
+            annotation_bbox = tuple(
+                float(value)
+                for value in coco_mask.toBbox(  # type: ignore
+                    {
+                        "size": list(annotation.segmentation.size),
+                        "counts": annotation.segmentation.counts,
+                    }
+                )
+            )
+        except Exception as exc:
+            raise AnnotationCodecError(
+                "mask RLE could not be decoded for COCO box export"
+            ) from exc
+    if annotation_bbox is None and isinstance(annotation, PolygonAnnotation):
+        annotation_bbox = _polygon_bbox(annotation.segmentation)
+    if annotation_bbox is None:
+        raise AnnotationCodecError("COCO box export requires a bounding box")
+    resolved_bbox = bbox(annotation_bbox)
+    return {
+        **_base_to_coco(annotation, with_class=True),
+        "bbox": list(resolved_bbox),
+        "area": _bbox_area(resolved_bbox),
+        "iscrowd": int(annotation.iscrowd),
+    }
+
+
 def annotation_to_coco(annotation: Annotation) -> dict[str, Any]:
     """Convert a supported typed annotation to a COCO annotation object.
 

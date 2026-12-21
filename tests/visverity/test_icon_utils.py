@@ -12,7 +12,18 @@ from visverity.resources.toolbar_icons import apply_toolbar_icons
 
 
 @pytest.mark.parametrize("scale", [1.0, 1.5, 2.0, 3.0])
-@pytest.mark.parametrize("path", [":/icons/bounding-box.svg", ":/icons/sam.svg"])
+@pytest.mark.parametrize(
+    "path",
+    [
+        ":/icons/bounding-box.svg",
+        ":/icons/sam.svg",
+        ":/icons/search.svg",
+        ":/icons/filter.svg",
+        ":/icons/plus.svg",
+        ":/icons/x.svg",
+        ":/icons/tag.svg",
+    ],
+)
 def test_themed_svg_icons_render_at_requested_display_scale(qapp, scale, path) -> None:
     icon = load_themed_icon(path, QColor("#c02040"))
     pixmap = icon.pixmap(QSize(32, 32), scale)

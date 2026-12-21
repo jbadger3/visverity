@@ -40,6 +40,9 @@ def test_media_listview_controller_sets_project_and_updates_selection_state() ->
         def __init__(self) -> None:
             self.closed = False
 
+        def count_media(self, query) -> int:
+            return 2
+
         def query_media(self, query, *, limit: int, offset: int):
             del query, limit, offset
             return [
@@ -84,9 +87,12 @@ def test_media_listview_controller_sets_project_and_updates_selection_state() ->
         def resolve_media_path(self, media, *, roots=None) -> Path:
             return self.path / media.rel_path
 
+    class _SynchronousProjectProvider(ProjectWorkspaceDatasetProvider):
+        pass
+
     project = _FakeProject()
     data_view = WorkspaceDatasetView(
-        provider=ProjectWorkspaceDatasetProvider(project=project)
+        provider=_SynchronousProjectProvider(project=project)
     )
     state = AppState()
     controller = MediaListViewController(workspace_dataset_view=data_view)

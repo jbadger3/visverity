@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 from pathlib import Path
+from threading import Event, get_ident
 from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
+from PySide6.QtCore import QTimer
 from PySide6.QtGui import QContextMenuEvent
 from PySide6.QtWidgets import QApplication, QMenu
 
@@ -23,6 +25,224 @@ from visverity.ui.main_window.view_controllers.media_listview_controller import 
     MediaListViewController,
 )
 from visverity.ui.main_window.view_controllers import media_listview_controller
+
+
+class _SynchronousProjectProvider(ProjectWorkspaceDatasetProvider):
+    pass
+
+
+def test_project_page_queries_are_async_and_coalesce_filters(
+    tmp_path: Path, qtbot, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project = Project.create(tmp_path / "project")
+    index = project.get_index()
+    try:
+        index.upsert_media(rel_path="media/alpha.png")
+        index.upsert_media(rel_path="media/beta.png")
+    finally:
+        index.close()
+    view = WorkspaceDatasetView(
+        provider=ProjectWorkspaceDatasetProvider(project=project)
+    )
+    controller = MediaListViewController(workspace_dataset_view=view, page_size=1)
+    qtbot.addWidget(controller)
+    original = ProjectWorkspaceDatasetProvider.get_media_page
+    original_count = ProjectWorkspaceDatasetProvider.count_media
+    entered, release = Event(), Event()
+    calls = []
+    count_calls = []
+    counts = []
+    controller.mediaCountChanged.connect(
+        lambda count, total: counts.append((count, total))
+    )
+
+    def count(provider, *, query):
+        count_calls.append((query.search_text, query.include_deleted, get_ident()))
+        return original_count(provider, query=query)
+
+    def blocked(provider, *, limit, offset, query):
+        calls.append((query.search_text, offset, get_ident()))
+        if query.search_text == "alpha":
+            entered.set()
+            assert release.wait(5)
+        return original(provider, limit=limit, offset=offset, query=query)
+
+    monkeypatch.setattr(ProjectWorkspaceDatasetProvider, "get_media_page", blocked)
+    monkeypatch.setattr(ProjectWorkspaceDatasetProvider, "count_media", count)
+    main_thread = get_ident()
+    published = []
+    view.mediaPageChanged.connect(published.append)
+    controller.set_project(project)
+    qtbot.waitUntil(lambda: not controller._is_loading)
+    controller.load_next_page()
+    qtbot.waitUntil(lambda: not controller._is_loading)
+    assert controller.model().rowCount() == 2
+    assert [(text, offset) for text, offset, _ in calls] == [(None, 0), (None, 1)]
+    assert [(text, deleted) for text, deleted, _ in count_calls] == [
+        (None, False),
+        (None, False),
+    ]
+    assert counts == [(None, None), (2, 2)]
+
+    view.update_active_query(search_text="alpha")
+    try:
+        qtbot.waitUntil(entered.is_set)
+        responsive = []
+        QTimer.singleShot(0, lambda: responsive.append(True))
+        qtbot.waitUntil(lambda: bool(responsive))
+        view.update_active_query(search_text="missing")
+        view.update_active_query(search_text="beta")
+        assert controller._loading_message == "Filtering media..."
+    finally:
+        release.set()
+    qtbot.waitUntil(lambda: not controller._is_loading)
+    assert controller.model().rowCount() == 1
+    assert controller.model().item(0).text() == "beta.png"
+    assert [(text, offset) for text, offset, _ in calls] == [
+        (None, 0),
+        (None, 1),
+        ("alpha", 0),
+        ("beta", 0),
+    ]
+    assert all(thread != main_thread for _, _, thread in calls)
+    assert all(thread != main_thread for _, _, thread in count_calls)
+    assert [(text, deleted) for text, deleted, _ in count_calls] == [
+        (None, False),
+        (None, False),
+        ("beta", False),
+        (None, False),
+    ]
+    assert [value for value in counts if value[0] is not None] == [(2, 2), (1, 2)]
+    assert len(published) == 2
+    view.update_active_query(search_text="alpha")
+    qtbot.waitUntil(lambda: not controller._is_loading)
+    assert [(text, offset) for text, offset, _ in calls].count(("alpha", 0)) == 2
+    assert len(published) == 3
+
+
+def test_stale_media_count_is_discarded(
+    tmp_path: Path, qtbot, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project = Project.create(tmp_path / "project")
+    index = project.get_index()
+    try:
+        for name in ("alpha", "beta-1", "beta-2"):
+            index.upsert_media(rel_path=f"media/{name}.png")
+    finally:
+        index.close()
+    view = WorkspaceDatasetView(
+        provider=ProjectWorkspaceDatasetProvider(project=project)
+    )
+    controller = MediaListViewController(workspace_dataset_view=view)
+    qtbot.addWidget(controller)
+    original = ProjectWorkspaceDatasetProvider.count_media
+    entered, release = Event(), Event()
+    counts = []
+    controller.mediaCountChanged.connect(
+        lambda count, total: counts.append((count, total))
+    )
+
+    def blocked(provider, *, query):
+        result = original(provider, query=query)
+        if query.search_text == "alpha":
+            entered.set()
+            assert release.wait(5)
+        return result
+
+    monkeypatch.setattr(ProjectWorkspaceDatasetProvider, "count_media", blocked)
+    controller.set_project(project)
+    qtbot.waitUntil(lambda: not controller._is_loading)
+    view.update_active_query(search_text="alpha")
+    try:
+        qtbot.waitUntil(entered.is_set)
+        view.update_active_query(search_text="beta")
+    finally:
+        release.set()
+    qtbot.waitUntil(lambda: not controller._is_loading)
+    assert [value for value in counts if value[0] is not None] == [(3, 3), (2, 3)]
+    controller.clear()
+    assert counts[-1] == (0, 0)
+    qtbot.waitUntil(lambda: not controller._runtime_jobs.active_jobs())
+
+
+def test_page_failure_is_reported_and_destroyed_view_ignores_completion(
+    tmp_path: Path, qtbot, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project = Project.create(tmp_path / "project")
+    view = WorkspaceDatasetView(
+        provider=ProjectWorkspaceDatasetProvider(project=project)
+    )
+    controller = MediaListViewController(workspace_dataset_view=view)
+    failures, loading = [], []
+    controller.loadFailed.connect(failures.append)
+    controller.loadingChanged.connect(lambda busy, text: loading.append((busy, text)))
+
+    def fail(_provider, *, limit, offset, query):
+        raise ValueError("query failed")
+
+    monkeypatch.setattr(ProjectWorkspaceDatasetProvider, "get_media_page", fail)
+    controller.set_project(project)
+    qtbot.waitUntil(lambda: bool(failures))
+    assert failures == ["query failed"]
+    assert loading[-1] == (False, "")
+
+    entered, release = Event(), Event()
+
+    def blocked(_provider, *, limit, offset, query):
+        entered.set()
+        assert release.wait(5)
+        return []
+
+    monkeypatch.setattr(ProjectWorkspaceDatasetProvider, "get_media_page", blocked)
+    controller.refresh()
+    try:
+        qtbot.waitUntil(entered.is_set)
+        controller.deleteLater()
+        qtbot.waitUntil(
+            lambda: not media_listview_controller.shiboken6.isValid(controller)
+        )
+    finally:
+        release.set()
+    qtbot.waitUntil(lambda: not controller._runtime_jobs.active_jobs())
+    assert not view._media_page_refresh_managed
+
+
+def test_suspension_and_project_switch_discard_inflight_page(
+    tmp_path: Path, qtbot, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    first = Project.create(tmp_path / "first")
+    second = Project.create(tmp_path / "second")
+    for project, name in ((first, "first.png"), (second, "second.png")):
+        index = project.get_index()
+        try:
+            index.upsert_media(rel_path=f"media/{name}")
+        finally:
+            index.close()
+    view = WorkspaceDatasetView(provider=ProjectWorkspaceDatasetProvider(project=first))
+    controller = MediaListViewController(workspace_dataset_view=view)
+    qtbot.addWidget(controller)
+    original = ProjectWorkspaceDatasetProvider.get_media_page
+    entered, release = Event(), Event()
+
+    def blocked(provider, *, limit, offset, query):
+        if provider.project is first:
+            entered.set()
+            assert release.wait(5)
+        return original(provider, limit=limit, offset=offset, query=query)
+
+    monkeypatch.setattr(ProjectWorkspaceDatasetProvider, "get_media_page", blocked)
+    controller.set_project(first)
+    try:
+        qtbot.waitUntil(entered.is_set)
+        view.set_suspended(True)
+        view.set_provider(ProjectWorkspaceDatasetProvider(project=second))
+        controller.set_project(second)
+        view.set_suspended(False)
+    finally:
+        release.set()
+    qtbot.waitUntil(lambda: controller.model().rowCount() == 1)
+    assert controller.model().item(0).text() == "second.png"
+    qtbot.waitUntil(lambda: not controller._runtime_jobs.active_jobs())
 
 
 def _ensure_app() -> None:
@@ -65,9 +285,11 @@ def test_deleted_media_is_visible_only_when_requested_and_offers_restore(
     controller = MediaListViewController(workspace_dataset_view=view)
     qtbot.addWidget(controller)
     controller.set_project(project)
+    qtbot.waitUntil(lambda: not controller._is_loading)
     assert controller.model().rowCount() == 0
 
     view.update_active_query(include_deleted=True)
+    qtbot.waitUntil(lambda: not controller._is_loading)
     assert controller.model().rowCount() == 1
     item = controller.model().item(0)
     assert item.text() == "deleted.png (deleted)"
@@ -93,6 +315,7 @@ def test_deleted_media_is_visible_only_when_requested_and_offers_restore(
     assert annotation.read_bytes() == b'{"caption":"kept"}\n'
     assert project.restore_deleted_media(media_id) is False
     controller.refresh()
+    qtbot.waitUntil(lambda: not controller._is_loading)
     assert controller.model().item(0).text() == "deleted.png"
 
 
@@ -102,6 +325,9 @@ def test_remove_image_path_removes_selected_row_and_keeps_neighbor_selected(
     _ensure_app()
 
     class _FakeIndex:
+        def count_media(self, query) -> int:
+            return 3
+
         def query_media(self, query, *, limit: int, offset: int):
             del query, limit, offset
             return [
@@ -157,9 +383,13 @@ def test_remove_image_path_removes_selected_row_and_keeps_neighbor_selected(
 
     project = _FakeProject()
     data_view = WorkspaceDatasetView(
-        provider=ProjectWorkspaceDatasetProvider(project=project)
+        provider=_SynchronousProjectProvider(project=project)
     )
     controller = MediaListViewController(workspace_dataset_view=data_view)
+    counts = []
+    controller.mediaCountChanged.connect(
+        lambda count, total: counts.append((count, total))
+    )
     controller.set_project(project)
     controller.setCurrentIndex(controller.model().index(1, 0))
 
@@ -167,6 +397,7 @@ def test_remove_image_path_removes_selected_row_and_keeps_neighbor_selected(
 
     assert selection_changed is True
     assert controller.model().rowCount() == 2
+    assert counts == [(None, None), (3, 3), (2, 2)]
     current_path = controller.model().data(controller.currentIndex(), IMAGE_PATH_ROLE)
     assert Path(current_path) == tmp_path / "image-c.png"
 
@@ -175,6 +406,9 @@ def test_restore_image_path_inserts_row_in_media_id_order(tmp_path: Path) -> Non
     _ensure_app()
 
     class _FakeIndex:
+        def count_media(self, query) -> int:
+            return 3 if query.include_deleted else 2
+
         def query_media(self, query, *, limit: int, offset: int):
             del query, limit, offset
             return [
@@ -236,15 +470,20 @@ def test_restore_image_path_inserts_row_in_media_id_order(tmp_path: Path) -> Non
 
     project = _FakeProject()
     data_view = WorkspaceDatasetView(
-        provider=ProjectWorkspaceDatasetProvider(project=project)
+        provider=_SynchronousProjectProvider(project=project)
     )
     controller = MediaListViewController(workspace_dataset_view=data_view)
+    counts = []
+    controller.mediaCountChanged.connect(
+        lambda count, total: counts.append((count, total))
+    )
     controller.set_project(project)
 
     inserted = controller.restore_image_path(str(tmp_path / "image-b.png"))
 
     assert inserted is False
     assert controller.model().rowCount() == 3
+    assert counts == [(None, None), (2, 2), (3, 3)]
     paths = [
         controller.model().data(controller.model().index(row, 0), IMAGE_PATH_ROLE)
         for row in range(controller.model().rowCount())
@@ -257,7 +496,7 @@ def test_restore_image_path_inserts_row_in_media_id_order(tmp_path: Path) -> Non
 
 
 def test_linked_image_undo_restores_the_original_list_path(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, qtbot
 ) -> None:
     _ensure_app()
     monkeypatch.setattr(media_roots, "get_app_data_dir", lambda: tmp_path / "settings")
@@ -281,7 +520,9 @@ def test_linked_image_undo_restores_the_original_list_path(
         provider=ProjectWorkspaceDatasetProvider(project=project)
     )
     controller = MediaListViewController(workspace_dataset_view=view)
+    qtbot.addWidget(controller)
     controller.set_project(project)
+    qtbot.waitUntil(lambda: not controller._is_loading)
     command = DeleteProjectImageCommand(project=project, image_path=image)
 
     command.redo()

@@ -8,6 +8,7 @@ from uuid import uuid4
 
 import numpy as np
 import pytest
+import qdarktheme
 from PySide6.QtCore import QCoreApplication, QEvent, QPointF, Qt, QTimer, SIGNAL
 from PySide6.QtGui import QAction, QColor, QPixmap, QStandardItem, QUndoCommand
 from PySide6.QtWidgets import (
@@ -18,6 +19,9 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QMenu,
     QPushButton,
+    QStyle,
+    QStyleOptionToolButton,
+    QToolButton,
 )
 from shiboken6 import isValid
 from pytestqt.exceptions import TimeoutError as QtTimeoutError
@@ -30,9 +34,15 @@ from visverity.dataset.empty_workspace_dataset_provider import (
 from visverity.dataset.project_workspace_dataset_provider import (
     ProjectWorkspaceDatasetProvider,
 )
+from visverity.dataset.project_workspace_dataset_writer import (
+    ProjectWorkspaceDatasetWriter,
+)
 from visverity.dataset.workspace_dataset_view import WorkspaceDatasetView
 from visverity.projects.project import Project, ProjectAccessMode
+from visverity.projects.project_controller import ProjectController
+from visverity.resources.toolbar_icons import apply_toolbar_icons
 from visverity.projects import media_roots
+from visverity.services.runtime_jobs import RuntimeJobsService
 from visverity.services.undo.undo_manager import UndoManager
 from visverity.state.app_state import AppState, app_state
 from visverity.sam.sam_manager import SAMManager
@@ -97,9 +107,7 @@ class _FakeRuntimeServices:
         def _hide_all_annotations(*_args, **_kwargs) -> None:
             self.hide_all_calls += 1
 
-        self.runtime_jobs = SimpleNamespace(
-            active_jobs=lambda: [], cancel_all=lambda: None
-        )
+        self.runtime_jobs = RuntimeJobsService()
         self.workspace_dataset_view = object()
         self.annotation_sync = SimpleNamespace(
             state=SimpleNamespace(last_tool_mode=None),
@@ -497,6 +505,7 @@ def test_relink_loads_the_image_and_retained_annotations(
     services.undo_manager.clear = lambda: None
     window.bind_and_wire(services)
     window.ui.mediaDockWidget.media_view_widget_controller.set_project(project)
+    qtbot.waitUntil(lambda: not window.ui.mediaDockWidget.media_list_view._is_loading)
     monkeypatch.setattr(
         mw_module.QFileDialog, "getExistingDirectory", lambda *args: str(root / "train")
     )
@@ -542,6 +551,11 @@ def test_inference_activity_text_shares_status_bar_with_messages(
     assert controller._inference_activity.text() == "Running SAM3 inference..."
     assert controller._status_message.text() == "Another message"
     assert controller._inference_spinner.toolTip() == "Running SAM3 inference..."
+    controller._set_media_loading(True, "Filtering media...")
+    assert controller._media_activity.text() == "Filtering media..."
+    assert controller._inference_spinner.isVisible()
+    controller._set_media_loading(False, "")
+    assert controller._inference_spinner.isVisible()
 
     service.activity_description = "Loading another model..."
     service.running_inference = False
@@ -549,7 +563,11 @@ def test_inference_activity_text_shares_status_bar_with_messages(
     assert controller._inference_activity.text() == "Loading another model..."
     service.active_work = False
     service.activity_description = ""
+    controller._set_media_loading(True, "Loading media...")
     service.activityChanged.emit(False)
+    assert controller._inference_spinner.isVisible()
+    controller._set_media_loading(False, "")
+    assert not controller._inference_spinner.isVisible()
     assert controller._inference_activity.isHidden()
     assert controller._status_message.text() == "Another message"
 
@@ -809,6 +827,133 @@ def test_model_catalog_is_populated_on_show_without_changing_restored_state(
         assert events == [("bindings", saved_model_id)]
     finally:
         controller.deleteLater()
+
+
+def test_open_toolbar_dropdown_reuses_recent_projects_menu(
+    tmp_path: Path, qtbot, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    controller = _new_controller()
+    qtbot.addWidget(controller)
+    services = _FakeRuntimeServices()
+    recent_paths = [tmp_path / "first", tmp_path / "second"]
+    services.recent_projects = SimpleNamespace(
+        get_recent_projects=lambda: list(recent_paths),
+        clear=recent_paths.clear,
+    )
+    services.project_controller = ProjectController(services)
+    opened_dialogs = []
+    opened_paths = []
+    monkeypatch.setattr(
+        services.project_controller,
+        "open_project",
+        lambda: opened_dialogs.append(True),
+    )
+    monkeypatch.setattr(
+        services.project_controller, "open_project_path", opened_paths.append
+    )
+    controller._services = services
+    controller._wire_menu_actions()
+
+    button = controller.toolbar_controller.widgetForAction(controller.ui.actionOpen)
+    assert isinstance(button, QToolButton)
+    assert button.popupMode() == QToolButton.ToolButtonPopupMode.MenuButtonPopup
+    menu = button.menu()
+    assert menu is not None
+    assert menu.menuAction() in controller.ui.menuFile.actions()
+    assert controller.ui.actionOpen.menu() is None
+
+    button.click()
+    assert opened_dialogs == [True]
+    assert opened_paths == []
+
+    menu.aboutToShow.emit()
+    assert [action.text() for action in menu.actions()[:2]] == ["first", "second"]
+    assert [action.toolTip() for action in menu.actions()[:2]] == [
+        str(path) for path in recent_paths
+    ]
+    menu.actions()[0].trigger()
+    menu.actions()[1].trigger()
+    assert opened_paths == recent_paths
+
+    recent_paths.insert(0, tmp_path / "third")
+    menu.aboutToShow.emit()
+    assert menu.actions()[0].text() == "third"
+    menu.actions()[0].trigger()
+    assert opened_paths[-1] == tmp_path / "third"
+
+    menu.actions()[-1].trigger()
+    menu.aboutToShow.emit()
+    assert recent_paths == []
+    assert len(menu.actions()) == 1
+    assert menu.actions()[0].text() == "No recent projects"
+    assert not menu.actions()[0].isEnabled()
+
+
+@pytest.mark.parametrize("theme", ["light", "dark"])
+def test_toolbar_buttons_have_theme_sized_icon_and_dropdown_space(
+    theme: str, qtbot, qapp
+) -> None:
+    previous_stylesheet = qapp.styleSheet()
+    previous_palette = qapp.palette()
+    try:
+        qapp.setStyleSheet(qdarktheme.load_stylesheet(theme))
+        qapp.setPalette(qdarktheme.load_palette(theme))
+        controller = _new_controller()
+        qtbot.addWidget(controller)
+        apply_toolbar_icons(controller)
+        buttons = [
+            button
+            for action in controller.toolbar_controller.actions()
+            if isinstance(
+                button := controller.toolbar_controller.widgetForAction(action),
+                QToolButton,
+            )
+        ]
+        for button in buttons:
+            button.ensurePolished()
+        controller._services = _FakeRuntimeServices()
+        controller._wire_menu_actions()
+        controller._wire_tool_mode_actions_and_hotkeys()
+        controller.resize(1600, 900)
+        controller.show()
+
+        def has_separate_space() -> bool:
+            for button in buttons:
+                option = QStyleOptionToolButton()
+                button.initStyleOption(option)
+                main_rect = button.style().subControlRect(
+                    QStyle.ComplexControl.CC_ToolButton,
+                    option,
+                    QStyle.SubControl.SC_ToolButton,
+                    button,
+                )
+                if (
+                    main_rect.width() < button.iconSize().width()
+                    or not button.rect().contains(main_rect)
+                ):
+                    return False
+                if (
+                    button.popupMode()
+                    == QToolButton.ToolButtonPopupMode.MenuButtonPopup
+                ):
+                    menu_rect = button.style().subControlRect(
+                        QStyle.ComplexControl.CC_ToolButton,
+                        option,
+                        QStyle.SubControl.SC_ToolButtonMenu,
+                        button,
+                    )
+                    if (
+                        main_rect.intersects(menu_rect)
+                        or menu_rect.width() <= 0
+                        or not button.rect().contains(menu_rect)
+                    ):
+                        return False
+            return True
+
+        qtbot.waitUntil(has_separate_space)
+    finally:
+        qapp.setStyleSheet(previous_stylesheet)
+        qapp.setPalette(previous_palette)
 
 
 def test_file_settings_opens_modal_dialog_without_project(monkeypatch) -> None:
@@ -1228,6 +1373,206 @@ def test_read_only_ui_blocks_annotation_edits_and_restores_editable_controls(
     QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
 
 
+@pytest.mark.parametrize("damage", ["malformed", "unreadable"])
+@pytest.mark.parametrize(
+    "initial_mode",
+    [ProjectAccessMode.EDITABLE, ProjectAccessMode.HISTORICAL_READ_ONLY],
+)
+def test_annotation_load_failure_blocks_project_and_warns(
+    monkeypatch, tmp_path: Path, damage: str, initial_mode: ProjectAccessMode
+) -> None:
+    import builtins
+
+    _ensure_qapplication()
+    state = AppState()
+    project = Project.create(tmp_path / "project")
+    image = project.media_dir / "image.png"
+    image.write_bytes(b"image")
+    annotation = project.annotation_path_for_image(image)
+    original = b'{"annotation_type":"caption","id":1,"caption":"original"}\n'
+    annotation.write_bytes(original + (b"{invalid\n" if damage == "malformed" else b""))
+    previous_image = project.media_dir / "previous.png"
+    previous_image.write_bytes(b"image")
+    project.annotation_path_for_image(previous_image).write_bytes(original)
+    index = project.get_index()
+    try:
+        media_id = index.upsert_media(rel_path="media/image.png")
+        previous_media_id = index.upsert_media(rel_path="media/previous.png")
+    finally:
+        index.close()
+    project.set_access_mode(initial_mode)
+    state.project.current_project = project
+    state.selection.selected_image_path = image
+    state.workspace_dataset_view = WorkspaceDatasetView(
+        provider=ProjectWorkspaceDatasetProvider(project=project),
+        writer=ProjectWorkspaceDatasetWriter(project=project),
+    )
+    state.workspace_dataset_view.select_media(previous_media_id)
+    controller = MainWindowController(state)
+    monkeypatch.setattr(mw_module, "ImportWizard", _FakeImportWizard)
+    services = _FakeRuntimeServices()
+    services.undo_manager = UndoManager()
+    controller.bind_and_wire(services)
+    services.undo_manager.push_command(QUndoCommand())
+    services.undo_manager.push_command(QUndoCommand())
+    services.undo_manager.undo()
+    errors = []
+    monkeypatch.setattr(
+        mw_module.QMessageBox,
+        "critical",
+        lambda _parent, title, text: errors.append((title, text)),
+    )
+    original_open = builtins.open
+    read_blocked = True
+
+    def open_with_error(file, *args, **kwargs):
+        if damage == "unreadable" and read_blocked and Path(file) == annotation:
+            raise PermissionError("test read failure")
+        return original_open(file, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "open", open_with_error)
+    controller.annotation_workflow_controller.load_selected_image_data(
+        image, media_id=media_id
+    )
+
+    assert project.access_mode is ProjectAccessMode.BLOCKED
+    assert len(errors) == 1
+    assert str(annotation) in errors[0][1]
+    assert "reopen" in errors[0][1].lower()
+    assert "repair" in errors[0][1].lower() or "restore" in errors[0][1].lower()
+    assert not controller._read_only_indicator.isHidden()
+    assert not controller.ui.actionModeBBox.isEnabled()
+    assert not controller.ui.actionUndo.isEnabled()
+    assert not controller.ui.actionRedo.isEnabled()
+    assert not controller.annotation_view_controller.geometry_editable
+    assert state.workspace_dataset_view.annotations_snapshot is None
+    QCoreApplication.processEvents()
+    assert services.undo_manager.count() == 0
+    assert not state.workspace_dataset_view.replace_annotations(
+        annotations=[], reason="test"
+    ).ok
+    controller._undo()
+    controller._redo()
+    assert annotation.read_bytes() == original + (
+        b"{invalid\n" if damage == "malformed" else b""
+    )
+    read_blocked = False
+    annotation.write_bytes(original)
+    assert project.load_annotations(annotation).ok
+    assert project.access_mode is ProjectAccessMode.BLOCKED
+    assert not state.workspace_dataset_view.replace_annotations(
+        annotations=[], reason="test after repair"
+    ).ok
+    reopened = Project.open(project.path)
+    assert reopened.access_mode is ProjectAccessMode.EDITABLE
+    assert reopened.load_annotations(annotation).ok
+    controller.deleteLater()
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+
+
+def test_missing_annotation_file_does_not_block_project(
+    monkeypatch, tmp_path: Path
+) -> None:
+    _ensure_qapplication()
+    state = AppState()
+    project = Project.create(tmp_path / "project")
+    image = project.media_dir / "image.png"
+    image.write_bytes(b"image")
+    index = project.get_index()
+    try:
+        media_id = index.upsert_media(rel_path="media/image.png")
+    finally:
+        index.close()
+    state.project.current_project = project
+    state.selection.selected_image_path = image
+    state.workspace_dataset_view = WorkspaceDatasetView(
+        provider=ProjectWorkspaceDatasetProvider(project=project),
+        writer=ProjectWorkspaceDatasetWriter(project=project),
+    )
+    controller = MainWindowController(state)
+    monkeypatch.setattr(mw_module, "ImportWizard", _FakeImportWizard)
+    services = _FakeRuntimeServices()
+    services.undo_manager = UndoManager()
+    controller.bind_and_wire(services)
+    errors = []
+    monkeypatch.setattr(
+        mw_module.QMessageBox, "critical", lambda *args: errors.append(args)
+    )
+
+    controller.annotation_workflow_controller.load_selected_image_data(
+        image, media_id=media_id
+    )
+
+    assert project.access_mode is ProjectAccessMode.EDITABLE
+    assert state.project.selected_image_info.id == media_id
+    assert state.project.selected_image_annotations == []
+    assert errors == []
+    controller.deleteLater()
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+
+
+def test_annotation_update_read_failure_warns_and_clears_undo_after_command(
+    monkeypatch, tmp_path: Path
+) -> None:
+    _ensure_qapplication()
+    state = AppState()
+    project = Project.create(tmp_path / "project")
+    image = project.media_dir / "image.png"
+    image.write_bytes(b"image")
+    annotation = project.annotation_path_for_image(image)
+    annotation.write_bytes(
+        b'{"annotation_type":"caption","id":1,"caption":"original"}\n'
+    )
+    index = project.get_index()
+    try:
+        media_id = index.upsert_media(rel_path="media/image.png")
+    finally:
+        index.close()
+    state.project.current_project = project
+    state.selection.selected_image_path = image
+    state.workspace_dataset_view = WorkspaceDatasetView(
+        provider=ProjectWorkspaceDatasetProvider(project=project),
+        writer=ProjectWorkspaceDatasetWriter(project=project),
+    )
+    controller = MainWindowController(state)
+    monkeypatch.setattr(mw_module, "ImportWizard", _FakeImportWizard)
+    services = _FakeRuntimeServices()
+    services.undo_manager = UndoManager()
+    controller.bind_and_wire(services)
+    errors = []
+    monkeypatch.setattr(
+        mw_module.QMessageBox,
+        "critical",
+        lambda _parent, title, text, *args: errors.append((title, text)),
+    )
+    workflow = controller.annotation_workflow_controller
+    workflow.load_selected_image_data(image, media_id=media_id)
+    selected_annotation = state.project.selected_image_annotations[0]
+    invalid = b"{invalid\n"
+    annotation.write_bytes(invalid)
+    results = []
+
+    class UpdateCommand(QUndoCommand):
+        def redo(self) -> None:
+            results.append(
+                workflow._persist_annotation_patch(
+                    annotation_key="id:1", annotation=selected_annotation
+                )
+            )
+
+    services.undo_manager.push_command(UpdateCommand())
+    assert results == [False]
+    assert project.access_mode is ProjectAccessMode.BLOCKED
+    assert len(errors) == 1
+    assert str(annotation) in errors[0][1]
+    assert "reopen" in errors[0][1].lower()
+    assert annotation.read_bytes() == invalid
+    QCoreApplication.processEvents()
+    assert services.undo_manager.count() == 0
+    controller.deleteLater()
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+
+
 @pytest.mark.parametrize(
     "mode", [ProjectAccessMode.HISTORICAL_READ_ONLY, ProjectAccessMode.BLOCKED]
 )
@@ -1400,6 +1745,158 @@ def test_archive_and_restore_class_preserves_annotations_and_undo(
     services.undo_manager.redo()
     assert project.load_classes()[0]["is_archived"] is False
     assert annotation_path.read_bytes() == before
+    controller.deleteLater()
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+
+
+def test_archived_annotation_filter_controls_table_and_canvas(
+    monkeypatch, tmp_path: Path
+) -> None:
+    from visverity.annotation.shared.transform_utils import (
+        build_annotation_render_entry,
+    )
+    from visverity.annotation.types import CaptionAnnotation
+    from visverity.dataset.project_workspace_dataset_writer import (
+        ProjectWorkspaceDatasetWriter,
+    )
+
+    _ensure_qapplication()
+    state = AppState()
+    project = Project.create(tmp_path / "project")
+    project.save_classes([{"id": 1, "name": "Dog"}, {"id": 2, "name": "Cat"}])
+    image = project.media_dir / "image.png"
+    image.write_bytes(b"image")
+    index = project.get_index()
+    try:
+        media_id = index.upsert_media(rel_path="media/image.png")
+    finally:
+        index.close()
+    annotations = [
+        BBoxAnnotation(id=1, class_id=1, bbox=(0, 0, 3, 3)),
+        BBoxAnnotation(id=2, class_id=2, bbox=(4, 4, 3, 3)),
+        CaptionAnnotation(id=3, caption="Animals"),
+    ]
+    assert (
+        ProjectWorkspaceDatasetWriter(project=project)
+        .replace_annotations(media_id=media_id, annotations=annotations, reason="setup")
+        .ok
+    )
+    annotation_path = project.annotation_path_for_image(image)
+    original = annotation_path.read_bytes()
+    state.project.current_project = project
+    state.project.selected_image_annotations = annotations
+    state.selection.selected_image_path = image
+    controller = MainWindowController(state)
+    services = _FakeRuntimeServices()
+    services.undo_manager = UndoManager()
+    monkeypatch.setattr(mw_module, "ImportWizard", _FakeImportWizard)
+    monkeypatch.setattr(
+        mw_module.QMessageBox,
+        "question",
+        lambda *_args: mw_module.QMessageBox.StandardButton.Yes,
+    )
+    controller.bind_and_wire(services)
+    workflow = controller.annotation_workflow_controller
+    entries = [
+        build_annotation_render_entry(annotation, index)
+        for index, annotation in enumerate(annotations, start=1)
+    ]
+    monkeypatch.setattr(workflow, "_ensure_annotation_cache", lambda **_kwargs: entries)
+    overlays = []
+    monkeypatch.setattr(
+        controller.annotation_view_controller,
+        "set_bbox_overlays",
+        lambda items: overlays.append(items),
+    )
+    monkeypatch.setattr(
+        controller.annotation_view_controller,
+        "set_segmentation_overlays",
+        lambda *_: None,
+    )
+    monkeypatch.setattr(
+        controller.annotation_view_controller, "set_point_overlays", lambda *_: None
+    )
+    services.annotation_sync.refresh_annotation_visibility = (
+        workflow.render_annotation_visibility
+    )
+    controller._handle_active_project_changed(project)
+    workflow.render_annotation_visibility()
+    dock = controller.classes_dock_controller
+    classes = dock.findChild(ClassesTableViewController)
+    archive = dock.findChild(QPushButton, "removeClassButton")
+    show_classes = dock.findChild(QCheckBox, "showArchivedClassesCheckBox")
+    show_annotations = controller.findChild(
+        QCheckBox, "showArchivedAnnotationsCheckBox"
+    )
+    assert classes is not None and archive is not None
+    assert show_classes is not None and show_annotations is not None
+    table = controller.annotations_tableview_controller
+    assert show_annotations.isHidden()
+    assert table.model().rowCount() == 3
+    assert len(overlays[-1]) == 2
+
+    assert classes.select_class_id(2)
+    archive.click()
+    assert not show_annotations.isHidden()
+    assert not show_annotations.isChecked()
+    assert table.model().rowCount() == 2
+    assert [item[0].id for item in overlays[-1]] == [1]
+    assert annotation_path.read_bytes() == original
+    index = project.get_index()
+    try:
+        assert index.get_media(media_id).annotation_count == 3
+    finally:
+        index.close()
+
+    show_annotations.setChecked(True)
+    assert table.model().rowCount() == 3
+    assert [item[0].id for item in overlays[-1]] == [1, 2]
+    assert any(
+        "(archived)" in str(table.model().index(row, 2).data())
+        for row in range(table.model().rowCount())
+    )
+    table.apply_click_selection("id:2", Qt.KeyboardModifier.NoModifier)
+    assert state.selection.selected_annotation_keys == ["id:2"]
+    show_annotations.setChecked(False)
+    assert state.selection.selected_annotation_keys == []
+    assert table.selected_annotation_keys() == []
+    assert table.model().rowCount() == 2
+
+    state.project.class_visibility[2] = False
+    show_annotations.setChecked(True)
+    assert table.model().rowCount() == 3
+    assert [item[0].id for item in overlays[-1]] == [1]
+    state.project.class_visibility[2] = True
+    workflow.render_annotation_visibility()
+    assert [item[0].id for item in overlays[-1]] == [1, 2]
+    state.project.annotation_visibility["id:2"] = False
+    show_annotations.setChecked(False)
+    show_annotations.setChecked(True)
+    assert [item[0].id for item in overlays[-1]] == [1]
+    assert state.project.annotation_visibility["id:2"] is False
+    state.project.annotation_visibility["id:2"] = True
+    workflow.render_annotation_visibility()
+
+    show_classes.setChecked(True)
+    assert classes.select_class_id(2)
+    archive.click()
+    assert show_annotations.isHidden()
+    assert not show_annotations.isChecked()
+    assert table.model().rowCount() == 3
+    assert len(overlays[-1]) == 2
+    services.undo_manager.undo()
+    assert not show_annotations.isHidden()
+    assert table.model().rowCount() == 2
+    assert [item[0].id for item in overlays[-1]] == [1]
+    assert annotation_path.read_bytes() == original
+    show_annotations.setChecked(True)
+    other_project = Project.create(tmp_path / "other-project")
+    other_project.save_classes([{"id": 2, "name": "Cat", "is_archived": True}])
+    state.project.current_project = other_project
+    controller._handle_active_project_changed(other_project)
+    assert not show_annotations.isHidden()
+    assert not show_annotations.isChecked()
+    assert not state.project.show_archived_annotations
     controller.deleteLater()
     QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
 

@@ -13,6 +13,7 @@ from visverity.annotation.types import (
     PolygonAnnotation,
 )
 from visverity.dataset.domain import DatasetQuery
+from visverity.exporters.coco import CocoExportTask, CocoExportWorker
 from visverity.exporters.coco_annotations import annotation_to_coco
 from visverity.importers.coco import CocoImportWorker
 from visverity.importers.coco_source import CocoSource
@@ -25,6 +26,81 @@ def isolate_media_roots(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None
     monkeypatch.setattr(
         "visverity.projects.media_roots.get_app_data_dir", lambda: tmp_path / "app-data"
     )
+
+
+def test_coco_keypoint_category_metadata_survives_import_export_import(
+    tmp_path: Path,
+) -> None:
+    source_images = tmp_path / "source-images"
+    source_images.mkdir()
+    (source_images / "image.png").write_bytes(b"image")
+    source_json = tmp_path / "source.json"
+    source_json.write_bytes(
+        orjson.dumps(
+            {
+                "images": [
+                    {"id": 1, "file_name": "image.png", "width": 10, "height": 10}
+                ],
+                "categories": [
+                    {
+                        "id": 3,
+                        "name": "animal",
+                        "supercategory": "living",
+                        "keypoints": ["nose", "tail"],
+                        "skeleton": [[1, 2]],
+                    }
+                ],
+                "annotations": [
+                    {
+                        "id": 5,
+                        "image_id": 1,
+                        "category_id": 3,
+                        "bbox": [1, 1, 4, 4],
+                        "area": 16,
+                        "iscrowd": 0,
+                        "keypoints": [1, 1, 2, 4, 4, 2],
+                        "num_keypoints": 2,
+                    }
+                ],
+            }
+        )
+    )
+    project = Project.create(tmp_path / "project")
+    importer = CocoImportWorker(project, source_json, source_images, copy_media=True)
+    failures = []
+    importer.failed.connect(failures.append)
+    importer.run()
+    assert failures == []
+
+    exporter = CocoExportWorker(
+        project, tmp_path, "export", "annotations", True, task=CocoExportTask.KEYPOINTS
+    )
+    exporter.failed.connect(failures.append)
+    exporter.run()
+    assert failures == []
+    export_json = tmp_path / "export/annotations.json"
+    exported = orjson.loads(export_json.read_bytes())
+    assert exported["categories"] == [
+        {
+            "id": 3,
+            "name": "animal",
+            "supercategory": "living",
+            "keypoints": ["nose", "tail"],
+            "skeleton": [[1, 2]],
+        }
+    ]
+
+    restored = Project.create(tmp_path / "restored")
+    reimporter = CocoImportWorker(
+        restored, export_json, tmp_path / "export/images", copy_media=True
+    )
+    reimporter.failed.connect(failures.append)
+    reimporter.run()
+    assert failures == []
+    classes = restored.load_classes()
+    assert classes[0]["keypoints"] == ["nose", "tail"]
+    assert classes[0]["skeleton"] == [[1, 2]]
+    assert classes[0]["supercategory"] == "living"
 
 
 @pytest.mark.parametrize("existing_classes", [False, True])

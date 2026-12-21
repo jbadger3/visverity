@@ -69,6 +69,7 @@ class CocoImportWorker(ImportWorkerBase):
         try:
             project = self.project
             project.require_editable()
+            self.progress.emit(0, 0, "Reading and parsing COCO JSON...")
             data = CocoSource(self._coco_json_path)
             images = data.images
             if not images:
@@ -87,6 +88,7 @@ class CocoImportWorker(ImportWorkerBase):
                     "The COCO image root must be inside the selected split folder."
                 )
 
+            self.progress.emit(0, 0, "Scanning image folders...")
             candidates_by_name: dict[str, list[Path]] = defaultdict(list)
             for candidate in images_root.rglob("*"):
                 if candidate.suffix.lower() in IMAGE_EXTENSIONS and candidate.is_file():
@@ -96,7 +98,18 @@ class CocoImportWorker(ImportWorkerBase):
             image_ids: set[int] = set()
             logical_paths: set[str] = set()
             missing_count = 0
+            image_total = len(images)
+            progress_interval = max(1, (image_total + 99) // 100)
             for image_index, image in enumerate(images):
+                if (
+                    image_index % progress_interval == 0
+                    or image_index + 1 == image_total
+                ):
+                    self.progress.emit(
+                        image_index + 1,
+                        image_total,
+                        f"Matching COCO image {image_index + 1}/{image_total}",
+                    )
                 if not isinstance(image, dict):
                     skipped_images.append(
                         f"images[{image_index}]: expected an object; "
@@ -182,6 +195,7 @@ class CocoImportWorker(ImportWorkerBase):
                     )
                 )
 
+            self.progress.emit(0, 0, "Grouping annotations by image...")
             data.prepare_annotations(image_ids)
             if not jobs:
                 raise ValueError(
@@ -194,7 +208,11 @@ class CocoImportWorker(ImportWorkerBase):
                 source=data,
                 copy_media=self._copy_media,
                 split=self._split,
-                progress_label="Processing COCO image",
+                progress_label=(
+                    "Importing annotations and copying images"
+                    if self._copy_media
+                    else "Importing annotations"
+                ),
             )
 
             report_skipped_images()
@@ -205,8 +223,6 @@ class CocoImportWorker(ImportWorkerBase):
                     "canceled": False,
                     "imported_count": result.imported_count,
                     "copied_count": result.copied_count,
-                    "reimported_count": result.reimported_count,
-                    "skipped_deleted_count": result.skipped_deleted_count,
                     "missing_count": missing_count,
                     "total_media": result.total_media,
                     "counts": result.counts,

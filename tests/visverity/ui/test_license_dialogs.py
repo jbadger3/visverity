@@ -43,6 +43,8 @@ def test_license_catalog_contains_application_qt_and_model_terms() -> None:
     assert "Third-Party Software Licenses" in icu.text
     assert "Segment Anything Model 2" in by_component
     assert "Segment Anything Model 3" in by_component
+    assert by_component["Phosphor Icons"].license_label == "MIT"
+    assert "Copyright (c) 2023 Phosphor Icons" in by_component["Phosphor Icons"].text
     hotcoco_documents = [
         document for document in documents if document.component.lower() == "hotcoco"
     ]

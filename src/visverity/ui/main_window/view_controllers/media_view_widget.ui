@@ -10,25 +10,152 @@
     <height>480</height>
    </rect>
   </property>
-  <layout class="QVBoxLayout" name="verticalLayout_3">
+  <layout class="QVBoxLayout" name="verticalLayout_3" stretch="0,0,0,1,0">
    <item>
-    <widget class="QLineEdit" name="searchLineEdit">
-     <property name="toolTip">
-      <string>Search file names, paths and tags</string>
+    <layout class="QHBoxLayout" name="searchLayout">
+     <item>
+      <widget class="QLabel" name="searchIconLabel">
+       <property name="text"><string/></property>
+      </widget>
+     </item>
+     <item>
+      <widget class="QLineEdit" name="searchLineEdit">
+       <property name="toolTip">
+        <string>Search file names, paths and tags</string>
+       </property>
+       <property name="placeholderText">
+        <string>Search files, class names, tags...</string>
+       </property>
+       <property name="clearButtonEnabled">
+        <bool>true</bool>
+       </property>
+      </widget>
+     </item>
+    </layout>
+   </item>
+   <item>
+    <widget class="QGroupBox" name="splitGroupBox">
+     <property name="title">
+      <string>Split</string>
      </property>
-     <property name="placeholderText">
-      <string>Search files, class names, tags...</string>
-     </property>
-     <property name="clearButtonEnabled">
-      <bool>true</bool>
-     </property>
+     <layout class="QHBoxLayout" name="splitLayout">
+      <property name="spacing">
+       <number>0</number>
+      </property>
+      <item>
+       <widget class="QToolButton" name="allSplitButton">
+        <property name="text">
+         <string>All</string>
+        </property>
+        <property name="checkable">
+         <bool>true</bool>
+        </property>
+        <property name="checked">
+         <bool>true</bool>
+        </property>
+       </widget>
+      </item>
+      <item>
+       <widget class="QToolButton" name="trainSplitButton">
+        <property name="text">
+         <string>Train</string>
+        </property>
+        <property name="checkable">
+         <bool>true</bool>
+        </property>
+       </widget>
+      </item>
+      <item>
+       <widget class="QToolButton" name="valSplitButton">
+        <property name="toolTip">
+         <string>Validation</string>
+        </property>
+        <property name="text">
+         <string>Val</string>
+        </property>
+        <property name="checkable">
+         <bool>true</bool>
+        </property>
+       </widget>
+      </item>
+      <item>
+       <widget class="QToolButton" name="testSplitButton">
+        <property name="text">
+         <string>Test</string>
+        </property>
+        <property name="checkable">
+         <bool>true</bool>
+        </property>
+       </widget>
+      </item>
+      <item>
+       <widget class="QToolButton" name="unassignedSplitButton">
+        <property name="text">
+         <string>Unassigned</string>
+        </property>
+        <property name="checkable">
+         <bool>true</bool>
+        </property>
+       </widget>
+      </item>
+     </layout>
     </widget>
    </item>
    <item>
-    <widget class="QCheckBox" name="showDeletedCheckBox">
-     <property name="text">
-      <string>Show deleted</string>
+    <widget class="FilterGroupBox" name="filtersGroupBox">
+     <property name="sizePolicy">
+      <sizepolicy hsizetype="Preferred" vsizetype="Maximum">
+       <horstretch>0</horstretch>
+       <verstretch>0</verstretch>
+      </sizepolicy>
      </property>
+     <property name="title">
+      <string>Filter</string>
+     </property>
+     <property name="accessibleName"><string>Filter</string></property>
+     <layout class="QVBoxLayout" name="filtersLayout">
+      <property name="spacing"><number>4</number></property>
+      <item>
+       <widget class="QScrollArea" name="filterRowsArea">
+        <property name="frameShape"><enum>QFrame::Shape::NoFrame</enum></property>
+        <property name="widgetResizable"><bool>true</bool></property>
+        <property name="horizontalScrollBarPolicy"><enum>Qt::ScrollBarPolicy::ScrollBarAsNeeded</enum></property>
+        <widget class="QWidget" name="filterRowsWidget">
+         <layout class="QVBoxLayout" name="filterRowsLayout">
+          <property name="leftMargin"><number>0</number></property>
+          <property name="topMargin"><number>0</number></property>
+          <property name="rightMargin"><number>0</number></property>
+          <property name="bottomMargin"><number>0</number></property>
+         </layout>
+        </widget>
+       </widget>
+      </item>
+      <item>
+       <layout class="QHBoxLayout" name="filterButtonsLayout">
+        <item>
+         <widget class="QToolButton" name="addFilterButton">
+          <property name="accessibleName"><string>Add filter</string></property>
+          <property name="toolTip"><string>Add filter</string></property>
+          <property name="focusPolicy"><enum>Qt::FocusPolicy::StrongFocus</enum></property>
+          <property name="iconSize"><size><width>18</width><height>18</height></size></property>
+          <property name="autoRaise"><bool>true</bool></property>
+         </widget>
+        </item>
+        <item><spacer name="filterButtonsSpacer"><property name="orientation"><enum>Qt::Orientation::Horizontal</enum></property><property name="sizeHint" stdset="0"><size><width>0</width><height>0</height></size></property></spacer></item>
+        <item>
+         <widget class="QToolButton" name="clearFiltersButton">
+          <property name="text"><string>Clear all</string></property>
+          <property name="accessibleName"><string>Clear all filters</string></property>
+          <property name="toolTip"><string>Clear all filters</string></property>
+          <property name="focusPolicy"><enum>Qt::FocusPolicy::StrongFocus</enum></property>
+          <property name="iconSize"><size><width>18</width><height>18</height></size></property>
+          <property name="toolButtonStyle"><enum>Qt::ToolButtonStyle::ToolButtonTextBesideIcon</enum></property>
+          <property name="autoRaise"><bool>true</bool></property>
+         </widget>
+        </item>
+       </layout>
+      </item>
+     </layout>
     </widget>
    </item>
    <item>
@@ -38,9 +165,34 @@
      </property>
     </widget>
    </item>
+   <item>
+    <layout class="QHBoxLayout" name="footerLayout">
+     <item>
+      <widget class="QLabel" name="mediaCountLabel">
+       <property name="text"><string>Files: 0 of 0</string></property>
+       <property name="toolTip"><string>Matching files out of active dataset files. Views including deleted media show only the matching count.</string></property>
+      </widget>
+     </item>
+     <item><spacer name="footerSpacer"><property name="orientation"><enum>Qt::Orientation::Horizontal</enum></property><property name="sizeHint" stdset="0"><size><width>0</width><height>0</height></size></property></spacer></item>
+     <item>
+      <widget class="QToolButton" name="tagsButton">
+       <property name="text"><string>Tags</string></property>
+       <property name="accessibleName"><string>Edit selected file tags</string></property>
+       <property name="toolButtonStyle"><enum>Qt::ToolButtonStyle::ToolButtonTextBesideIcon</enum></property>
+       <property name="autoRaise"><bool>true</bool></property>
+       <property name="enabled"><bool>false</bool></property>
+      </widget>
+     </item>
+    </layout>
+   </item>
   </layout>
  </widget>
  <customwidgets>
+  <customwidget>
+   <class>FilterGroupBox</class>
+   <extends>QGroupBox</extends>
+   <header>visverity.ui.main_window.view_controllers.media_filter_row</header>
+  </customwidget>
   <customwidget>
    <class>MediaListViewController</class>
    <extends>QListView</extends>

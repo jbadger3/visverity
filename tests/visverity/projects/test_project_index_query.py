@@ -6,7 +6,13 @@ import sqlite3
 
 import pytest
 
-from visverity.dataset.domain import DatasetQuery, SortDirection, SortKey
+from visverity.annotation.types import AnnotationType
+from visverity.dataset.domain import (
+    DatasetQuery,
+    SortDirection,
+    SortKey,
+    SplitFilter,
+)
 from visverity.projects.project_index import ProjectIndex
 
 
@@ -71,6 +77,253 @@ def test_empty_query_returns_all_active_media_in_id_order(index: ProjectIndex) -
 
     assert _ids(index, DatasetQuery()) == [a]
     assert index.count_media(DatasetQuery()) == 1
+
+
+def test_tag_assignment_is_transactional_and_validates_definitions(
+    index: ProjectIndex,
+) -> None:
+    media_id = _add_media(index, "media/tagged.png")
+    night = index.create_tag("  Night  ", "#123456")
+    rain = index.create_tag("Rain")
+    index.set_media_tags(media_id, frozenset({night}))
+    with pytest.raises(sqlite3.IntegrityError):
+        index.set_media_tags(media_id, frozenset({rain, 99999}))
+    assert index.media_tag_ids(media_id) == frozenset({night})
+    assert _ids(index, DatasetQuery(tags=("Night",))) == [media_id]
+    with pytest.raises(ValueError, match="already exists"):
+        index.create_tag("nIgHt")
+    with pytest.raises(ValueError, match="required"):
+        index.create_tag("   ")
+    with pytest.raises(ValueError, match="color"):
+        index.update_tag(night, "Night", "red")
+    assert index.get_tag(night).color == "#123456"
+    index.delete_media(media_id)
+    with pytest.raises(ValueError, match="deleted"):
+        index.set_media_tags(media_id, frozenset({rain}))
+    assert index.media_tag_ids(media_id) == frozenset({night})
+
+
+def test_tag_delete_and_restore_refresh_search_and_preserve_deleted_assignments(
+    index: ProjectIndex,
+) -> None:
+    active = _add_media(index, "media/active.png")
+    deleted = _add_media(index, "media/deleted.png")
+    tag_id = index.create_tag("Nocturnal")
+    for media_id in (active, deleted):
+        index.set_media_tags(media_id, frozenset({tag_id}))
+    index.delete_media(deleted)
+    tag = index.get_tag(tag_id)
+    assert tag is not None
+    assignments = index.tag_media_ids(tag_id)
+    assert assignments == (active, deleted)
+    index.delete_tag(tag_id)
+    assert _ids(index, DatasetQuery(search_text="Nocturnal")) == []
+    assert index.media_tag_ids(active) == index.media_tag_ids(deleted) == frozenset()
+    index.restore_tag(tag, assignments)
+    assert _ids(index, DatasetQuery(search_text="Nocturnal")) == [active]
+    assert index.media_tag_ids(deleted) == frozenset({tag_id})
+
+
+def test_split_filters_include_unassigned_and_combine_with_search(
+    index: ProjectIndex,
+) -> None:
+    train = _add_media(index, "media/train-dog.png")
+    shared = _add_media(index, "media/shared-dog.png")
+    test = _add_media(index, "media/test-cat.png")
+    unassigned = _add_media(index, "media/unassigned-dog.png")
+    deleted = _add_media(index, "media/deleted-dog.png")
+    index.assign_media_split(train, "train")
+    index.assign_media_split(shared, "train")
+    index.assign_media_split(shared, "val")
+    index.assign_media_split(test, "test")
+    index.assign_media_split(deleted, "train")
+    index.delete_media(deleted)
+
+    assert _ids(index, DatasetQuery()) == [train, shared, test, unassigned]
+    assert _ids(index, DatasetQuery(split=SplitFilter.TRAIN)) == [train, shared]
+    assert _ids(index, DatasetQuery(split=SplitFilter.VAL)) == [shared]
+    assert _ids(index, DatasetQuery(split=SplitFilter.TEST)) == [test]
+    assert _ids(index, DatasetQuery(split=SplitFilter.UNASSIGNED)) == [unassigned]
+    assert _ids(index, DatasetQuery(splits=(SplitFilter.TRAIN, SplitFilter.VAL))) == [
+        shared,
+    ]
+    assert (
+        _ids(index, DatasetQuery(splits=(SplitFilter.TEST, SplitFilter.UNASSIGNED)))
+        == []
+    )
+    query = DatasetQuery(split=SplitFilter.TRAIN, search_text="shared")
+    assert _ids(index, query) == [shared]
+    assert index.count_media(query) == 1
+    with_deleted = DatasetQuery(split=SplitFilter.TRAIN, include_deleted=True)
+    assert _ids(index, with_deleted) == [train, shared, deleted]
+    assert index.count_media(with_deleted, active_only=True) == 2
+
+
+def test_annotation_class_pairs_and_archived_types(
+    index: ProjectIndex,
+) -> None:
+    index.replace_classes(
+        [{"id": 1, "name": "dog"}, {"id": 2, "name": "car"}, {"id": 3, "name": "old"}]
+    )
+    same = _add_media(index, "media/same.png")
+    separate = _add_media(index, "media/separate.png")
+    caption = _add_media(index, "media/caption.png")
+    archived = _add_media(index, "media/archived.png")
+    index.replace_media_class_counts(same, {("bbox", 1): 1})
+    index.replace_media_class_counts(separate, {("mask", 1): 1, ("bbox", 2): 1})
+    index.replace_media_class_counts(caption, {("mask", 1): 1, ("caption", -1): 1})
+    index.replace_media_class_counts(archived, {("bbox", 3): 1})
+    index.set_class_archived(3, True)
+
+    same_annotation = DatasetQuery(
+        class_ids=(1,), annotation_types=(AnnotationType.BBOX,)
+    )
+    assert _ids(index, same_annotation) == [same]
+    assert index.count_media(same_annotation) == 1
+    assert _ids(
+        index,
+        DatasetQuery(class_names=("dog",), annotation_types=(AnnotationType.BBOX,)),
+    ) == [same]
+    captions = DatasetQuery(class_ids=(1,), annotation_types=(AnnotationType.CAPTION,))
+    assert _ids(index, captions) == []
+    assert _ids(index, DatasetQuery(annotation_types=(AnnotationType.CAPTION,))) == [
+        caption
+    ]
+    assert _ids(index, DatasetQuery(annotation_types=(AnnotationType.BBOX,))) == [
+        same,
+        separate,
+    ]
+    assert _ids(index, DatasetQuery(class_ids=(3,))) == []
+    assert _ids(index, DatasetQuery(class_names=("old",))) == []
+    assert (
+        _ids(
+            index,
+            DatasetQuery(
+                class_ids=(1, 2),
+                annotation_types=(AnnotationType.BBOX, AnnotationType.CAPTION),
+            ),
+        )
+        == []
+    )
+    index.set_class_archived(3, False)
+    assert _ids(index, DatasetQuery(class_ids=(3,))) == [archived]
+
+
+def test_archived_class_search_is_refreshed_and_preserves_path_and_tag_matches(
+    index: ProjectIndex,
+) -> None:
+    index.replace_classes([{"id": 1, "name": "elephant"}])
+    class_only = _add_media(index, "media/one.png")
+    path = _add_media(index, "media/elephant.png")
+    tag = _add_media(index, "media/three.png")
+    deleted = _add_media(index, "media/deleted.png")
+    for media_id in (class_only, path, tag, deleted):
+        index.replace_media_class_counts(media_id, {("bbox", 1): 1})
+    _tag(index, tag, "elephant")
+    index.delete_media(deleted)
+    index.set_class_archived(1, True)
+    assert _ids(index, DatasetQuery(search_text="elephant")) == [path, tag]
+    assert _ids(index, DatasetQuery(search_text="elephant", include_deleted=True)) == [
+        path,
+        tag,
+    ]
+    index.set_class_archived(1, False)
+    assert set(_ids(index, DatasetQuery(search_text="elephant"))) == {
+        class_only,
+        path,
+        tag,
+    }
+    assert _ids(index, DatasetQuery(search_text="elephant", deleted_only=True)) == [
+        deleted
+    ]
+
+
+def test_deleted_only_and_active_export_are_disjoint(index: ProjectIndex) -> None:
+    active = _add_media(index, "media/active.png")
+    deleted = _add_media(index, "media/deleted.png")
+    index.delete_media(deleted)
+    assert _ids(index, DatasetQuery(deleted_only=True)) == [deleted]
+    assert _ids(index, DatasetQuery(include_deleted=True)) == [active, deleted]
+    assert index.count_media(DatasetQuery(deleted_only=True), active_only=True) == 0
+
+
+def test_existing_index_rebuilds_legacy_fts_without_changing_tracked_data(
+    index: ProjectIndex,
+) -> None:
+    index.replace_classes([{"id": 1, "name": "elephant"}])
+    media_id = _add_media(index, "media/image.png")
+    index.replace_media_class_counts(media_id, {("bbox", 1): 1})
+    index.set_class_archived(1, True)
+    conn = index._get_connection()
+    for name in ("trg_media_fts_after_insert", "trg_media_fts_after_update"):
+        sql = conn.execute(
+            "SELECT sql FROM sqlite_master WHERE type = 'trigger' AND name = ?", (name,)
+        ).fetchone()[0]
+        conn.execute(f"DROP TRIGGER {name}")
+        conn.execute(sql.replace(" AND c.is_archived = 0", ""))
+    conn.execute("DROP TRIGGER trg_classes_after_archive_update")
+    conn.execute("UPDATE media SET updated_at = updated_at WHERE id = ?", (media_id,))
+    assert _ids(index, DatasetQuery(search_text="elephant")) == [media_id]
+    dirty_before = index.dirty_archive_tables()
+
+    index.close()
+    index.initialize()
+
+    assert _ids(index, DatasetQuery(search_text="elephant")) == []
+    assert index.dirty_archive_tables() == dirty_before
+    index.set_class_archived(1, False)
+    assert _ids(index, DatasetQuery(search_text="elephant")) == [media_id]
+
+
+def test_available_annotation_types_ignore_deleted_media_and_archived_classes(
+    index: ProjectIndex,
+) -> None:
+    index.replace_classes([{"id": 1, "name": "active"}, {"id": 2, "name": "archived"}])
+    active = _add_media(index, "media/active.png")
+    deleted = _add_media(index, "media/deleted.png")
+    index.replace_media_class_counts(
+        active, {("bbox", 1): 1, ("caption", -1): 1, ("polygon", 2): 1}
+    )
+    index.replace_media_class_counts(deleted, {("keypoints", 1): 1})
+    index.set_class_archived(2, True)
+    index.delete_media(deleted)
+
+    assert index.available_annotation_types() == {
+        AnnotationType.BBOX,
+        AnnotationType.CAPTION,
+    }
+
+    index.set_class_archived(2, False)
+    assert index.available_annotation_types() == {
+        AnnotationType.BBOX,
+        AnnotationType.CAPTION,
+        AnnotationType.POLYGON,
+    }
+
+
+@pytest.mark.parametrize("show_deleted", [False, True])
+def test_active_only_preserves_search_semantics_and_scopes_export_tasks(
+    index: ProjectIndex, show_deleted: bool
+) -> None:
+    index.replace_classes([{"id": 1, "name": "vehicle"}])
+    match = _add_media(index, "media/first.png")
+    deleted = _add_media(index, "media/second.png")
+    excluded = _add_media(index, "media/third.png")
+    for media_id in (match, deleted, excluded):
+        _tag(index, media_id, "street")
+    index.replace_media_class_counts(match, {("bbox", 1): 1})
+    index.replace_media_class_counts(deleted, {("caption", -1): 1})
+    index.replace_media_class_counts(excluded, {("polygon", 1): 1})
+    index.delete_media(deleted)
+    query = DatasetQuery(
+        search_text="street",
+        media_ids=(match, deleted),
+        include_deleted=show_deleted,
+    )
+
+    assert index.count_media(query, active_only=True) == 1
+    assert [row.id for row in index.query_media(query, active_only=True)] == [match]
+    assert index.available_annotation_types(query) == {AnnotationType.BBOX}
 
 
 def test_logical_path_conflicts_include_archived_media_across_batches(
@@ -211,7 +464,7 @@ def test_status_and_min_object_count_filters(index: ProjectIndex) -> None:
     assert index.count_media(DatasetQuery(statuses=("done",))) == 2
 
 
-def test_tag_and_class_filters_are_or_within_and_across(index: ProjectIndex) -> None:
+def test_tag_and_class_filters_require_every_value(index: ProjectIndex) -> None:
     a = _add_media(index, "media/a.png")
     b = _add_media(index, "media/b.png")
     c = _add_media(index, "media/c.png")
@@ -222,10 +475,47 @@ def test_tag_and_class_filters_are_or_within_and_across(index: ProjectIndex) -> 
     _class(index, c, "car")
 
     # Multi-tag membership must not duplicate rows.
-    assert _ids(index, DatasetQuery(tags=("night", "rain"))) == [a, b]
-    assert index.count_media(DatasetQuery(tags=("night", "rain"))) == 2
+    assert _ids(index, DatasetQuery(tags=("night", "rain"))) == [a]
+    assert index.count_media(DatasetQuery(tags=("night", "rain"))) == 1
     assert _ids(index, DatasetQuery(class_names=("car",))) == [a, c]
     assert _ids(index, DatasetQuery(class_names=("car",), tags=("rain",))) == [a]
+    assert _ids(index, DatasetQuery(class_names=("car", "cat"))) == []
+    _class(index, a, "cat")
+    assert _ids(index, DatasetQuery(class_names=("car", "cat"))) == [a]
+
+
+def test_multiple_class_and_type_filters_require_each_pair(
+    index: ProjectIndex,
+) -> None:
+    index.replace_classes([{"id": 1, "name": "dog"}, {"id": 2, "name": "cat"}])
+    complete = _add_media(index, "media/complete.png")
+    separate = _add_media(index, "media/separate.png")
+    index.replace_media_class_counts(
+        complete,
+        {("bbox", 1): 1, ("mask", 1): 1, ("bbox", 2): 1, ("mask", 2): 1},
+    )
+    index.replace_media_class_counts(separate, {("bbox", 1): 1, ("mask", 2): 1})
+    query = DatasetQuery(
+        class_ids=(1, 2),
+        annotation_types=(AnnotationType.BBOX, AnnotationType.MASK),
+    )
+    assert _ids(index, query) == [complete]
+    assert index.count_media(query) == 1
+    assert _ids(index, DatasetQuery(class_ids=(1, 2))) == [complete, separate]
+    assert _ids(
+        index, DatasetQuery(annotation_types=(AnnotationType.BBOX, AnnotationType.MASK))
+    ) == [complete, separate]
+
+
+def test_explicit_active_and_deleted_filters_have_no_matches(
+    index: ProjectIndex,
+) -> None:
+    _add_media(index, "media/active.png")
+    deleted = _add_media(index, "media/deleted.png")
+    index.delete_media(deleted)
+    query = DatasetQuery(active_only=True, deleted_only=True)
+    assert _ids(index, query) == []
+    assert index.count_media(query) == 0
 
 
 def test_search_matches_filename_path_and_tags_with_prefix(index: ProjectIndex) -> None:

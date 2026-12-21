@@ -60,6 +60,7 @@ def relink_window(tmp_path, monkeypatch, qtbot):
     view = window.ui.mediaDockWidget.media_list_view
     view.set_workspace_dataset_view(state.workspace_dataset_view)
     view.set_project(project)
+    qtbot.waitUntil(lambda: not view._is_loading)
     window.resize(800, 600)
     window.show()
     qtbot.waitExposed(window)
@@ -137,6 +138,7 @@ def test_relink_selects_original_import_folder(
     view = window.ui.mediaDockWidget.media_list_view
     view.set_workspace_dataset_view(state.workspace_dataset_view)
     view.set_project(project)
+    qtbot.waitUntil(lambda: not view._is_loading)
     warnings = []
     monkeypatch.setattr(
         main_module.QMessageBox, "warning", lambda *args: warnings.append(args[2])

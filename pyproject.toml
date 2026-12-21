@@ -91,6 +91,7 @@ license_files = [
     "src/visverity/licensing/colorcet_attribution.txt",
     "src/visverity/licensing/hotcoco_license.txt",
     "src/visverity/licensing/numpy_license.txt",
+    "src/visverity/licensing/phosphor_icons_license.txt",
     "src/visverity/licensing/qt_pyside_notice.txt",
     "src/visverity/licensing/sam_2_license.txt",
     "src/visverity/licensing/sam_3_license.txt",
