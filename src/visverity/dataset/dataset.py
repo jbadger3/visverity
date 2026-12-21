@@ -577,9 +577,10 @@ class Dataset:
             ValueError: If the record contains an invalid path or import ID.
         """
         if not record.is_linked:
-            return self.annotation_path_for_image(
-                self.path / media_relative_path(record.rel_path)
-            )
+            relative = media_relative_path(record.rel_path)
+            if len(relative.parts) > 1 and relative.parts[0] == "media":
+                relative = Path(*relative.parts[1:])
+            return self.annotations_dir / relative.parent / f"{relative.name}.jsonl"
         return linked_annotation_path(self.annotations_dir, record)
 
     def relink_media_source(

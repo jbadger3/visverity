@@ -55,6 +55,10 @@
 
 ### Fixed
 
+- Keep copied-media annotations in their import directories when image paths
+  cannot yet be resolved, including during Windows imports.
+- Retry temporarily locked inference output cleanup and report persistent
+  cleanup failures.
 - Preserve tag undo/redo history after invalid edits and when deleting and
   recreating tags with the same name.
 - Protect unreadable annotation files from accidental overwrites, show clear

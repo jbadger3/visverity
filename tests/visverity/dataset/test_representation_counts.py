@@ -49,7 +49,7 @@ def older_schema_dataset(monkeypatch, advance_dataset_format):
 
 
 def _legacy_index(path: Path) -> None:
-    with sqlite3.connect(path) as connection:
+    with closing(sqlite3.connect(path)) as connection, connection:
         connection.executescript(index_v2.CREATE_SQL)
         connection.execute("PRAGMA user_version = 2")
         connection.execute("INSERT INTO classes(id, name) VALUES (7, 'person')")
@@ -78,7 +78,7 @@ def _annotation_file(path: Path) -> bytes:
 
 def _archive_legacy_index(index_path: Path, metadata: Path) -> None:
     files = {}
-    with sqlite3.connect(index_path) as connection:
+    with closing(sqlite3.connect(index_path)) as connection:
         for table in index_v2.TABLE_NAMES:
             path = metadata / f"{table}.csv"
             rows = connection.execute(f'SELECT * FROM "{table}"')
@@ -532,7 +532,7 @@ def test_historical_dataset_notifies_about_local_placeholder_without_changing_so
     dataset.metadata_dir.mkdir()
     dataset.dataset_descriptor_path.write_bytes(b'{"version":5}')
     _legacy_index(dataset.index_path)
-    with sqlite3.connect(dataset.index_path) as connection:
+    with closing(sqlite3.connect(dataset.index_path)) as connection, connection:
         connection.execute("PRAGMA foreign_keys = ON")
         connection.execute("DELETE FROM classes WHERE id = 7")
     annotation = dataset.annotations_dir / "a.png.jsonl"

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import re
 from typing import Any
 
 import pytest
@@ -189,18 +190,24 @@ def test_annotation_undo_and_redo_require_original_image(kind: str) -> None:
     manager.push_command(command)
     assert len(calls) == 1
     for selected_media_id in (2, None):
-        with pytest.raises(AnnotationImageMismatchError, match="media/original.png"):
+        with pytest.raises(
+            AnnotationImageMismatchError, match=re.escape(str(kwargs["image_path"]))
+        ):
             manager.undo(selected_media_id=selected_media_id)
         assert manager.index() == 1
         assert len(calls) == 1
-    with pytest.raises(AnnotationImageMismatchError, match="media/original.png"):
+    with pytest.raises(
+        AnnotationImageMismatchError, match=re.escape(str(kwargs["image_path"]))
+    ):
         manager.undo(selected_media_id=1, selected_image_path=Path("media/other.png"))
     assert manager.index() == 1
     assert len(calls) == 1
     manager.undo(selected_media_id=1, selected_image_path=Path("media/original.png"))
     assert manager.index() == 0
     assert len(calls) == 2
-    with pytest.raises(AnnotationImageMismatchError, match="media/original.png"):
+    with pytest.raises(
+        AnnotationImageMismatchError, match=re.escape(str(kwargs["image_path"]))
+    ):
         manager.redo(selected_media_id=2)
     assert manager.index() == 0
     assert len(calls) == 2

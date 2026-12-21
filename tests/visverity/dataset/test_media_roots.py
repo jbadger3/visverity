@@ -83,16 +83,48 @@ def test_linked_paths_are_resolved_without_changing_annotations_when_root_moves(
     assert dataset.annotation_path_for_media(media) == expected_annotations
 
 
-def test_copied_media_keeps_existing_annotation_path(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    ("relative_path", "annotation_path"),
+    [
+        ("media/train/images/dog.jpg", "train/images/dog.jpg.jsonl"),
+        ("train/images/dog.jpg", "train/images/dog.jpg.jsonl"),
+        ("dog.jpg", "dog.jpg.jsonl"),
+    ],
+)
+def test_copied_media_keeps_existing_annotation_path(
+    tmp_path: Path, relative_path: str, annotation_path: str
+) -> None:
     dataset = Dataset.create(tmp_path / "project")
-    media = MediaRecord(1, "media/train/images/dog.jpg", None, None, "image")
+    media = MediaRecord(1, relative_path, None, None, "image")
+
+    assert dataset.resolve_media_path(media) == dataset.path / relative_path
+    assert dataset.annotation_path_for_media(media) == (
+        dataset.annotations_dir / annotation_path
+    )
+
+
+def test_copied_media_annotation_path_survives_unresolved_image(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    dataset = Dataset.create(tmp_path / "project")
+    media = MediaRecord(1, "media/imports/id/images/dog.jpg", None, None, "image")
+    image = dataset.path / "media/imports/id/images/dog.jpg"
+    original_resolve = Path.resolve
+
+    def resolve(path: Path, strict: bool = False) -> Path:
+        if path == image:
+            raise OSError("image is not available yet")
+        if path == dataset.media_dir:
+            return tmp_path / "canonical/media"
+        if path == dataset.path:
+            return tmp_path / "canonical"
+        return original_resolve(path, strict=strict)
+
+    monkeypatch.setattr(Path, "resolve", resolve)
 
     assert (
-        dataset.resolve_media_path(media) == dataset.path / "media/train/images/dog.jpg"
-    )
-    assert (
         dataset.annotation_path_for_media(media)
-        == dataset.annotations_dir / "train/images/dog.jpg.jsonl"
+        == dataset.annotations_dir / "imports/id/images/dog.jpg.jsonl"
     )
 
 
@@ -100,8 +132,9 @@ def test_copied_media_keeps_existing_annotation_path(tmp_path: Path) -> None:
     "relative_path",
     ["../dog.jpg", "/dog.jpg", "train/../dog.jpg", "C:/dog.jpg", "train\\dog.jpg"],
 )
+@pytest.mark.parametrize("is_linked", [True, False])
 def test_media_resolution_rejects_unsafe_paths(
-    tmp_path: Path, relative_path: str
+    tmp_path: Path, relative_path: str, is_linked: bool
 ) -> None:
     dataset = Dataset.create(tmp_path / "project")
     media = MediaRecord(
@@ -112,7 +145,7 @@ def test_media_resolution_rejects_unsafe_paths(
         "image",
         import_id=str(uuid4()),
         logical_path=relative_path,
-        is_linked=True,
+        is_linked=is_linked,
     )
     with pytest.raises(ValueError, match="Invalid media relative path"):
         dataset.resolve_media_path(media)

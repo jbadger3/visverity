@@ -537,7 +537,7 @@ def test_filter_group_stays_compact_and_leaves_extra_space_for_media(qtbot) -> N
 def test_filter_rows_wrap_and_dropdowns_fit_selection_not_longest_option(qtbot) -> None:
     widget = MediaViewWidgetController()
     qtbot.addWidget(widget)
-    long_name = "A much longer class name than dog " * 2
+    long_name = "A much longer class name than dog with extra words"
     widget._classes = [{"id": 1, "name": "dog"}, {"id": 2, "name": long_name}]
     widget.resize(700, 600)
     widget.show()
