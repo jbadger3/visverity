@@ -8,7 +8,8 @@ whether the application or its dependencies comply with their licenses.
 
 Run from the repository root with the development dependencies installed. Use
 the exact installer that would be distributed; do not rebuild it after the
-check. Source archives and wheels can be cached outside the artifact. The first
+check. Replace the example artifact paths with the actual installer paths.
+Source archives and wheels can be cached outside the artifact. The first
 download is large: the full Qt source archive alone is approximately 423 MiB.
 
 Linux example (replace the artifact and evidence paths as appropriate):
@@ -16,17 +17,46 @@ Linux example (replace the artifact and evidence paths as appropriate):
 ```sh
 uv sync --locked --extra dev --extra build --python 3.12
 uv run --no-sync python scripts/verify_qt_release.py \
-  --platform linux --artifact dist/visverity_0.2.0-1~ubuntu-noble_amd64.deb \
+  --platform linux --artifact dist/visverity-VERSION-ubuntu24.04-amd64.deb \
   --source-dir "$HOME/visverity-release-evidence/sources" --fetch-sources \
   --wheel-dir "$HOME/visverity-release-evidence/wheels" --fetch-wheels \
   --sbom-output "$HOME/visverity-release-evidence/linux-candidate.cdx.json"
 ```
 
-On macOS, use `--platform macos` and point `--artifact` to the actual ZIP or
-`.app`. ZIP extraction uses `ditto`, so inspect ZIPs on macOS; a copied `.app`
-directory can also be inspected on Linux. Only Linux x86_64 and macOS arm64
-baselines are recorded. Other architectures and Windows require their own
-reviewed baselines. SBOM output must not already exist or be inside the app.
+macOS example:
+
+```sh
+uv sync --locked --extra dev --extra build --python 3.12
+uv run --no-sync python scripts/verify_qt_release.py \
+  --platform macos --artifact dist/visverity-VERSION-macos-arm64.dmg \
+  --source-dir "$HOME/visverity-release-evidence/sources" --fetch-sources \
+  --wheel-dir "$HOME/visverity-release-evidence/wheels" --fetch-wheels \
+  --sbom-output "$HOME/visverity-release-evidence/macos-candidate.cdx.json"
+```
+
+The macOS artifact can also be a ZIP or `.app`. DMG and ZIP inspection requires
+macOS; a copied `.app` can also be inspected on Linux. Debian package extraction
+requires `dpkg-deb`; an already-extracted Linux root can be inspected on macOS.
+GitHub Actions package artifacts are outer ZIP archives containing the actual
+installer; extract the installer before verifying it.
+
+The release workflow also passes `--release-links` with the source-links JSON
+generated for that same repository and tag before packaging. To check a tagged
+candidate locally, generate the expected links using the tag embedded in that
+candidate, then add `--release-links` with the resulting path to either
+verification command:
+
+```sh
+mkdir -p "$HOME/visverity-release-evidence"
+uv run --no-sync python scripts/prepare_qt_release_sources.py \
+  --links-output "$HOME/visverity-release-evidence/qt-release-sources.json" \
+  --repository jbadger3/visverity --tag vVERSION
+```
+
+Replace `vVERSION` with the candidate's actual tag. The links output and SBOM
+output must not already exist; the SBOM must not be inside the app. Only Linux
+x86_64 and macOS arm64 baselines are recorded. Other architectures and Windows
+require their own reviewed baselines.
 
 The script checks:
 
@@ -57,9 +87,9 @@ Briefcase installs the app's packages with its own pip run; it does not read
 `uv.lock`. `build-constraints.txt` therefore pins every bundled distribution,
 including transitive ones, and `requirement_installer_args` passes it to pip on
 every platform. pip ignores pins for packages a platform does not install, so
-one file serves Linux and macOS. Identical pins produce an identical
-distribution inventory, so the manifest's `distribution_metadata_sha256` only
-changes when the constraints change.
+one file serves Linux and macOS. The manifest's
+`distribution_metadata_sha256` also depends on the selected platform wheels
+and their metadata, not just the pins.
 
 `tests/visverity/test_release_workflow.py` requires that every bundled
 requirement is pinned, that each pin satisfies its declared range, and that
@@ -151,10 +181,8 @@ signature and checks the signed app's runtime inventory, but does not compare
 signature-stripped native bytes against an independently recorded macOS wheel
 baseline.
 
-The current macOS Qt path fingerprint is provisional: it was calculated by
-applying the cleanup patterns to the existing baseline-matched staging tree,
-not by verifying a newly packaged app. Confirm it with a fresh macOS package
-and the normal verifier before release.
+The macOS Qt path fingerprint was confirmed with the normal verifier against
+the packaged 0.4.0 candidate. Verify each new release candidate separately.
 
 The tag-triggered release workflow runs the verifier on Linux and macOS before
 publishing; the public release is created only after the build matrix succeeds.

@@ -55,6 +55,9 @@
 
 ### Fixed
 
+- Keep background workers alive until their run methods return, avoiding
+  premature Qt object destruction.
+- Update Linux and macOS release verification inventories for Hotcoco.
 - Keep copied-media annotations in their import directories when image paths
   cannot yet be resolved, including during Windows imports.
 - Retry temporarily locked inference output cleanup and report persistent

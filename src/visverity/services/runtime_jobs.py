@@ -288,12 +288,14 @@ class JobDescriptor:
     output_callback: Callable[..., Any] | None = None
     finished_callback: Callable[..., Any] | None = None
     failed_callback: Callable[..., Any] | None = None
+    local_drained_callback: Callable[..., Any] | None = None
     state: JobState = JobState.PENDING
     progress_value: int = 0
     progress_total: int = 0
     progress_message: str = ""
     result_payload: dict[str, Any] | None = None
     failure_message: str | None = None
+    execution_returned: bool = True
 
 
 class BaseWorker(QObject):
@@ -369,12 +371,24 @@ class SignalWorker(BaseWorker):
     """A job whose run method starts work completed later through Qt signals."""
 
     runs_on_gui_thread = True
+    _local_returned = Signal()
+    _local_implicit_failure = Signal(str)
+    _local_drained = Signal()
 
     def __init__(self, *, cancelable: bool = True) -> None:
         super().__init__(cancelable=cancelable)
         self._local_worker: BaseWorker | None = None
         self._local_success: Callable[[dict], None] | None = None
         self._local_error: Callable[[str], None] | None = None
+        self._local_result: dict | None = None
+        self._local_failure: str | None = None
+        self._local_execution_returned = False
+        self._local_returned.connect(
+            self._on_local_returned, Qt.ConnectionType.QueuedConnection
+        )
+        self._local_implicit_failure.connect(
+            self._local_failed, Qt.ConnectionType.QueuedConnection
+        )
 
     def run_local(
         self,
@@ -390,6 +404,9 @@ class SignalWorker(BaseWorker):
         worker.log_fields = dict(self.log_fields)
         self._local_success = on_finished
         self._local_error = on_failed
+        self._local_result = None
+        self._local_failure = None
+        self._local_execution_returned = False
         worker.progress.connect(self.progress)
         worker.output.connect(self.output)
         worker.finished.connect(self._local_finished)
@@ -398,7 +415,8 @@ class SignalWorker(BaseWorker):
             WorkerRunnable(
                 worker=worker,
                 on_started=lambda: None,
-                on_implicit_failure=self._local_failed,
+                on_implicit_failure=self._local_implicit_failure.emit,
+                on_returned=self._local_returned.emit,
             )
         )
 
@@ -411,25 +429,45 @@ class SignalWorker(BaseWorker):
 
     @Slot(dict)
     def _local_finished(self, payload: dict) -> None:
-        success, error = self._local_success, self._local_error
-        self._release_local()
-        try:
-            if success is not None:
-                success(payload)
-        except Exception as exc:
-            _logger.exception(
-                "Background job completion callback failed",
-                extra={"fields": self.log_fields},
-            )
-            if error is not None:
-                error(str(exc))
+        if self._local_result is None and self._local_failure is None:
+            self._local_result = dict(payload)
+        self._complete_local()
 
     @Slot(str)
     def _local_failed(self, message: str) -> None:
-        error = self._local_error
+        if self._local_result is None and self._local_failure is None:
+            self._local_failure = message
+        self._complete_local()
+
+    @Slot()
+    def _on_local_returned(self) -> None:
+        self._local_execution_returned = True
+        self._complete_local()
+
+    def _complete_local(self) -> None:
+        if not self._local_execution_returned:
+            return
+        payload, message = self._local_result, self._local_failure
+        if payload is None and message is None:
+            return
+        success, error = self._local_success, self._local_error
         self._release_local()
-        if error is not None:
-            error(message)
+        try:
+            if message is not None:
+                if error is not None:
+                    error(message)
+            elif success is not None and payload is not None:
+                try:
+                    success(payload)
+                except Exception as exc:
+                    _logger.exception(
+                        "Background job completion callback failed",
+                        extra={"fields": self.log_fields},
+                    )
+                    if error is not None:
+                        error(str(exc))
+        finally:
+            self._local_drained.emit()
 
     @Slot()
     def run(self) -> None:
@@ -445,37 +483,49 @@ class WorkerRunnable(QRunnable):
         worker: BaseWorker,
         on_started: Callable[[], None],
         on_implicit_failure: Callable[[str], None],
+        on_returned: Callable[[], None] | None = None,
     ) -> None:
         super().__init__()
         self.setAutoDelete(True)
-        self._worker = worker
+        self._worker: BaseWorker | None = worker
         self._on_started = on_started
         self._on_implicit_failure = on_implicit_failure
+        self._on_returned = on_returned
 
     @Slot()
     def run(self) -> None:
-        self._on_started()
-        run_method = getattr(self._worker, "run", None)
-        if not callable(run_method):
-            self._on_implicit_failure("Worker is missing callable run().")
-            return
-
+        worker = self._worker
+        if worker is None:
+            raise RuntimeError("Worker runnable has already run.")
+        run_method = None
         try:
-            run_method()
-        except InterruptedError as exc:
-            _logger.info(
-                "Background worker canceled", extra={"fields": self._worker.log_fields}
-            )
-            self._worker.failed.emit(str(exc))
-        except Exception as exc:
-            _logger.exception(
-                "Background worker failed",
-                extra={
-                    "fields": self._worker.log_fields
-                    | {"worker": type(self._worker).__name__}
-                },
-            )
-            self._worker.failed.emit(str(exc))
+            self._on_started()
+            run_method = getattr(worker, "run", None)
+            if not callable(run_method):
+                self._on_implicit_failure("Worker is missing callable run().")
+                return
+            try:
+                run_method()
+            except InterruptedError as exc:
+                _logger.info(
+                    "Background worker canceled", extra={"fields": worker.log_fields}
+                )
+                worker.failed.emit(str(exc))
+            except Exception as exc:
+                _logger.exception(
+                    "Background worker failed",
+                    extra={
+                        "fields": worker.log_fields | {"worker": type(worker).__name__}
+                    },
+                )
+                worker.failed.emit(str(exc))
+        finally:
+            # The owning thread retains the worker until all pool-thread references go.
+            self._worker = None
+            run_method = None
+            worker = None
+            if self._on_returned is not None:
+                self._on_returned()
 
 
 class JobQueueManager(QObject):
@@ -487,12 +537,20 @@ class JobQueueManager(QObject):
     job_output = Signal(str, str, str)
     job_finished = Signal(str, dict)
     job_failed = Signal(str, str)
+    _worker_returned = Signal(str)
+    _implicit_failure = Signal(str, str)
 
     def __init__(self, thread_pool: QThreadPool | None = None) -> None:
         super().__init__()
         self._thread_pool = thread_pool or QThreadPool.globalInstance()
         self._jobs: dict[str, JobDescriptor] = {}
         self._lock = Lock()
+        self._worker_returned.connect(
+            self._on_worker_returned, Qt.ConnectionType.QueuedConnection
+        )
+        self._implicit_failure.connect(
+            self._on_worker_failed, Qt.ConnectionType.QueuedConnection
+        )
 
     def register_job(self, *, worker: BaseWorker, category: str) -> str:
         job_id = str(uuid4())
@@ -516,19 +574,29 @@ class JobQueueManager(QObject):
         worker.output.connect(output_callback)
         worker.finished.connect(finished_callback)
         worker.failed.connect(failed_callback)
+        if isinstance(worker, SignalWorker):
+            descriptor.local_drained_callback = partial(self._on_local_drained, job_id)
+            worker._local_drained.connect(descriptor.local_drained_callback)
 
         self.job_submitted.emit(job_id)
         return job_id
 
     def submit_job(self, *, worker: BaseWorker, category: str) -> str:
         job_id = self.register_job(worker=worker, category=category)
+        runs_on_gui = isinstance(worker, SignalWorker) and worker.runs_on_gui_thread
+        descriptor = self.job_descriptor(job_id)
+        if descriptor is not None:
+            descriptor.execution_returned = runs_on_gui
         runnable = WorkerRunnable(
             worker=worker,
             on_started=partial(self._set_state, job_id, JobState.RUNNING),
-            on_implicit_failure=partial(self._mark_implicit_failure, job_id),
+            on_implicit_failure=partial(self._implicit_failure.emit, job_id),
+            on_returned=None
+            if runs_on_gui
+            else partial(self._worker_returned.emit, job_id),
         )
 
-        if isinstance(worker, SignalWorker) and worker.runs_on_gui_thread:
+        if runs_on_gui:
             QTimer.singleShot(0, runnable.run)
         else:
             self._thread_pool.start(runnable)
@@ -627,31 +695,53 @@ class JobQueueManager(QObject):
         descriptor = self.job_descriptor(job_id)
         if descriptor is None:
             return
-        descriptor.result_payload = dict(payload)
-        self._set_state(job_id, JobState.FINISHED)
-        self.job_finished.emit(job_id, dict(payload))
-        self._drop_job(job_id)
+        if descriptor.result_payload is None and descriptor.failure_message is None:
+            descriptor.result_payload = dict(payload)
+        self._complete_job(job_id, descriptor)
 
     @Slot(str, str)
     def _on_worker_failed(self, job_id: str, message: str) -> None:
         descriptor = self.job_descriptor(job_id)
         if descriptor is None:
             return
-        if descriptor.state in {JobState.FINISHED, JobState.FAILED}:
-            return
-        descriptor.failure_message = str(message)
-        self._set_state(job_id, JobState.FAILED)
-        self.job_failed.emit(job_id, str(message))
-        self._drop_job(job_id)
+        if descriptor.result_payload is None and descriptor.failure_message is None:
+            descriptor.failure_message = str(message)
+        self._complete_job(job_id, descriptor)
 
-    def _mark_implicit_failure(self, job_id: str, message: str) -> None:
+    @Slot(str)
+    def _on_worker_returned(self, job_id: str) -> None:
         descriptor = self.job_descriptor(job_id)
         if descriptor is None:
             return
-        if descriptor.state == JobState.PENDING:
-            descriptor.failure_message = message
+        descriptor.execution_returned = True
+        self._complete_job(job_id, descriptor)
+
+    @Slot(str)
+    def _on_local_drained(self, job_id: str) -> None:
+        descriptor = self.job_descriptor(job_id)
+        if descriptor is not None:
+            self._complete_job(job_id, descriptor)
+
+    def _complete_job(self, job_id: str, descriptor: JobDescriptor) -> None:
+        if not descriptor.execution_returned or descriptor.state in {
+            JobState.FINISHED,
+            JobState.FAILED,
+        }:
+            return
+        if (
+            isinstance(descriptor.worker, SignalWorker)
+            and descriptor.worker._local_worker is not None
+        ):
+            return
+        if descriptor.failure_message is not None:
             self._set_state(job_id, JobState.FAILED)
-            self.job_failed.emit(job_id, message)
+            self.job_failed.emit(job_id, descriptor.failure_message)
+        elif descriptor.result_payload is not None:
+            self._set_state(job_id, JobState.FINISHED)
+            self.job_finished.emit(job_id, descriptor.result_payload)
+        else:
+            return
+        self._drop_job(job_id)
 
     def _set_state(self, job_id: str, state: JobState) -> None:
         descriptor = self.job_descriptor(job_id)
@@ -688,6 +778,8 @@ class JobQueueManager(QObject):
             worker.finished.disconnect(descriptor.finished_callback)
         if descriptor.failed_callback is not None:
             worker.failed.disconnect(descriptor.failed_callback)
+        if isinstance(worker, SignalWorker) and descriptor.local_drained_callback:
+            worker._local_drained.disconnect(descriptor.local_drained_callback)
 
 
 class JobProgressUiManager(QObject):
