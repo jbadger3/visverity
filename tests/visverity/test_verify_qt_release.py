@@ -314,6 +314,8 @@ def test_lockfile_wheel_drift_is_rejected(
 ) -> None:
     manifest = tomllib.loads((ROOT / "scripts/qt_source_manifest.toml").read_text())
     assert verifier["verify_lock"](manifest, "linux", ROOT / "uv.lock") == []
+    assert verifier["verify_lock"](manifest, "linux", ROOT / "uv.lock", "arm64") == []
+    assert verifier["verify_lock"](manifest, "macos", ROOT / "uv.lock", "arm64") == []
     original = manifest["platforms"]["linux"]["pyside"]["wheel_sha256"]
     lockfile = tmp_path / "uv.lock"
     lockfile.write_text((ROOT / "uv.lock").read_text().replace(original, "0" * 64))

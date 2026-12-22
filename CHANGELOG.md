@@ -4,6 +4,8 @@
 
 ### Added
 
+- Add additional support for Ubuntu 24.04 ARM64 as well as Ubuntu 26.04 x86-64 and ARM64
+
 ### Changed
 
 ### Fixed
