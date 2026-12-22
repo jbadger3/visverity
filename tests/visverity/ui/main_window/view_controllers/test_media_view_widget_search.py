@@ -61,10 +61,13 @@ def _add_filter(widget, field, value):
     return row
 
 
-def test_search_text_filters_rows_and_clearing_restores_them(tmp_path: Path) -> None:
+def test_search_text_filters_rows_and_clearing_restores_them(
+    tmp_path: Path, qtbot
+) -> None:
     _ensure_app()
     view = WorkspaceDatasetView(provider=_SearchProvider())
     widget = MediaViewWidgetController()
+    qtbot.addWidget(widget)
     widget.set_workspace_dataset_view(view)
     widget.set_dataset(Dataset.create(tmp_path / "project"))
     model = widget.media_list_view.model()

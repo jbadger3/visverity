@@ -4,7 +4,8 @@ from threading import Event
 import logging
 from types import SimpleNamespace
 
-from PySide6.QtCore import QEventLoop, QThread, QTimer
+import pytest
+from PySide6.QtCore import QEventLoop, QThread, QTimer, Qt
 from PySide6.QtWidgets import QApplication, QMainWindow
 
 from visverity.services.runtime_jobs import (
@@ -122,7 +123,7 @@ def test_finished_job_removes_descriptor_and_disconnects_manager_callbacks() -> 
     worker.finished.connect(on_user_finished)
     manager.job_finished.connect(on_queue_finished)
 
-    job_id = manager.submit_job(worker=worker, category="test")
+    job_id = manager.register_job(worker=worker, category="test")
 
     assert manager.job_descriptor(job_id) is not None
 
@@ -142,7 +143,7 @@ def test_non_cancelable_job_ignores_all_cancel_requests() -> None:
     _app = QApplication.instance() or QApplication([])
     manager = JobQueueManager(thread_pool=_FakeThreadPool())
     worker = BaseWorker(cancelable=False)
-    job_id = manager.submit_job(worker=worker, category="checkout")
+    job_id = manager.register_job(worker=worker, category="checkout")
 
     assert manager.cancel_job(job_id) is False
     manager.cancel_all()
@@ -223,6 +224,170 @@ def test_real_worker_callbacks_and_progress_ui_run_on_gui_thread() -> None:
     assert service.active_jobs() == []
     assert service._progress_ui_manager._dialogs == {}
     window.close()
+
+
+@pytest.mark.parametrize("fails", [False, True])
+def test_worker_stays_active_until_return_and_is_destroyed_on_owner_thread(
+    qtbot, fails
+):
+    app = QApplication.instance() or QApplication([])
+    release = Event()
+    signaled = Event()
+    destroyed = []
+    completed = []
+    failed = []
+
+    class Worker(BaseWorker):
+        def __init__(self):
+            super().__init__()
+            self.destroyed.connect(
+                lambda: destroyed.append(QThread.currentThread() == app.thread()),
+                Qt.ConnectionType.DirectConnection,
+            )
+
+        def run(self):
+            if fails:
+                self.failed.emit("failed")
+            else:
+                self.finished.emit({"ok": True})
+            signaled.set()
+            if not release.wait(5):
+                raise RuntimeError("test did not release worker")
+
+    service = RuntimeJobsService()
+    job_id = service.submit_worker(
+        worker=Worker(),
+        category="test",
+        on_finished=completed.append,
+        on_failed=failed.append,
+    )
+    try:
+        qtbot.waitUntil(signaled.is_set)
+        qtbot.waitUntil(
+            lambda: (
+                service.job_descriptor(job_id) is None
+                or service.job_descriptor(job_id).result_payload is not None
+                or service.job_descriptor(job_id).failure_message is not None
+            )
+        )
+        assert service.active_jobs()
+        assert completed == []
+        assert failed == []
+    finally:
+        release.set()
+    qtbot.waitUntil(lambda: not service.active_jobs())
+    qtbot.waitUntil(lambda: bool(destroyed))
+    assert completed == ([] if fails else [{"ok": True}])
+    assert failed == (["failed"] if fails else [])
+    assert destroyed == [True]
+
+
+def test_cancelled_worker_reports_failure_after_return(qtbot):
+    started = Event()
+    release = Event()
+    failed = []
+
+    class Worker(BaseWorker):
+        def run(self):
+            started.set()
+            if not release.wait(5):
+                raise RuntimeError("test did not release worker")
+            self.check_interruption_points()
+
+    service = RuntimeJobsService()
+    job_id = service.submit_worker(
+        worker=Worker(),
+        category="test",
+        on_finished=lambda _: pytest.fail("cancelled worker finished successfully"),
+        on_failed=failed.append,
+    )
+    try:
+        qtbot.waitUntil(started.is_set)
+        assert service.cancel_job(job_id)
+        assert service.active_jobs()
+    finally:
+        release.set()
+    qtbot.waitUntil(lambda: not service.active_jobs())
+    assert failed == ["Job canceled by user."]
+
+
+@pytest.mark.parametrize("fails", [False, True])
+def test_signal_worker_local_phase_waits_for_worker_return(qtbot, fails):
+    app = QApplication.instance() or QApplication([])
+    release = Event()
+    signaled = Event()
+    completed = []
+    failed = []
+    destroyed = []
+    operation = SignalWorker()
+
+    class Worker(BaseWorker):
+        def __init__(self):
+            super().__init__()
+            self.destroyed.connect(
+                lambda: destroyed.append(QThread.currentThread() == app.thread()),
+                Qt.ConnectionType.DirectConnection,
+            )
+
+        def run(self):
+            if fails:
+                self.failed.emit("failed")
+            else:
+                self.finished.emit({"ok": True})
+            signaled.set()
+            if not release.wait(5):
+                raise RuntimeError("test did not release worker")
+
+    operation.run_local(Worker(), on_finished=completed.append, on_failed=failed.append)
+    try:
+        qtbot.waitUntil(signaled.is_set)
+        qtbot.wait(10)
+        assert completed == []
+        assert failed == []
+        assert operation._local_worker is not None
+    finally:
+        release.set()
+    qtbot.waitUntil(lambda: bool(completed or failed))
+    qtbot.waitUntil(lambda: bool(destroyed))
+    assert completed == ([] if fails else [{"ok": True}])
+    assert failed == (["failed"] if fails else [])
+    assert destroyed == [True]
+
+
+def test_signal_worker_stays_active_if_it_finishes_during_local_phase(qtbot):
+    release = Event()
+    started = Event()
+    completed = []
+
+    class LocalWorker(BaseWorker):
+        def run(self):
+            started.set()
+            if not release.wait(5):
+                raise RuntimeError("test did not release worker")
+            self.finished.emit({})
+
+    class Operation(SignalWorker):
+        def run(self):
+            self.run_local(
+                LocalWorker(), on_finished=lambda _: None, on_failed=pytest.fail
+            )
+            self.finished.emit({"ok": True})
+
+    service = RuntimeJobsService()
+    service.submit_worker(
+        worker=Operation(),
+        category="test",
+        on_finished=completed.append,
+        on_failed=pytest.fail,
+    )
+    try:
+        qtbot.waitUntil(started.is_set)
+        assert service.active_jobs()
+        assert completed == []
+    finally:
+        release.set()
+    qtbot.waitUntil(lambda: not service.active_jobs())
+    assert completed == [{"ok": True}]
 
 
 def test_progress_dialog_fits_updated_multiline_status_and_long_paths() -> None:
