@@ -1,12 +1,14 @@
 from __future__ import annotations
 
+import logging
 from types import SimpleNamespace
 from typing import Any
 
 import numpy as np
+import pytest
 from hotcoco import mask as coco_mask
-from PySide6.QtCore import QObject, QPointF, QSize, Qt
-from PySide6.QtGui import QPixmap, QUndoStack
+from PySide6.QtCore import QObject, QPoint, QPointF, QSize, Qt
+from PySide6.QtGui import QPixmap, QUndoStack, QWheelEvent
 
 from visverity.annotation.shared.annotation_view_controller import (
     AnnotationViewController,
@@ -15,6 +17,7 @@ from visverity.annotation.shared.transform_utils import mask_array_to_coco_rle
 from visverity.annotation.tool_handlers import BBoxModeHandler, BrushModeHandler
 from visverity.services.undo.undo_commands import UpdateAnnotationMaskCommand
 from visverity.state.dataset_state import DatasetState
+from visverity.ui.main_window.annotation_view import annotation_view as view_module
 from visverity.ui.main_window.annotation_view.annotation_view_keyfilter import (
     AnnotationViewKeyFilter,
 )
@@ -24,6 +27,108 @@ from visverity.ui.main_window.annotation_view.annotation_view import AnnotationV
 class _DummyAnnotationView(QObject):
     def __init__(self) -> None:
         super().__init__()
+
+
+def test_wheel_diagnostics_record_event_without_changing_zoom(qtbot, caplog) -> None:
+    view = AnnotationView()
+    qtbot.addWidget(view)
+    view.set_image(QPixmap(20, 20))
+    initial_scale = view.transform().m11()
+    event = QWheelEvent(
+        QPointF(10, 10),
+        QPointF(10, 10),
+        QPoint(2, 5),
+        QPoint(2, 0),
+        Qt.MouseButton.NoButton,
+        Qt.KeyboardModifier.NoModifier,
+        Qt.ScrollPhase.ScrollUpdate,
+        True,
+    )
+    with caplog.at_level(
+        logging.DEBUG, logger="visverity.ui.main_window.annotation_view.annotation_view"
+    ):
+        view.wheelEvent(event)
+
+    record = next(
+        record
+        for record in caplog.records
+        if record.message == "Annotation wheel input"
+    )
+    assert record.fields == {
+        "pixel_x": 2,
+        "pixel_y": 5,
+        "angle_x": 2,
+        "angle_y": 0,
+        "inverted": True,
+        "phase": "ScrollUpdate",
+        "device_type": event.device().type().name,
+        "has_image": True,
+        "view_scale": initial_scale,
+    }
+    assert view.transform().m11() == initial_scale
+    assert not view._manual_zoom
+
+
+@pytest.mark.parametrize(
+    ("platform", "angle", "inverted", "phase", "expected_factor"),
+    [
+        ("linux", 120, False, Qt.ScrollPhase.NoScrollPhase, 1.25),
+        ("linux", -120, False, Qt.ScrollPhase.NoScrollPhase, 0.8),
+        ("linux", 120, True, Qt.ScrollPhase.NoScrollPhase, 1.25),
+        ("win32", -120, True, Qt.ScrollPhase.NoScrollPhase, 0.8),
+        ("linux", 240, False, Qt.ScrollPhase.NoScrollPhase, 1.25**2),
+        ("linux", -30, False, Qt.ScrollPhase.NoScrollPhase, 1.25**-0.25),
+        ("darwin", -30, True, Qt.ScrollPhase.ScrollUpdate, 1.25**0.25),
+        ("darwin", 30, True, Qt.ScrollPhase.ScrollUpdate, 1.25**-0.25),
+        ("darwin", 30, False, Qt.ScrollPhase.ScrollMomentum, 1.25**0.25),
+    ],
+)
+def test_wheel_zoom_uses_delta_and_macos_inversion(
+    qtbot, monkeypatch, platform, angle, inverted, phase, expected_factor
+) -> None:
+    view = AnnotationView()
+    qtbot.addWidget(view)
+    view.set_image(QPixmap(20, 20))
+    initial_scale = view.transform().m11()
+    monkeypatch.setattr(view_module, "sys", SimpleNamespace(platform=platform))
+    event = QWheelEvent(
+        QPointF(10, 10),
+        QPointF(10, 10),
+        QPoint(),
+        QPoint(0, angle),
+        Qt.MouseButton.NoButton,
+        Qt.KeyboardModifier.NoModifier,
+        phase,
+        inverted,
+    )
+
+    view.wheelEvent(event)
+
+    assert view.transform().m11() == pytest.approx(initial_scale * expected_factor)
+    assert view._manual_zoom
+
+
+def test_wheel_zoom_combines_small_deltas(qtbot, monkeypatch) -> None:
+    view = AnnotationView()
+    qtbot.addWidget(view)
+    view.set_image(QPixmap(20, 20))
+    initial_scale = view.transform().m11()
+    monkeypatch.setattr(view_module, "sys", SimpleNamespace(platform="linux"))
+    event = QWheelEvent(
+        QPointF(10, 10),
+        QPointF(10, 10),
+        QPoint(),
+        QPoint(0, 30),
+        Qt.MouseButton.NoButton,
+        Qt.KeyboardModifier.NoModifier,
+        Qt.ScrollPhase.ScrollUpdate,
+        False,
+    )
+
+    for _ in range(4):
+        view.wheelEvent(event)
+
+    assert view.transform().m11() == pytest.approx(initial_scale * 1.25)
 
 
 def test_unavailable_image_placeholder_clears_on_new_image(qtbot) -> None:
