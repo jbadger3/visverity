@@ -8,6 +8,9 @@
 
 ### Fixed
 
+- Make image wheel zoom proportional to scroll movement and correct its
+  direction for macOS natural scrolling.
+
 ## 0.4.0
 
 ### Added
