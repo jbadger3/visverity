@@ -275,13 +275,15 @@ def asset_script() -> str:
 
 
 @pytest.mark.parametrize(
-    ("runner_os", "runner_arch", "extension", "expected"),
+    ("runner_os", "runner_arch", "ubuntu_version", "extension", "expected"),
     [
-        ("Linux", "X64", ".deb", "visverity-0.3.0-ubuntu24.04-amd64.deb"),
-        ("Linux", "ARM64", ".deb", "visverity-0.3.0-ubuntu24.04-arm64.deb"),
-        ("Windows", "X64", ".zip", "visverity-0.3.0-windows-x64.zip"),
-        ("macOS", "ARM64", ".dmg", "visverity-0.3.0-macos-arm64.dmg"),
-        ("macOS", "X64", ".dmg", "visverity-0.3.0-macos-x64.dmg"),
+        ("Linux", "X64", "24.04", ".deb", "visverity-0.3.0-ubuntu24.04-amd64.deb"),
+        ("Linux", "ARM64", "24.04", ".deb", "visverity-0.3.0-ubuntu24.04-arm64.deb"),
+        ("Linux", "X64", "26.04", ".deb", "visverity-0.3.0-ubuntu26.04-amd64.deb"),
+        ("Linux", "ARM64", "26.04", ".deb", "visverity-0.3.0-ubuntu26.04-arm64.deb"),
+        ("Windows", "X64", "26.04", ".zip", "visverity-0.3.0-windows-x64.zip"),
+        ("macOS", "ARM64", "26.04", ".dmg", "visverity-0.3.0-macos-arm64.dmg"),
+        ("macOS", "X64", "26.04", ".dmg", "visverity-0.3.0-macos-x64.dmg"),
     ],
 )
 def test_release_asset_name(
@@ -289,6 +291,7 @@ def test_release_asset_name(
     tmp_path: Path,
     runner_os: str,
     runner_arch: str,
+    ubuntu_version: str,
     extension: str,
     expected: str,
 ) -> None:
@@ -296,7 +299,7 @@ def test_release_asset_name(
     dist.mkdir()
     (dist / f"VisVerity-0.2.0{extension}").write_bytes(b"packaged application")
     os_release = tmp_path / "os-release"
-    os_release.write_text('NAME="Ubuntu"\nID=ubuntu\nVERSION_ID="24.04"\n')
+    os_release.write_text(f'NAME="Ubuntu"\nID=ubuntu\nVERSION_ID="{ubuntu_version}"\n')
     result = subprocess.run(
         [sys.executable, "-c", asset_script],
         cwd=tmp_path,
@@ -376,6 +379,9 @@ def test_release_notes_group_installers_before_third_party_sources(
             "qt-everywhere-src-6.12.0.tar.xz",
             "visverity-0.3.0-macos-arm64.dmg",
             "visverity-0.3.0-ubuntu24.04-amd64.deb",
+            "visverity-0.3.0-ubuntu24.04-arm64.deb",
+            "visverity-0.3.0-ubuntu26.04-amd64.deb",
+            "visverity-0.3.0-ubuntu26.04-arm64.deb",
         ],
     )
 
@@ -387,7 +393,19 @@ def test_release_notes_group_installers_before_third_party_sources(
         "| macOS (Apple Silicon) | [`visverity-0.3.0-macos-arm64.dmg`]"
         f"({base}/visverity-0.3.0-macos-arm64.dmg) |"
     ) in installers
-    assert "| Ubuntu 24.04 (x86-64) | [`visverity-0.3.0-ubuntu24.04-amd64.deb`]" in (
+    for version in ("24.04", "26.04"):
+        assert (
+            f"| Ubuntu {version} (x86-64) | "
+            f"[`visverity-0.3.0-ubuntu{version}-amd64.deb`]"
+        ) in installers
+        assert (
+            f"| Ubuntu {version} (ARM64) | "
+            f"[`visverity-0.3.0-ubuntu{version}-arm64.deb`]"
+        ) in installers
+    assert "| Ubuntu 26.04 (x86-64) | [`visverity-0.3.0-ubuntu26.04-amd64.deb`]" in (
+        installers
+    )
+    assert "| Ubuntu 26.04 (ARM64) | [`visverity-0.3.0-ubuntu26.04-arm64.deb`]" in (
         installers
     )
     assert "| Qt | [`qt-everywhere-src-6.12.0.tar.xz`]" in sources
@@ -435,9 +453,20 @@ def test_public_release_waits_for_build_verification() -> None:
     assert "body_path: ${{ runner.temp }}/release-downloads.md" in release_job
     assert "draft: true" in release_job
     assert "Verify Qt release artifact" in build_job
+    assert "Smoke-test packaged Qt runtime" in build_job
+    assert "/usr/bin/python3 scripts/smoke_test_qt_deb.py" in build_job
     assert "continue-on-error: ${{ matrix.os == 'windows-latest' }}" in workflow
-    # linux system packages need the runner's system Python to match the build.
+    # Linux system packages need runners matching each target system Python.
     assert "- os: ubuntu-24.04" in build_job
+    assert "- os: ubuntu-24.04-arm" in build_job
+    assert "- os: ubuntu-26.04" in build_job
+    assert "- os: ubuntu-26.04-arm" in build_job
+    assert build_job.count("python: '3.12'") == 4
+    assert build_job.count("python: '3.14'") == 2
+    assert build_job.index("Smoke-test packaged Qt runtime") < build_job.index(
+        "Verify Qt release artifact"
+    )
+    assert '--architecture "$architecture"' in build_job
     assert build_job.index("Verify Qt release artifact") < build_job.index(
         "Upload candidate package"
     )
@@ -445,6 +474,8 @@ def test_public_release_waits_for_build_verification() -> None:
         "- name:", 1
     )[0]
     assert "if: always() && runner.os != 'Windows'" in package_upload
+    assert "name: package-${{ matrix.os }}-${{ runner.arch }}" in build_job
+    assert "name: evidence-${{ matrix.os }}-${{ runner.arch }}" in build_job
     assert "if: runner.os != 'Windows'" in build_job
     assert build_job.index("Embed release-specific Qt source links") < build_job.index(
         "Create application"

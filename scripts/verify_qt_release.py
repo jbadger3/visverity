@@ -271,11 +271,34 @@ def artifact_paths(artifact: Path, platform: str) -> tuple[Path, Path]:
     return app, packages
 
 
-def verify_lock(manifest: dict[str, Any], platform: str, lockfile: Path) -> list[str]:
+def platform_settings(
+    manifest: dict[str, Any], platform: str, architecture: str | None = None
+) -> dict[str, Any]:
+    """Return platform settings with an optional architecture override."""
+    base = manifest["platforms"][platform]
+    profiles = base.get("architectures", {})
+    if architecture is None or architecture in base["launcher_architectures"]:
+        return base
+    if architecture not in profiles:
+        raise VerificationError(
+            f"no {platform} release baseline for architecture {architecture}"
+        )
+    settings = {**base, **profiles[architecture]}
+    for key in ("pyside", "shiboken"):
+        settings[key] = {**base[key], **profiles[architecture].get(key, {})}
+    return settings
+
+
+def verify_lock(
+    manifest: dict[str, Any],
+    platform: str,
+    lockfile: Path,
+    architecture: str | None = None,
+) -> list[str]:
     """Compare the configured wheel identities with the project lockfile."""
     lock = tomllib.loads(lockfile.read_text(encoding="utf-8"))
     errors: list[str] = []
-    settings = manifest["platforms"][platform]
+    settings = platform_settings(manifest, platform, architecture)
     for key, name, version_key in (
         ("pyside", "pyside6-essentials", "pyside_version"),
         ("shiboken", "shiboken6", "shiboken_version"),
@@ -340,11 +363,14 @@ def verify_forbidden_qt_imports(app: Path, forbidden_imports: list[str]) -> list
 
 
 def verify_artifact(
-    artifact: Path, platform: str, manifest: dict[str, Any]
+    artifact: Path,
+    platform: str,
+    manifest: dict[str, Any],
+    architecture: str | None = None,
 ) -> list[str]:
     """Check actual packaged Qt paths, wheel records, versions, and notices."""
     app, packages = artifact_paths(artifact, platform)
-    settings = manifest["platforms"][platform]
+    settings = platform_settings(manifest, platform, architecture)
     errors: list[str] = []
     errors.extend(
         verify_forbidden_qt_imports(app, manifest.get("forbidden_qt_imports", []))
@@ -577,11 +603,15 @@ def verify_sources(
 
 
 def verify_wheels(
-    manifest: dict[str, Any], platform: str, directory: Path, fetch: bool = False
+    manifest: dict[str, Any],
+    platform: str,
+    directory: Path,
+    fetch: bool = False,
+    architecture: str | None = None,
 ) -> list[str]:
     """Check official wheel hashes and their original package metadata and records."""
     errors: list[str] = []
-    settings = manifest["platforms"][platform]
+    settings = platform_settings(manifest, platform, architecture)
     for key, stem, prefix, version_key in (
         ("pyside", "pyside6_essentials", "PySide6/", "pyside_version"),
         ("shiboken", "shiboken6", "shiboken6/", "shiboken_version"),
@@ -685,6 +715,7 @@ def main(argv: list[str] | None = None) -> int:
     """Run artifact and source drift checks without asserting legal compliance."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--platform", required=True, choices=("linux", "macos"))
+    parser.add_argument("--architecture", choices=("x86_64", "arm64"))
     parser.add_argument("--artifact", required=True, type=Path)
     parser.add_argument("--manifest", type=Path, default=DEFAULT_MANIFEST)
     parser.add_argument("--lockfile", type=Path, default=ROOT / "uv.lock")
@@ -735,9 +766,11 @@ def main(argv: list[str] | None = None) -> int:
             raise VerificationError(
                 "wheel download directory must not be inside the artifact"
             )
-        errors = verify_lock(manifest, args.platform, args.lockfile)
+        errors = verify_lock(manifest, args.platform, args.lockfile, args.architecture)
         with unpack_artifact(artifact, args.platform) as extracted:
-            errors.extend(verify_artifact(extracted, args.platform, manifest))
+            errors.extend(
+                verify_artifact(extracted, args.platform, manifest, args.architecture)
+            )
             if args.release_links is not None:
                 errors.extend(
                     verify_release_source_links(
@@ -756,7 +789,11 @@ def main(argv: list[str] | None = None) -> int:
         if args.wheel_dir is not None:
             errors.extend(
                 verify_wheels(
-                    manifest, args.platform, args.wheel_dir, args.fetch_wheels
+                    manifest,
+                    args.platform,
+                    args.wheel_dir,
+                    args.fetch_wheels,
+                    args.architecture,
                 )
             )
         elif not args.allow_unverified_source:

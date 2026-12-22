@@ -15,9 +15,10 @@ download is large: the full Qt source archive alone is approximately 423 MiB.
 Linux example (replace the artifact and evidence paths as appropriate):
 
 ```sh
-uv sync --locked --extra dev --extra build --python 3.12
+uv sync --locked --extra dev --extra build --python 3.14
 uv run --no-sync python scripts/verify_qt_release.py \
-  --platform linux --artifact dist/visverity-VERSION-ubuntu24.04-amd64.deb \
+  --platform linux --architecture x86_64 \
+  --artifact dist/visverity-VERSION-ubuntu26.04-amd64.deb \
   --source-dir "$HOME/visverity-release-evidence/sources" --fetch-sources \
   --wheel-dir "$HOME/visverity-release-evidence/wheels" --fetch-wheels \
   --sbom-output "$HOME/visverity-release-evidence/linux-candidate.cdx.json"
@@ -54,9 +55,9 @@ uv run --no-sync python scripts/prepare_qt_release_sources.py \
 ```
 
 Replace `vVERSION` with the candidate's actual tag. The links output and SBOM
-output must not already exist; the SBOM must not be inside the app. Only Linux
-x86_64 and macOS arm64 baselines are recorded. Other architectures and Windows
-require their own reviewed baselines.
+output must not already exist; the SBOM must not be inside the app. Linux
+x86-64 and ARM64 and macOS ARM64 baselines are recorded. Other architectures
+and Windows require their own reviewed baselines.
 
 The script checks:
 
@@ -109,10 +110,12 @@ To update a bundled dependency:
    `third-party-notices-inventory.md`, and only then record the new
    `distribution_count` and `distribution_metadata_sha256` in the manifest.
 
-The Linux job runs on `ubuntu-24.04` because Briefcase's `linux system`
-packages use the distribution's Python (3.12 on Ubuntu 24.04); the resulting
-package depends on `libpython3.12`. Targeting another release needs its own
-runner, Python version, and reviewed baseline.
+The Linux jobs run on Ubuntu 24.04 and 26.04, for both x86-64 and ARM64.
+Briefcase's `linux system` packages use each distribution's Python: 3.12 on
+Ubuntu 24.04 and 3.14 on Ubuntu 26.04. The resulting packages depend on the
+corresponding `libpython` version and use architecture-specific reviewed
+baselines. Other distro releases still need their own runner and reviewed
+baseline.
 
 ## Packaged Qt Smoke Test
 
@@ -120,11 +123,13 @@ After creating a Debian package, run the Qt runtime smoke test without
 installing it:
 
 ```sh
-./.venv/bin/python scripts/smoke_test_qt_deb.py \
-  dist/visverity_0.2.0-1~ubuntu-noble_amd64.deb --qpa-platform offscreen
+/usr/bin/python3 scripts/smoke_test_qt_deb.py \
+  dist/visverity-VERSION-ubuntu26.04-amd64.deb --qpa-platform offscreen
 ```
 
-The test imports the packaged application and its core Qt modules, starts a
+Use the target system Python so this test exercises the same interpreter and
+standard library the installed package will use. The test imports the packaged
+application and its core Qt modules, starts a
 widget, renders SVG, and loads JPEG through the bundled image plugin. Where
 available, repeat with `--qpa-platform xcb` or `--qpa-platform wayland`. These
 checks cover startup components, not complete application workflows.

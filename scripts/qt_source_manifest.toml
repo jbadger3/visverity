@@ -87,6 +87,30 @@ record_sha256 = "89a864bf8f6bbe0bad8ed56c83a6f9f413dadea770172f5d7d3517dd004126c
 wheel_url = "https://files.pythonhosted.org/packages/49/c2/a04fa003b4360e99d8e3fc2829abacf37396ace63ea1cd616402209ec7c6/shiboken6-6.12.0-cp310-abi3-manylinux_2_34_x86_64.whl"
 wheel_sha256 = "3bde565bb0890044b5c7f63808adddede5abc241e9395a2bfed61919884d6240"
 
+[platforms.linux.architectures.arm64]
+launcher_architectures = ["arm64"]
+wheel_tag = "cp310-abi3-manylinux_2_39_aarch64"
+wheel_metadata_sha256 = "52946cb3c1a15d5044cd5500d8c48ca0ea9eb309a8629deda01aec3eab114bbb"
+qt_native_count = 66
+qt_native_paths_sha256 = "442e17b7d217ab9900a682230cf162730224b9f1a893c948ae05c8e6a72b669d"
+qt_native_bytes_sha256 = "14188f64a0b3070ab3335ee2cbd378df938e0f7efe42be4bc71130e558a9b35b"
+
+[platforms.linux.architectures.arm64.required_hashes]
+"shiboken6/Shiboken.abi3.so" = "46ad86e9462f83ab5cbba1935b885fd062f52b4ef4babb3cc692c3443e298e0b"
+"shiboken6/libshiboken6.abi3.so.6.12" = "d62869f2a93ea5a47cf70e69fe51fea5d68fa8192dc9b38c9ed9e5576e725b6e"
+
+[platforms.linux.architectures.arm64.pyside]
+metadata_sha256 = "68a36226bc8fdd63b54c51f35e8f52226e2e263881a102b23400056e2e689e60"
+record_sha256 = "3ebc66ced84efd1f4f759fe9546dbf0147b001748095f4e746f22f0a69ee75bb"
+wheel_url = "https://files.pythonhosted.org/packages/5e/4e/f4fd4c016719be832ec49d3c87940459e87fd666179a0a199a3998d07916/pyside6_essentials-6.12.0-cp310-abi3-manylinux_2_39_aarch64.whl"
+wheel_sha256 = "08c5841063fc1df69b7fa1ee405f539e66576a83fc48004be3e2c5e35ccbfa69"
+
+[platforms.linux.architectures.arm64.shiboken]
+metadata_sha256 = "586ac5f74d295853db808e93852887297b813f133ce13df319c8f3ee0ffaa417"
+record_sha256 = "c9f9d67a2ec412ab6894d135c65e71aca253e1fc5b11491e2fdb71a913a662fe"
+wheel_url = "https://files.pythonhosted.org/packages/97/ca/a4415e6218e0dff764fe2b2d30db2fc8f499a08ace07634232ade3f73adc/shiboken6-6.12.0-cp310-abi3-manylinux_2_39_aarch64.whl"
+wheel_sha256 = "ff72a72b3277b418902d562b987b33a6f6818bed9fe40a49d634d09bc67f620e"
+
 [platforms.macos]
 launcher_path = "Contents/MacOS/VisVerity"
 launcher_architectures = ["arm64"]
