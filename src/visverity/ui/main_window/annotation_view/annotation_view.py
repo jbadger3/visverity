@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import sys
 from typing import Any, Callable
 from visverity.app_support import performance_trace as perf
 
@@ -648,6 +649,25 @@ class AnnotationView(QGraphicsView):
             self._fit_scene()
 
     def wheelEvent(self, event: QWheelEvent) -> None:
+        if _logger.isEnabledFor(logging.DEBUG):
+            pixel_delta = event.pixelDelta()
+            angle_delta = event.angleDelta()
+            _logger.debug(
+                "Annotation wheel input",
+                extra={
+                    "fields": {
+                        "pixel_x": pixel_delta.x(),
+                        "pixel_y": pixel_delta.y(),
+                        "angle_x": angle_delta.x(),
+                        "angle_y": angle_delta.y(),
+                        "inverted": event.inverted(),
+                        "phase": event.phase().name,
+                        "device_type": event.device().type().name,
+                        "has_image": self._pixmap_item is not None,
+                        "view_scale": self.transform().m11(),
+                    }
+                },
+            )
         handler = self._on_wheel_event
         if handler is not None and handler(event):
             return
@@ -655,14 +675,17 @@ class AnnotationView(QGraphicsView):
             super().wheelEvent(event)
             return
 
-        zoom_in_factor = 1.25
-        zoom_out_factor = 1 / zoom_in_factor
-        if event.angleDelta().y() > 0:
-            self.scale(zoom_in_factor, zoom_in_factor)
-        else:
-            self.scale(zoom_out_factor, zoom_out_factor)
+        delta = event.angleDelta().y()
+        if delta == 0:
+            event.accept()
+            return
+        if sys.platform == "darwin" and event.inverted():
+            delta = -delta
+        zoom_factor = 1.25 ** (delta / 120)
+        self.scale(zoom_factor, zoom_factor)
         self._manual_zoom = True
         self._refresh_cursor_for_mode()
+        event.accept()
 
     def keyPressEvent(self, event) -> None:
         handler = self._on_key_press_event
