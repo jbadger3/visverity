@@ -5,11 +5,16 @@
 ### Added
 
 - Add additional support for Ubuntu 24.04 ARM64 as well as Ubuntu 26.04 x86-64 and ARM64
+- Add model input preprocessing specifications, serializable model manifests,
+  and worker-side model inspection APIs for inference extensions.
+- Allow extensions to add top-level menus to the application.
 
 ### Changed
 
 ### Fixed
 
+- Avoid annotation cache callbacks after their Qt objects have been destroyed.
+- Detect VisVerity Pro bundles when launching packaged background workers.
 - Make image wheel zoom proportional to scroll movement and correct its
   direction for macOS natural scrolling.
 
