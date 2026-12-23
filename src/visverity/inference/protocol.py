@@ -16,7 +16,7 @@ if TYPE_CHECKING:
     from visverity.inference.shared_inference_output import SharedInferenceOutput
 
 
-PROTOCOL_VERSION = 6
+PROTOCOL_VERSION = 10
 MAX_MESSAGE_BYTES = 1024 * 1024
 
 
@@ -200,6 +200,34 @@ class UnloadModelRequest:
 
 
 @dataclass(frozen=True)
+class InspectRequest:
+    """Inspect the model loaded under the given inference token."""
+
+    id: int
+    process_token: str
+    inference_token: str
+    request_type: Literal["inspect"] = field(default="inspect", init=False)
+
+    def __post_init__(self) -> None:
+        if not self.inference_token:
+            raise InferenceProtocolError("Inference token must not be empty")
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "request_type": self.request_type,
+            "id": self.id,
+            "process_token": self.process_token,
+            "inference_token": self.inference_token,
+        }
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> InspectRequest:
+        if data.get("request_type") != "inspect":
+            raise InferenceProtocolError("Expected an inspection request")
+        return cls(data["id"], data["process_token"], data["inference_token"])
+
+
+@dataclass(frozen=True)
 class InferRequest:
     """Infer with the loaded session and return outputs in the session directory."""
 
@@ -341,6 +369,48 @@ class UnloadModelResponse:
 
 
 @dataclass(frozen=True)
+class InspectResponse:
+    """Inspection metadata for a loaded inference session."""
+
+    id: int
+    process_token: str
+    inference_token: str
+    metadata: dict[str, Any]
+    response_type: Literal["inspect_result"] = field(
+        default="inspect_result", init=False
+    )
+
+    def __post_init__(self) -> None:
+        if not self.inference_token:
+            raise InferenceProtocolError("Inference token must not be empty")
+        if not isinstance(self.metadata, dict):
+            raise InferenceProtocolError("Inspection metadata must be an object")
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "response_type": self.response_type,
+            "id": self.id,
+            "process_token": self.process_token,
+            "result": {
+                "inference_token": self.inference_token,
+                "metadata": self.metadata,
+            },
+        }
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> InspectResponse:
+        if data.get("response_type") != "inspect_result":
+            raise InferenceProtocolError("Expected an inspection response")
+        result = data["result"]
+        return cls(
+            data["id"],
+            data["process_token"],
+            result["inference_token"],
+            result["metadata"],
+        )
+
+
+@dataclass(frozen=True)
 class InferResponse:
     """Completed inference, correlated with its request and inference token."""
 
@@ -426,9 +496,14 @@ class ErrorResponse:
         )
 
 
-InferenceRequest = LoadModelRequest | UnloadModelRequest | InferRequest
+InferenceRequest = LoadModelRequest | UnloadModelRequest | InspectRequest | InferRequest
 InferenceResponse = (
-    ReadyResponse | LoadResponse | UnloadModelResponse | InferResponse | ErrorResponse
+    ReadyResponse
+    | LoadResponse
+    | UnloadModelResponse
+    | InspectResponse
+    | InferResponse
+    | ErrorResponse
 )
 
 
@@ -438,6 +513,8 @@ def request_from_dict(data: dict[str, Any]) -> InferenceRequest:
         return LoadModelRequest.from_dict(data)
     if request_type == "unload":
         return UnloadModelRequest.from_dict(data)
+    if request_type == "inspect":
+        return InspectRequest.from_dict(data)
     if request_type == "infer":
         return InferRequest.from_dict(data)
     raise InferenceProtocolError(
@@ -453,6 +530,8 @@ def response_from_dict(data: dict[str, Any]) -> InferenceResponse:
         return LoadResponse.from_dict(data)
     if response_type == "unload_result":
         return UnloadModelResponse.from_dict(data)
+    if response_type == "inspect_result":
+        return InspectResponse.from_dict(data)
     if response_type == "infer_result":
         return InferResponse.from_dict(data)
     if response_type == "error":

@@ -47,12 +47,16 @@ def build_worker_launch_config(
     environment.insert("PYTHONUNBUFFERED", "1")
     app = Path(__file__).resolve().parents[2]
     packages = app.parent / "app_packages"
-    try:
-        bundled = (
-            distribution("visverity").read_text("INSTALLER") or ""
-        ).strip() == "briefcase"
-    except PackageNotFoundError:
-        bundled = False
+    bundled = False
+    for distribution_name in ("visverity", "visverity-pro"):
+        try:
+            if (
+                distribution(distribution_name).read_text("INSTALLER") or ""
+            ).strip() == "briefcase":
+                bundled = True
+                break
+        except PackageNotFoundError:
+            continue
 
     if not bundled:
         if getattr(sys, "frozen", False) or not sys.executable:

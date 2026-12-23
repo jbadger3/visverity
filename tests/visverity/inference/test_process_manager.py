@@ -81,7 +81,7 @@ def echo_script(infer_action: str = "pass", load_action: str = "pass") -> str:
     return "\n".join(
         [
             "import json, sys, os",
-            "from visverity.inference.protocol import ErrorResponse, InferResponse, LoadModelRequest, LoadResponse, ReadyResponse, UnloadModelRequest, UnloadModelResponse, request_from_dict",
+            "from visverity.inference.protocol import ErrorResponse, InspectRequest, InspectResponse, InferResponse, LoadModelRequest, LoadResponse, ReadyResponse, UnloadModelRequest, UnloadModelResponse, request_from_dict",
             "token = os.environ.get('VISVERITY_INFERENCE_PROCESS_TOKEN', '')",
             "print(json.dumps(ReadyResponse(process_token=token).to_dict()), flush=True)",
             "for line in sys.stdin:",
@@ -91,6 +91,8 @@ def echo_script(infer_action: str = "pass", load_action: str = "pass") -> str:
             "        response = LoadResponse(request.id, request.process_token, request.inference_token)",
             "    elif isinstance(request, UnloadModelRequest):",
             "        response = UnloadModelResponse(request.id, request.process_token, request.inference_token)",
+            "    elif isinstance(request, InspectRequest):",
+            "        response = InspectResponse(request.id, request.process_token, request.inference_token, {'inputs': [{'name': 'image'}]})",
             "    else:",
             f"        {infer_action}",
             "        import numpy as np",
@@ -388,6 +390,96 @@ def test_inference_trace_covers_request_lifecycle(
     ]
     assert all(entry["worker_pid"] > 0 for entry in events)
     assert not events[-1]["discarded"]
+
+
+def test_inspection_round_trip_uses_loaded_session(manager_factory, session) -> None:
+    manager = manager_factory()
+    results = []
+    manager.inspectionReady.connect(
+        lambda request_id, metadata: results.append((request_id, metadata))
+    )
+    select_model(manager, session)
+    wait_until(lambda: manager.state == "ready")
+
+    request_id = manager.inspect()
+    wait_until(lambda: bool(results))
+
+    assert results == [(request_id, {"inputs": [{"name": "image"}]})]
+    assert manager.state == "ready"
+
+
+def test_worker_crash_during_inspection_reports_request_failure(
+    manager_factory, session
+) -> None:
+    script = echo_script().replace(
+        "response = InspectResponse(request.id, request.process_token, request.inference_token, {'inputs': [{'name': 'image'}]})",
+        "os._exit(9)",
+    )
+    manager = manager_factory(script)
+    failures = []
+    manager.requestFailed.connect(lambda *args: failures.append(args))
+    select_model(manager, session)
+    wait_until(lambda: manager.state == "ready")
+
+    request_id = manager.inspect()
+    wait_until(lambda: bool(failures))
+
+    assert failures[0][0] == request_id
+    assert "exited" in failures[0][1]
+
+
+def test_cancelled_inspection_drains_before_pending_inference(
+    manager_factory, session, media
+) -> None:
+    script = echo_script().replace(
+        "response = InspectResponse(request.id, request.process_token, request.inference_token, {'inputs': [{'name': 'image'}]})",
+        "sys.stdin.readline(); response = InspectResponse(request.id, request.process_token, request.inference_token, {'inputs': []})",
+    )
+    manager = manager_factory(script)
+    inspected, results, failed = [], [], []
+    manager.inspectionReady.connect(lambda *args: inspected.append(args))
+    manager.resultReady.connect(lambda *args: results.append(args))
+    manager.requestFailed.connect(lambda *args: failed.append(args))
+    select_model(manager, session)
+    wait_until(lambda: manager.state == "ready")
+    request_id = manager.inspect()
+    manager.cancel(request_id)
+    assert manager.has_inference_work
+    inference_id = manager.predict(media)
+    assert manager._process is not None
+    manager._process.write(b"continue\n")
+
+    wait_until(lambda: bool(results))
+
+    assert inspected == []
+    assert [item[0] for item in failed] == [request_id]
+    assert [item[0] for item in results] == [inference_id]
+    assert manager.state == "ready"
+
+
+def test_switch_during_inspection_discards_result_and_reloads(
+    manager_factory, session
+) -> None:
+    script = echo_script().replace(
+        "response = InspectResponse(request.id, request.process_token, request.inference_token, {'inputs': [{'name': 'image'}]})",
+        "sys.stdin.readline(); response = InspectResponse(request.id, request.process_token, request.inference_token, {'inputs': []})",
+    )
+    manager = manager_factory(script)
+    inspected = []
+    manager.inspectionReady.connect(lambda *args: inspected.append(args))
+    select_model(manager, session)
+    wait_until(lambda: manager.state == "ready")
+    manager.inspect()
+    replacement = ResolvedModelSpec(*alternate_model(session, "replacement"))
+    manager.select_model(replacement)
+    assert manager._process is not None
+    manager._process.write(b"continue\n")
+
+    wait_until(
+        lambda: manager.state == "ready" and manager.loaded_model_spec == replacement
+    )
+
+    assert inspected == []
 
 
 def test_reuses_session_and_round_trips_shared_masks(

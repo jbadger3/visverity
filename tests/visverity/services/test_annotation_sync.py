@@ -4,6 +4,7 @@ from dataclasses import dataclass
 
 import pytest
 from PySide6.QtCore import QObject, Signal
+from shiboken6 import delete
 
 from visverity.annotation.types import BBoxAnnotation, CaptionAnnotation
 from visverity.app_support import performance_trace as perf
@@ -105,6 +106,38 @@ def test_cache_worker_and_stale_result_keep_original_load_id(
     ]
     assert [entry["accepted"] for entry in results] == [True, False]
     assert all(entry["annotation_load_id"] == 31 for entry in results)
+
+
+@pytest.mark.parametrize("shutdown", [False, True])
+def test_cache_callbacks_ignore_destroyed_parent(shutdown: bool) -> None:
+    class Jobs:
+        def submit_worker(self, *, worker, category, on_finished, on_failed):
+            self.on_finished = on_finished
+            self.on_failed = on_failed
+            return "job"
+
+        def cancel_job(self, job_id):
+            pass
+
+    parent = QObject()
+    state = DatasetState(
+        selected_image_annotations=[
+            BBoxAnnotation(id=1, class_id=0, bbox=(0.0, 0.0, 5.0, 5.0))
+        ]
+    )
+    jobs = Jobs()
+    service = AnnotationSyncService(
+        parent=parent,
+        dataset_state=state,
+        runtime_cache=AnnotationCacheRuntime(),
+        runtime_jobs=jobs,
+    )
+    service.queue_annotation_render_cache_rebuild()
+    if shutdown:
+        service.shutdown_annotation_cache_jobs()
+    delete(parent)
+    jobs.on_finished({"entries": [], "index_map": {}})
+    jobs.on_failed("failed")
 
 
 @pytest.mark.parametrize("visible", [False, True])

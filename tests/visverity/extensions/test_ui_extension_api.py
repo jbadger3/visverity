@@ -1,10 +1,34 @@
 from __future__ import annotations
 
 from visverity.extensions.api import ui as api_module
+from PySide6.QtWidgets import QMainWindow, QMenu
 
 
 def test_qt_ui_extension_api_explicitly_inherits_protocol() -> None:
     assert api_module.UIExtensionAPI in api_module.QtUIExtensionAPI.__mro__
+
+
+def test_add_top_level_menu_before_existing_menu(qapp) -> None:
+    window = QMainWindow()
+    oxen = window.menuBar().addMenu("Oxen")
+    oxen.setObjectName("menuOxen")
+    tools = window.menuBar().addMenu("Tools")
+    tools.setObjectName("menuTools")
+    api = api_module.QtUIExtensionAPI(window)
+
+    api.add_menu(
+        menu_object_name="menuInference",
+        text="Inference",
+        before_menu_object_name="menuTools",
+    )
+
+    assert [action.text() for action in window.menuBar().actions()] == [
+        "Oxen",
+        "Inference",
+        "Tools",
+    ]
+    assert window.findChild(QMenu, "menuInference") is not None
+    window.deleteLater()
 
 
 class _FakeSignal:

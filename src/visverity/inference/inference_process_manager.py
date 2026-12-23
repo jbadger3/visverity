@@ -20,6 +20,8 @@ from visverity.inference.protocol import (
     PROTOCOL_VERSION,
     ErrorResponse,
     FileInput,
+    InspectRequest,
+    InspectResponse,
     InferRequest,
     InferResponse,
     LoadModelRequest,
@@ -56,6 +58,7 @@ class InferenceProcessManager(QObject):
     sessionStopped = Signal()
     sessionFailed = Signal(str)
     resultReady = Signal(int, object)
+    inspectionReady = Signal(int, object)
     requestFailed = Signal(int, str)
     stateChanged = Signal(str)
     activityChanged = Signal(bool)
@@ -85,7 +88,9 @@ class InferenceProcessManager(QObject):
         self._process_token = ""
         self._next_request_id = 0
         self._inference_token: str | None = None
-        self._active: LoadModelRequest | UnloadModelRequest | InferRequest | None = None
+        self._active: (
+            LoadModelRequest | UnloadModelRequest | InspectRequest | InferRequest | None
+        ) = None
         self._active_discarded = False
         self._unload_requires_restart = False
         self._pending_inference_request: InferRequest | None = None
@@ -129,7 +134,7 @@ class InferenceProcessManager(QObject):
     @property
     def has_inference_work(self) -> bool:
         return (
-            isinstance(self._active, InferRequest)
+            isinstance(self._active, (InferRequest, InspectRequest))
             or self._pending_inference_request is not None
         )
 
@@ -245,7 +250,7 @@ class InferenceProcessManager(QObject):
     def _begin_model_switch(self) -> None:
         self._fail_pending_inference("Cancelled because the selected model changed")
         self._switch_deadline.start(self._switch_timeout_ms)
-        if isinstance(self._active, InferRequest):
+        if isinstance(self._active, (InferRequest, InspectRequest)):
             if not self._active_discarded:
                 self.cancel(self._active.id)
             self._set_state("switching")
@@ -362,6 +367,27 @@ class InferenceProcessManager(QObject):
                 self._send_inference_request(pending)
         return request.id
 
+    def inspect(self) -> int:
+        self._check_thread()
+        if (
+            self._state != "ready"
+            or self._active is not None
+            or self._inference_token is None
+        ):
+            raise RuntimeError("The selected model is not ready for inspection")
+        request = InspectRequest(
+            self._new_request_id(), self._process_token, self._inference_token
+        )
+        self._active = request
+        self._active_discarded = False
+        try:
+            self._write(request)
+        except Exception:
+            self._clear_active()
+            raise
+        self._set_state("busy")
+        return request.id
+
     def cancel(self, request_id: int) -> None:
         self._check_thread()
         if (
@@ -380,7 +406,7 @@ class InferenceProcessManager(QObject):
             self.requestFailed.emit(request_id, "Cancelled before execution")
             self._update_activity()
         elif (
-            isinstance(self._active, InferRequest)
+            isinstance(self._active, (InferRequest, InspectRequest))
             and self._active.id == request_id
             and not self._active_discarded
         ):
@@ -457,7 +483,8 @@ class InferenceProcessManager(QObject):
         process.start(executable, list(arguments))
 
     def _write(
-        self, message: LoadModelRequest | UnloadModelRequest | InferRequest
+        self,
+        message: LoadModelRequest | UnloadModelRequest | InspectRequest | InferRequest,
     ) -> None:
         if self._process is None:
             raise InferenceProtocolError("Inference worker is not running")
@@ -624,13 +651,35 @@ class InferenceProcessManager(QObject):
             else:
                 self._begin_stop()
             return
+        if isinstance(self._active, InspectRequest) and isinstance(
+            response, InspectResponse
+        ):
+            active = self._active
+            if (
+                response.id != active.id
+                or response.process_token != self._process_token
+                or response.inference_token != active.inference_token
+            ):
+                raise InferenceProtocolError(
+                    "Worker inspection response does not match the active request"
+                )
+            discarded = self._active_discarded
+            self._clear_active()
+            if self._desired_model_spec != self._worker_model_spec:
+                self._begin_model_switch()
+                return
+            self._switch_deadline.stop()
+            self._set_state("ready")
+            if not discarded:
+                self.inspectionReady.emit(active.id, response.metadata)
+            self._send_pending_inference()
+            return
         if not isinstance(self._active, InferRequest) or not isinstance(
             response, InferResponse
         ):
             raise InferenceProtocolError(
                 "Worker response type does not match the active request"
             )
-        active = self._active
         active = self._active
         if not isinstance(active, InferRequest):
             raise InferenceProtocolError("No active inference request exists")
@@ -731,7 +780,7 @@ class InferenceProcessManager(QObject):
     def _begin_stop(self) -> None:
         self._switch_deadline.stop()
         self._fail_pending_inference("Session closed before execution")
-        if isinstance(self._active, InferRequest):
+        if isinstance(self._active, (InferRequest, InspectRequest)):
             self.cancel(self._active.id)
         if self._cleanup_pending:
             return
@@ -822,7 +871,11 @@ class InferenceProcessManager(QObject):
         process: QProcess,
         exit_code: int,
         expected: bool,
-        active: LoadModelRequest | UnloadModelRequest | InferRequest | None,
+        active: LoadModelRequest
+        | UnloadModelRequest
+        | InspectRequest
+        | InferRequest
+        | None,
         active_discarded: bool,
         attempt: int,
     ) -> None:
@@ -868,14 +921,20 @@ class InferenceProcessManager(QObject):
             self._faulted = True
             self._desired_model_spec = None
             self._fail_pending_inference(cleanup_error)
-            if isinstance(active, InferRequest) and not active_discarded:
+            if (
+                isinstance(active, (InferRequest, InspectRequest))
+                and not active_discarded
+            ):
                 self.requestFailed.emit(active.id, cleanup_error)
             self._set_state("failed")
             self.sessionFailed.emit(cleanup_error)
         elif not expected:
             self._desired_model_spec = None
             self._fail_pending_inference("Inference worker exited before execution")
-            if isinstance(active, InferRequest) and not active_discarded:
+            if (
+                isinstance(active, (InferRequest, InspectRequest))
+                and not active_discarded
+            ):
                 self.requestFailed.emit(
                     active.id, "Inference worker exited during execution"
                 )

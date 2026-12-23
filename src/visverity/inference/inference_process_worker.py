@@ -23,6 +23,8 @@ from visverity.inference.protocol import (
     MAX_MESSAGE_BYTES,
     PROTOCOL_VERSION,
     ErrorResponse,
+    InspectRequest,
+    InspectResponse,
     InferResponse,
     LoadModelRequest,
     UnloadModelRequest,
@@ -173,7 +175,7 @@ class InferenceProcessWorker:
 
     def handle(
         self, request: InferenceRequest
-    ) -> LoadResponse | UnloadModelResponse | InferResponse:
+    ) -> LoadResponse | UnloadModelResponse | InspectResponse | InferResponse:
         if isinstance(request, LoadModelRequest):
             if self._adapter is not None:
                 raise InferenceProtocolError("A worker can load only one model session")
@@ -254,6 +256,13 @@ class InferenceProcessWorker:
         if request.inference_token != self._inference_token:
             raise InferenceProtocolError(
                 "Inference request does not match the loaded model token"
+            )
+        if isinstance(request, InspectRequest):
+            return InspectResponse(
+                id=request.id,
+                process_token=request.process_token,
+                inference_token=request.inference_token,
+                metadata=dict(self._adapter.inspect()),
             )
         import numpy as np
 

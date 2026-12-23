@@ -20,6 +20,22 @@ class QtUIExtensionAPI(UIExtensionAPI):
     def __init__(self, window: QMainWindow) -> None:
         self._window = window
 
+    def add_menu(
+        self, *, menu_object_name: str, text: str, before_menu_object_name: str
+    ) -> None:
+        normalized_name = menu_object_name.strip()
+        if not normalized_name:
+            raise ValueError("menu_object_name cannot be empty")
+        if self._window.findChild(QMenu, normalized_name) is not None:
+            raise ValueError(f"Menu already exists: {normalized_name}")
+        before = self._require_menu(before_menu_object_name)
+        menubar = self._window.menuBar()
+        if before.menuAction() not in menubar.actions():
+            raise ValueError("The insertion target must be a top-level menu")
+        menu = QMenu(str(text), menubar)
+        menu.setObjectName(normalized_name)
+        menubar.insertMenu(before.menuAction(), menu)
+
     def add_menu_action(
         self,
         *,

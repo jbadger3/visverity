@@ -18,6 +18,15 @@ class InferenceAdapter(Protocol):
         """Load resources, raising if the model is not ready."""
         ...
 
+    def inspect(self) -> Mapping[str, object]:
+        """Describe available model inputs after initialization.
+
+        Return JSON-compatible metadata, including input ordering, shapes,
+        dtypes, and dynamic constraints when available. Raise
+        NotImplementedError when inspection is unsupported.
+        """
+        ...
+
     def predict(
         self,
         media: FileInput,
