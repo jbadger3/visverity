@@ -64,6 +64,23 @@ def test_macos_uses_bundle_launcher_not_sys_executable(monkeypatch, tmp_path):
     assert environment.value("BRIEFCASE_MAIN_MODULE") == MODULE
 
 
+def test_pro_bundle_uses_its_distribution_metadata(monkeypatch, tmp_path):
+    root, _, _ = bundle(monkeypatch, tmp_path, "win32")
+    expected_executable = root / "python.exe"
+    expected_executable.touch()
+
+    def pro_distribution(name):
+        if name == "visverity":
+            raise PackageNotFoundError(name)
+        assert name == "visverity-pro"
+        return SimpleNamespace(read_text=lambda filename: "briefcase\n")
+
+    monkeypatch.setattr(launch, "distribution", pro_distribution)
+    executable, arguments, _ = launch.build_worker_launch_config(MODULE)
+    assert executable == str(expected_executable)
+    assert arguments[:3] == ("-I", "-u", "-c")
+
+
 def test_windows_uses_console_interpreter_and_explicit_import_paths(
     monkeypatch, tmp_path
 ):

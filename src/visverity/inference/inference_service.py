@@ -58,6 +58,7 @@ class InferenceClient(QObject):
     sessionFailed = Signal(str)
     sessionLost = Signal()
     resultReady = Signal(int, object)
+    inspectionReady = Signal(int, object)
     requestFailed = Signal(int, str)
 
     def __init__(self, service: InferenceService) -> None:
@@ -80,6 +81,10 @@ class InferenceClient(QObject):
     def predict(self, media: FileInput, prompts: dict[str, Any] | None = None) -> int:
         self._check_open()
         return self._service._predict(self, media, prompts)
+
+    def inspect(self) -> int:
+        self._check_open()
+        return self._service._inspect(self)
 
     def cancel(self, request_id: int) -> None:
         self._check_open()
@@ -141,6 +146,9 @@ class InferenceService(QObject):
         )
         self._process_manager.resultReady.connect(
             self._result_ready, Qt.ConnectionType.QueuedConnection
+        )
+        self._process_manager.inspectionReady.connect(
+            self._inspection_ready, Qt.ConnectionType.QueuedConnection
         )
         self._process_manager.requestFailed.connect(
             self._request_failed, Qt.ConnectionType.QueuedConnection
@@ -284,6 +292,18 @@ class InferenceService(QObject):
         self._requests.add(request_id)
         return request_id
 
+    def _inspect(self, owner: InferenceClient) -> int:
+        manager = self._process_manager
+        if (
+            owner is not self._owner
+            or self._requested_model is None
+            or manager.loaded_model_spec != self._requested_model
+        ):
+            raise RuntimeError("This inference client does not own a loaded model")
+        request_id = manager.inspect()
+        self._requests.add(request_id)
+        return request_id
+
     def _cancel(self, owner: InferenceClient, request_id: int) -> None:
         if owner is self._owner and request_id in self._requests:
             self._process_manager.cancel(request_id)
@@ -327,6 +347,11 @@ class InferenceService(QObject):
         owner = self._take_request_owner(request_id)
         if owner is not None:
             owner.resultReady.emit(request_id, result)
+
+    def _inspection_ready(self, request_id: int, metadata: dict[str, Any]) -> None:
+        owner = self._take_request_owner(request_id)
+        if owner is not None:
+            owner.inspectionReady.emit(request_id, metadata)
 
     def _log_worker_output(self, text: str) -> None:
         self._worker_output_buffer += text

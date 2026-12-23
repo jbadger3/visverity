@@ -25,6 +25,12 @@ if TYPE_CHECKING:
 class UIExtensionAPI(Protocol):
     """Supported UI attachment operations for extensions."""
 
+    def add_menu(
+        self, *, menu_object_name: str, text: str, before_menu_object_name: str
+    ) -> None:
+        """Insert a top-level menu before an existing top-level menu."""
+        ...
+
     def add_menu_action(
         self,
         *,

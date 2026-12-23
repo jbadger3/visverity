@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from dataclasses import replace
 import io
 import json
 import os
@@ -11,10 +12,13 @@ from unittest.mock import Mock
 import numpy as np
 import pytest
 
+from visverity.inference.adapter import InferenceAdapter
 from visverity.inference.inference_process_worker import InferenceProcessWorker
 from visverity.inference.protocol import (
     ErrorResponse,
     FileInput,
+    InspectRequest,
+    InspectResponse,
     InferRequest,
     InferResponse,
     LoadModelRequest,
@@ -29,6 +33,7 @@ from visverity.inference.protocol import (
     response_from_dict,
 )
 from visverity.inference.inference_model_spec import (
+    ModelInputSpec,
     ResolvedArtifact,
     ResolvedArtifactBundle,
     ResolvedModelSpec,
@@ -84,6 +89,13 @@ class Predictor(SamController):
         self.closed = True
 
 
+def test_sam_adapter_reports_inspection_is_unsupported() -> None:
+    adapter: InferenceAdapter = SamInferenceAdapter(Predictor())
+
+    with pytest.raises(NotImplementedError, match="inspection is not supported"):
+        adapter.inspect()
+
+
 def load_request(
     request_id: int,
     token: str,
@@ -112,6 +124,27 @@ def load_request(
             runtime=runtime or WorkerRuntimeSpec(),
         ),
     )
+
+
+def test_worker_passes_serialized_input_spec_to_adapter_factory(tmp_path) -> None:
+    request = load_request(
+        1, "worker-token", "sam2", {"encoder": str(tmp_path / "encoder")}
+    )
+    input_spec = ModelInputSpec(height=640, width=480).with_clip_normalization()
+    request = replace(
+        request, model_spec=replace(request.model_spec, input_spec=input_spec)
+    )
+    factory = Mock(return_value=Mock())
+    worker = InferenceProcessWorker(
+        io.BytesIO(encode_message(request.to_dict())),
+        io.BytesIO(),
+        adapter_factory=factory,
+    )
+
+    worker.run()
+
+    factory.assert_called_once_with(request.model_spec)
+    factory.return_value.initialize.assert_called_once_with()
 
 
 def test_pipe_is_read_in_background_and_unmanaged_eof_exits_normally() -> None:
@@ -435,6 +468,31 @@ def test_worker_traces_prediction_and_output_for_the_request(
     finally:
         for output in response.outputs:
             output.close()
+
+
+def test_worker_inspection_is_session_scoped_and_returns_metadata(tmp_path) -> None:
+    adapter = Mock(spec=["initialize", "inspect", "teardown"])
+    adapter.inspect.return_value = {"inputs": [{"shape": [1, 3, 224, 224]}]}
+    worker = InferenceProcessWorker(
+        io.BytesIO(),
+        io.BytesIO(),
+        adapter_factory=lambda _: adapter,
+        process_token="one",
+    )
+    load = load_request(1, "one", "classifier", {"model": str(tmp_path / "model.pt2")})
+    worker.handle(load)
+
+    with pytest.raises(InferenceProtocolError, match="token"):
+        worker.handle(InspectRequest(2, "one", "wrong-token"))
+    response = worker.handle(InspectRequest(3, "one", load.inference_token))
+
+    assert isinstance(response, InspectResponse)
+    assert response.metadata == adapter.inspect.return_value
+    assert (
+        response_from_dict(decode_message(encode_message(response.to_dict())))
+        == response
+    )
+    adapter.inspect.assert_called_once_with()
 
 
 def test_worker_requires_the_loaded_inference_token(tmp_path) -> None:

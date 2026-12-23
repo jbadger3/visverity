@@ -24,6 +24,10 @@ class SamInferenceAdapter:
                 "Model initialization did not produce a ready predictor"
             )
 
+    def inspect(self) -> Mapping[str, object]:
+        """Report that SAM input inspection is not currently supported."""
+        raise NotImplementedError("SAM adapter input inspection is not supported")
+
     def predict(
         self,
         media: FileInput,

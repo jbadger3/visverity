@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 from typing import Any, cast
 
@@ -8,6 +9,8 @@ import pytest
 from visverity.inference.protocol import (
     ErrorResponse,
     FileInput,
+    InspectRequest,
+    InspectResponse,
     InferRequest,
     InferResponse,
     LoadModelRequest,
@@ -23,6 +26,7 @@ from visverity.inference.protocol import (
 )
 from visverity.sam.sam_prompt_snapshot import SAMPromptSnapshot
 from visverity.inference.inference_model_spec import (
+    ModelInputSpec,
     ResolvedArtifact,
     ResolvedArtifactBundle,
     ResolvedModelSpec,
@@ -194,6 +198,15 @@ def message_examples(tmp_path):
             process_token="process-1",
             inference_token="inference-1",
         ),
+        "inspect": InspectRequest(
+            id=4, process_token="process-1", inference_token="inference-1"
+        ),
+        "inspected": InspectResponse(
+            id=4,
+            process_token="process-1",
+            inference_token="inference-1",
+            metadata={"inputs": []},
+        ),
         "infer": InferRequest(
             id=2,
             process_token="process-1",
@@ -231,6 +244,8 @@ def message_examples(tmp_path):
     [
         "load",
         "unload",
+        "inspect",
+        "inspected",
         "infer",
         "ready",
         "loaded",
@@ -301,6 +316,45 @@ def test_load_request_contains_resolved_model_spec(tmp_path) -> None:
         "inference_token",
         "model_spec",
     }
+
+
+@pytest.mark.parametrize(
+    "input_spec",
+    [
+        ModelInputSpec(
+            height=640, width=480, resize="letterbox"
+        ).with_clip_normalization(),
+        ModelInputSpec(dtype="uint8", mean=None, std=None),
+    ],
+)
+def test_load_request_preserves_input_spec_through_json(
+    message_examples, input_spec
+) -> None:
+    request = message_examples["load"]
+    request = replace(
+        request, model_spec=replace(request.model_spec, input_spec=input_spec)
+    )
+
+    wire = decode_message(encode_message(request.to_dict()))
+    assert wire["model_spec"]["input_spec"]["pad_value"] == list(input_spec.pad_value)
+    assert LoadModelRequest.from_dict(wire) == request
+
+
+def test_load_request_accepts_missing_or_null_input_spec(message_examples) -> None:
+    request = message_examples["load"]
+    data = request.to_dict()
+    assert "input_spec" not in data["model_spec"]
+    assert LoadModelRequest.from_dict(data) == request
+    data["model_spec"]["input_spec"] = None
+    assert LoadModelRequest.from_dict(data) == request
+
+
+def test_load_request_rejects_invalid_input_spec(message_examples) -> None:
+    data = message_examples["load"].to_dict()
+    data["model_spec"]["input_spec"] = ModelInputSpec().to_dict()
+    data["model_spec"]["input_spec"]["std"] = [1.0, 0.0, 1.0]
+    with pytest.raises(InferenceProtocolError, match="std"):
+        LoadModelRequest.from_dict(data)
 
 
 def test_load_request_requires_adapter_id(message_examples) -> None:

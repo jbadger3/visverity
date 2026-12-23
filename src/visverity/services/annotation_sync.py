@@ -6,6 +6,7 @@ from time import perf_counter_ns
 from typing import Any, Callable
 
 from PySide6.QtCore import QObject, QTimer, Signal
+from shiboken6 import isValid
 
 from visverity.annotation.annotation_cache import (
     AnnotationCache,
@@ -185,6 +186,8 @@ class AnnotationSyncService:
         def _emit_cache_ready(
             payload: dict[str, Any], current_id: int = current_request_id
         ) -> None:
+            if current_id != runtime_cache.request_id or not isValid(bridge):
+                return
             entries = payload.get("entries", [])
             index_map = payload.get("index_map", {})
             bridge.cache_ready.emit(
@@ -194,6 +197,8 @@ class AnnotationSyncService:
         def _emit_cache_failed(
             _message: str, current_id: int = current_request_id
         ) -> None:
+            if current_id != runtime_cache.request_id or not isValid(bridge):
+                return
             bridge.cache_ready.emit(current_id, [], {}, annotation_load_id, False)
 
         runtime_cache.cache_job_id = self._runtime_jobs.submit_worker(
@@ -238,6 +243,7 @@ class AnnotationSyncService:
 
     def shutdown_annotation_cache_jobs(self) -> None:
         runtime_cache = self._runtime_cache
+        runtime_cache.request_id += 1
         active_job_id = runtime_cache.cache_job_id
         if isinstance(active_job_id, str) and active_job_id:
             self._runtime_jobs.cancel_job(active_job_id)

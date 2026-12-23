@@ -211,6 +211,28 @@ def test_client_receives_only_its_registered_requests(client_service, qtbot) -> 
     observer_result.assert_not_called()
 
 
+def test_inspection_is_delivered_only_to_session_owner(
+    client_service, qtbot, monkeypatch
+) -> None:
+    service, model, _ = client_service
+    manager = service.process_manager
+    owner, observer = service.create_client(), service.create_client()
+    observer_result = Mock()
+    observer.inspectionReady.connect(observer_result)
+    owner.select_model(model)
+    manager._worker_model_spec = model
+    manager._state = "ready"
+    monkeypatch.setattr(manager, "inspect", Mock(return_value=12))
+    with pytest.raises(RuntimeError, match="does not own"):
+        observer.inspect()
+
+    request_id = owner.inspect()
+    with qtbot.waitSignal(owner.inspectionReady, timeout=1000) as delivered:
+        manager.inspectionReady.emit(request_id, {"inputs": []})
+    assert delivered.args == [12, {"inputs": []}]
+    observer_result.assert_not_called()
+
+
 def test_takeover_drops_queued_result_and_revokes_old_client(
     client_service, qtbot
 ) -> None:
